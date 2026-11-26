@@ -14,7 +14,9 @@ from harness import CHECK_FAILED, build, constant, enum_with, function, mutated,
 def generated(fault=None):
     header = read('port/linux/src/p2p.h')
     version = constant(read('port/linux/include/halo_port_limits.h'), 'HALO_PORT_NETWORK_VERSION')
-    enums = '\n'.join([f'#define HALO_PORT_NETWORK_VERSION {version}',
+    ranges = re.findall(r'^#define HALO_PORT_NETWORK_VERSION_\w+(?:.*\\\n)*.*',
+                        read('port/linux/include/halo_port_limits.h'), re.M)
+    enums = '\n'.join([f'#define HALO_PORT_NETWORK_VERSION {version}'] + ranges + [
                        enum_with(header, 'P2P_LISTING_NAME_SIZE = 32'),
                        enum_with(header, 'P2P_LOBBY_SOURCE_ALL'),
                        enum_with(header, 'P2P_LOBBY_MAPS_YES'),
@@ -35,7 +37,7 @@ def generated(fault=None):
 
 
 CASES = ['source', 'empty_full', 'game_type', 'maps', 'servers_order', 'sort_each_way', 'other_version',
-         'sort_text', 'ping_order']
+         'sort_text', 'ping_order', 'older_in_range']
 
 
 @pytest.mark.parametrize('case', CASES)
@@ -57,6 +59,8 @@ def test_case(case):
     (('return order == P2P_LOBBY_SORT_PING && game->ping < 0;', 'return 0;'), 'ping_order'),
     (('difference = first->ping - second->ping;', 'difference = second->ping - first->ping;'), 'ping_order'),
     (('*reverse = text && *text == \'-\';', '*reverse = 0;'), 'sort_text'),
+    (('if (!HALO_PORT_NETWORK_VERSION_PLAYS(game->network_version, 0))',
+      'if (game->network_version != HALO_PORT_NETWORK_VERSION)'), 'older_in_range'),
 ])
 def test_negative_control(fault, case):
     status, output = run(build('lobby_browser', generated(fault)), case)
