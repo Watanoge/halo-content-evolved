@@ -632,8 +632,8 @@
 		<string text="Players 150 metres apart or less are near\nfor voice chat."/>
 		<string text="Players can vote to kick a player, from the\nscoreboard."/>
 		<string text="Players cannot vote to kick anyone."/>
-		<string text="Players can type to each other; lines with links\nare refused. Off in a public internet game."/>
-		<string text="Players can type to each other, links too. Off\nin a public internet game."/>
+		<string text="Players can type to each other; lines with links\nare refused."/>
+		<string text="Players can type to each other, links too."/>
 		<string text="No text chat in the game."/>
 	</strings>
 	<widget name="main_menu/multiplayer_type_select/server_settings/map_share_options/map_share_options/hint_bar/left_0" type="text" controller="1" width="300" height="24" text="%x-button SAVE" font="ui\small_ui" color="#FFFFFFFF" text_y="2" text_flags="no_focus_test">
