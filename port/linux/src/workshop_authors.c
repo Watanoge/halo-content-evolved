@@ -232,7 +232,7 @@ static struct
 		time_t failed_at;
 		char name[WORKSHOP_AUTHORS_NAME_SIZE];
 	} items[MAXIMUM_ITEMS];
-} authors = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER };
+} authors = { .lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER };
 
 /* the item's author, asked of Steam: 1 with the name */
 static int workshop_authors_ask(const char *item_id, char name[WORKSHOP_AUTHORS_NAME_SIZE])
