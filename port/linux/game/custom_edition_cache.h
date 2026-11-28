@@ -102,6 +102,21 @@ corrects is not one: a machine that cannot load it is on its own. */
 boolean custom_halo_pc_map_level(
 	char const *level_name);
 
+/* A host: the level name `name` (a buffer of `size`, the game record's or
+the advertisement's) made the game protocol's name of its map
+(map_wire_names.h): a Halo PC map's is ChupathingyCE's for it. */
+void custom_edition_level_wire_name(
+	char *name,
+	long size);
+/* A client: a map name from the host's game record or advertisement (a
+buffer of `size`) made the level name this machine plays it by, and, for
+the record (`remember`), kept for what this machine says back
+(map_wire_name_for_host). */
+void custom_edition_level_from_wire_name(
+	char *name,
+	long size,
+	boolean remember);
+
 /* TRUE when Custom Edition maps may run (game.custom_edition) and the level
 `level_name` is a Custom Edition map's whose file is a Custom Edition cache:
 it is then read in place, never copied to the cache partition. */

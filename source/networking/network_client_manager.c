@@ -397,6 +397,7 @@ void network_game_client_reset_settings_staging(void); /* port: discard partial 
 #include "text/unicode.h"
 #include "map_share.h" /* port: port/linux/game/map_share.c */
 #include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
+#include "map_wire_names.h" /* port: port/linux/game/map_wire_names.c */
 #include "network_extensions.h" /* port: port/linux/game/network_extensions.c */
 
 /* ---------- constants */
@@ -1313,6 +1314,10 @@ boolean network_game_client_game_settings_updated(
 		"c:\\halo\\SOURCE\\networking\\network_client_manager.c",
 		0x375,
 		client && message_packet);
+
+	/* port: a Halo PC map named as ChupathingyCE names it, played as ours
+	(map_wire_names.h) */
+	custom_edition_level_from_wire_name(message_packet->map.name, sizeof(message_packet->map.name), TRUE);
 
 	if (message_packet->machine_count >= 0 &&
 		message_packet->machine_count <= MAXIMUM_NETWORK_MACHINE_COUNT &&
@@ -2763,6 +2768,8 @@ static boolean add_advertised_game(
 			sizeof(advertisement->map));
 		/* (from any machine on the network: not trusted to end) */
 		advertised_game->map.name[NUMBEROF(advertised_game->map.name) - 1] = '\0';
+		/* (port: a Halo PC map named as ChupathingyCE names it: map_wire_names.h) */
+		custom_edition_level_from_wire_name(advertised_game->map.name, sizeof(advertised_game->map.name), FALSE);
 
 		advertised_game->machine_count = advertisement->machine_count;
 		advertised_game->player_count = advertisement->player_count;
@@ -2879,10 +2886,8 @@ static void network_game_client_update_precache_status(
 			struct message_client_map_is_precached_pregame map_is_precached = {0};
 			message_header *message;
 
-			csstrncpy(
-				map_is_precached.map_name,
-				map_name,
-				sizeof(map_is_precached.map_name));
+			/* port: named as the host's game record named it (map_wire_names.h) */
+			map_wire_name_for_host(map_name, map_is_precached.map_name, sizeof(map_is_precached.map_name));
 
 			message = create_network_game_message(
 				_message_client_map_is_precached_pregame,

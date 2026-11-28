@@ -31,6 +31,7 @@ where its offset falls in their combined offset space.
 #include "custom_edition_cache.h"
 #include "tag_schema.h"
 #include "map_share.h"
+#include "map_wire_names.h"
 #include "custom_campaigns.h"
 #include "mcc_loading.h"
 
@@ -828,6 +829,41 @@ boolean custom_halo_pc_map_level(
 	last.looked_at = now;
 
 	return last.found;
+}
+
+void custom_edition_level_wire_name(
+	char *name,
+	long size)
+{
+	char wire[MAP_PATH_SIZE];
+
+	if (!name || size <= 0)
+		return;
+	if (map_wire_name_from_level(name, custom_halo_pc_map_level(name), wire, sizeof(wire)) &&
+		(long)strlen(wire) < size)
+	{
+		/* (the rest of the field zeros: it goes out whole) */
+		memset(name, 0, (size_t)size);
+		strcpy(name, wire);
+	}
+}
+
+void custom_edition_level_from_wire_name(
+	char *name,
+	long size,
+	boolean remember)
+{
+	char level_name[MAP_PATH_SIZE];
+
+	if (!name || size <= 0 || !memchr(name, 0, (size_t)size))
+		return;
+	if (map_wire_name_to_level(name, level_name, sizeof(level_name)) && (long)strlen(level_name) < size)
+	{
+		if (remember)
+			map_wire_name_remember(name, level_name);
+		memset(name, 0, (size_t)size);
+		strcpy(name, level_name);
+	}
 }
 
 static void custom_edition_cache_report_log(

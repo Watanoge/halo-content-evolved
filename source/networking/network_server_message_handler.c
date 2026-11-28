@@ -283,6 +283,7 @@ void mcc_share_game_handle_message(long machine_index, word const *message, word
 #include "mcc_admission.h" /* port: MCC validation before players and precaching */
 #include "mcc_ui_teams.h" /* port: port/linux/game/mcc_ui_teams.c */
 #include "network_extensions.h" /* port: port/linux/game/network_extensions.c */
+#include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
 boolean network_map_vote_handles_message(word const *message, word size);
 void network_map_vote_handle_message(long machine_index, word const *message, word size, boolean from_stream);
 void map_share_handle_message(long machine_index, word const *message, word size, boolean from_stream);
@@ -816,6 +817,8 @@ boolean network_game_server_send_game_settings_to_client_machine(
 	game = mcc_identity_host_settings(game, game_size, &mcc_settings); /* port: MCC admission */
 	if (!game) return FALSE;
 	game_size = sizeof(mcc_settings); /* port: one versioned record for every map family */
+	/* port: a Halo PC map named as ChupathingyCE names it (map_wire_names.h) */
+	custom_edition_level_wire_name(mcc_settings.map.name, sizeof(mcc_settings.map.name));
 
 	for (offset = 0; offset < game_size; offset += sizeof(message.data))
 	{
@@ -1151,6 +1154,8 @@ boolean network_game_server_send_game_settings_to_all_machines(
 	game = mcc_identity_host_settings(game, game_size, &mcc_settings); /* port: MCC admission */
 	if (!game) return FALSE;
 	game_size = sizeof(mcc_settings); /* port: one versioned record for every map family */
+	/* port: a Halo PC map named as ChupathingyCE names it (map_wire_names.h) */
+	custom_edition_level_wire_name(mcc_settings.map.name, sizeof(mcc_settings.map.name));
 
 	match_assert(
 		"c:\\halo\\SOURCE\\networking\\network_server_message_handler.c",
@@ -1910,6 +1915,8 @@ static boolean network_game_server_handle_message_client_broadcast_game_search(
 			ustrncpy(advertisement.game_name, game->name, NETWORK_GAME_NAME_LENGTH - 1);
 			advertisement.engine_type = (short)game->variant.game_engine_index;
 			csmemcpy(&advertisement.map, &game->map, sizeof(game->map));
+			/* port: a Halo PC map named as ChupathingyCE names it (map_wire_names.h) */
+			custom_edition_level_wire_name(advertisement.map.name, sizeof(advertisement.map.name));
 			advertisement.machine_count = game->machine_count;
 			advertisement.player_count = game->player_count;
 			advertisement.maximum_player_count = game->maximum_players;
@@ -2806,6 +2813,8 @@ static boolean network_game_server_handle_message_client_map_is_precached_pregam
 			&packet_version,
 			_network_game_packet_class_client_pregame))
 		{
+			/* port: from the client: not trusted to end */
+			map_is_precached.map_name[sizeof(map_is_precached.map_name) - 1] = 0;
 			network_game_server_client_machine_is_precached(
 				server,
 				client_machine,

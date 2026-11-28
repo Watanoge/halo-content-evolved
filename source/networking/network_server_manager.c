@@ -481,6 +481,7 @@ symbols in this file:
 #include "interface/player_ui.h"
 #include "tag_files/tag_files.h"
 #include "map_share.h" /* port: port/linux/game/map_share.c */
+#include "map_wire_names.h" /* port: port/linux/game/map_wire_names.c */
 #include "server_director.h" /* port: port/linux/game/server_director.c */
 #include "bots.h" /* port: port/linux/game/bots.c */
 #include "bots_common.h" /* port: port/linux/game/bots_common.h: bots.kind */
@@ -2786,8 +2787,11 @@ void network_game_server_client_machine_is_precached(
 	char const *map_name)
 {
 	char const *multiplayer_map_name = main_get_multiplayer_map_name();
+	/* port: named as the game record named it (map_wire_names.h) */
+	char level_name[NETWORK_GAME_MAP_NAME_LENGTH];
 
-	if (!csstrcmp(multiplayer_map_name, map_name))
+	map_wire_name_to_level(map_name, level_name, sizeof(level_name));
+	if (!csstrcmp(multiplayer_map_name, level_name))
 		SET_FLAG(client_machine->flags, _network_client_machine_precached_bit, TRUE);
 
 	return;

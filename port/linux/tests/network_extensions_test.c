@@ -33,6 +33,7 @@ static int failures;
 
 static unsigned long now = 1000;
 static boolean custom_map_game;
+static boolean halo_pc_map_game;
 static char const *required_setting = "";
 static boolean machine_remote[HALO_PORT_MAXIMUM_NETWORK_MACHINES];
 
@@ -105,7 +106,7 @@ boolean custom_xbox_multiplayer_maps_required(void)
 
 boolean halo_pc_maps_required(void)
 {
-	return FALSE;
+	return halo_pc_map_game;
 }
 
 void display_error_text_when_main_menu_loaded(wchar_t const *text)
@@ -355,6 +356,79 @@ static void test_no_answer_removed(void)
 	required_setting = "";
 }
 
+/* a game on a Halo PC map: a machine that never answers (ChupathingyCE's,
+OpenCE's) kept once its wait is over, and sent the settings held from it */
+static void test_halo_pc_map_no_answer_kept(void)
+{
+	host_reset();
+	halo_pc_map_game = TRUE;
+	machine_remote[2] = TRUE;
+	network_extensions_host_machine_accepted(2);
+	settings_sent_to = NONE;
+	CHECK(network_extensions_host_machine_held(2));
+	now += ANSWER_MILLISECONDS - 1;
+	network_extensions_host_update();
+	CHECK(network_extensions_host_machine_held(2));
+	CHECK(settings_sent_to == NONE);
+	now += 1;
+	network_extensions_host_update();
+	CHECK(!network_extensions_host_machine_held(2));
+	CHECK(settings_sent_to == 2);
+	CHECK(!notice[0]);
+	now += NOTICE_MILLISECONDS * 4;
+	settings_sent_to = NONE;
+	network_extensions_host_update();
+	CHECK(kicked == NONE);
+	/* (sent once) */
+	CHECK(settings_sent_to == NONE);
+	/* (the next map an Xbox map of custom_maps: removed, as any machine
+	that never answered) */
+	custom_map_game = TRUE;
+	network_extensions_host_update();
+	CHECK(strstr(notice, "custom OG Xbox multiplayer maps") != NULL);
+	now += NOTICE_MILLISECONDS;
+	network_extensions_host_update();
+	CHECK(kicked == 2);
+	custom_map_game = FALSE;
+	halo_pc_map_game = FALSE;
+}
+
+/* ... a build of ours without it (one that answers, before or after its
+wait): removed */
+static void test_halo_pc_map_answer_without_removed(void)
+{
+	byte message[512];
+	char const *keys[] = { NETWORK_CAPABILITY_CUSTOM_XBOX_MULTIPLAYER_MAPS };
+	unsigned short versions[] = { 1 };
+	byte flags[] = { 0 };
+	long size = message_build(message, 1, keys, versions, flags, 1);
+
+	host_reset();
+	halo_pc_map_game = TRUE;
+	machine_remote[4] = TRUE;
+	network_extensions_host_machine_accepted(4);
+	network_extensions_host_handle(4, message, size);
+	network_extensions_host_update();
+	CHECK(strstr(notice, "Halo PC (HaloMD) maps") != NULL);
+	now += NOTICE_MILLISECONDS;
+	network_extensions_host_update();
+	CHECK(kicked == 4);
+
+	host_reset();
+	machine_remote[5] = TRUE;
+	network_extensions_host_machine_accepted(5);
+	now += ANSWER_MILLISECONDS;
+	network_extensions_host_update();
+	CHECK(kicked == NONE && !notice[0]);
+	network_extensions_host_handle(5, message, size);
+	network_extensions_host_update();
+	CHECK(strstr(notice, "Halo PC (HaloMD) maps") != NULL);
+	now += NOTICE_MILLISECONDS;
+	network_extensions_host_update();
+	CHECK(kicked == 5);
+	halo_pc_map_game = FALSE;
+}
+
 /* a client that answers without the capability: removed at once */
 static void test_answer_without_removed(void)
 {
@@ -586,6 +660,8 @@ int main(void)
 	test_malformed_dropped();
 	test_no_answer_removed();
 	test_answer_without_removed();
+	test_halo_pc_map_no_answer_kept();
+	test_halo_pc_map_answer_without_removed();
 	test_answer_with_kept();
 	test_nothing_required_nobody_removed();
 	test_requirement_change_announced();
