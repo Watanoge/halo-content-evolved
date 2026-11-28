@@ -226,6 +226,10 @@ def main() -> int:
         shutil.copy2(ROOT / "port/third_party/zstd/LICENSE", dist / "zstd-LICENSE.txt")
         shutil.copy2(ROOT / "port/third_party/stb/LICENSE", dist / "stb-LICENSE.txt")
         shutil.copy2(ROOT / "port/third_party/qrcodegen/LICENSE", dist / "qrcodegen-LICENSE.txt")
+        # the overlay's compression benchmark (port/linux/src/compression_benchmark.c, in
+        # these guests): Zstandard's encoder beside its decoder, and LZ4 (BSD 2-clause, which
+        # asks binaries to carry its notice)
+        shutil.copy2(ROOT / "port/third_party/lz4/LICENSE", dist / "lz4-LICENSE.txt")
     # voice chat's codec (port/third_party/opus), in every build, whose BSD
     # license asks binaries to carry its notice
     shutil.copy2(ROOT / "port/third_party/opus/COPYING", dist / "opus-COPYING.txt")

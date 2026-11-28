@@ -53,6 +53,7 @@ the data root (below, "the files' entries").
 #include "lighting_menu.h"
 
 #include "../src/posix.h"
+#include "../src/compression_benchmark.h"
 #include "../../third_party/tomlc17/tomlc17.h"
 
 #include <math.h>
@@ -237,6 +238,9 @@ unsigned char network_chat_typing(void);
 
 #define OVERLAY_COMMAND(label, command) \
 	{ _overlay_entry_command, _overlay_state_none, label, command, NULL, NULL, 0.0f, NULL, FALSE, FALSE, NONE }
+#define OVERLAY_COMMAND_NOTE(label, command, note) \
+	{ _overlay_entry_command, _overlay_state_none, label, command, NULL, NULL, 0.0f, NULL, FALSE, FALSE, NONE, NULL, \
+		NULL, NULL, NULL, note }
 #define OVERLAY_GLOBAL(label, global) \
 	{ _overlay_entry_toggle, _overlay_state_global, label, global " true", global " false", global, 0.0f, NULL, \
 		FALSE, FALSE, NONE }
@@ -388,6 +392,11 @@ static struct overlay_entry overlay_system_entries[] =
 	/* (the game's log, source/cseries/errors.c; the host's, from the next
 	start: port/android/host/host_main.c, port/switch/host/host_main.c,
 	port/ps5/host/host_main.c) */
+	/* (which packing would load maps fastest from this machine's card:
+	port/linux/src/compression_benchmark.c; its progress and results in this
+	note while it runs and a minute after) */
+	OVERLAY_COMMAND_NOTE("Compression Benchmark", COMPRESSION_BENCHMARK_COMMAND,
+		"Packs bloodgulch with LZ4 and zstd, a few minutes. Results in compression_benchmark.txt"),
 	OVERLAY_TOGGLE("Write debug.txt", _overlay_state_config, "config debug.log_files true",
 		"config debug.log_files false", "debug.log_files", 0.0f, FALSE),
 #if defined(HALO_ANDROID) || defined(HALO_PS5)
@@ -703,6 +712,8 @@ static boolean overlay_run(
 		}
 		return config_set_text(name, value, error, error_size) != 0;
 	}
+	if (!strcmp(command, COMPRESSION_BENCHMARK_COMMAND))
+		return compression_benchmark_start(error, error_size) != 0;
 	if (hs_compile_and_evaluate(command))
 		return TRUE;
 	snprintf(error, error_size, "the console did not run it");
@@ -1361,7 +1372,9 @@ static void overlay_choose(
 		}
 		else
 		{
-			snprintf(status, sizeof(status), "%s: done", entry->label);
+			/* (the benchmark goes on by itself: its note says how) */
+			snprintf(status, sizeof(status), "%s: %s", entry->label,
+				strcmp(command, COMPRESSION_BENCHMARK_COMMAND) ? "done" : "started");
 		}
 	}
 	else
@@ -1894,14 +1907,22 @@ void overlay_menu_draw(
 	{
 		short selected = overlay.selected[overlay.depth];
 		struct overlay_entry *entry = selected >= 0 && selected < folder->count ? folder->entries[selected] : NULL;
+		char const *note = entry ? entry->note : NULL;
+		char benchmark_status[192];
 
-		if (entry && entry->note && entry->note[0])
+		/* (the benchmark's own line while it runs, and its results) */
+		if (entry && entry->command && !strcmp(entry->command, COMPRESSION_BENCHMARK_COMMAND) &&
+			compression_benchmark_status(benchmark_status, sizeof(benchmark_status)))
+		{
+			note = benchmark_status;
+		}
+		if (note && note[0])
 		{
 			bounds.x0 = OVERLAY_MARGIN;
 			bounds.x1 = (short)(panel.x1 - OVERLAY_MARGIN);
 			bounds.y1 = (short)(height - OVERLAY_MARGIN - small_line_height - OVERLAY_ROW_PADDING);
 			bounds.y0 = (short)(bounds.y1 - small_line_height);
-			overlay_label(small_font_index, &bounds, &blue, entry->note, TRUE);
+			overlay_label(small_font_index, &bounds, &blue, note, TRUE);
 		}
 	}
 
