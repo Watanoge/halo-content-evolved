@@ -7267,16 +7267,33 @@ static void focus_off_hidden(struct widget_instance *bar)
 	}
 }
 
+/* whether the browser's button bar has a button shown: the consoles' has
+none (their buttons are presses, said by the hint bar), and one that kept
+the focus would take A from the rows */
+static boolean browser_bar_usable(struct widget_instance *bar)
+{
+	struct widget_instance *button;
+
+	for (button = bar->child; button; button = button->next)
+	{
+		if (button->visible && !button->disabled)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 /* whether the browser's list's child can take focus (once visible): the
 server browser's tab (its source) and column titles (its order) too */
 static boolean browser_item_usable(struct widget_instance *child)
 {
+	boolean bar = !strcmp(child->name, "join_game_button_bar") && browser_bar_usable(child);
+
 #if defined(HALO_SWITCH) || defined(HALO_PS5)
 	/* (the consoles' rows alone: the shoulders change the tab, the d-pad
 	sorts, browser_shortcut) */
-	return browser_row_index(child) != NONE || !strcmp(child->name, "join_game_button_bar");
+	return browser_row_index(child) != NONE || bar;
 #else
-	return browser_row_index(child) != NONE || !strcmp(child->name, "join_game_button_bar") ||
+	return browser_row_index(child) != NONE || bar ||
 		(multiplayer.mode == _multiplayer_mode_server_browser &&
 			(!strcmp(child->name, "op_browser_mode") || !strcmp(child->name, "join_game_header")));
 #endif
@@ -7304,8 +7321,13 @@ static void browser_focus(struct widget_instance *list, short chosen_row)
 			row->animation.current_frame_index = row_index == chosen_row ? 2 : row == focused ? 1 : 0;
 	}
 	focus_off_hidden(named(list, "join_game_button_bar", 0));
-	if (focused && focused->visible && !focused->disabled)
+	/* (a bar with no button shown gives the focus up: to the first row once
+	there is a game, or A would go to the bar and join nothing) */
+	if (focused && focused->visible && !focused->disabled &&
+		(strcmp(focused->name, "join_game_button_bar") || browser_bar_usable(focused)))
+	{
 		return;
+	}
 	for (index = 0; index < NUMBEROF(choices); index++)
 	{
 		struct widget_instance *child;
@@ -7313,7 +7335,8 @@ static void browser_focus(struct widget_instance *list, short chosen_row)
 
 		for (child = list->child; child; child = child->next, child_index++)
 		{
-			if (!strcmp(child->name, choices[index]) && child->visible)
+			if (!strcmp(child->name, choices[index]) && child->visible &&
+				(strcmp(child->name, "join_game_button_bar") || browser_bar_usable(child)))
 			{
 				list->focused_child = child;
 				list->parameters.list.selected_index = child_index;

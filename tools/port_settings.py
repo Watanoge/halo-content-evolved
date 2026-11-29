@@ -2089,9 +2089,12 @@ WIDGET_PATCHES = {
         f"{MT}/join_game/join_game_button_update": f"{MT}/join_game/join_game_button_refresh",
     },
         # (the Switch's and the PS5's: hints of the buttons in their place,
-        # browser_hints; a touchscreen keeps the buttons)
+        # browser_hints; a touchscreen keeps the buttons. Not even the
+        # clipboard's, which they hide (their link comes from the link page):
+        # a bar with a button left in it keeps the focus from the rows, and A
+        # pasted a link instead of joining the game chosen)
         "child_platforms": {f"{MT}/join_game/{button}": "desktop android web"
-                            for button in ("join_game_button_refresh", "join_game_button_filters",
+                            for button in ("join_game_button_refresh", "button_clipboard", "join_game_button_filters",
                                            "join_game_button_join")} | {"common_button_back": "desktop android web"}},
     # (the server browser's buttons, whatever row has the focus: the north
     # face button - Y, a Switch's X, a PS5's Triangle - refreshes, the west -
