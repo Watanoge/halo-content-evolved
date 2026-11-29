@@ -691,6 +691,7 @@ typedef char screenshot_and_framerate_globals_size_assert[
 
 void network_test_update(boolean main_menu_loaded, real seconds);
 void benchmark_update(boolean main_menu_loaded);
+void packed_maps_update(void); /* port: port/linux/game/packed_maps.c */
 /* port: the Switch's link page (port/linux/src/link_page.c) */
 void link_page_update(void);
 #include "server_director.h" /* port: port/linux/game/server_director.c */
@@ -3832,6 +3833,9 @@ static boolean main_loop_iteration(
 			network_test_update(main_globals.main_menu_scenario_loaded, main_globals.seconds_elapsed);
 			/* port: the benchmark run (port/linux/game/benchmark.c) */
 			benchmark_update(main_globals.main_menu_scenario_loaded);
+			/* port: the maps packed with zstd: the setting told to the host
+			(port/linux/game/packed_maps.c) */
+			packed_maps_update();
 			/* port: a dedicated server's hosting, rotation and commands
 			(port/linux/game/server_director.c) */
 			server_update(main_globals.main_menu_scenario_loaded, main_globals.seconds_elapsed);

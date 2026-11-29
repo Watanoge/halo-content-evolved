@@ -145,6 +145,7 @@ symbols in this file:
 #include "map_share.h" /* port: port/linux/game/map_share.c */
 #include "mcc_share.h" /* port: port/linux/game/mcc_share.c */
 #include "custom_campaigns.h" /* port: port/linux/game/custom_campaigns.c */
+#include "halo_packed_maps.h" /* port: port/linux/game/packed_maps.c */
 #ifdef HALO_ANDROID
 /* port: geometry the map holds and does not write, drawn on Android from
 GL buffers of its own (port/linux/src/d3d8_gl.c) */
@@ -1471,6 +1472,9 @@ long scenario_tags_load(
 
 				menu_tags_loaded(cache_file_globals.header.name);
 			}
+			/* port: its file and its resource maps packed with zstd, if
+			game.pack_maps says (port/linux/game/packed_maps.c) */
+			packed_maps_map_loaded(scenario_name);
 			/* port: register CE HUD bitmaps before mods replace their tags
 			(port/linux/game/hud_hires_tags.c), as for Xbox maps below. */
 			{
@@ -1613,6 +1617,9 @@ long scenario_tags_load(
 
 				menu_tags_loaded(cache_file_globals.header.name);
 			}
+			/* port: its file packed with zstd, if game.pack_maps says
+			(port/linux/game/packed_maps.c) */
+			packed_maps_map_loaded(scenario_name);
 			/* port: the menus' Spartan, from another map (port/linux/game/menu_chief.c) */
 			{
 				extern void menu_chief_tags_loaded(char const *map_name);

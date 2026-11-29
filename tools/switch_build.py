@@ -717,6 +717,10 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
         ANDROID_PORT_DIR / "host" / "host_mcc_hash.c",
         # the game's map cache files kept in memory, as Android's and the PS5's
         ANDROID_PORT_DIR / "host" / "host_memory_files.c",
+        # the maps packed with zstd, read there and packed on a thread of their own, and Zstandard itself
+        # (which the Steam client's chunks use too), as Android's and the PS5's
+        ANDROID_PORT_DIR / "host" / "packed_map.c", ANDROID_PORT_DIR / "host" / "host_packed_maps.c",
+        ANDROID_PORT_DIR / "host" / "host_zstd.c",
         # the Steam Workshop screen's Steam client, as Android's and the PS5's
         *(ANDROID_PORT_DIR / "host" / f"{name}.c" for name in STEAM_HOST_FILES),
         # files over a connection of their own, as Android's and the PS5's, with
@@ -764,13 +768,17 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
             cflags = " ".join([host_cflags, f"-I{ZLIB_DIR}", *ZLIB_DEFINES])
         if source in upnp_sources:
             cflags = upnp_cflags + (" -w" if source.name != "posix_upnp.c" else "")
-        # (the port's zlib: the high-res HUD's PNGs, and the map lists' IMPORT's .zip files)
-        if source.name in ("host_dk_hud.c", "host_mcc_import.c", "steam_cm.c"):
+        # (the port's zlib: the high-res HUD's PNGs, the map lists' IMPORT's .zip files, and the Xbox maps
+        # unpacked to be packed with zstd)
+        if source.name in ("host_dk_hud.c", "host_mcc_import.c", "steam_cm.c", "host_packed_maps.c"):
             cflags = f"{host_cflags} -I{ZLIB_DIR}"
         # (the Steam client's chunk unpacker: the LZMA SDK's and Zstandard's
         # decoders, whose warnings are not ours)
         if source.name == "steam_unpack.c":
             cflags = f"{host_cflags} -I{ZLIB_DIR} -w"
+        # (Zstandard, whose warnings are not ours)
+        if source.name == "host_zstd.c":
+            cflags = f"{host_cflags} -w"
         # (an MCC map's conversion: the guest's codecs, whose bcdec shifts
         # signed values as the guest's -fwrapv defines)
         if source.name == "host_mcc_convert.c":

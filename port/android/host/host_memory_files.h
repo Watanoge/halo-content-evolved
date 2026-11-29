@@ -36,6 +36,13 @@ int host_memory_file_stat(int slot, const char *path, struct stat *out);
 int host_memory_file_unlink(int slot, const char *path);
 int host_memory_file_set_times(int slot, const struct timespec *times);
 
+/* Maps packed with zstd on the storage (packed_map.h), read through the
+same descriptors: a read-only open of a .map file that is one gives a
+descriptor (*handled, or a negated errno), and stat its map's size (with
+*handled; 0 returned). Neither handles any other file. */
+int host_memory_file_open_packed(const char *path, int read_only, int *handled);
+int host_memory_file_stat_packed(const char *path, struct stat *out, int *handled);
+
 #ifndef __SWITCH__
 /* Android's and the PS5's guests use the host's descriptors as their own
 (the Switch's host translates them, host_syscall.c, and calls the functions

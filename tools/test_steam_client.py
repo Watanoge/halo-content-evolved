@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ZLIB = ROOT / "port/third_party/zlib"
 HOST = ROOT / "port/android/host"
 STEAM_SOURCES = ["steam_cm.c", "steam_crypto.c", "steam_depot.c", "steam_net.c", "steam_seal.c", "steam_unpack.c",
+                 # (Zstandard, which steam_unpack.c's "VSZa" chunks use)
+                 "host_zstd.c",
                  # (an installed package's maps fingerprinted: steam_downloads.c)
                  "host_mcc_hash.c"]
 TOKEN = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiI3NjU2MTE5OTAwMDAwMDAwMSJ9.c2lnbmF0dXJl"
@@ -47,7 +49,7 @@ def client(tmp_path_factory):
         objects.append(work / (source.name + ".o"))
         # (as the PS5's host: -Wall -Wextra -Werror, but for the unpacker's third-party decoders; the driver
         # includes steam_downloads.c, so that is held to it too)
-        warnings = ["-w"] if source.name == "steam_unpack.c" else ["-Wall", "-Wextra", "-Werror"]
+        warnings = ["-w"] if source.name in ("steam_unpack.c", "host_zstd.c") else ["-Wall", "-Wextra", "-Werror"]
         result = subprocess.run([clang, "-std=c11", "-D_GNU_SOURCE", "-DSTEAM_SEAL_TEST", *warnings,
                                  "-I", str(HOST), "-I", str(ROOT / "port/android/include"),
                                  "-I", str(ROOT / "port/linux/src"), "-I", str(ZLIB),

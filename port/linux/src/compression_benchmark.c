@@ -334,9 +334,13 @@ static void write_results(char const *path, double file_size, double map_size, d
 		fprintf(file, "%-10s %8s %6s %10s %12s %10s\n", "packing", "size MB", "ratio", "pack MB/s", "unpack MB/s",
 			"load MB/s");
 		fprintf(file, "%-10s %8.1f %6.2f %10s %12s %10.1f\n", "none", megabytes(map_size), 1.0, "-", "-", card);
-		fprintf(file, "%-10s %8.1f %6.2f %10s %12.1f %10.1f\n", "zlib (map)", megabytes(file_size),
-			map_size / file_size, "-", rate(map_size, inflate_seconds),
-			load_rate(card, map_size / file_size, rate(map_size, inflate_seconds)));
+		if (file_size == map_size)
+			fprintf(file, "(the map was unpacked already: packed with zstd on the card, the 'card' speed is "
+				"its loading's)\n");
+		else
+			fprintf(file, "%-10s %8.1f %6.2f %10s %12.1f %10.1f\n", "zlib (map)", megabytes(file_size),
+				map_size / file_size, "-", rate(map_size, inflate_seconds),
+				load_rate(card, map_size / file_size, rate(map_size, inflate_seconds)));
 	}
 	platform_log("compression benchmark: %s, %.1f MB packed, %.1f MB unpacked; the card %.1f MB/s, zlib inflates "
 		"%.1f MB/s (loads %.1f MB/s)", path, megabytes(file_size), megabytes(map_size), card,
@@ -403,17 +407,28 @@ static void *benchmark_main(void *parameter)
 		snprintf(problem, sizeof(problem), "%s is not an Xbox map", path);
 		goto failed;
 	}
-	map = malloc(map_size);
-	if (!map)
+	/* (a map already unpacked: packed with zstd on the card, which reads it
+	unpacked, game.pack_maps; its "card" speed is then reading it so) */
+	if (file_size == map_size)
 	{
-		snprintf(problem, sizeof(problem), "not enough memory for the map unpacked (%.1f MB)", megabytes(map_size));
-		goto failed;
+		map = file;
+		file = NULL;
 	}
-	set_status("Inflating " BENCHMARK_MAP "...");
-	if (!inflate_map(file, file_size, map, map_size, &inflate_seconds, problem, sizeof(problem)))
-		goto failed;
-	free(file);
-	file = NULL;
+	else
+	{
+		map = malloc(map_size);
+		if (!map)
+		{
+			snprintf(problem, sizeof(problem), "not enough memory for the map unpacked (%.1f MB)",
+				megabytes(map_size));
+			goto failed;
+		}
+		set_status("Inflating " BENCHMARK_MAP "...");
+		if (!inflate_map(file, file_size, map, map_size, &inflate_seconds, problem, sizeof(problem)))
+			goto failed;
+		free(file);
+		file = NULL;
+	}
 	hash = compression_benchmark_hash(map, map_size);
 	bound = ZSTD_compressBound(map_size);
 	if ((size_t)LZ4_compressBound((int)map_size) > bound)
@@ -472,8 +487,7 @@ static void *benchmark_main(void *parameter)
 	}
 	write_results(path, (double)file_size, (double)map_size, read_seconds, inflate_seconds, results, count, stopped);
 	{
-		double zlib_load = load_rate(card, map_size / (double)file_size, rate(map_size, inflate_seconds));
-		char lz4_text[48] = "";
+		char lz4_text[48] = "", zlib_text[32] = "";
 
 		if (fast_lz4 >= 0 && fast_lz4 != best)
 		{
@@ -481,11 +495,17 @@ static void *benchmark_main(void *parameter)
 				load_rate(card, map_size / results[fast_lz4].packed_size,
 					rate(map_size, results[fast_lz4].unpack_seconds)));
 		}
+		/* (none for a map unpacked already) */
+		if (file_size != map_size)
+		{
+			snprintf(zlib_text, sizeof(zlib_text), ", zlib %.0f",
+				load_rate(card, map_size / (double)file_size, rate(map_size, inflate_seconds)));
+		}
 		if (best >= 0)
 		{
-			set_status("Loads in MB/s: %s %.0f%s, zlib %.0f, card %.0f. " RESULTS_FILE "%s", results[best].name,
+			set_status("Loads in MB/s: %s %.0f%s%s, card %.0f. " RESULTS_FILE "%s", results[best].name,
 				load_rate(card, map_size / results[best].packed_size, rate(map_size, results[best].unpack_seconds)),
-				lz4_text, zlib_load, card, stopped ? " (stopped early)" : "");
+				lz4_text, zlib_text, card, stopped ? " (stopped early)" : "");
 		}
 		else
 			set_status("No packing worked: " RESULTS_FILE);

@@ -739,6 +739,11 @@ SCREENS["gameplay"] = {
          [("NONE", "none"), ("MENUS ONLY", "menus"), ("ALWAYS", "always")],
          "The game's messages at the bottom left: never,\nin the menus only, or in games too.",
          None),
+        # (port/android/host/host_packed_maps.c)
+        ("PACK MAPS:", "game.pack_maps",
+         [("OFF", "off"), ("WHEN LOADED", "loaded"), ("ALL MAPS", "all")],
+         "Keep maps packed with zstd: they load faster and\ntake half the room. MCC maps are not packed.",
+         None),
     ],
     # (Android's GAME FILES: where the maps, custom_maps, mods and mcc_maps
     # folders are, and a move of them, _game_files)

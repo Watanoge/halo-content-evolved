@@ -6,7 +6,8 @@ Tests of the translation of the guest's system calls
 architecture: the numbers, open's flags, the kernel stat layout, fcntl's
 locks, _llseek, vectored I/O (with preadv's and pwritev's offsets in
 halves), sysinfo, sleeps and futex timeouts; and the map cache files kept
-in memory (host_memory_files.c), reached through the same calls. Built and run by
+in memory (host_memory_files.c), and the maps packed with zstd read through
+them (packed_map.c), reached through the same calls. Built and run by
 tools/test_host_syscall.py; exits nonzero on a failure.
 
 The calls are made as the guest makes them, through host_syscall, with the
@@ -929,6 +930,125 @@ static void test_memory_files(void)
 	CHECK(call(GUEST_SYS_unlinkat, guest_int(AT_FDCWD), guest_address(other), 0, 0, 0) == -ENOENT);
 }
 
+/* (packed_map_write's) a map's bytes, and the packed file's */
+struct packed_source
+{
+	const uint8_t *map;
+	size_t size, taken;
+	int file;
+};
+
+static long long packed_source_take(void *context, void *buffer, size_t count)
+{
+	struct packed_source *source = context;
+
+	if (count > source->size - source->taken)
+		count = source->size - source->taken;
+	memcpy(buffer, source->map + source->taken, count);
+	source->taken += count;
+	return (long long)count;
+}
+
+static int packed_source_write(void *context, const void *buffer, size_t count)
+{
+	struct packed_source *source = context;
+
+	return write(source->file, buffer, count) == (ssize_t)count;
+}
+
+/* a map packed with zstd: opened for reading as a memory file, its bytes the
+map's at any offset, its size the map's; any other open, and any other
+file, the storage's */
+static void test_packed_maps(void)
+{
+	enum { MAP_SIZE = 2 * 1024 * 1024 + 300000, WINDOW = 65536 };
+	char *packed_path = path_in("bloodgulch.map");
+	char *plain_path = path_in("plain.map");
+	struct halo_guest_kstat *information = low_alloc(sizeof(*information));
+	uint8_t *window = low_alloc(WINDOW);
+	int64_t *position = low_alloc(sizeof(*position));
+	uint8_t *map = malloc(MAP_SIZE);
+	struct packed_source source;
+	struct posix_file_information posix_information;
+	uint64_t map_size;
+	long long fd, plain;
+	size_t index;
+	long long offsets[] = { 0, 1048576 - 100, 1048576 * 2 + 5, MAP_SIZE - 7 };
+
+	memcpy(map, "daeh", 4);
+	for (index = 4; index < MAP_SIZE; index++)
+		map[index] = (uint8_t)((index * 7) ^ (index >> 11));
+	source.map = map;
+	source.size = MAP_SIZE;
+	source.taken = 0;
+	source.file = open(packed_path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	CHECK(source.file >= 0);
+	CHECK(packed_map_write(packed_source_take, packed_source_write, NULL, &source, 1, &map_size));
+	close(source.file);
+	CHECK(map_size == MAP_SIZE);
+	source.file = open(plain_path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+	CHECK(source.file >= 0 && write(source.file, map, 4096) == 4096);
+	close(source.file);
+
+	/* its size the map's, to stat and to posix_stat */
+	CHECK(call(GUEST_SYS_newfstatat, guest_int(AT_FDCWD), guest_address(packed_path), guest_address(information), 0,
+		0) == 0);
+	CHECK(information->st_size == MAP_SIZE);
+	CHECK(host_memory_posix_stat(packed_path, &posix_information) == 0 && posix_information.size_low == MAP_SIZE);
+	/* (asked again: the size kept) */
+	CHECK(call(GUEST_SYS_newfstatat, guest_int(AT_FDCWD), guest_address(packed_path), guest_address(information), 0,
+		0) == 0 && information->st_size == MAP_SIZE);
+
+	fd = call(GUEST_SYS_openat, guest_int(AT_FDCWD), guest_address(packed_path), GUEST_O_RDONLY | GUEST_O_CLOEXEC, 0,
+		0);
+	CHECK(fd >= HOST_MEMORY_FILE_DESCRIPTOR);
+	CHECK(call(GUEST_SYS_fstat, fd, guest_address(information), 0, 0, 0) == 0 && information->st_size == MAP_SIZE);
+	/* read at any offset: across frames, and the last bytes */
+	for (index = 0; index < sizeof(offsets) / sizeof(offsets[0]); index++)
+	{
+		long long want = MAP_SIZE - offsets[index] < WINDOW ? MAP_SIZE - offsets[index] : WINDOW;
+
+		CHECK(call(GUEST_SYS_pread64, fd, guest_address(window), WINDOW, offsets[index], 0) == want);
+		CHECK(!memcmp(window, map + offsets[index], (size_t)want));
+	}
+	/* read in order, from the start, as the map copy reads */
+	{
+		size_t done = 0;
+		int same = 1;
+
+		while (done < MAP_SIZE)
+		{
+			long long got = call(GUEST_SYS_read, fd, guest_address(window), WINDOW, 0, 0);
+
+			if (got <= 0)
+				break;
+			same = same && !memcmp(window, map + done, (size_t)got);
+			done += (size_t)got;
+		}
+		CHECK(done == MAP_SIZE && same);
+		CHECK(call(GUEST_SYS_read, fd, guest_address(window), WINDOW, 0, 0) == 0);
+	}
+	CHECK(call(GUEST_SYS__llseek, fd, 0, 0, guest_address(position), SEEK_END) == 0 && *position == MAP_SIZE);
+	/* never written */
+	CHECK(call(GUEST_SYS_write, fd, guest_address(window), 16, 0, 0) == -EBADF);
+	CHECK(call(GUEST_SYS_ftruncate, fd, 0, 0, 0, 0) == -EBADF);
+	CHECK(call(GUEST_SYS_close, fd, 0, 0, 0, 0) == 0);
+
+	/* opened to write: the storage's file, packed as it is */
+	fd = call(GUEST_SYS_openat, guest_int(AT_FDCWD), guest_address(packed_path), GUEST_O_RDWR, 0, 0);
+	CHECK(fd >= 0 && fd < HOST_MEMORY_FILE_DESCRIPTOR);
+	if (fd >= 0)
+		close((int)fd);
+	/* a map that is not packed: the storage's */
+	plain = call(GUEST_SYS_openat, guest_int(AT_FDCWD), guest_address(plain_path), GUEST_O_RDONLY, 0, 0);
+	CHECK(plain >= 0 && plain < HOST_MEMORY_FILE_DESCRIPTOR);
+	if (plain >= 0)
+		close((int)plain);
+	CHECK(call(GUEST_SYS_newfstatat, guest_int(AT_FDCWD), guest_address(plain_path), guest_address(information), 0,
+		0) == 0 && information->st_size == 4096);
+	free(map);
+}
+
 int main(int argc, char **argv)
 {
 	char template[256];
@@ -963,6 +1083,7 @@ int main(int argc, char **argv)
 	test_sleeps();
 	test_futex_timeouts();
 	test_memory_files();
+	test_packed_maps();
 
 	snprintf(command, sizeof(command), "rm -rf '%s'", directory);
 	if (system(command) != 0)

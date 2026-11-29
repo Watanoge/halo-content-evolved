@@ -35,10 +35,15 @@ host_memory_file_guest_path_call), as do the posix.h helpers the guest
 imports that take a descriptor or a path (host_memory_posix_*,
 tools/android_imports.py). An open gives a descriptor of
 HOST_MEMORY_FILE_DESCRIPTOR and up, which no host file has.
+
+The maps packed with zstd on the storage are read through the same
+descriptors (below, "packed maps"; docs/packed_maps.md).
 */
 
 #include "host.h"
 #include "host_memory_files.h"
+#include "packed_map.h"
+#include "../../third_party/zstd/lib/zstd.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -54,7 +59,12 @@ HOST_MEMORY_FILE_DESCRIPTOR and up, which no host file has.
 
 #define SLOT_COUNT 20
 #define PIECE_SIZE (1024UL * 1024UL)
-#define OPEN_COUNT 64
+#define OPEN_COUNT 128
+/* a packed map's frames kept unpacked for each of its opens, the most
+recently read */
+#define PACKED_FRAMES_KEPT 4
+/* the packed maps' sizes kept for stat, by path */
+#define PACKED_SIZES_KEPT 64
 
 struct slot
 {
@@ -65,11 +75,35 @@ struct slot
 	struct timespec modified;
 };
 
+/* a packed map open for reading (packed_map.h): the file, its seek table,
+and its frames last unpacked */
+struct packed_open
+{
+	int fd;
+	struct packed_map map;
+	struct stat information;
+	void *dctx;
+	unsigned char *scratch;
+	/* each kept frame's room, made when first needed (an open to read a
+	header unpacks one frame) */
+	size_t frame_room;
+	struct
+	{
+		unsigned long frame;
+		size_t size;
+		unsigned long used;
+		unsigned char *bytes;
+	} frames[PACKED_FRAMES_KEPT];
+	unsigned long uses;
+};
+
 struct open_file
 {
 	int used;
+	/* a cache slot's, or -1 for a packed map's (packed) */
 	int slot;
 	unsigned long long position;
+	struct packed_open *packed;
 };
 
 static struct slot slots[SLOT_COUNT];
@@ -257,21 +291,30 @@ int host_memory_file_open(int index, const char *path, int flags)
 		opens[open_index].used = 1;
 		opens[open_index].slot = index;
 		opens[open_index].position = 0;
+		opens[open_index].packed = NULL;
 		result = HOST_MEMORY_FILE_DESCRIPTOR + open_index;
 	}
 	pthread_mutex_unlock(&lock);
 	return result;
 }
 
+static void packed_free(struct packed_open *packed);
+
 int host_memory_file_close(int descriptor)
 {
 	struct open_file *file;
+	struct packed_open *packed = NULL;
 
 	pthread_mutex_lock(&lock);
 	file = open_of(descriptor);
 	if (file)
+	{
+		packed = file->packed;
+		file->packed = NULL;
 		file->used = 0;
+	}
 	pthread_mutex_unlock(&lock);
+	packed_free(packed);
 	return file ? 0 : -EBADF;
 }
 
@@ -340,6 +383,248 @@ static long long write_at(struct slot *slot, const void *buffer, size_t count, u
 	return (long long)total;
 }
 
+/* ---------- packed maps (packed_map.h)
+
+A map packed with zstd on the storage is opened here for reading, as a
+memory file's descriptor: reads unpack the frames they reach (the most
+recently read PACKED_FRAMES_KEPT kept), stat and fstat give the map's own
+size, and the game reads the map as it was. Only a read of a .map file
+whose first bytes are zstd's is taken; anything else is the system's. */
+
+static int map_name(const char *path)
+{
+	size_t length = path ? strlen(path) : 0;
+
+	return length > 4 && !strcasecmp(path + length - 4, ".map");
+}
+
+/* (packed_map_read_proc) a packed file's bytes (the Switch's pread takes the
+card's lock itself, host_syscall.c, which is not taken twice) */
+static int packed_file_read(void *context, uint64_t offset, void *buffer, size_t count)
+{
+	int fd = *(int *)context;
+	size_t done = 0;
+
+	while (done < count)
+	{
+		ssize_t read = pread(fd, (char *)buffer + done, count - done, (off_t)(offset + done));
+
+		if (read <= 0)
+			break;
+		done += (size_t)read;
+	}
+	return done == count;
+}
+
+static void packed_free(struct packed_open *packed)
+{
+	int index;
+
+	if (!packed)
+		return;
+	if (packed->fd >= 0)
+	{
+		host_sd_lock();
+		close(packed->fd);
+		host_sd_unlock();
+	}
+	packed_map_close(&packed->map);
+	ZSTD_freeDCtx(packed->dctx);
+	free(packed->scratch);
+	for (index = 0; index < PACKED_FRAMES_KEPT; index++)
+		free(packed->frames[index].bytes);
+	free(packed);
+}
+
+/* the packed map at path, opened (its seek table alone for !reading): NULL
+if it is not one (or cannot be read) */
+static struct packed_open *packed_open_path(const char *path, int reading)
+{
+	struct packed_open *packed = calloc(1, sizeof(*packed));
+	unsigned char head[4];
+	size_t largest_packed, largest_unpacked;
+	int index;
+
+	if (!packed)
+		return NULL;
+	host_sd_lock();
+	packed->fd = open(path, O_RDONLY);
+	if (packed->fd >= 0 && fstat(packed->fd, &packed->information) != 0)
+	{
+		close(packed->fd);
+		packed->fd = -1;
+	}
+	host_sd_unlock();
+	if (packed->fd < 0 || !S_ISREG(packed->information.st_mode) ||
+		!packed_file_read(&packed->fd, 0, head, sizeof(head)) ||
+		packed_map_kind(head, sizeof(head), (uint64_t)packed->information.st_size) != _packed_map_packed ||
+		!packed_map_open(&packed->map, packed_file_read, &packed->fd, (uint64_t)packed->information.st_size))
+	{
+		packed_free(packed);
+		return NULL;
+	}
+	if (!reading)
+		return packed;
+	packed_map_largest(&packed->map, &largest_packed, &largest_unpacked);
+	packed->dctx = ZSTD_createDCtx();
+	packed->scratch = malloc(largest_packed);
+	packed->frame_room = largest_unpacked;
+	for (index = 0; index < PACKED_FRAMES_KEPT; index++)
+		packed->frames[index].frame = (unsigned long)-1;
+	if (!packed->dctx || !packed->scratch)
+	{
+		host_logf(HOST_LOG_WARN, "packed maps: no memory to read %s", path);
+		packed_free(packed);
+		return NULL;
+	}
+	return packed;
+}
+
+/* (with the lock held) a frame unpacked, from those kept or read now: its
+bytes and size, or NULL */
+static const unsigned char *packed_frame(struct packed_open *packed, unsigned long frame, size_t *size)
+{
+	int index, oldest = 0;
+
+	packed->uses++;
+	for (index = 0; index < PACKED_FRAMES_KEPT; index++)
+	{
+		if (packed->frames[index].frame == frame)
+		{
+			packed->frames[index].used = packed->uses;
+			*size = packed->frames[index].size;
+			return packed->frames[index].bytes;
+		}
+		if (packed->frames[index].used < packed->frames[oldest].used)
+			oldest = index;
+	}
+	packed->frames[oldest].frame = (unsigned long)-1;
+	if (!packed->frames[oldest].bytes && !(packed->frames[oldest].bytes = malloc(packed->frame_room)))
+		return NULL;
+	packed->frames[oldest].size = packed_map_frame_read(&packed->map, frame, packed_file_read, &packed->fd,
+		packed->scratch, packed->frames[oldest].bytes, packed->dctx);
+	if (!packed->frames[oldest].size)
+		return NULL;
+	packed->frames[oldest].frame = frame;
+	packed->frames[oldest].used = packed->uses;
+	*size = packed->frames[oldest].size;
+	return packed->frames[oldest].bytes;
+}
+
+/* (with the lock held) */
+static long long packed_read_at(struct packed_open *packed, void *buffer, size_t count, unsigned long long offset)
+{
+	size_t total = 0;
+
+	while (total < count && offset < packed->map.map_size)
+	{
+		unsigned long frame = packed_map_frame_of(&packed->map, offset);
+		size_t size, within, length;
+		const unsigned char *bytes = packed_frame(packed, frame, &size);
+
+		if (!bytes)
+		{
+			host_logf(HOST_LOG_WARN, "packed maps: frame %lu of a packed map did not unpack", frame);
+			return total ? (long long)total : -EIO;
+		}
+		within = (size_t)(offset - packed->map.map_offsets[frame]);
+		length = size - within < count - total ? size - within : count - total;
+		memcpy((char *)buffer + total, bytes + within, length);
+		total += length;
+		offset += length;
+	}
+	return (long long)total;
+}
+
+int host_memory_file_open_packed(const char *path, int read_only, int *handled)
+{
+	struct packed_open *packed;
+	int open_index;
+
+	*handled = 0;
+	if (!read_only || !map_name(path) || !(packed = packed_open_path(path, 1)))
+		return 0;
+	*handled = 1;
+	pthread_mutex_lock(&lock);
+	for (open_index = 0; open_index < OPEN_COUNT && opens[open_index].used; open_index++)
+		;
+	if (open_index < OPEN_COUNT)
+	{
+		opens[open_index].used = 1;
+		opens[open_index].slot = -1;
+		opens[open_index].position = 0;
+		opens[open_index].packed = packed;
+	}
+	pthread_mutex_unlock(&lock);
+	if (open_index == OPEN_COUNT)
+	{
+		packed_free(packed);
+		return -EMFILE;
+	}
+	return HOST_MEMORY_FILE_DESCRIPTOR + open_index;
+}
+
+/* the packed maps' sizes, as stat last found them, by the file's path, size
+and time (a file changed is looked at again) */
+static struct
+{
+	char path[512];
+	off_t size;
+	struct timespec modified;
+	int packed;
+	uint64_t map_size;
+} packed_sizes[PACKED_SIZES_KEPT];
+static unsigned packed_sizes_next;
+static pthread_mutex_t packed_sizes_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int host_memory_file_stat_packed(const char *path, struct stat *out, int *handled)
+{
+	struct stat information;
+	struct packed_open *packed;
+	int index, result;
+
+	*handled = 0;
+	if (!map_name(path) || strlen(path) >= sizeof(packed_sizes[0].path))
+		return 0;
+	host_sd_lock();
+	result = stat(path, &information);
+	host_sd_unlock();
+	if (result != 0 || !S_ISREG(information.st_mode))
+		return 0;
+	pthread_mutex_lock(&packed_sizes_lock);
+	for (index = 0; index < PACKED_SIZES_KEPT; index++)
+	{
+		if (packed_sizes[index].size == information.st_size &&
+			packed_sizes[index].modified.tv_sec == information.st_mtim.tv_sec &&
+			packed_sizes[index].modified.tv_nsec == information.st_mtim.tv_nsec &&
+			!strcmp(packed_sizes[index].path, path))
+		{
+			break;
+		}
+	}
+	if (index == PACKED_SIZES_KEPT)
+	{
+		pthread_mutex_unlock(&packed_sizes_lock);
+		packed = packed_open_path(path, 0);
+		pthread_mutex_lock(&packed_sizes_lock);
+		index = (int)(packed_sizes_next++ % PACKED_SIZES_KEPT);
+		snprintf(packed_sizes[index].path, sizeof(packed_sizes[index].path), "%s", path);
+		packed_sizes[index].size = information.st_size;
+		packed_sizes[index].modified = information.st_mtim;
+		packed_sizes[index].packed = packed != NULL;
+		packed_sizes[index].map_size = packed ? packed->map.map_size : 0;
+		packed_free(packed);
+	}
+	if (packed_sizes[index].packed)
+	{
+		*out = information;
+		out->st_size = (off_t)packed_sizes[index].map_size;
+		*handled = 1;
+	}
+	pthread_mutex_unlock(&packed_sizes_lock);
+	return 0;
+}
+
 long long host_memory_file_pread(int descriptor, void *buffer, size_t count, long long offset)
 {
 	struct open_file *file;
@@ -350,7 +635,8 @@ long long host_memory_file_pread(int descriptor, void *buffer, size_t count, lon
 	pthread_mutex_lock(&lock);
 	file = open_of(descriptor);
 	if (file)
-		result = read_at(&slots[file->slot], buffer, count, (unsigned long long)offset);
+		result = file->packed ? packed_read_at(file->packed, buffer, count, (unsigned long long)offset) :
+			read_at(&slots[file->slot], buffer, count, (unsigned long long)offset);
 	pthread_mutex_unlock(&lock);
 	return result;
 }
@@ -365,7 +651,7 @@ long long host_memory_file_pwrite(int descriptor, const void *buffer, size_t cou
 	pthread_mutex_lock(&lock);
 	file = open_of(descriptor);
 	if (file)
-		result = write_at(&slots[file->slot], buffer, count, (unsigned long long)offset);
+		result = file->packed ? -EBADF : write_at(&slots[file->slot], buffer, count, (unsigned long long)offset);
 	pthread_mutex_unlock(&lock);
 	return result;
 }
@@ -379,7 +665,8 @@ long long host_memory_file_read(int descriptor, void *buffer, size_t count)
 	file = open_of(descriptor);
 	if (file)
 	{
-		result = read_at(&slots[file->slot], buffer, count, file->position);
+		result = file->packed ? packed_read_at(file->packed, buffer, count, file->position) :
+			read_at(&slots[file->slot], buffer, count, file->position);
 		if (result > 0)
 			file->position += (unsigned long long)result;
 	}
@@ -394,7 +681,9 @@ long long host_memory_file_write(int descriptor, const void *buffer, size_t coun
 
 	pthread_mutex_lock(&lock);
 	file = open_of(descriptor);
-	if (file)
+	if (file && file->packed)
+		result = -EBADF;
+	else if (file)
 	{
 		result = write_at(&slots[file->slot], buffer, count, file->position);
 		if (result > 0)
@@ -413,8 +702,9 @@ long long host_memory_file_seek(int descriptor, long long offset, int whence)
 	file = open_of(descriptor);
 	if (file)
 	{
+		long long end = file->packed ? (long long)file->packed->map.map_size : (long long)slots[file->slot].size;
 		long long base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? (long long)file->position :
-			whence == SEEK_END ? (long long)slots[file->slot].size : -1;
+			whence == SEEK_END ? end : -1;
 
 		if (base < 0 || base + offset < 0)
 			result = -EINVAL;
@@ -440,6 +730,8 @@ int host_memory_file_truncate(int descriptor, long long size)
 		return -EINVAL;
 	pthread_mutex_lock(&lock);
 	file = open_of(descriptor);
+	if (file && file->packed)
+		file = NULL;
 	if (file)
 	{
 		unsigned long before = pieces_held;
@@ -477,7 +769,13 @@ int host_memory_file_fstat(int descriptor, struct stat *out)
 
 	pthread_mutex_lock(&lock);
 	file = open_of(descriptor);
-	if (file)
+	if (file && file->packed)
+	{
+		*out = file->packed->information;
+		out->st_size = (off_t)file->packed->map.map_size;
+		result = 0;
+	}
+	else if (file)
 	{
 		describe(&slots[file->slot], out);
 		result = 0;
@@ -771,7 +1069,25 @@ long long host_memory_file_guest_path_call(long long number, const char *path, l
 	(void)b;
 	*handled = 0;
 	if (slot < 0)
+	{
+		/* (a packed map: read here, its size the map's) */
+		if (number == GUEST_SYS_openat)
+		{
+			uint32_t flags = (uint32_t)c;
+
+			result = host_memory_file_open_packed(path,
+				!(flags & GUEST_O_ACCMODE) && !(flags & (GUEST_O_CREAT | GUEST_O_TRUNC)), handled);
+			return *handled ? result : 0;
+		}
+		if (number == GUEST_SYS_newfstatat && c)
+		{
+			result = host_memory_file_stat_packed(path, &information, handled);
+			if (*handled)
+				guest_kstat(&information, (uint64_t)c);
+			return 0;
+		}
 		return 0;
+	}
 	*handled = 1;
 	switch (number)
 	{
@@ -842,9 +1158,16 @@ int host_memory_posix_stat(const char *path, struct posix_file_information *info
 	int slot = host_memory_file_path(path);
 	struct stat in;
 	int result;
+	int handled;
 
 	if (slot < 0)
-		return posix_stat(path, information);
+	{
+		host_memory_file_stat_packed(path, &in, &handled);
+		if (!handled)
+			return posix_stat(path, information);
+		memory_file_information(&in, information);
+		return 0;
+	}
 	result = host_memory_file_stat(slot, path, &in);
 	if (result == 0)
 		memory_file_information(&in, information);

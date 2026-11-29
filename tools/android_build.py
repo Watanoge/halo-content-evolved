@@ -937,7 +937,7 @@ def generate_android_build(n: Writer, sln: Any) -> None:
         # (an MCC map's conversion: the guest's codecs, whose bcdec shifts
         # signed values as the guest's -fwrapv defines, host_mcc_convert.c)
         n.build(outputs=obj, rule="android_host_cc", inputs=source,
-                variables={"cflags": host_cflags + (" -w" if source.name == "steam_unpack.c" else "") +
+                variables={"cflags": host_cflags + (" -w" if source.name in ("steam_unpack.c", "host_zstd.c") else "") +
                            (" -fwrapv" if source.name == "host_mcc_convert.c" else "") +
                            (f" -I{MONOCYPHER_DIR}" if source.name in ("host_file_share_crypto.c", "monocypher.c",
                                                                       "monocypher-ed25519.c", "fractum_archive.c")

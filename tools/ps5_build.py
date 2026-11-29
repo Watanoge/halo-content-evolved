@@ -105,6 +105,9 @@ SHARED_HOST_FILES = ("host_arch.c", "host_common.c", "host_loader.c", "host_thre
                      "host_mcc_hash.c",
                      # (the game's map cache files kept in memory)
                      "host_memory_files.c",
+                     # (the maps packed with zstd, read there and packed on a thread of their own, and
+                     # Zstandard itself, which the Steam client's chunks use too)
+                     "packed_map.c", "host_packed_maps.c", "host_zstd.c",
                      # (the Steam Workshop screen's Steam client: steam_downloads.h)
                      "steam_cm.c", "steam_crypto.c", "steam_depot.c", "steam_downloads.c", "steam_net.c",
                      "steam_seal.c", "steam_unpack.c",
@@ -741,7 +744,7 @@ def _generate(n: Writer, sln: Any, config_path: Path) -> None:
             cflags += " " + shlex.quote(f'-DHALO_PS5_RADV_PINS="{radv_pins_text()}"')
         # (the Steam client's chunk unpacker: the LZMA SDK's and Zstandard's
         # decoders, whose warnings are not ours)
-        if source.name == "steam_unpack.c":
+        if source.name in ("steam_unpack.c", "host_zstd.c"):
             cflags += " -w"
         # (an MCC map's conversion: the guest's codecs, whose bcdec shifts
         # signed values as the guest's -fwrapv defines)

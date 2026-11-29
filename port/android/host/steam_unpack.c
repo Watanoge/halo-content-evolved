@@ -7,8 +7,8 @@ The packings of Steam's depot chunks (steam_depot.h's steam_unpack_chunk):
   raw LZMA stream, and a 10-byte footer (CRC-32, size, "zv"); the LZMA SDK's
   decoder (port/third_party/lzma, public domain);
 - "VSZa": 4 bytes, 4 more, a Zstandard frame, and a 15-byte footer;
-  Zstandard's decompressor (port/third_party/zstd, BSD), built here as one
-  unit the way its single-file build is;
+  Zstandard's decompressor (port/third_party/zstd, BSD; host_zstd.c builds
+  the library);
 - a zip of one file (old chunks, and every manifest), inflated by the
   port's zlib.
 */
@@ -50,31 +50,8 @@ static int unpack_lzma(unsigned char const *props, unsigned char const *data, si
 
 /* ---------- Zstandard */
 
-#define DEBUGLEVEL 0
-#define MEM_MODULE
-#undef XXH_NAMESPACE
-#define XXH_NAMESPACE ZSTD_
-#undef XXH_PRIVATE_API
-#define XXH_PRIVATE_API
-#undef XXH_INLINE_ALL
-#define XXH_INLINE_ALL
-#define ZSTD_LEGACY_SUPPORT 0
-#define ZSTD_STRIP_ERROR_STRINGS
-#define ZSTD_TRACE 0
-#define ZSTD_DISABLE_ASM 1
-#define ZSTD_DEPS_NEED_MALLOC
-/* (no SIMD headers: the guests have none of the compilers' own) */
-#define ZSTD_NO_INTRINSICS
-#include "../../third_party/zstd/lib/common/zstd_deps.h"
-#include "../../third_party/zstd/lib/common/debug.c"
-#include "../../third_party/zstd/lib/common/entropy_common.c"
-#include "../../third_party/zstd/lib/common/error_private.c"
-#include "../../third_party/zstd/lib/common/fse_decompress.c"
-#include "../../third_party/zstd/lib/common/zstd_common.c"
-#include "../../third_party/zstd/lib/decompress/huf_decompress.c"
-#include "../../third_party/zstd/lib/decompress/zstd_ddict.c"
-#include "../../third_party/zstd/lib/decompress/zstd_decompress.c"
-#include "../../third_party/zstd/lib/decompress/zstd_decompress_block.c"
+/* (the library is host_zstd.c's) */
+#include "../../third_party/zstd/lib/zstd.h"
 
 static int unpack_zstd(unsigned char const *data, size_t data_size, unsigned char *out, size_t size)
 {

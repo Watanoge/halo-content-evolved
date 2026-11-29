@@ -93,6 +93,9 @@ host_mcc_hash_cancel
 host_sha256_start
 host_sha256_poll
 host_sha256_cancel
+# the maps packed with zstd on the host's thread (port/android/host/host_packed_maps.c)
+host_packed_maps_configure
+host_packed_maps_loaded
 # the Steam Workshop screen (port/android/host/steam_downloads.c)
 host_steam_open
 host_steam_close
