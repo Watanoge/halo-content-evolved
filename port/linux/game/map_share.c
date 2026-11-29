@@ -2128,14 +2128,23 @@ static void download_offered(
 		file->hashes_connection = NONE;
 		csmemcpy(file->hash, files[index].hash, MAP_SHARE_HASH_BYTES);
 		file->piece_count = map_share_piece_count(file->size);
-		map_share_hash_digits(file->hash, digits);
+		/* (a map's second version named for its version, which is its hash's
+		but for an Xbox map's sent unpacked, below) */
+		if (file->kind == _map_share_file_map)
+			snprintf(digits, sizeof(digits), "%08lx", download->version & 0xFFFFFFFFUL);
+		else
+			map_share_hash_digits(file->hash, digits);
 		/* (a file this machine did not ask for, or offered twice, or a map
-		not of the game's version) */
+		not of the game's version: but for an Xbox map of custom_maps, which a
+		host that packed it with zstd sends unpacked, its version that of its
+		zlib file, port/android/host/host_packed_maps.c; only machines that
+		play those maps are in such a game) */
 		if (file->kind >= MAXIMUM_FILES || !TEST_FLAG(download->wanted, file->kind) ||
 			TEST_FLAG(offered, file->kind) || !file->size ||
 			file->size > (unsigned long)(file->kind == _map_share_file_map ? MAXIMUM_MAP_BYTES :
 			MAXIMUM_RESOURCE_MAP_BYTES) ||
-			(file->kind == _map_share_file_map && map_share_hash_version(file->hash) != download->version))
+			(file->kind == _map_share_file_map && map_share_hash_version(file->hash) != download->version &&
+				!network_extension_host_requires(NETWORK_CAPABILITY_CUSTOM_XBOX_MULTIPLAYER_MAPS)))
 		{
 			download->file_count = index;
 			download_fail("The host's offer was not of this map.");
@@ -2549,6 +2558,10 @@ static void download_finish(
 			map_share_globals.kept_part[0] = 0;
 		/* (its hash known: its version is not read again) */
 		map_share_map_hash_remember(file->final_path, file->hash);
+		/* (an Xbox map sent unpacked: its version, its zlib file's, beside
+		it, as the host that packed it keeps it) */
+		if (file->kind == _map_share_file_map && map_share_hash_version(file->hash) != download->version)
+			map_share_version_beside_write(file->final_path, file->hash, download->version);
 	}
 	custom_edition_maps_look_again();
 	if (!custom_edition_cache_present(download->level_name, download->version, message, sizeof(message)))
@@ -4313,7 +4326,7 @@ static void host_update(
 				struct map_share_file *file = map_share_file_get(machine->catalog_files[file_index]);
 
 				if (machine->file_kinds[file_index] == _map_share_file_map &&
-					(!game || map_share_hash_version(file->hash) != (unsigned long)game->map.version))
+					(!game || map_share_file_version(file->path, file->hash) != (unsigned long)game->map.version))
 				{
 					error(_error_silent, "map sharing: %s is not the game's version of its map (%08lx): not shared",
 						file->path, game ? (unsigned long)game->map.version : 0UL);

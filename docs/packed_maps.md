@@ -9,7 +9,7 @@ reads a packed map faster than a plain one (the Switch's card measured
 | --- | --- |
 | OFF | nothing more; maps packed already stay packed and load as before |
 | WHEN LOADED | a map once the game has loaded it (a Custom Edition map's resource maps with it) |
-| ALL MAPS | every map of `maps` and of `custom_maps` (and its folders, one level), then the maps that arrive: looked for when it is chosen, at each start and every 5 minutes |
+| ALL MAPS | every map of `maps`, of `custom_maps` (and its folders, one level) and of `mcc_maps` (a package's folder and its own), then the maps that arrive: looked for when it is chosen, at each start and every 5 minutes (a file changed in the last 2 minutes, one being copied in, waits for the next look) |
 
 ## The format
 
@@ -25,17 +25,51 @@ each frame's XXH64 low 32 bits (`port/android/host/packed_map.c`). So:
 
 What the frames hold is the map as the game reads it:
 
-- Custom Edition, HaloMD and Halo PC maps and the resource maps
-  (`bitmaps.map`, `sounds.map`, `loc.map`): their bytes as they were, so a
-  map's version in network games (the hash of its bytes) and map sharing are
-  unchanged;
-- the game's own Xbox maps (the `maps` folder's, zlib-packed after their
-  header): unpacked. The map copy takes an Xbox map whose size is its
+- Custom Edition, HaloMD, Halo PC and MCC maps and the resource maps
+  (`bitmaps.map`, `sounds.map`, `loc.map`, by name and their type first):
+  their bytes as they were, so a map's version in network games (the hash of
+  its bytes) is unchanged;
+- Xbox maps (zlib-packed after their header), the disc's and those of
+  `custom_maps`: unpacked. The map copy takes an Xbox map whose size is its
   header's as it is (`source/cache/cache_files_decompress_windows.c`).
 
-Not packed: Xbox maps in `custom_maps` (their zlib bytes are their version),
-and MCC maps, which the host reads itself (`host_mcc_hash.c`,
-`host_mcc_convert.c`, `host_file_share.c`).
+### An Xbox map's version
+
+A `custom_maps` Xbox map's version in network games is the first 32 bits of
+its zlib file's hash (map sharing's: BLAKE2b of `OpenCE map 1`, its size and
+its 256 KB pieces' hashes). Unpacked, its bytes are other bytes, so the packer
+works out both hashes as it packs and writes `<name>.map.version` beside it:
+
+    map version 1
+    <the unpacked map's hash, 64 hex digits> <its zlib file's version, 8>
+
+`map_share_map_version` (`map_share_files.c`) takes that version while the
+map is the bytes the file names (any other map of the name is its own hash's
+version), so machines with the zlib file and those with the packed one play
+together. The disc's maps have no version (0, never compared).
+
+### MCC maps
+
+The host reads MCC files itself, and reads a packed one's bytes as the game
+does (`host_map_open`, `host_memory_files.c`): the fingerprints
+(`host_mcc_hash.c`), and what file sharing sends (`host_file_share.c`).
+The fingerprints are kept in `mcc_fingerprints.txt` by each file's path,
+size and times; when the packer puts a packed file in an MCC file's place,
+its part of each entry's key is made the packed file's
+(`host_mcc_hash_file_replaced`), which reads as the same bytes, so nothing
+is worked out again. A map's conversion takes the bytes the game read
+(`host_mcc_convert.c`), unpacked already.
+
+## Sharing
+
+What is sent is always the map unpacked, as before: map sharing reads it
+through the game's file calls, file sharing through `host_map_open`. A
+`custom_maps` Xbox map is sent unpacked; its content hash is not its version,
+so the host checks the offer against `map_share_file_version`, and a client
+in a game on such a map (which only builds with
+`custom_xbox_multiplayer_maps` join) takes the offer, then writes
+`<name>.map.version` with the game's version, as the host keeps it. A second
+version of a map is named for its version (`<name>_<version>.map`).
 
 ## Reading
 
@@ -59,9 +93,10 @@ checked, then put in the map's place with the map's times (not on the
 Switch, whose file system keeps none). The Switch cannot remove a file the
 game has open: a map played is replaced once the game lets it go. A
 `.packed` file left by a run that stopped is removed, or put in place if
-its map is gone. The guest tells the host the setting and the folders
+its map is gone. The guest tells the host the setting, the folders and the data root
 (`host_packed_maps_configure`, `port/linux/game/packed_maps.c`) and each
-map it loads (`host_packed_maps_loaded`, from `scenario_tags_load`).
+map it loads (`host_packed_maps_loaded`, from `scenario_tags_load`), with a
+Custom Edition map's or an MCC package's resource maps.
 
 Level 19 packs about 1.3 MB/s on the Switch's core (bloodgulch, 44 MB, in
 some 35 s); a large Custom Edition library takes hours, in the background.
@@ -72,5 +107,8 @@ Its memory is two frames and a Zstandard context of about 15 MB.
 `tools/test_packed_map.py` (the format: written, read at any offset, bad
 files refused), `tools/test_host_syscall.py` (a packed map through the
 guest's calls) and `tools/test_packed_maps.py` (the packer on folders of its
-own: the Xbox map unpacked, Custom Edition maps as they were, what is left
-alone, WHEN LOADED).
+own: the disc's and `custom_maps`' Xbox maps unpacked, the latter's version
+file against map sharing's hash worked out again, Custom Edition, resource
+and MCC maps as they were, the MCC fingerprints moved, what is left alone,
+WHEN LOADED) and `tools/test_host_mcc_hash.py` (the fingerprints' keys moved
+to a packed file, and saved).

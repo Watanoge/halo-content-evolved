@@ -564,6 +564,149 @@ int host_memory_file_open_packed(const char *path, int read_only, int *handled)
 	return HOST_MEMORY_FILE_DESCRIPTOR + open_index;
 }
 
+/* ---------- the host's own reads of maps (host_memory_files.h)
+
+host_mcc_hash.c's fingerprints and host_file_share.c's sending read a map's
+bytes as the game does: a packed map's unpacked, any other file's as they
+are. */
+
+/* a plain file's reads, a window of it at a time (file sharing reads in
+records of a few KB) */
+#define HOST_MAP_WINDOW (1024 * 1024)
+
+struct host_map_file
+{
+	int fd;
+	struct packed_open *packed;
+	pthread_mutex_t lock;
+	unsigned char *window;
+	unsigned long long window_offset;
+	size_t window_size;
+};
+
+struct host_map_file *host_map_open(const char *path)
+{
+	struct host_map_file *file = calloc(1, sizeof(*file));
+
+	if (!file)
+		return NULL;
+	pthread_mutex_init(&file->lock, NULL);
+	file->fd = -1;
+	file->packed = map_name(path) ? packed_open_path(path, 1) : NULL;
+	if (!file->packed)
+	{
+		host_sd_lock();
+		file->fd = open(path, O_RDONLY);
+		host_sd_unlock();
+		if (file->fd < 0)
+		{
+			pthread_mutex_destroy(&file->lock);
+			free(file);
+			return NULL;
+		}
+	}
+	return file;
+}
+
+long long host_map_read_at(struct host_map_file *file, void *buffer, size_t count, unsigned long long offset)
+{
+	long long result;
+
+	pthread_mutex_lock(&file->lock);
+	if (file->packed)
+		result = packed_read_at(file->packed, buffer, count, offset);
+	else if (count <= HOST_MAP_WINDOW && (file->window || (file->window = malloc(HOST_MAP_WINDOW))))
+	{
+		/* (from the window, read again where the read is not in it; fewer at
+		the file's end) */
+		if (offset < file->window_offset || offset + count > file->window_offset + file->window_size)
+		{
+			size_t filled = 0;
+
+			while (filled < HOST_MAP_WINDOW)
+			{
+				ssize_t got = pread(file->fd, file->window + filled, HOST_MAP_WINDOW - filled,
+					(off_t)(offset + filled));
+
+				if (got <= 0)
+					break;
+				filled += (size_t)got;
+			}
+			file->window_offset = offset;
+			file->window_size = filled;
+		}
+		result = (long long)(file->window_offset + file->window_size > offset ?
+			file->window_offset + file->window_size - offset : 0);
+		if ((size_t)result > count)
+			result = (long long)count;
+		memcpy(buffer, file->window + (offset - file->window_offset), (size_t)result);
+	}
+	else
+	{
+		/* (fewer at the file's end) */
+		result = 0;
+		while ((size_t)result < count)
+		{
+			ssize_t got = pread(file->fd, (char *)buffer + result, count - (size_t)result,
+				(off_t)(offset + (unsigned long long)result));
+
+			if (got < 0)
+			{
+				result = result ? result : -EIO;
+				break;
+			}
+			if (!got)
+				break;
+			result += got;
+		}
+	}
+	pthread_mutex_unlock(&file->lock);
+	return result;
+}
+
+long long host_map_size(struct host_map_file *file)
+{
+	struct stat information;
+	int result;
+
+	if (file->packed)
+		return (long long)file->packed->map.map_size;
+	host_sd_lock();
+	result = fstat(file->fd, &information);
+	host_sd_unlock();
+	return result == 0 ? (long long)information.st_size : -1;
+}
+
+void host_map_close(struct host_map_file *file)
+{
+	if (!file)
+		return;
+	if (file->packed)
+		packed_free(file->packed);
+	else
+	{
+		host_sd_lock();
+		close(file->fd);
+		host_sd_unlock();
+	}
+	pthread_mutex_destroy(&file->lock);
+	free(file->window);
+	free(file);
+}
+
+int host_map_stat(const char *path, struct stat *out)
+{
+	int handled, result;
+
+	host_memory_file_stat_packed(path, out, &handled);
+	if (handled)
+		return 0;
+	host_sd_lock();
+	result = stat(path, out);
+	host_sd_unlock();
+	return result == 0 ? 0 : -errno;
+}
+
 /* the packed maps' sizes, as stat last found them, by the file's path, size
 and time (a file changed is looked at again) */
 static struct

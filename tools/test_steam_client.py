@@ -45,7 +45,9 @@ def client(tmp_path_factory):
         objects.append(work / (source + ".o"))
         subprocess.run([clang, "-std=gnu99", "-w", "-DZ_PREFIX", "-c", str(ZLIB / source), "-o", str(objects[-1])],
                        check=True)
-    for source in [*(HOST / name for name in STEAM_SOURCES), ROOT / "tools/tests/steam_client_driver.c"]:
+    for source in [*(HOST / name for name in STEAM_SOURCES), ROOT / "tools/tests/steam_client_driver.c",
+                   # (host_memory_files.c's map reader as plain files, for host_mcc_hash.c)
+                   ROOT / "tools/tests/host_map_file_stdio.c"]:
         objects.append(work / (source.name + ".o"))
         # (as the PS5's host: -Wall -Wextra -Werror, but for the unpacker's third-party decoders; the driver
         # includes steam_downloads.c, so that is held to it too)

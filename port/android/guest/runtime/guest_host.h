@@ -267,9 +267,11 @@ int host_sha256_start(unsigned int path);
 int host_sha256_poll(int id, unsigned int digest, unsigned int size);
 void host_sha256_cancel(int id);
 /* the maps packed with zstd on a thread of the host's (port/android/host/host_packed_maps.c): the Gameplay
-setting game.pack_maps (0 off, 1 the maps loaded, 2 every map) and the maps and custom_maps folders as the host
-names them; and a map the game loaded, by its file's path, packed if the setting says so */
-int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder);
+setting game.pack_maps (0 off, 1 the maps loaded, 2 every map), the maps, custom_maps and mcc_maps folders and
+the data root as the host names them; and a map the game loaded, by its file's path, packed if the setting says
+so */
+int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder,
+	unsigned int mcc_maps_folder, unsigned int data_root);
 int host_packed_maps_loaded(unsigned int path);
 /* a file built into the game into the guest's memory at destination, size bytes (its size): 1 if it is; the host
 keeps them for a guest image, whose window has little room (tools/embed_assets.py --host,

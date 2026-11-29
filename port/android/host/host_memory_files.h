@@ -43,6 +43,17 @@ descriptor (*handled, or a negated errno), and stat its map's size (with
 int host_memory_file_open_packed(const char *path, int read_only, int *handled);
 int host_memory_file_stat_packed(const char *path, struct stat *out, int *handled);
 
+/* The host's own reads of a map (host_mcc_hash.c, host_file_share.c): its
+bytes as the game reads them, a packed map's unpacked, any other file's as
+they are. read_at reads count bytes at offset (fewer at the end): how many,
+or a negated errno; size the map's; stat a path's, its size the map's. */
+struct host_map_file;
+struct host_map_file *host_map_open(const char *path);
+long long host_map_read_at(struct host_map_file *file, void *buffer, size_t count, unsigned long long offset);
+long long host_map_size(struct host_map_file *file);
+void host_map_close(struct host_map_file *file);
+int host_map_stat(const char *path, struct stat *out);
+
 #ifndef __SWITCH__
 /* Android's and the PS5's guests use the host's descriptors as their own
 (the Switch's host translates them, host_syscall.c, and calls the functions

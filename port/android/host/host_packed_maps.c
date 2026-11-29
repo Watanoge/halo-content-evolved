@@ -9,20 +9,23 @@ host_packed_maps_configure):
 - "off": none is packed (those packed stay packed, and read as before);
 - "loaded": a map is packed once the game has loaded it
   (host_packed_maps_loaded), if it is not;
-- "all": every map of the maps folder and of custom_maps (and of its
-  folders, one level) is packed, looked for when the setting is set and at
-  each start, then every RESCAN_SECONDS, so maps that arrive (downloads,
-  IMPORT, the disc's, copied by hand) are packed too; and as "loaded".
+- "all": every map of the maps folder, of custom_maps (and of its
+  folders, one level) and of mcc_maps (two levels: a package's folder and
+  its own) is packed, looked for when the setting is set and at each start,
+  then every RESCAN_SECONDS, so maps that arrive (downloads, IMPORT, the
+  disc's, copied by hand) are packed too; and as "loaded".
 
 A map is packed into <name>.map.packed beside it (a name no map list
 takes), each frame checked by unpacking it again, and then takes the map's
 place, with the map's own times. One the game has open, which the Switch
 cannot replace, waits until it can (tried again as the others are).
-Custom Edition, HaloMD and the resource maps are packed as they are; the
-game's own Xbox maps (the maps folder's, zlib-packed) unpacked, since a
-packed map's bytes are what the game reads; an Xbox map in custom_maps not
-at all (its bytes are its version in network games: map_share.c), nor MCC
-maps (the host reads those itself: host_mcc_hash.c, host_mcc_convert.c).
+Custom Edition, HaloMD, MCC and the resource maps (bitmaps.map, sounds.map,
+loc.map) are packed as they are; the Xbox maps (zlib-packed) unpacked, since
+a packed map's bytes are what the game reads. An MCC map's fingerprints
+(host_mcc_hash.c, by each file's path, size and times) are moved to the
+packed file, which reads as the same bytes (host_map_open). An Xbox map of
+custom_maps keeps the version its zlib file had in network games: written
+beside it (<name>.map.version, map_share_files.c).
 
 One thread does it, at the system's lowest priority, so it takes only the
 time the game's threads leave: on the Switch on the helper core
@@ -31,8 +34,10 @@ at nice 19 and SCHED_IDLE.
 */
 
 #include "host.h"
+#include "host_mcc_hash.h"
 #include "packed_map.h"
 #include "zlib_prefixed.h"
+#include "../../third_party/monocypher/monocypher.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -83,6 +88,9 @@ enum
 };
 
 #define PACKED_SUFFIX ".packed"
+/* a custom_maps Xbox map's version, beside it (map_share_files.c reads it) */
+#define VERSION_SUFFIX ".version"
+#define VERSION_HEADER "map version 1\n"
 
 /* ---------- the card (the Switch's lock: host_main.c) */
 
@@ -106,7 +114,10 @@ static struct
 	pthread_cond_t wake;
 	int started;
 	int mode;
-	char folders[2][PATH_SIZE];
+	/* the maps folder, custom_maps, mcc_maps */
+	char folders[3][PATH_SIZE];
+	/* the data root, where host_mcc_hash.c keeps its fingerprints */
+	char data_root[PATH_SIZE];
 	/* a scan of the folders asked for ("all") */
 	int scan_wanted;
 	time_t last_scan;
@@ -195,16 +206,25 @@ static int ends_with(const char *text, const char *end)
 	return length > end_length && !strcasecmp(text + length - end_length, end);
 }
 
-/* which maps folder (0 the maps folder, 1 custom_maps) a path is in, or -1 */
+enum
+{
+	_folder_maps,
+	_folder_custom_maps,
+	_folder_mcc_maps,
+	NUMBER_OF_FOLDERS
+};
+
+/* which maps folder a path is in, or -1 */
 static int folder_of(const char *path)
 {
 	int index;
 
-	for (index = 0; index < 2; index++)
+	for (index = 0; index < NUMBER_OF_FOLDERS; index++)
 	{
 		size_t length = strlen(packer.folders[index]);
 
-		if (length && !strncmp(path, packer.folders[index], length))
+		/* (the folder itself, not another whose name starts so: maps_md) */
+		if (length && !strncmp(path, packer.folders[index], length) && (path[length] == '/' || path[length] == '\\'))
 			return index;
 	}
 	return -1;
@@ -228,6 +248,12 @@ static enum packed_map_kind kind_of(const char *path, struct stat *information)
 	host_sd_unlock();
 	if (fd < 0 || length <= 0)
 		return _packed_map_other;
+	/* (a resource map: no header of a map's, its type first, 1 to 3) */
+	if (length >= 16 && head[0] >= 1 && head[0] <= 3 && !head[1] && !head[2] && !head[3] &&
+		(ends_with(path, "/bitmaps.map") || ends_with(path, "/sounds.map") || ends_with(path, "/loc.map")))
+	{
+		return _packed_map_plain;
+	}
 	return packed_map_kind(head, (size_t)length, (uint64_t)information->st_size);
 }
 
@@ -242,12 +268,136 @@ static int wants_packing(const char *path, enum packed_map_kind kind, int *unpac
 		return 0;
 	if (kind == _packed_map_xbox_zlib)
 	{
-		/* (custom_maps' Xbox maps: their bytes are their version) */
-		if (folder != 0)
+		/* (mcc_maps has no Xbox maps of its own) */
+		if (folder == _folder_mcc_maps)
 			return 0;
 		*unpack = 1;
 	}
 	return 1;
+}
+
+/* ---------- a map's hash as map sharing works it out (map_share_files.c):
+BLAKE2b-256 of "OpenCE map 1", the size (4 bytes, least significant first)
+and each MAP_HASH_PIECE's BLAKE2b-256 */
+
+#define MAP_HASH_LABEL "OpenCE map 1"
+enum
+{
+	MAP_HASH_PIECE = 0x40000,
+	MAP_HASH_BYTES = 32,
+};
+
+struct map_hasher
+{
+	crypto_blake2b_ctx piece;
+	size_t piece_used;
+	unsigned char *pieces;
+	size_t piece_count, piece_room;
+	uint64_t size;
+	int failed;
+};
+
+static void map_hasher_begin(struct map_hasher *hasher)
+{
+	memset(hasher, 0, sizeof(*hasher));
+	crypto_blake2b_init(&hasher->piece, MAP_HASH_BYTES);
+}
+
+static void map_hasher_piece_end(struct map_hasher *hasher)
+{
+	if (hasher->piece_count == hasher->piece_room)
+	{
+		size_t room = hasher->piece_room ? hasher->piece_room * 2 : 256;
+		unsigned char *grown = realloc(hasher->pieces, room * MAP_HASH_BYTES);
+
+		if (!grown)
+		{
+			hasher->failed = 1;
+			return;
+		}
+		hasher->pieces = grown;
+		hasher->piece_room = room;
+	}
+	crypto_blake2b_final(&hasher->piece, hasher->pieces + hasher->piece_count++ * MAP_HASH_BYTES);
+	crypto_blake2b_init(&hasher->piece, MAP_HASH_BYTES);
+	hasher->piece_used = 0;
+}
+
+static void map_hasher_add(struct map_hasher *hasher, const void *data, size_t size)
+{
+	const unsigned char *bytes = data;
+
+	hasher->size += size;
+	while (size && !hasher->failed)
+	{
+		size_t take = MAP_HASH_PIECE - hasher->piece_used < size ? MAP_HASH_PIECE - hasher->piece_used : size;
+
+		crypto_blake2b_update(&hasher->piece, bytes, take);
+		hasher->piece_used += take;
+		bytes += take;
+		size -= take;
+		if (hasher->piece_used == MAP_HASH_PIECE)
+			map_hasher_piece_end(hasher);
+	}
+}
+
+/* the hash: 1, or 0 (no memory, or past map sharing's 4 GB) */
+static int map_hasher_end(struct map_hasher *hasher, unsigned char hash[MAP_HASH_BYTES])
+{
+	crypto_blake2b_ctx whole;
+	unsigned char size[4];
+	int index, ok;
+
+	if (hasher->piece_used)
+		map_hasher_piece_end(hasher);
+	ok = !hasher->failed && hasher->size <= 0xFFFFFFFFu;
+	if (ok)
+	{
+		for (index = 0; index < 4; index++)
+			size[index] = (unsigned char)(hasher->size >> (index * 8));
+		crypto_blake2b_init(&whole, MAP_HASH_BYTES);
+		crypto_blake2b_update(&whole, (const uint8_t *)MAP_HASH_LABEL, sizeof(MAP_HASH_LABEL) - 1);
+		crypto_blake2b_update(&whole, size, sizeof(size));
+		if (hasher->piece_count)
+			crypto_blake2b_update(&whole, hasher->pieces, hasher->piece_count * MAP_HASH_BYTES);
+		crypto_blake2b_final(&whole, hash);
+	}
+	free(hasher->pieces);
+	hasher->pieces = NULL;
+	return ok;
+}
+
+/* a version, as map sharing makes one of a hash: its first 32 bits, never 0 */
+static unsigned long hash_version(const unsigned char hash[MAP_HASH_BYTES])
+{
+	unsigned long version = (unsigned long)hash[0] << 24 | (unsigned long)hash[1] << 16 |
+		(unsigned long)hash[2] << 8 | (unsigned long)hash[3];
+
+	return version ? version : 1;
+}
+
+/* <map>.version: the unpacked map's hash, which it is for, and the version
+its zlib file had */
+static int version_write(const char *path, const unsigned char content[MAP_HASH_BYTES], unsigned long version)
+{
+	char beside[PATH_SIZE + 16];
+	FILE *file;
+	int index, ok;
+
+	snprintf(beside, sizeof(beside), "%s" VERSION_SUFFIX, path);
+	host_sd_lock();
+	file = fopen(beside, "w");
+	ok = file != NULL;
+	if (file)
+	{
+		fputs(VERSION_HEADER, file);
+		for (index = 0; index < MAP_HASH_BYTES; index++)
+			fprintf(file, "%02x", content[index]);
+		fprintf(file, " %08lx\n", version);
+		ok = fclose(file) == 0;
+	}
+	host_sd_unlock();
+	return ok;
 }
 
 /* ---------- packing a map */
@@ -262,6 +412,10 @@ struct packing
 	unsigned char *chunk;
 	int sink;
 	int failed;
+	/* (a custom_maps Xbox map's: its zlib file's hash and the unpacked
+	map's, as map sharing works them out) */
+	int hashing;
+	struct map_hasher original, content;
 };
 
 /* (packed_map_source_proc) the map's bytes in order: the file's, or an Xbox
@@ -282,6 +436,11 @@ static long long packing_take(void *context, void *buffer, size_t count)
 		if (got < 0)
 			return -1;
 		packing->offset += (uint64_t)got;
+		if (packing->hashing)
+		{
+			map_hasher_add(&packing->original, buffer, (size_t)got);
+			map_hasher_add(&packing->content, buffer, (size_t)got);
+		}
 		return got;
 	}
 	if (packing->stream_ended)
@@ -300,6 +459,8 @@ static long long packing_take(void *context, void *buffer, size_t count)
 			packing->offset += (uint64_t)got;
 			packing->stream.next_in = packing->chunk;
 			packing->stream.avail_in = (uInt)got;
+			if (packing->hashing)
+				map_hasher_add(&packing->original, packing->chunk, (size_t)got);
 		}
 		result = inflate(&packing->stream, Z_NO_FLUSH);
 		if (result == Z_STREAM_END)
@@ -310,6 +471,8 @@ static long long packing_take(void *context, void *buffer, size_t count)
 		if (result != Z_OK)
 			return -1;
 	}
+	if (packing->hashing)
+		map_hasher_add(&packing->content, buffer, count - packing->stream.avail_out);
 	return (long long)(count - packing->stream.avail_out);
 }
 
@@ -440,7 +603,17 @@ static int swap_in(const char *path)
 	struct timeval times[2];
 	int have_times, ok;
 
+	char fingerprint_key[1100] = "";
+	char data_root[PATH_SIZE];
+
 	snprintf(packed, sizeof(packed), "%s" PACKED_SUFFIX, path);
+	/* (an MCC file's fingerprints are kept by its path, size and times:
+	moved to the packed file, which reads as the same bytes) */
+	pthread_mutex_lock(&packer.lock);
+	snprintf(data_root, sizeof(data_root), "%s", packer.data_root);
+	pthread_mutex_unlock(&packer.lock);
+	if (folder_of(path) == _folder_mcc_maps && data_root[0])
+		host_mcc_hash_key_part(path, fingerprint_key, sizeof(fingerprint_key));
 	host_sd_lock();
 	have_times = stat(path, &information) == 0;
 #ifdef __SWITCH__
@@ -460,6 +633,8 @@ static int swap_in(const char *path)
 	}
 #endif
 	host_sd_unlock();
+	if (ok && fingerprint_key[0])
+		host_mcc_hash_file_replaced(data_root, fingerprint_key, path);
 	return ok;
 }
 
@@ -540,6 +715,12 @@ static void pack(const char *path)
 	snprintf(packed, sizeof(packed), "%s" PACKED_SUFFIX, path);
 	memset(&packing, 0, sizeof(packing));
 	packing.unpack = unpack;
+	packing.hashing = unpack && folder_of(path) == _folder_custom_maps;
+	if (packing.hashing)
+	{
+		map_hasher_begin(&packing.original);
+		map_hasher_begin(&packing.content);
+	}
 	packing.chunk = malloc(READ_CHUNK);
 	if (!packing.chunk || (unpack && inflateInit(&packing.stream) != Z_OK))
 	{
@@ -553,6 +734,27 @@ static void pack(const char *path)
 	clock_gettime(CLOCK_MONOTONIC, &started);
 	ok = packing.source >= 0 && packing.sink >= 0 &&
 		packed_map_write(packing_take, packing_put, packing_stop, &packing, PACKED_MAP_LEVEL, &map_size);
+	/* (the zlib file's hash is of all of it: what follows its stream too) */
+	while (ok && packing.hashing)
+	{
+		ssize_t got = pread(packing.source, packing.chunk, READ_CHUNK, (off_t)packing.offset);
+
+		if (got < 0)
+			ok = 0;
+		if (got <= 0)
+			break;
+		map_hasher_add(&packing.original, packing.chunk, (size_t)got);
+		packing.offset += (uint64_t)got;
+	}
+	if (packing.hashing)
+	{
+		unsigned char original[MAP_HASH_BYTES], content[MAP_HASH_BYTES];
+		int hashed = map_hasher_end(&packing.original, original);
+
+		hashed = map_hasher_end(&packing.content, content) && hashed;
+		ok = ok && hashed && packing.original.size == (uint64_t)information.st_size && version_write(path, content,
+			hash_version(original));
+	}
 	if (unpack)
 		inflateEnd(&packing.stream);
 	free(packing.chunk);
@@ -788,17 +990,21 @@ static void *packer_main(void *unused)
 		}
 		if (packer.mode == _mode_all && (packer.scan_wanted || now - packer.last_scan >= RESCAN_SECONDS))
 		{
-			char folders[2][PATH_SIZE];
+			char folders[NUMBER_OF_FOLDERS][PATH_SIZE];
 			unsigned long before = packer.queue_count;
 
 			packer.scan_wanted = 0;
 			packer.last_scan = now;
 			memcpy(folders, packer.folders, sizeof(folders));
 			pthread_mutex_unlock(&packer.lock);
-			if (folders[0][0])
-				scan_folder(folders[0], 0);
-			if (folders[1][0])
-				scan_folder(folders[1], 1);
+			/* (custom_maps' folders, one level; mcc_maps' packages and
+			their folders) */
+			if (folders[_folder_maps][0])
+				scan_folder(folders[_folder_maps], 0);
+			if (folders[_folder_custom_maps][0])
+				scan_folder(folders[_folder_custom_maps], 1);
+			if (folders[_folder_mcc_maps][0])
+				scan_folder(folders[_folder_mcc_maps], 2);
 			pthread_mutex_lock(&packer.lock);
 			if (packer.queue_count > before)
 				host_logf(HOST_LOG_INFO, "packed maps: %lu maps to pack", (unsigned long)packer.queue_count);
@@ -866,10 +1072,11 @@ static void copy_folder(char *to, const char *from)
 
 /* ---------- public: the guest's (port/android/host_imports.list) */
 
-int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder)
+int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder,
+	unsigned int mcc_maps_folder, unsigned int data_root)
 {
-	const char *maps = maps_folder ? (const char *)(uintptr_t)maps_folder : "";
-	const char *custom = custom_maps_folder ? (const char *)(uintptr_t)custom_maps_folder : "";
+	const unsigned int folders[NUMBER_OF_FOLDERS] = { maps_folder, custom_maps_folder, mcc_maps_folder };
+	int index;
 
 	if (mode > _mode_all)
 		return 0;
@@ -880,8 +1087,9 @@ int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsi
 	if (mode == _mode_all && packer.mode != _mode_all)
 		packer.scan_wanted = 1;
 	packer.mode = (int)mode;
-	copy_folder(packer.folders[0], maps);
-	copy_folder(packer.folders[1], custom);
+	for (index = 0; index < NUMBER_OF_FOLDERS; index++)
+		copy_folder(packer.folders[index], folders[index] ? (const char *)(uintptr_t)folders[index] : "");
+	copy_folder(packer.data_root, data_root ? (const char *)(uintptr_t)data_root : "");
 	if (mode != _mode_off)
 		start();
 	pthread_cond_signal(&packer.wake);

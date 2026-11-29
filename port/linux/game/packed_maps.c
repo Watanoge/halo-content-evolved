@@ -17,6 +17,7 @@ so. Only the guests, whose host has the thread: elsewhere this does nothing.
 #include "custom_edition_cache.h"
 #include "cache_file_formats.h"
 #include "mcc_cache.h"
+#include "mcc_package.h"
 #include "halo_packed_maps.h"
 
 #include <stdint.h>
@@ -28,9 +29,12 @@ so. Only the guests, whose host has the thread: elsewhere this does nothing.
 const char *config_string(const char *name);
 unsigned long config_changes(void);
 void platform_translate_path(const char *xbox_path, char *host_path, unsigned long host_path_size);
+const char *platform_mcc_root(void);
+const char *platform_data_root(void);
 
 #if defined(HALO_ANDROID) || defined(HALO_PS5)
-int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder);
+int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder,
+	unsigned int mcc_maps_folder, unsigned int data_root);
 int host_packed_maps_loaded(unsigned int path);
 
 /* ---------- globals */
@@ -69,7 +73,7 @@ static void packed_maps_tell_loaded(char const *xbox_path)
 
 void packed_maps_update(void)
 {
-	char maps[512], custom_maps[512];
+	char maps[512], custom_maps[512], mcc_maps[512];
 	unsigned long changes = config_changes();
 	int mode;
 
@@ -83,16 +87,41 @@ void packed_maps_update(void)
 	packed_maps.mode = mode;
 	platform_translate_path(cache_files_map_directory(), maps, sizeof(maps));
 	platform_translate_path(CUSTOM_EDITION_MAP_DIRECTORY, custom_maps, sizeof(custom_maps));
+	snprintf(mcc_maps, sizeof(mcc_maps), "%s/mcc_maps", platform_mcc_root());
 	host_packed_maps_configure((unsigned int)mode, (unsigned int)(uintptr_t)maps,
-		(unsigned int)(uintptr_t)custom_maps);
+		(unsigned int)(uintptr_t)custom_maps, (unsigned int)(uintptr_t)mcc_maps,
+		(unsigned int)(uintptr_t)platform_data_root());
 }
 
 void packed_maps_map_loaded(char const *scenario_name)
 {
 	char path[256];
 
-	if (!packed_maps.mode || !scenario_name || !scenario_name[0] || mcc_level_name(scenario_name))
+	if (!packed_maps.mode || !scenario_name || !scenario_name[0])
 		return;
+	/* (an MCC map, and its package's resource maps, or the shared ones it
+	reads: bitmaps 1, sounds 2) */
+	if (mcc_level_name(scenario_name))
+	{
+		char mcc_path[128];
+		unsigned type;
+
+		if (mcc_package_map_path(scenario_name, mcc_path))
+			packed_maps_tell_loaded(mcc_path);
+		for (type = 1; type <= 2; type++)
+		{
+			/* (named from mcc_maps' folder: under the folder that holds it,
+			as the host was told it) */
+			if (mcc_package_resource_path(scenario_name, type, mcc_path) && !strncmp(mcc_path, "mcc_maps/", 9))
+			{
+				char host_path[512];
+
+				snprintf(host_path, sizeof(host_path), "%s/%s", platform_mcc_root(), mcc_path);
+				host_packed_maps_loaded((unsigned int)(uintptr_t)host_path);
+			}
+		}
+		return;
+	}
 	if (custom_edition_level_name(scenario_name))
 	{
 		unsigned long needed = custom_edition_map_resource_maps_needed(scenario_name);

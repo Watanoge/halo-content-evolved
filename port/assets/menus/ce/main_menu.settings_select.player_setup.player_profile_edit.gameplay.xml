@@ -109,7 +109,7 @@
 		<string text="How a player's body falls:\nthe animation, a loose ragdoll, or Halo 2's."/>
 		<string text="How an AI's body falls:\nthe animation, a loose ragdoll, or Halo 2's."/>
 		<string text="The game's messages at the bottom left: never,\nin the menus only, or in games too."/>
-		<string text="Keep maps packed with zstd: they load faster and\ntake half the room. MCC maps are not packed."/>
+		<string text="Keep maps packed with zstd: they load faster\nand take about half the room."/>
 		<string text="Where your maps, custom maps, mods and MCC\nmaps are kept: the app's storage or a folder."/>
 	</strings>
 	<widget name="main_menu/settings_select/player_setup/player_profile_edit/gameplay_profile_item" type="text" left="51" top="289" width="232" height="32" bitmap="bitmaps/list_item_bkd" text="GAMEPLAY" font="ui\large_ui" color="#FF2896FF" text_x="13" text_y="5">

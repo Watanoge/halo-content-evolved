@@ -36,6 +36,8 @@ def test_packed_maps(tmp_path):
          f"-I{HOST}", f"-I{ROOT / 'port' / 'android' / 'include'}", f"-I{ROOT / 'port' / 'linux' / 'src'}",
          f"-I{ROOT / 'tools' / 'tests' / 'packed_maps_zlib'}",
          str(ROOT / "port" / "android" / "tests" / "packed_maps_test.c"), str(HOST / "packed_map.c"), str(zstd),
+         # (map sharing's BLAKE2b, for an Xbox map's versions)
+         str(ROOT / "port" / "third_party" / "monocypher" / "monocypher.c"),
          "-o", str(binary), "-lz", "-lpthread"],
         capture_output=True, text=True)
     assert build.returncode == 0, build.stdout + build.stderr

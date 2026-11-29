@@ -23,6 +23,11 @@ int host_mcc_hash_package(char const *data_root, char const *folder, volatile in
  * data root it was given. mcc_staging, the Steam session and the import inbox
  * stay in the data root. */
 void host_mcc_root(unsigned int path);
+/* A file packed in its place (host_packed_maps.c): its part of the fingerprints' keys before (from
+host_mcc_hash_key_part, at most 1100 bytes) made the packed file's, which reads as the same bytes, so
+nothing is worked out again; 1 if a part was made */
+int host_mcc_hash_key_part(char const *path, char *part, size_t size);
+void host_mcc_hash_file_replaced(char const *data_root, char const *before, char const *path);
 char const *host_mcc_maps_parent(char const *data_root);
 
 /* the guest's (guest_host.h) */

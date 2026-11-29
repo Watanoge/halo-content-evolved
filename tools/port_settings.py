@@ -742,7 +742,7 @@ SCREENS["gameplay"] = {
         # (port/android/host/host_packed_maps.c)
         ("PACK MAPS:", "game.pack_maps",
          [("OFF", "off"), ("WHEN LOADED", "loaded"), ("ALL MAPS", "all")],
-         "Keep maps packed with zstd: they load faster and\ntake half the room. MCC maps are not packed.",
+         "Keep maps packed with zstd: they load faster\nand take about half the room.",
          None),
     ],
     # (Android's GAME FILES: where the maps, custom_maps, mods and mcc_maps

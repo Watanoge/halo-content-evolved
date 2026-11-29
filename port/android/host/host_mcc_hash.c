@@ -32,6 +32,8 @@
 #include "host.h"
 #endif
 #include "host_mcc_hash.h"
+/* (a map's bytes as the game reads them, a packed map's unpacked) */
+#include "host_memory_files.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -488,7 +490,8 @@ static void sha_file_header(struct sha *sha, unsigned type, uint64_t size)
  * half (the first, and the only one when there is one) */
 
 struct pass {
-	FILE *file;
+	struct host_map_file *file;
+	unsigned long long offset;
 	struct sha **shas;
 	int count, split;
 	uint32_t *crc;
@@ -580,10 +583,14 @@ static int pass_run(struct pass *pass)
 			unsigned long chunk = pass->read_count;
 			size_t got;
 
+			long long read;
+
 			pthread_mutex_unlock(&pass->lock);
-			got = fread(pass->ring[chunk % RING], 1, CHUNK_SIZE, pass->file);
+			read = host_map_read_at(pass->file, pass->ring[chunk % RING], CHUNK_SIZE, pass->offset);
+			got = read > 0 ? (size_t)read : 0;
+			pass->offset += got;
 			pthread_mutex_lock(&pass->lock);
-			if (got < CHUNK_SIZE && ferror(pass->file))
+			if (read < 0)
 				pass->failed = 1;
 			else if (!got)
 				pass->finished = 1;
@@ -639,7 +646,7 @@ static long long hash_file(char const *path, unsigned type, struct sha **shas, i
 	int i, ok;
 
 	memset(&pass, 0, sizeof(pass));
-	if (stat(path, &information) || !(pass.file = fopen(path, "rb")))
+	if (host_map_stat(path, &information) || !(pass.file = host_map_open(path)))
 		return -1;
 	for (i = 0; i < count; i++)
 		sha_file_header(shas[i], type, (uint64_t)information.st_size);
@@ -654,7 +661,7 @@ static long long hash_file(char const *path, unsigned type, struct sha **shas, i
 	pass.progress = progress;
 	pass.progress_context = progress_context;
 	ok = pass_run(&pass);
-	fclose(pass.file);
+	host_map_close(pass.file);
 	if (!ok)
 		return -1;
 	if (crc) {
@@ -815,6 +822,52 @@ static void known_store(char const *data_root, struct known const *entries, int 
 		known[index] = entries[n];
 	}
 	if (known)
+		known_save();
+	pthread_mutex_unlock(&known_lock);
+}
+
+/* ---------- a file packed in its place (host_packed_maps.c) */
+
+int host_mcc_hash_key_part(char const *path, char *part, size_t size)
+{
+	if (!size)
+		return 0;
+	part[0] = 0;
+	return key_append(part, size, path);
+}
+
+void host_mcc_hash_file_replaced(char const *data_root, char const *before, char const *path)
+{
+	char after[KEY_SIZE];
+	size_t before_length = strlen(before);
+	int index, changed = 0;
+
+	if (!before_length || !host_mcc_hash_key_part(path, after, sizeof(after)))
+		return;
+	pthread_mutex_lock(&known_lock);
+	known_load(data_root);
+	for (index = 0; known && index < known_count; index++) {
+		char *key = known[index].key;
+		char *at = key;
+
+		/* (the file's part of each key that has it, whole: between '|'s) */
+		while ((at = strstr(at, before)) != NULL) {
+			if ((at == key || at[-1] == '|') && (at[before_length] == 0 || at[before_length] == '|'))
+				break;
+			at++;
+		}
+		if (at) {
+			char moved[KEY_SIZE];
+			int length = snprintf(moved, sizeof(moved), "%.*s%s%s", (int)(at - key), key, after,
+				at + before_length);
+
+			if (length > 0 && length < (int)sizeof(moved)) {
+				memcpy(key, moved, (size_t)length + 1);
+				changed = 1;
+			}
+		}
+	}
+	if (changed)
 		known_save();
 	pthread_mutex_unlock(&known_lock);
 }
@@ -1015,27 +1068,27 @@ static int sha256_file_sized(char const *path, unsigned char digest[32], unsigne
 	volatile int const *cancel, unsigned char *buffer, size_t buffer_size)
 {
 	struct sha sha;
-	FILE *file;
-	size_t got;
+	struct host_map_file *file;
+	long long got;
 	unsigned long long total = 0;
 	int ok = 1;
 
 	pthread_once(&hash_once, hash_setup);
-	file = fopen(path, "rb");
+	file = host_map_open(path);
 	if (!file)
 		return 0;
 	sha_begin(&sha);
-	while ((got = fread(buffer, 1, buffer_size, file)) > 0) {
+	while ((got = host_map_read_at(file, buffer, buffer_size, total)) > 0) {
 		if (cancel && *cancel) {
 			ok = 0;
 			break;
 		}
-		sha_add(&sha, buffer, got);
-		total += got;
+		sha_add(&sha, buffer, (size_t)got);
+		total += (unsigned long long)got;
 	}
-	if (ferror(file))
+	if (got < 0)
 		ok = 0;
-	fclose(file);
+	host_map_close(file);
 	if (ok)
 		sha_end(&sha, digest);
 	if (size)

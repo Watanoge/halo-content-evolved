@@ -359,7 +359,9 @@ static boolean custom_edition_map_named(
 		base[length] = 0;
 		if (maps_folder_has(maps_folder(0), base, MAP_FILE_EXTENSION, path) && map_share_map_hash(path, hash))
 		{
-			map_share_hash_digits(hash, digits);
+			/* (its version's digits: its hash's, but for an Xbox map packed
+			unpacked, map_share_file_version) */
+			snprintf(digits, sizeof(digits), "%08lx", map_share_file_version(path, hash) & 0xFFFFFFFFUL);
 			if (!strcmp(name + length + 1, digits))
 				return TRUE;
 		}

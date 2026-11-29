@@ -102,10 +102,26 @@ void map_share_map_hash_remember(
 (the digits a file name of another version ends in), never 0 */
 unsigned long map_share_hash_version(
 	byte const *hash);
-/* the version of the map file at `path` */
+/* the version of the map file at `path`: its hash's, or the one written
+beside it for an Xbox map packed unpacked (<map>.version, while the map is
+the bytes it says) */
 boolean map_share_map_version(
 	char const *path,
 	unsigned long *version);
+/* ... a file's version, of the file at `path` whose hash is `hash` */
+unsigned long map_share_file_version(
+	char const *path,
+	byte const *hash);
+/* <map>.version beside the map at `path`: the version of the map whose hash
+is `hash` (a map downloaded unpacked, whose version is its zlib file's) */
+boolean map_share_version_beside(
+	char const *path,
+	byte const *hash,
+	unsigned long *version);
+boolean map_share_version_beside_write(
+	char const *path,
+	byte const *hash,
+	unsigned long version);
 
 /* ---------- prototypes/MAP_SHARE.C */
 

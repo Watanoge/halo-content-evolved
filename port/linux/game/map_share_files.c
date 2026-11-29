@@ -601,6 +601,117 @@ unsigned long map_share_hash_version(
 	return version ? version : 1;
 }
 
+/* an Xbox map of custom_maps packed with zstd is unpacked (port/android/host/
+host_packed_maps.c, packed_map.h), and its bytes are no longer its zlib
+file's, whose hash is its version in network games: that version is written
+beside it, <map>.version, with the hash of the bytes it is for, so it is
+taken only while the map is those bytes */
+#define VERSION_SUFFIX ".version"
+#define VERSION_HEADER "map version 1"
+
+/* what <map>.version said of a map's path and hash, found or not, so a map's
+version is not read from the card each time (a map packed or downloaded is
+another hash) */
+#define VERSIONS_KEPT 16
+static struct
+{
+	boolean used;
+	char path[MAP_SHARE_PATH_SIZE];
+	byte hash[MAP_SHARE_HASH_BYTES];
+	boolean found;
+	unsigned long version;
+} versions_beside[VERSIONS_KEPT];
+static short versions_beside_next;
+
+boolean map_share_version_beside(
+	char const *path,
+	byte const *hash,
+	unsigned long *version)
+{
+	char beside[MAP_SHARE_PATH_SIZE + 16];
+	char line[160], digits[2 * MAP_SHARE_HASH_BYTES + 1];
+	unsigned long value;
+	FILE *stream;
+	short index;
+	boolean found = FALSE;
+
+	for (index = 0; index < VERSIONS_KEPT; index++)
+	{
+		if (versions_beside[index].used && !csmemcmp(versions_beside[index].hash, hash, MAP_SHARE_HASH_BYTES) &&
+			!csstrcasecmp(versions_beside[index].path, path))
+		{
+			*version = versions_beside[index].version;
+			return versions_beside[index].found;
+		}
+	}
+	index = versions_beside_next;
+	versions_beside_next = (short)((versions_beside_next + 1) % VERSIONS_KEPT);
+	versions_beside[index].used = TRUE;
+	csstrncpy(versions_beside[index].path, path, sizeof(versions_beside[index].path) - 1);
+	versions_beside[index].path[sizeof(versions_beside[index].path) - 1] = 0;
+	csmemcpy(versions_beside[index].hash, hash, MAP_SHARE_HASH_BYTES);
+	versions_beside[index].found = FALSE;
+	versions_beside[index].version = 0;
+	if (snprintf(beside, sizeof(beside), "%s" VERSION_SUFFIX, path) >= (int)sizeof(beside) ||
+		!(stream = fopen(beside, "r")))
+	{
+		return FALSE;
+	}
+	{
+		short kept = index;
+
+		for (index = 0; index < MAP_SHARE_HASH_BYTES; index++)
+			sprintf(digits + index * 2, "%02x", hash[index]);
+		index = kept;
+	}
+	if (fgets(line, sizeof(line), stream) && !strncmp(line, VERSION_HEADER, sizeof(VERSION_HEADER) - 1) &&
+		fgets(line, sizeof(line), stream) && strlen(line) > 2 * MAP_SHARE_HASH_BYTES + 1 &&
+		!strncmp(line, digits, 2 * MAP_SHARE_HASH_BYTES) && line[2 * MAP_SHARE_HASH_BYTES] == ' ' &&
+		sscanf(line + 2 * MAP_SHARE_HASH_BYTES + 1, "%8lx", &value) == 1 && value)
+	{
+		*version = value;
+		found = TRUE;
+		versions_beside[index].found = TRUE;
+		versions_beside[index].version = value;
+	}
+	fclose(stream);
+	return found;
+}
+
+boolean map_share_version_beside_write(
+	char const *path,
+	byte const *hash,
+	unsigned long version)
+{
+	char beside[MAP_SHARE_PATH_SIZE + 16];
+	FILE *stream;
+	short index;
+	boolean written;
+
+	if (snprintf(beside, sizeof(beside), "%s" VERSION_SUFFIX, path) >= (int)sizeof(beside) ||
+		!(stream = fopen(beside, "w")))
+	{
+		return FALSE;
+	}
+	fprintf(stream, "%s\n", VERSION_HEADER);
+	for (index = 0; index < MAP_SHARE_HASH_BYTES; index++)
+		fprintf(stream, "%02x", hash[index]);
+	fprintf(stream, " %08lx\n", version);
+	written = fclose(stream) == 0;
+	/* (what was kept of it read again) */
+	csmemset(versions_beside, 0, sizeof(versions_beside));
+	return written;
+}
+
+unsigned long map_share_file_version(
+	char const *path,
+	byte const *hash)
+{
+	unsigned long version;
+
+	return map_share_version_beside(path, hash, &version) ? version : map_share_hash_version(hash);
+}
+
 boolean map_share_map_version(
 	char const *path,
 	unsigned long *version)
@@ -609,7 +720,7 @@ boolean map_share_map_version(
 
 	if (!map_share_map_hash(path, hash))
 		return FALSE;
-	*version = map_share_hash_version(hash);
+	*version = map_share_file_version(path, hash);
 	return TRUE;
 }
 

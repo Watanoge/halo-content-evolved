@@ -585,10 +585,10 @@ static const struct config_setting config_settings[] =
 	{ "game.pack_maps", _config_string, "\"off\"", "HALO_PACK_MAPS", _environment_value, _platform_all,
 		"Keep the maps packed with zstd on the storage, which loads them faster\n"
 		"from a slow card and takes about half the room: \"loaded\" packs a map\n"
-		"once it has been played, \"all\" every map of maps and custom_maps\n"
-		"(and those that arrive later), on a thread of the lowest priority.\n"
-		"\"off\" packs no more (packed maps stay packed and load as before).\n"
-		"MCC maps are not packed." },
+		"once it has been played, \"all\" every map of maps, custom_maps and\n"
+		"mcc_maps (and those that arrive later), on a thread of the lowest\n"
+		"priority. \"off\" packs no more (packed maps stay packed and load as\n"
+		"before). docs/packed_maps.md." },
 	{ "game.overlay_menu", _config_boolean, "true", "HALO_OVERLAY_MENU", _environment_value, _platform_all,
 		"Holding L and R and pressing the d-pad's down opens the game's overlay\n"
 		"menu, and closes it: cheats, the game's speed, the HUD, the camera and\n"
