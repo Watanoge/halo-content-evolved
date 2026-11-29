@@ -225,6 +225,38 @@ static void wait_for(unsigned long count)
 	}
 }
 
+/* (a thread asking for a map while the packer puts it in its place) */
+static volatile int wait_returned;
+
+static void *wait_for_map(void *path)
+{
+	host_packed_maps_wait(path);
+	wait_returned = 1;
+	return NULL;
+}
+
+/* an open of a map between its removal and its packed file's rename waits for
+the rename (in any case, as the game's paths may be), and only that map's */
+static void test_open_waits_for_the_move(void)
+{
+	pthread_t thread;
+
+	pthread_mutex_lock(&packer.lock);
+	snprintf(packer.swapping, sizeof(packer.swapping), "/data/custom_maps/Hugeass.map");
+	pthread_mutex_unlock(&packer.lock);
+	host_packed_maps_wait("/data/custom_maps/another.map");
+	wait_returned = 0;
+	pthread_create(&thread, NULL, wait_for_map, "/data/custom_maps/hugeass.map");
+	usleep(200000);
+	CHECK(!wait_returned);
+	pthread_mutex_lock(&packer.lock);
+	packer.swapping[0] = 0;
+	pthread_cond_broadcast(&packer.swapped);
+	pthread_mutex_unlock(&packer.lock);
+	pthread_join(thread, NULL);
+	CHECK(wait_returned);
+}
+
 int main(int argc, char **argv)
 {
 	enum { XBOX_SIZE = 3 * 1024 * 1024 + 4321, CE_SIZE = 1500000 };
@@ -234,6 +266,7 @@ int main(int argc, char **argv)
 	size_t zlib_size, size;
 	char command[700];
 
+	test_open_waits_for_the_move();
 	snprintf(root, sizeof(root), "%s/packed_maps_test.XXXXXX", argc > 1 ? argv[1] : "/tmp");
 	if (!mkdtemp(root))
 		return 1;
@@ -302,6 +335,23 @@ int main(int argc, char **argv)
 	pthread_mutex_unlock(&packer.lock);
 	wait_for(6);
 
+	/* each map packed said to the game, in order: the disc's map first */
+	{
+		unsigned index;
+		int bloodgulch = 0, hugeass = 0;
+
+		pthread_mutex_lock(&packer.lock);
+		CHECK(packer.message_count >= 6 || packer.message_count == MESSAGES_KEPT);
+		for (index = 0; index < packer.message_count; index++)
+		{
+			const char *message = packer.messages[(packer.message_head + index) % MESSAGES_KEPT];
+
+			bloodgulch |= !strcmp(message, "bloodgulch correctly compressed");
+			hugeass |= !strcmp(message, "hugeass correctly compressed");
+		}
+		pthread_mutex_unlock(&packer.lock);
+		CHECK(bloodgulch && hugeass);
+	}
 	/* the disc's Xbox map: packed, unpacked */
 	snprintf(path, sizeof(path), "%s/bloodgulch.map", maps);
 	CHECK(is_packed(path));

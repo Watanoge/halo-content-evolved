@@ -17,8 +17,12 @@ host_packed_maps_configure):
 
 A map is packed into <name>.map.packed beside it (a name no map list
 takes), each frame checked by unpacking it again, and then takes the map's
-place, with the map's own times. One the game has open, which the Switch
-cannot replace, waits until it can (tried again as the others are).
+place, with the map's own times, before the next map is packed: one the
+game has open, which the Switch cannot remove, is tried again until the game
+lets it go. While a map is between the two (removed, its packed file not
+yet renamed: the Switch's way), an open or stat of it waits for the move
+(host_packed_maps_wait, host_memory_files.c). Each map packed is said to the
+game ("<name> correctly compressed": host_packed_maps_message).
 Custom Edition, HaloMD, MCC and the resource maps (bitmaps.map, sounds.map,
 loc.map) are packed as they are; the Xbox maps (zlib-packed) unpacked, since
 a packed map's bytes are what the game reads. An MCC map's fingerprints
@@ -78,8 +82,12 @@ enum
 	KNOWN_SIZE = 8192,
 	RESCAN_SECONDS = 300,
 	/* how often a packed map waiting for the game to let its map go is tried */
-	SWAP_RETRY_SECONDS = 20,
-	SWAPS_WAITING = 32,
+	SWAP_RETRY_SECONDS = 5,
+	/* how long the worker sleeps with nothing to do */
+	IDLE_SECONDS = 20,
+	/* the game's messages waiting for it (host_packed_maps_message) */
+	MESSAGES_KEPT = 8,
+	MESSAGE_SIZE = 128,
 	/* a map changed more recently is left for the next look (one being
 	copied in, over FTP say, is not packed half-written) */
 	SETTLE_SECONDS = 120,
@@ -130,11 +138,15 @@ static struct
 		long long modified;
 	} *known;
 	unsigned known_next;
-	char swaps[SWAPS_WAITING][PATH_SIZE];
-	unsigned swap_count;
-	time_t last_swap_try;
+	/* a map between its removal and its packed file's rename, which its
+	opens wait for (swapped signals the end) */
+	char swapping[PATH_SIZE];
+	pthread_cond_t swapped;
+	char messages[MESSAGES_KEPT][MESSAGE_SIZE];
+	unsigned message_head, message_count;
 	unsigned long packed_count;
-} packer = { .lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER };
+} packer = { .lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER,
+	.swapped = PTHREAD_COND_INITIALIZER };
 
 /* ---------- private */
 
@@ -595,14 +607,13 @@ static int packed_check(const char *path, uint64_t map_size)
 }
 
 /* the packed file in the map's place, with the map's times: 1 if it took
-it (the Switch cannot remove a file the game has open: tried again later) */
+it (the Switch cannot remove a file the game has open: tried again) */
 static int swap_in(const char *path)
 {
 	char packed[PATH_SIZE + 16];
 	struct stat information;
 	struct timeval times[2];
 	int have_times, ok;
-
 	char fingerprint_key[1100] = "";
 	char data_root[PATH_SIZE];
 
@@ -614,6 +625,10 @@ static int swap_in(const char *path)
 	pthread_mutex_unlock(&packer.lock);
 	if (folder_of(path) == _folder_mcc_maps && data_root[0])
 		host_mcc_hash_key_part(path, fingerprint_key, sizeof(fingerprint_key));
+	/* (its opens wait from here to the rename: host_packed_maps_wait) */
+	pthread_mutex_lock(&packer.lock);
+	snprintf(packer.swapping, sizeof(packer.swapping), "%s", path);
+	pthread_mutex_unlock(&packer.lock);
 	host_sd_lock();
 	have_times = stat(path, &information) == 0;
 #ifdef __SWITCH__
@@ -633,65 +648,42 @@ static int swap_in(const char *path)
 	}
 #endif
 	host_sd_unlock();
+	pthread_mutex_lock(&packer.lock);
+	packer.swapping[0] = 0;
+	pthread_cond_broadcast(&packer.swapped);
+	pthread_mutex_unlock(&packer.lock);
 	if (ok && fingerprint_key[0])
 		host_mcc_hash_file_replaced(data_root, fingerprint_key, path);
 	return ok;
 }
 
-/* whether a map's packed file waits for the game to let the map go */
-static int swap_waiting(const char *path)
+/* a message for the game (host_packed_maps_message): the oldest goes when
+they are many */
+static void message_add(const char *format, const char *name)
 {
-	unsigned index;
-	int waiting;
-
 	pthread_mutex_lock(&packer.lock);
-	for (index = 0; index < packer.swap_count && strcmp(packer.swaps[index], path); index++)
-		;
-	waiting = index < packer.swap_count;
-	pthread_mutex_unlock(&packer.lock);
-	return waiting;
-}
-
-static void swap_wait(const char *path)
-{
-	unsigned index;
-
-	pthread_mutex_lock(&packer.lock);
-	for (index = 0; index < packer.swap_count && strcmp(packer.swaps[index], path); index++)
-		;
-	if (index == packer.swap_count && packer.swap_count < SWAPS_WAITING && strlen(path) < PATH_SIZE)
-		strcpy(packer.swaps[packer.swap_count++], path);
-	pthread_mutex_unlock(&packer.lock);
-}
-
-/* the packed maps that waited for their maps, tried again */
-static void swaps_retry(void)
-{
-	char path[PATH_SIZE];
-	unsigned index = 0;
-
-	for (;;)
+	if (packer.message_count == MESSAGES_KEPT)
 	{
-		pthread_mutex_lock(&packer.lock);
-		if (index >= packer.swap_count)
-		{
-			pthread_mutex_unlock(&packer.lock);
-			return;
-		}
-		strcpy(path, packer.swaps[index]);
-		pthread_mutex_unlock(&packer.lock);
-		if (swap_in(path))
-		{
-			host_logf(HOST_LOG_INFO, "packed maps: %s packed (it waited for the game to let it go)", path);
-			pthread_mutex_lock(&packer.lock);
-			memmove(packer.swaps[index], packer.swaps[index + 1],
-				(packer.swap_count - index - 1) * sizeof(packer.swaps[0]));
-			packer.swap_count--;
-			pthread_mutex_unlock(&packer.lock);
-		}
-		else
-			index++;
+		packer.message_head = (packer.message_head + 1) % MESSAGES_KEPT;
+		packer.message_count--;
 	}
+	snprintf(packer.messages[(packer.message_head + packer.message_count) % MESSAGES_KEPT], MESSAGE_SIZE, format,
+		name);
+	packer.message_count++;
+	pthread_mutex_unlock(&packer.lock);
+}
+
+/* a map's name, as the game's lists name it: its file's, without the folder
+and .map */
+static void map_name_of(const char *path, char *name, size_t size)
+{
+	const char *slash = strrchr(path, '/');
+	const char *file = slash ? slash + 1 : path;
+	size_t length = strlen(file);
+
+	if (length > 4 && !strcasecmp(file + length - 4, ".map"))
+		length -= 4;
+	snprintf(name, size, "%.*s", (int)length, file);
 }
 
 static void pack(const char *path)
@@ -704,8 +696,6 @@ static void pack(const char *path)
 	struct timespec started, ended;
 	int unpack, ok;
 
-	if (swap_waiting(path))
-		return;
 	if (!wants_packing(path, kind, &unpack))
 	{
 		if (kind != _packed_map_other || information.st_size)
@@ -830,10 +820,30 @@ static void pack(const char *path)
 			(double)(ended.tv_sec - started.tv_sec) + (double)(ended.tv_nsec - started.tv_nsec) / 1e9,
 			unpack ? " (an Xbox map, unpacked)" : "");
 	}
+	/* (in the map's place before the next map: one the game has open waits
+	until the game lets it go, unless the setting is turned off, which
+	leaves the packed file to the next look) */
 	if (!swap_in(path))
 	{
 		host_logf(HOST_LOG_INFO, "packed maps: %s is in use: it takes its place once the game lets it go", path);
-		swap_wait(path);
+		do
+		{
+			struct timespec until;
+
+			pthread_mutex_lock(&packer.lock);
+			clock_gettime(CLOCK_REALTIME, &until);
+			until.tv_sec += SWAP_RETRY_SECONDS;
+			pthread_cond_timedwait(&packer.wake, &packer.lock, &until);
+			pthread_mutex_unlock(&packer.lock);
+			if (packing_stop(NULL))
+				return;
+		} while (!swap_in(path));
+	}
+	{
+		char name[PATH_SIZE];
+
+		map_name_of(path, name, sizeof(name));
+		message_add("%s correctly compressed", name);
 	}
 	pthread_mutex_lock(&packer.lock);
 	packer.packed_count++;
@@ -894,8 +904,6 @@ static void scan_folder(const char *folder, int depth)
 			struct stat map_information;
 
 			snprintf(map, sizeof(map), "%.*s", (int)(strlen(path) - strlen(PACKED_SUFFIX)), path);
-			if (swap_waiting(map))
-				continue;
 			host_sd_lock();
 			map_there = stat(map, &map_information) == 0;
 			host_sd_unlock();
@@ -915,8 +923,7 @@ static void scan_folder(const char *folder, int depth)
 			}
 			continue;
 		}
-		if (!ends_with(path, ".map") || swap_waiting(path) ||
-			time(NULL) - information.st_mtim.tv_sec < SETTLE_SECONDS)
+		if (!ends_with(path, ".map") || time(NULL) - information.st_mtim.tv_sec < SETTLE_SECONDS)
 		{
 			continue;
 		}
@@ -980,14 +987,6 @@ static void *packer_main(void *unused)
 		char path[PATH_SIZE];
 		time_t now = time(NULL);
 
-		if (packer.swap_count && now - packer.last_swap_try >= SWAP_RETRY_SECONDS)
-		{
-			packer.last_swap_try = now;
-			pthread_mutex_unlock(&packer.lock);
-			swaps_retry();
-			pthread_mutex_lock(&packer.lock);
-			continue;
-		}
 		if (packer.mode == _mode_all && (packer.scan_wanted || now - packer.last_scan >= RESCAN_SECONDS))
 		{
 			char folders[NUMBER_OF_FOLDERS][PATH_SIZE];
@@ -1024,7 +1023,7 @@ static void *packer_main(void *unused)
 			struct timespec until;
 
 			clock_gettime(CLOCK_REALTIME, &until);
-			until.tv_sec += SWAP_RETRY_SECONDS;
+			until.tv_sec += IDLE_SECONDS;
 			pthread_cond_timedwait(&packer.wake, &packer.lock, &until);
 		}
 	}
@@ -1110,4 +1109,34 @@ int host_packed_maps_loaded(unsigned int path_address)
 		enqueue(file);
 	pthread_mutex_unlock(&packer.lock);
 	return 1;
+}
+
+int host_packed_maps_message(unsigned int text_address, unsigned int size)
+{
+	char *text = text_address ? (char *)(uintptr_t)text_address : NULL;
+	int got = 0;
+
+	if (!text || !size)
+		return 0;
+	pthread_mutex_lock(&packer.lock);
+	if (packer.message_count)
+	{
+		snprintf(text, size, "%s", packer.messages[packer.message_head]);
+		packer.message_head = (packer.message_head + 1) % MESSAGES_KEPT;
+		packer.message_count--;
+		got = 1;
+	}
+	pthread_mutex_unlock(&packer.lock);
+	return got;
+}
+
+/* ---------- public: the host's (host_memory_files.c) */
+
+void host_packed_maps_wait(const char *path)
+{
+	pthread_mutex_lock(&packer.lock);
+	/* (the game's names may differ in case: its paths are matched so) */
+	while (packer.swapping[0] && path && !strcasecmp(packer.swapping, path))
+		pthread_cond_wait(&packer.swapped, &packer.lock);
+	pthread_mutex_unlock(&packer.lock);
 }

@@ -273,6 +273,9 @@ so */
 int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder,
 	unsigned int mcc_maps_folder, unsigned int data_root);
 int host_packed_maps_loaded(unsigned int path);
+/* the oldest of the packer's messages for the player ("<name> correctly compressed") into text (size bytes): 1, or 0
+with none */
+int host_packed_maps_message(unsigned int text, unsigned int size);
 /* a file built into the game into the guest's memory at destination, size bytes (its size): 1 if it is; the host
 keeps them for a guest image, whose window has little room (tools/embed_assets.py --host,
 port/linux/src/embedded_assets.h) */

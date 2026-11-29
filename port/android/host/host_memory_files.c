@@ -542,7 +542,12 @@ int host_memory_file_open_packed(const char *path, int read_only, int *handled)
 	int open_index;
 
 	*handled = 0;
-	if (!read_only || !map_name(path) || !(packed = packed_open_path(path, 1)))
+	if (!read_only || !map_name(path))
+		return 0;
+	/* (a map the packer is putting in its place, between its removal and
+	its packed file's rename: opened once it is there) */
+	host_packed_maps_wait(path);
+	if (!(packed = packed_open_path(path, 1)))
 		return 0;
 	*handled = 1;
 	pthread_mutex_lock(&lock);
@@ -729,6 +734,7 @@ int host_memory_file_stat_packed(const char *path, struct stat *out, int *handle
 	*handled = 0;
 	if (!map_name(path) || strlen(path) >= sizeof(packed_sizes[0].path))
 		return 0;
+	host_packed_maps_wait(path);
 	host_sd_lock();
 	result = stat(path, &information);
 	host_sd_unlock();

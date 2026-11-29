@@ -90,10 +90,17 @@ PS5's lowest FIFO priority, Android's nice 19 and SCHED_IDLE), so it takes
 only the time the game's threads leave. A map is packed into
 `<name>.map.packed` beside it, every frame unpacked again and its checksum
 checked, then put in the map's place with the map's times (not on the
-Switch, whose file system keeps none). The Switch cannot remove a file the
-game has open: a map played is replaced once the game lets it go. A
-`.packed` file left by a run that stopped is removed, or put in place if
-its map is gone. The guest tells the host the setting, the folders and the data root
+Switch, whose file system keeps none) before the next map is packed. The
+Switch cannot remove a file the game has open: a map being played is tried
+again every 5 seconds until the game lets it go (or the setting is turned
+off). On the Switch the map is removed and then the packed file renamed;
+an open or stat of the map between the two waits for the rename
+(`host_packed_maps_wait`, from `host_memory_files.c`). A `.packed` file
+left by a run that stopped is removed, or put in place if its map is gone.
+
+Each map packed is said to the player: "<name> correctly compressed", in a
+game as the HUD's message, in the menus as the terminal's
+(`host_packed_maps_message`, polled each frame by `packed_maps.c`). The guest tells the host the setting, the folders and the data root
 (`host_packed_maps_configure`, `port/linux/game/packed_maps.c`) and each
 map it loads (`host_packed_maps_loaded`, from `scenario_tags_load`), with a
 Custom Edition map's or an MCC package's resource maps.

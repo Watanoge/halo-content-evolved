@@ -8,7 +8,9 @@ the maps folders as the host names them, told to it at the start and when
 the setting changes (packed_maps_update, each frame); and each map the game
 loads (packed_maps_map_loaded, from scenario_tags_load), with a Custom
 Edition map's resource maps, which the host packs then if the setting says
-so. Only the guests, whose host has the thread: elsewhere this does nothing.
+so; and each map the host has packed said to the player, "<name> correctly
+compressed" (in a game the HUD's message, in the menus the terminal's). Only
+the guests, whose host has the thread: elsewhere this does nothing.
 */
 
 #include "cseries.h"
@@ -19,6 +21,10 @@ so. Only the guests, whose host has the thread: elsewhere this does nothing.
 #include "mcc_cache.h"
 #include "mcc_package.h"
 #include "halo_packed_maps.h"
+#include "game/game.h"
+#include "game/players.h"
+#include "interface/hud_messaging.h"
+#include "interface/terminal.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -36,6 +42,7 @@ const char *platform_data_root(void);
 int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder,
 	unsigned int mcc_maps_folder, unsigned int data_root);
 int host_packed_maps_loaded(unsigned int path);
+int host_packed_maps_message(unsigned int text, unsigned int size);
 
 /* ---------- globals */
 
@@ -71,12 +78,38 @@ static void packed_maps_tell_loaded(char const *xbox_path)
 
 /* ---------- public */
 
+/* the host's messages for the player: in a game the first player's HUD
+message (the terminal's lines show in the menus alone, by default), in the
+menus the terminal's */
+static void packed_maps_messages(void)
+{
+	char text[128];
+
+	while (host_packed_maps_message((unsigned int)(uintptr_t)text, sizeof(text)))
+	{
+		if (game_in_progress() && local_player_get_player_index(0) != NONE)
+		{
+			wchar_t wide[128];
+			short index;
+
+			for (index = 0; text[index] && index < (short)NUMBEROF(wide) - 1; index++)
+				wide[index] = (wchar_t)(unsigned char)text[index];
+			wide[index] = 0;
+			hud_print_message(0, wide);
+		}
+		else
+			terminal_printf(NULL, "%s", text);
+	}
+}
+
 void packed_maps_update(void)
 {
 	char maps[512], custom_maps[512], mcc_maps[512];
 	unsigned long changes = config_changes();
 	int mode;
 
+	if (packed_maps.mode)
+		packed_maps_messages();
 	if (packed_maps.told && changes == packed_maps.changes)
 		return;
 	packed_maps.changes = changes;

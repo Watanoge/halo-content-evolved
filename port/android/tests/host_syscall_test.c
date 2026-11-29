@@ -38,6 +38,12 @@ static int failures;
 
 /* ---------- the host functions host_syscall.c calls */
 
+/* (host_packed_maps.c's: no map is being put in its place here) */
+void host_packed_maps_wait(const char *path)
+{
+	(void)path;
+}
+
 static int warnings;
 
 void host_logf(int priority, const char *format, ...)

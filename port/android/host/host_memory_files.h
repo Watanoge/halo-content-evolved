@@ -54,6 +54,10 @@ long long host_map_size(struct host_map_file *file);
 void host_map_close(struct host_map_file *file);
 int host_map_stat(const char *path, struct stat *out);
 
+/* (host_packed_maps.c) returns once the map at path is not being put in its
+place by the packer: its opens and stats wait for it */
+void host_packed_maps_wait(const char *path);
+
 #ifndef __SWITCH__
 /* Android's and the PS5's guests use the host's descriptors as their own
 (the Switch's host translates them, host_syscall.c, and calls the functions
