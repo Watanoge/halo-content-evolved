@@ -1,5 +1,47 @@
 # Changelog
 
+## Build 144: What do you mean vacation?!
+
+### Packed maps
+
+- New: Settings > Gameplay > PACK MAPS keeps your maps packed with zstd on the storage. They take about half the room and load faster from a slow SD card. WHEN LOADED packs a map once you've played it; ALL MAPS packs every map in maps, custom_maps and mcc_maps, and the ones that arrive later; OFF stops packing, and packed maps keep loading as before. Packing runs in the background at the lowest priority, one map at a time, and says "<map> correctly compressed" as each one finishes. (thelinkin3000, puginatux)
+- Any map loads whether it's packed or not. Network games, map sharing and MCC file sharing work as before: maps are always sent unpacked, and a packed map plays with an unpacked copy of itself on another machine. A packed map is still a .map file; `zstd -d` on a computer unpacks it. (thelinkin3000)
+
+### HaloMD and Halo PC maps
+
+- New: HaloMD and Halo PC 1.0 maps (cache version 7) load and play from custom_maps, using Custom Edition's bitmaps.map and sounds.map. (thelinkin3000)
+- Broken data their tools left in them is corrected instead of refused: misaligned tags, script data with other data packed inside it, model strips past their vertices, bitmaps with fewer mipmaps than they claim, tags sharing one tag's data, and out-of-range item scales. Ten of HaloMD's maps tested load with corrections only. (thelinkin3000)
+- Network games on HaloMD maps work with ChupathingyCE in both directions. An older SlipstreamCE is told "You need a client with support for Halo PC (HaloMD) maps." (thelinkin3000)
+- A Custom Edition map this build can't run now goes back to the menu and says why, instead of leaving an empty screen. (thelinkin3000)
+
+### Manage Content
+
+- New: Settings > MANAGE CONTENT gathers the places maps come from. The Steam Workshop's browsing and installed files move here (the Steam account stays in Network Setup). (thelinkin3000)
+- New: FractumSeraph's map archive: search, sort and download over 5,700 Custom Edition maps straight into custom_maps. Each download is checked against his signed map list. (thelinkin3000)
+- Steam Workshop items say who made them, in the Workshop's details and in the lobby. (thelinkin3000)
+
+### Switch and PS5 menus
+
+- A screen's buttons are presses now, shown in a hint bar along its bottom: A accepts, B goes back, X saves, Y restores the defaults. Choosers beside lists turn with the shoulder buttons, and lists wrap around. (thelinkin3000)
+- Fixed: on the join screen, A on a LAN game tried to paste an invite link instead of joining the game. (thelinkin3000)
+- Fixed: the LAN game list used most of the CPU and dropped frames when a game was on a Custom Edition map in a folder of custom_maps. Settings are also looked up faster everywhere. (thelinkin3000)
+
+### Controls
+
+- The d-pad no longer moves the player: only the sticks move and turn, in every layout. D-pad Up still opens the chat keyboard and holding Down still talks. (thelinkin3000)
+
+### From OpenCE
+
+- Text chat works in public games a player hosts, following the host's TEXT CHAT setting. (Bob-Dude)
+- Plays with players on the previous network version (Build 344), except in games on MCC maps. (Bob-Dude)
+- The shield's flare draws on the first-person arms. (lukerb52)
+- Animated overshield colours match the shield's layers, and the overshield resets properly. (chestahh)
+- A Steam Workshop map's author shows in the MCC map lists and the lobby, as its Publisher. (GuvenHuso)
+- Co-op: a checkpoint during a skippable cutscene waits for the skip, and nav points on dead objects are no longer resent. (GuvenHuso)
+- The AI of a unit marked dead without dying is removed. (GuvenHuso)
+- A player left out of the start for a map download no longer holds up everyone else's load. (GuvenHuso)
+- MCC maps: resources found by position when their names aren't in the file (GuvenHuso), map titles in public server listings and conversion failures reported with their tag paths (chestahh).
+
 ## Build 143: Faster map sharing, custom Xbox maps and moving game files!
 
 ### Map sharing
