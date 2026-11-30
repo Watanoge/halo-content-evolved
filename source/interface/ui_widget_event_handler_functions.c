@@ -6038,6 +6038,16 @@ short ui_widget_port_multiplayer_maps(
 	return level_count;
 }
 
+/* port: the Xbox's 13 multiplayer maps alone, without building the list
+the Custom Edition maps go on in (ui_widget_port_multiplayer_maps): what a
+map's name is looked up in each frame by the menus that show games' maps */
+short ui_widget_port_xbox_multiplayer_maps(
+	char const *const **names)
+{
+	*names = (char const *const *)event_handler_functions.multiplayer_levels;
+	return (short)NUMBEROF(event_handler_functions.multiplayer_levels);
+}
+
 /* the map chosen (as multiplayer_level_select), the server's if there is
 one; FALSE if this build cannot play it with others (said) */
 boolean ui_widget_port_multiplayer_map_choose(

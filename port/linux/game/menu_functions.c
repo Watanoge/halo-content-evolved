@@ -1239,6 +1239,7 @@ enum
 
 static void visible_set(struct widget_instance *widget, boolean visible);
 short ui_widget_port_multiplayer_maps(char const *const **names, short *last_used);
+short ui_widget_port_xbox_multiplayer_maps(char const *const **names);
 
 static boolean map_kind_singleplayer(short kind)
 {
@@ -7466,7 +7467,10 @@ static void map_display_name(char const *map_name, wchar_t *text)
 {
 	char const *const *names;
 	short index;
-	short count = xbox_multiplayer_map_count(ui_widget_port_multiplayer_maps(&names, NULL));
+	/* (the Xbox's maps alone: the game lists name their games' maps each
+	frame, and the whole list, with every Custom Edition map, is built
+	again each time it is asked for) */
+	short count = ui_widget_port_xbox_multiplayer_maps(&names);
 
 	if (mcc_level_name(map_name))
 	{
@@ -7928,7 +7932,8 @@ static int lobby_browser_map_state(char const *map)
 			return P2P_LOBBY_MAP_INSTALLED;
 		return config_boolean("network.map_download") ? P2P_LOBBY_MAP_DOWNLOADABLE : P2P_LOBBY_MAP_MISSING;
 	}
-	count = xbox_multiplayer_map_count(ui_widget_port_multiplayer_maps(&names, NULL));
+	/* (the Xbox's maps alone: asked of every game listed, each frame) */
+	count = ui_widget_port_xbox_multiplayer_maps(&names);
 	for (index = 0; index < count; index++)
 	{
 		if (!_stricmp(scenario_name(names[index]), scenario_name(map)))

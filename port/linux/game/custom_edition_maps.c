@@ -1235,6 +1235,7 @@ short custom_edition_maps_display_index(
 	struct custom_edition_maps_globals *globals = &custom_edition_maps_globals;
 	char const *name = tag_name_strip_path(level_name);
 	char path[MAP_SHARE_PATH_SIZE];
+	unsigned long version;
 	short map_index;
 
 	/* (only a custom_maps\ name is a CE map's; any other is the game's own,
@@ -1250,8 +1251,11 @@ short custom_edition_maps_display_index(
 		custom_edition_maps_look_for();
 	}
 	/* (the map by its file: a network game's of its version, which may be
-	one of another name, <name>_<hash>.map, shown with its number) */
-	if (custom_edition_map_file_path(level_name, path))
+	one of another name, <name>_<hash>.map, shown with its number. Only the
+	network game's map: any other is found by its name below, in the maps
+	already listed, as the file is looked for in every folder of
+	custom_maps, and the game list asks each frame of each of its rows) */
+	if (map_share_game_map_version(level_name, &version) && version && custom_edition_map_file_path(level_name, path))
 	{
 		char const *file_name = tag_name_strip_path(path);
 		short length = (short)csstrlen(file_name) - (short)(sizeof(".map") - 1);

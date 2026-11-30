@@ -2573,10 +2573,64 @@ static void config_set_from_file(struct config_value *value, const struct config
 keep a setting watch this, to read it again */
 static volatile unsigned long config_change_count;
 
+/* the settings by name's hash, made the first time one is looked for: the
+game asks for settings by name many times a frame (every config_string,
+config_boolean...), each a walk of the whole table otherwise. Open
+addressing, a slot an index plus one (0 empty) */
+enum
+{
+	CONFIG_NAME_SLOTS = 2048,
+};
+static unsigned short config_name_slots[CONFIG_NAME_SLOTS];
+static int config_names_hashed;
+/* (half full at most: a name's probe is short) */
+typedef char config_name_slots_room[NUMBER_OF_CONFIG_SETTINGS < CONFIG_NAME_SLOTS / 2 ? 1 : -1];
+
+static unsigned long config_name_hash(const char *name)
+{
+	unsigned long hash = 2166136261UL;
+
+	while (*name)
+		hash = (hash ^ (unsigned char)*name++) * 16777619UL;
+	return hash;
+}
+
+/* (any thread may be first: each makes the same table, and it is taken
+only once whole) */
+static void config_names_hash(void)
+{
+	size_t index;
+
+	for (index = 0; index < NUMBER_OF_CONFIG_SETTINGS; index++)
+	{
+		unsigned long slot = config_name_hash(config_settings[index].name) % CONFIG_NAME_SLOTS;
+
+		while (config_name_slots[slot] && config_name_slots[slot] != index + 1)
+			slot = (slot + 1) % CONFIG_NAME_SLOTS;
+		config_name_slots[slot] = (unsigned short)(index + 1);
+	}
+	__atomic_store_n(&config_names_hashed, 1, __ATOMIC_RELEASE);
+}
+
 static long config_setting_index(const char *name)
 {
 	size_t index;
 
+	if (!__atomic_load_n(&config_names_hashed, __ATOMIC_ACQUIRE))
+		config_names_hash();
+	if (__atomic_load_n(&config_names_hashed, __ATOMIC_ACQUIRE))
+	{
+		unsigned long slot = config_name_hash(name) % CONFIG_NAME_SLOTS;
+
+		while (config_name_slots[slot])
+		{
+			index = config_name_slots[slot] - 1;
+			if (!strcmp(config_settings[index].name, name))
+				return (long)index;
+			slot = (slot + 1) % CONFIG_NAME_SLOTS;
+		}
+		return -1;
+	}
 	for (index = 0; index < NUMBER_OF_CONFIG_SETTINGS; index++)
 	{
 		if (!strcmp(config_settings[index].name, name))

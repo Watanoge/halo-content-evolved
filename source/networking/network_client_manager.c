@@ -2734,6 +2734,12 @@ static boolean add_advertised_game(
 
 	if (advertised_game)
 	{
+		/* port: what the log said of it before (a host advertises every two
+		seconds: said again only when new, or when it changed) */
+		boolean said_before = advertised_game->valid && advertised_game->open == open &&
+			advertised_game->player_count == advertisement->player_count &&
+			advertised_game->machine_count == advertisement->machine_count;
+
 		advertised_game->valid = TRUE;
 		advertised_game->key = advertisement->key;
 		advertised_game->key_id = advertisement->key_id;
@@ -2800,13 +2806,16 @@ static boolean add_advertised_game(
 
 		success = TRUE;
 
-		network_event(
-			"there is %s %s net game with %d players and %d machines",
-			advertised_game->open ? "an open" : "a closed",
-			advertised_game->platform == _network_game_platform_xbox ? "XBox" :
-				(advertised_game->platform == _network_game_platform_pc ? "PC" : "<unknown platform>"),
-			advertised_game->player_count,
-			advertised_game->machine_count);
+		if (!said_before)
+		{
+			network_event(
+				"there is %s %s net game with %d players and %d machines",
+				advertised_game->open ? "an open" : "a closed",
+				advertised_game->platform == _network_game_platform_xbox ? "XBox" :
+					(advertised_game->platform == _network_game_platform_pc ? "PC" : "<unknown platform>"),
+				advertised_game->player_count,
+				advertised_game->machine_count);
+		}
 	}
 	else
 	{
@@ -3006,7 +3015,16 @@ static boolean network_game_client_idle_searching(
 						0);
 					if (success == TRUE)
 					{
-						network_event("sent out a broadcast game search packet");
+						/* port: once a minute at most (one goes every two
+						seconds while the game list is up: debug.txt was a line
+						of it each time) */
+						static unsigned long said_time = 0;
+
+						if (!said_time || now - said_time >= 60000)
+						{
+							said_time = now ? now : 1;
+							network_event("sent out a broadcast game search packet");
+						}
 						client->last_broadcast_search_time = now;
 					}
 					else
