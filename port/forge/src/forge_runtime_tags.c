@@ -284,7 +284,6 @@ static void forge_pack_donor_close(void)
 
 extern long port_tag_profiles_baked_build(const long *profiles, const long *tags, long count, const char *archive);
 extern long port_tag_profiles_baked_build_local(const long *profiles, const long *tags, long count, const char *archive);
-extern int port_tag_profiles_tag_mcc_own(long profile, long tag);
 extern const char *port_tag_profiles_folder(long profile);
 extern unsigned long port_tag_profiles_tag_size(long profile, long tag);
 extern unsigned long port_tag_profiles_tag_signature(long profile, long tag);
@@ -5749,6 +5748,53 @@ static int try_resolve_clean_ce_map_by_stem(char const *stem, char *out_path, si
 	return 0;
 }
 
+/* whether a save can be made on the clean base map at `clean_path` rather
+than over the saved map it was opened from: each object placed has its tag
+in that base, in the Forge palette's pack (copied by name as the level
+loads), or in the Tag Injector's profiles (baked with the save). A save over
+the saved map keeps the copies of its names and scenario blocks each save
+before made, which use up Custom Edition's 23 MB of tag space a little more
+each save; one on the base is the base and the edits, however often it is
+saved. A map of before whose objects were baked into its tags alone (by
+saves of before) is saved over itself */
+static int forge_saved_objects_obtainable(char const *clean_path)
+{
+	struct forge_scenario_edit_state const *edits = &g_forge.edit_state;
+	long baked = tag_injector_level_baked_profile();
+	long playing = tag_injector_level_profile();
+	void *tags = forge_map_file_tags_open(clean_path);
+	int obtainable = tags != NULL;
+	int i;
+
+	for (i = 0; obtainable && i < edits->placed_object_count; i++)
+	{
+		struct forge_placed_object_entry const *po = &edits->placed_objects[i];
+		int found = 0;
+		int c;
+
+		if (!po->tag_path[0] || po->x < -90000.0f)
+			continue;
+		found = forge_map_file_tags_has_object(tags, po->group_tag, po->category, po->tag_path);
+		for (c = 0; !found && c < g_forge.catalog_count; c++)
+		{
+			found = g_forge.catalog[c].pad && g_forge.catalog[c].group_tag == po->group_tag &&
+				!_stricmp(g_forge.catalog[c].tag_path, po->tag_path);
+		}
+		if (!found && baked != NONE)
+			found = port_tag_profiles_tag_find(baked, po->group_tag, po->tag_path) != NONE;
+		if (!found && playing != NONE)
+			found = port_tag_profiles_tag_find(playing, po->group_tag, po->tag_path) != NONE;
+		if (!found)
+		{
+			error(_error_silent, "forge: save: %s is in the saved map alone (baked by a save of before): saved over "
+				"the saved map, not its base %s", po->tag_path, clean_path);
+			obtainable = 0;
+		}
+	}
+	forge_map_file_tags_close(tags);
+	return obtainable;
+}
+
 static void resolve_current_base_map_path(char *out_path, size_t out_sz)
 {
 	char const *ce_loaded = custom_edition_cache_loaded_path();
@@ -5767,7 +5813,7 @@ static void resolve_current_base_map_path(char *out_path, size_t out_sz)
 			if (extract_embedded_forge_base_map_stem(rel_ce, base_stem, sizeof(base_stem)) &&
 				_stricmp(base_stem, rel_ce) != 0 &&
 				try_resolve_clean_ce_map_by_stem(base_stem, clean_candidate, sizeof(clean_candidate)) &&
-				map_file_has_equal_tag_count(rel_ce, clean_candidate))
+				(map_file_has_equal_tag_count(rel_ce, clean_candidate) || forge_saved_objects_obtainable(clean_candidate)))
 			{
 				snprintf(out_path, out_sz, "%s", clean_candidate);
 				return;
@@ -5789,12 +5835,33 @@ static void resolve_current_base_map_path(char *out_path, size_t out_sz)
 			map_leaf = slash + 1;
 
 		snprintf(candidate, sizeof(candidate), "custom_maps/%s.map", map_leaf);
+		/* (an Xbox level, no Custom Edition map loaded: its own map is the
+		base, never a Custom Edition map of its name (Halo CE's sidewinder.map
+		in custom_maps or the install), whose objects, teleporters and
+		vehicles are not the Xbox level's) */
+		if (!(ce_loaded && ce_loaded[0]))
+		{
+			snprintf(candidate, sizeof(candidate), "maps/%s.map", map_leaf);
+			if ((f = fopen(candidate, "rb")) != NULL)
+			{
+				fclose(f);
+				snprintf(out_path, out_sz, "%s", candidate);
+				return;
+			}
+			snprintf(candidate, sizeof(candidate), "custom_maps/%s.map", map_leaf);
+			if (!is_ce_v609_map_file(candidate) && (f = fopen(candidate, "rb")) != NULL)
+			{
+				fclose(f);
+				snprintf(out_path, out_sz, "%s", candidate);
+				return;
+			}
+		}
 		if (is_ce_v609_map_file(candidate))
 		{
 			if (extract_embedded_forge_base_map_stem(candidate, base_stem, sizeof(base_stem)) &&
 				_stricmp(base_stem, map_leaf) != 0 &&
 				try_resolve_clean_ce_map_by_stem(base_stem, clean_candidate, sizeof(clean_candidate)) &&
-				map_file_has_equal_tag_count(candidate, clean_candidate))
+				(map_file_has_equal_tag_count(candidate, clean_candidate) || forge_saved_objects_obtainable(clean_candidate)))
 			{
 				snprintf(out_path, out_sz, "%s", clean_candidate);
 				return;
@@ -6506,13 +6573,14 @@ static void forge_saved_markers_apply(char const *text);
 
 /* ---------- a saved map's tags its bake could not hold
 
-MCC's own content never leaves the machine it was taken on (its EULA), so a
-map's bake leaves out any placed object or AI spawn's actor or weapon taken
-out of an MCC map (port_tag_profiles_baked_build). The save names each
-instead (LOCAL_TAG|group|profile folder|path), and a level of the map reads
-them from this machine's own profiles: the map's bake and these, copied
-together once into a bake of this machine's alone (.baked/l<id>), never
-sent anywhere. A machine without them plays the map without them */
+Saves of before left MCC's own content out of a map's bake (any placed
+object or AI spawn's actor or weapon taken out of an MCC map) and named each
+instead (LOCAL_TAG|group|profile folder|path); a save now bakes it with the
+rest (forge_baked_archive_make), so the map is whole by itself. A level of a
+map of before reads the named ones from this machine's own profiles: the
+map's bake and these, copied together once into a bake of this machine's
+alone (.baked/l<id>). A machine without them plays the map without them,
+and a save on it keeps their lines for the machines that have them */
 #define FORGE_MAX_LOCAL_TAGS 256
 
 struct forge_local_tag
@@ -6676,19 +6744,6 @@ void forge_level_local_tags_clear(void)
 	s_level_local_tag_count = 0;
 }
 
-/* the profile folder the level's save named for a local tag, "" for none */
-static char const *forge_local_tag_folder(uint32_t group_tag, char const *path)
-{
-	int i;
-
-	for (i = 0; i < s_level_local_tag_count; i++)
-	{
-		if (s_level_local_tags[i].group_tag == group_tag && !_stricmp(s_level_local_tags[i].path, path))
-			return s_level_local_tags[i].folder;
-	}
-	return "";
-}
-
 long forge_level_baked_open(char const *scenario_name)
 {
 	FILE *f = forge_saved_map_open(scenario_name);
@@ -6730,10 +6785,9 @@ long forge_level_baked_open(char const *scenario_name)
 	return profile;
 }
 
-/* the LOCAL_TAG lines of a save (forge_level_local_tags_add): what is placed
-and the AI spawns use that the bake leaves out as MCC's own content, each
-once, into `text`; and those a level of the map named but this machine has
-not got, kept for the machines that have. Its length */
+/* the LOCAL_TAG lines of a save (forge_level_local_tags_add): those a level
+of the map named that this machine has not got, kept for the machines that
+have, each once, into `text`. Its length */
 int forge_baked_local_lines(struct forge_scenario_edit_state const *edits, char *text, unsigned long text_size)
 {
 	long baked = tag_injector_level_baked_profile();
@@ -6780,15 +6834,10 @@ int forge_baked_local_lines(struct forge_scenario_edit_state const *edits, char 
 			tag = is_setting ? forge_map_settings_profile_tag(playing, group, name) :
 				port_tag_profiles_tag_find(playing, group, name);
 		}
-		if (tag != NONE && port_tag_profiles_tag_mcc_own(profile, tag))
-		{
-			folder = forge_local_tag_folder(group, name);
-			/* (a regular profile's folder: a level's bake or a share is no
-			profile of anyone's) */
-			if (!folder[0] && profile == playing && port_tag_profiles_folder(profile)[0] != '.')
-				folder = port_tag_profiles_folder(profile);
-		}
-		else if (tag == NONE)
+		/* (MCC's own content found is baked with the rest now,
+		forge_baked_archive_make: a line only for what this machine has not
+		got, named by a save of before) */
+		if (tag == NONE)
 		{
 			int known;
 
@@ -6895,7 +6944,9 @@ int forge_baked_archive_make(
 	if (count)
 	{
 		port_tag_profiles_baked_scratch_path(path, path_size);
-		made = port_tag_profiles_baked_build(profiles, tags, count, path);
+		/* (MCC's own content too: the map is whole without the profiles it
+		was made with, which is the user's choice for Forge maps) */
+		made = port_tag_profiles_baked_build_local(profiles, tags, count, path);
 	}
 	free(profiles);
 	free(tags);

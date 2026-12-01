@@ -1094,6 +1094,16 @@ static void add_weapon(struct weapon_choice *choice, long datum, int pool, int t
 	if (choice->count >= WEAPON_MAX || datum == NONE || !tag_index_is_group(datum, WEAPON_DEFINITION_TAG) ||
 		!weapon_pool_allows(pool, type, weapon_kind(tag_get_name(datum)), for_pickups))
 		return;
+	/* (a player's, lying about or a loadout: never one without a first-person
+	model or animations, an AI's own the Tag Injector added with it) */
+	if (for_pickups)
+	{
+		struct weapon_definition const *definition = weapon_definition_get(datum);
+
+		if (definition->weapon.interface_definition.first_person_model.index == NONE ||
+			definition->weapon.interface_definition.first_person_animations.index == NONE)
+			return;
+	}
 	for (index = 0; index < choice->count; index++)
 	{
 		if (choice->definitions[index] == datum)
@@ -2783,6 +2793,10 @@ void randomizer_tags_loaded(char const *scenario_name)
 	{
 		campaign_profile = tag_campaign_level_profile_shared(tag_multiplayer_campaign_level_profile(scenario_name),
 			network_game_distributed_client() ? NONE : tag_multiplayer_game_campaign_profile());
+		/* (the host's, whose share could not be made: its own profile, as
+		played alone, rather than the randomizer's settings in its place) */
+		if (campaign_profile == NONE && !network_game_distributed_client() && tag_multiplayer_campaign_hosted())
+			campaign_profile = tag_campaign_level_profile_hosted(tag_multiplayer_game_campaign_profile());
 	}
 	if (campaign_profile != NONE)
 	{

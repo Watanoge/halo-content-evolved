@@ -278,6 +278,13 @@ int forge_export_mcc_scenario_map(
 	char const *output_map_name,
 	char const *output_map_path);
 
+/* A Custom Edition map file's tags (NULL: none, or not one), asked whether
+it has the tag an object placed is made of (its group sorted by its category,
+as a save sorts it) */
+void *forge_map_file_tags_open(char const *path);
+int forge_map_file_tags_has_object(void *tags, uint32_t group_tag, int32_t category, char const *tag_path);
+void forge_map_file_tags_close(void *tags);
+
 /* Loads 2D floorplan collision edges and initial scenario placements from any CE (v609) or PC (v7) .map file */
 int forge_load_map_blueprint(
 	char const *map_path,

@@ -4563,6 +4563,15 @@ static void player_examine_nearby_item(
 		}
 
 		weapon_definition = weapon_definition_get(weapon->definition_index);
+		/* port: a weapon without a first-person model or animations (a
+		Hunter's arm, a Flood form's spikes: an AI's that the Tag Injector
+		added with it) is never a player's, whose first-person view would
+		read what it has not got (first_person_weapons.c) */
+		if (weapon_definition->weapon.interface_definition.first_person_model.index == NONE ||
+			weapon_definition->weapon.interface_definition.first_person_animations.index == NONE)
+		{
+			return;
+		}
 		weapon_trigger_active =
 			TEST_FLAG(unit->unit.control_flags, _unit_control_weapon_primary_trigger_bit) ||
 			TEST_FLAG(unit->unit.control_flags, _unit_control_weapon_secondary_trigger_bit);

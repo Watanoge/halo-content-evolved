@@ -448,6 +448,19 @@ void console_startup(
 		while (fgets(buffer, NUMBEROF(buffer)-1, file))
 		{
 			strtok(buffer, "\r\n\t");
+			/* port: a comment (#, ; or //) or an empty line is no command, as
+			a dedicated server's init file has them (server_console.c) */
+			{
+				char const *start = buffer;
+
+				while (*start == ' ')
+					start++;
+				if (!*start || *start == '\r' || *start == '\n' || *start == '#' || *start == ';' ||
+					(start[0] == '/' && start[1] == '/'))
+				{
+					continue;
+				}
+			}
 			newest_previous_command_index = (console_globals.newest_previous_command_index + 1) % MAXIMUM_NUMBER_OF_PREVIOUS_COMMANDS;
 
 			console_globals.newest_previous_command_index = newest_previous_command_index;

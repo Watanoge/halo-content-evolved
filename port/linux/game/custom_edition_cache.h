@@ -188,6 +188,18 @@ boolean custom_edition_cache_present(
 	char *message,
 	long message_size);
 
+/* port: whether a Custom Edition cache that is not yet a file (`source`, a
+map Forge built in memory: port/forge/src/forge_cache_builder.c) loads as the
+level would: its tag data and the tags it keeps in the resource maps fit below
+its structure BSPs, and the rest of custom_edition_cache_load's checks. When
+not, `message` (`message_size` characters) says why. TRUE when it cannot be
+told (no memory for the check). */
+struct cache_file_source;
+boolean custom_edition_cache_source_loads(
+	struct cache_file_source *source,
+	char *message,
+	long message_size);
+
 /* The scenario type of the Custom Edition cache at `path`: a campaign map's
 (_scenario_type_solo, played alone or as network co-op) or a multiplayer
 map's, or another; NONE if it is no Custom Edition cache (nor an Xbox

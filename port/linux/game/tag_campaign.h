@@ -92,6 +92,12 @@ nothing: the host's objects and actors are its) */
 long tag_campaign_level_profile_shared(
 	long profile,
 	long campaign_profile);
+/* ... a co-op game's host's, when its share could not be made (every tag of
+its profile MCC's own content, which stays on this machine:
+port_tag_profiles_shared_build): the campaign profile `campaign_profile`
+played as alone, from the host's own profile (NONE: not there) */
+long tag_campaign_level_profile_hosted(
+	long campaign_profile);
 void tag_campaign_level_loaded(
 	long profile,
 	long const *roots,

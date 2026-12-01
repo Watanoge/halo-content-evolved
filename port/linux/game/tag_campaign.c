@@ -505,10 +505,32 @@ static void campaign_players_set(
 #endif
 }
 
+static long level_profile_of(
+	long campaign_profile);
+
 long tag_campaign_level_profile(
 	void)
 {
-	long campaign_profile = tag_campaign_profile_chosen();
+	return level_profile_of(tag_campaign_profile_chosen());
+}
+
+long tag_campaign_level_profile_hosted(
+	long campaign_profile)
+{
+	long profile = level_profile_of(campaign_profile);
+
+	if (profile != NONE)
+	{
+		error(_error_silent, "tag campaign: the co-op game's share of %s's tags is not there (none of them could be "
+			"shared: MCC's own content stays on this machine): the host plays its own, and machines that join see "
+			"the level without them", port_tag_campaign_profiles_name(campaign_profile));
+	}
+	return profile;
+}
+
+static long level_profile_of(
+	long campaign_profile)
+{
 	long profile;
 
 	tag_campaign_level_shared = FALSE;

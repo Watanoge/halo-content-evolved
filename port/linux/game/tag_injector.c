@@ -503,10 +503,6 @@ struct injected_bundle
 	long profile;
 	long profile_tag;
 	boolean beside;
-	/* an AI's (an actor variant's bundle) that carries weapons a player
-	could not hold: they are left out, and it is added unarmed of them
-	(its loadout, or the randomizer, arms it) */
-	boolean drops_weapons;
 };
 
 /* ---------- globals */
@@ -1039,15 +1035,14 @@ static boolean bundle_weapon_unholdable(
 }
 
 /* whether every weapon a bundle would add can be held (a bundle's
-references name its own tags, or none); an AI's that cannot are left out
-of it instead (drops_weapons), the AI added without them */
+references name its own tags, or none); an AI's own that cannot are added
+with it, which it shoots and no player takes up */
 static boolean bundle_weapons_holdable(
 	struct injected_bundle *bundle)
 {
 	long bundle_index;
 	unsigned long root_group;
 
-	bundle->drops_weapons = FALSE;
 	if (bundle->loaded.tag_count <= 0)
 		return TRUE;
 	root_group = bundle_tag_group(&bundle->loaded, 0);
@@ -1061,13 +1056,11 @@ static boolean bundle_weapons_holdable(
 	{
 		if (!bundle_weapon_unholdable(bundle, bundle_index))
 			continue;
+		/* (an AI's own weapon, which no player holds: a Hunter's arm, a Flood
+		form's spikes. The AI is added with it, and shoots it; a player never
+		takes it up (players.c's player_examine_nearby_item)) */
 		if (bundle_index > 0 && (root_group == 'actv' || root_group == BIPED_GROUP_TAG))
-		{
-			error(_error_silent, "tag injector: the weapon '%s' has no first-person model or animations: %s is added "
-				"without it", bundle_tag_name(&bundle->loaded, bundle_index), bundle_tag_name(&bundle->loaded, 0));
-			bundle->drops_weapons = TRUE;
 			continue;
-		}
 		error(_error_silent, "tag injector: the weapon '%s' has no first-person model or animations: it cannot be "
 			"held", bundle_tag_name(&bundle->loaded, bundle_index));
 		return FALSE;
@@ -5494,8 +5487,7 @@ long tag_injector_tags_read(
 			long known;
 
 			if (bundle_tag_group(&bundle->loaded, tag) != WEAPON_DEFINITION_TAG ||
-				bundle_tag_kept(bundle, WEAPON_DEFINITION_TAG, bundle_tag_name(&bundle->loaded, tag)) ||
-				(bundle->drops_weapons && bundle_weapon_unholdable(bundle, tag)))
+				bundle_tag_kept(bundle, WEAPON_DEFINITION_TAG, bundle_tag_name(&bundle->loaded, tag)))
 				continue;
 			hud = weapon_stock_hud(bundle, tag);
 			if (hud == NONE || tag_loaded(WEAPON_HUD_INTERFACE_GROUP_TAG, stock_huds[hud].tag) != NONE)
@@ -5638,10 +5630,6 @@ long tag_injector_tags_load(
 					continue;
 				}
 			}
-			/* (an AI's weapon a player could not hold: left out, what names
-			it naming none) */
-			if (bundle->drops_weapons && bundle_weapon_unholdable(bundle, tag))
-				continue;
 			/* (the level's own, or one a bundle added before) */
 			if (group_left_out(group_tag) || datum != NONE)
 			{

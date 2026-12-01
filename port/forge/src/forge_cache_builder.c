@@ -44,6 +44,13 @@ extern void *custom_edition_sounds_encode(
 	long rate,
 	long encoded_rate,
 	unsigned long *encoded_bytes);
+/* whether a save on a Custom Edition base bakes the objects of other maps
+into its tags (forge_export_scenario_map): no, they are made as the level
+loads, from the tags saved beside them */
+#define FORGE_CE_BAKE_OBJECTS 0
+
+/* (custom_edition_cache.c: whether a map built in memory loads) */
+extern boolean custom_edition_cache_source_loads(struct cache_file_source *source, char *message, long message_size);
 extern void platform_translate_path(char const *xbox_path, char *out_path, unsigned long out_size);
 
 #include <ctype.h>
@@ -929,6 +936,51 @@ static int32_t src_map_find_tag_or_variant(
 		}
 	}
 	return -1;
+}
+
+/* a map file's tags, asked whether it has the tag an object placed is made
+of, its group as a save sorts it (forge_export_scenario_map): a save's
+resolve_current_base_map_path asks a clean base map whether it holds what
+the save placed */
+void *forge_map_file_tags_open(char const *path)
+{
+	struct forge_source_map *map = (struct forge_source_map *)calloc(1, sizeof(*map));
+
+	if (map && (!forge_source_map_open(path, map) || map->version != CACHE_VERSION_CE))
+	{
+		if (map->data)
+			forge_source_map_close(map);
+		free(map);
+		map = NULL;
+	}
+	return map;
+}
+
+int forge_map_file_tags_has_object(void *tags, uint32_t group_tag, int32_t category, char const *tag_path)
+{
+	struct forge_source_map const *map = (struct forge_source_map const *)tags;
+	uint32_t g = group_tag;
+
+	if (!map)
+		return 0;
+	if (g == 'mach' || g == 'lifi' || g == 'ctrl' || g == 'effe' || g == 'deca')
+		;
+	else if (g == 'scen' || category == _forge_object_scenery) g = 'scen';
+	else if (g == 'bipd' || category == _forge_object_biped) g = 'bipd';
+	else if (g == 'vehi' || category == _forge_object_vehicle) g = 'vehi';
+	else if (g == 'weap' || category == _forge_object_weapon) g = 'weap';
+	else if (g == 'eqip' || category == _forge_object_equipment) g = 'eqip';
+	return src_map_find_tag_or_variant(map, g, tag_path) >= 0;
+}
+
+void forge_map_file_tags_close(void *tags)
+{
+	struct forge_source_map *map = (struct forge_source_map *)tags;
+
+	if (!map)
+		return;
+	forge_source_map_close(map);
+	free(map);
 }
 
 static uint32_t inplace_append_scenario_element(
@@ -4417,8 +4469,21 @@ static int32_t out_map_bake_xbox_tag_closure(
 		if (i == 0 && is_red_beam_variant)
 			snprintf(xt->name, sizeof(xt->name), "%s", pobj->tag_path);
 
-		existing = (i > 0 && dst_grp != 'bitm' && dst_grp != 'snd!')
-			? out_map_find_tag(out, tag_data_offset, dst_grp, xt->name) : -1;
+		if (i > 0 && (dst_grp == 'bitm' || dst_grp == 'snd!'))
+		{
+			/* (an Xbox bitmap or sound is baked under its name and "__xbox",
+			apart from the level's own of its path: one another object baked
+			already, now or in an earlier save of the map, is used again
+			rather than baked once more with its pixels or samples) */
+			char xbox_name[256];
+
+			snprintf(xbox_name, sizeof(xbox_name), "%s__xbox", xt->name);
+			existing = out_map_find_tag(out, tag_data_offset, dst_grp, xbox_name);
+		}
+		else
+		{
+			existing = (i > 0) ? out_map_find_tag(out, tag_data_offset, dst_grp, xt->name) : -1;
+		}
 		if (is_red_beam_variant &&
 			(dst_grp == 'mod2' || dst_grp == 'sotr' || dst_grp == 'ligh' || dst_grp == 'lens' || dst_grp == 'bitm'))
 		{
@@ -5765,9 +5830,9 @@ static int append_forge_map_metadata_and_preview_trailer(
 		free(route_lines);
 	}
 
-	/* (the tags the bake leaves out, MCC's own content: each machine reads
-	them from its own profiles, forge_level_local_tags_add) */
-	if (edits && !ce_base_map && state_buf.data)
+	/* (the tags of before the bake held MCC's own content too: named, each
+	machine reading them from its own profiles, forge_level_local_tags_add) */
+	if (edits && state_buf.data)
 	{
 		char *local_lines = (char *)malloc(0x20000u);
 		int local_length = local_lines ? forge_baked_local_lines(edits, local_lines, 0x20000u) : 0;
@@ -5779,7 +5844,10 @@ static int append_forge_map_metadata_and_preview_trailer(
 		}
 		free(local_lines);
 	}
-	if (edits && !ce_base_map &&
+	/* (a Custom Edition base's too: what is placed of the Tag Injector's
+	profiles is in the map, beside its tags, not in them, whose room below the
+	structure BSP is Custom Edition's 23 MB) */
+	if (edits &&
 		forge_baked_archive_make(edits, baked_path, sizeof(baked_path), baked_id, sizeof(baked_id), &baked_size) &&
 		baked_size)
 	{
@@ -6381,6 +6449,7 @@ int forge_export_scenario_map(
 	uint8_t *prev_media_buf = NULL;
 	uint32_t prev_media_size = 0;
 	char *prev_state_text = NULL;
+	int base_opened;
 	int32_t i, j;
 	FILE *f;
 
@@ -6393,16 +6462,23 @@ int forge_export_scenario_map(
 	FORGE_MKDIR("custom_maps");
 
 	/* Ensure we open a Custom Edition (v609) base map container matching the current map (or fall back to OpenCE's Xbox v5 map) */
-	if (!forge_source_map_open(base_map_path, &base_map) || base_map.version != CACHE_VERSION_CE)
+	base_opened = forge_source_map_open(base_map_path, &base_map);
+	if (!base_opened || base_map.version != CACHE_VERSION_CE)
 	{
 		char want_file[128];
 		char h_xbox[160];
 		char cand_path[512];
+		int xbox_base = base_opened && base_map.version == CACHE_VERSION_XBOX;
 		forge_extract_basename(base_map_path, want_file, sizeof(want_file));
 		if (base_map.data)
 			forge_source_map_close(&base_map);
 		if (!want_file[0])
 			snprintf(want_file, sizeof(want_file), "bloodgulch.map");
+		/* (an Xbox map is saved on itself: a Custom Edition map of its name,
+		Halo CE's sidewinder.map, has other objects, teleporters and
+		vehicles than the Xbox level edited) */
+		if (xbox_base)
+			return forge_build_xbox_flg1_map(want_file, base_map_path, output_map_name, edits);
 
 		snprintf(h_xbox, sizeof(h_xbox), "h:\\maps\\%s", want_file);
 		platform_translate_path(h_xbox, cand_path, sizeof(cand_path));
@@ -6498,8 +6574,16 @@ int forge_export_scenario_map(
 	buf_init(&extra_strips, 32768u);
 	cb_reset_deferred_media();
 
-	/* Pre-scan non-native placed objects and collect their .ocetags or Xbox model vertices & triangle strips */
-	if (edits && edits->placed_object_count > 0 && orig_vtx_off >= 0x800u && orig_idx_off <= base_map.tag_data_offset)
+	/* Pre-scan non-native placed objects and collect their .ocetags or Xbox model vertices & triangle strips.
+	 * port: no more. An object of another map is no longer baked into the map's
+	 * tags, whose room below the structure BSP is Custom Edition's 23 MB: its
+	 * OBJECT line says it is not in the map, and the level makes it as it
+	 * loads, a palette object's tag copied from the player's own Xbox maps by
+	 * name, a Tag Injector profile's from the tags saved with the map
+	 * (BAKED_TAGS, forge_baked_archive_make). Objects baked by saves of
+	 * before stay in the map's tags (the base map's own, to a save over it) */
+	if (FORGE_CE_BAKE_OBJECTS && edits && edits->placed_object_count > 0 && orig_vtx_off >= 0x800u &&
+		orig_idx_off <= base_map.tag_data_offset)
 	{
 		pending_objs = (struct forge_pending_bake_obj *)calloc(128, sizeof(struct forge_pending_bake_obj));
 		if (pending_objs)
@@ -7218,6 +7302,24 @@ int forge_export_scenario_map(
 				buf_free(&out);
 				forge_source_map_close(&base_map);
 				return 0;
+			}
+			/* and that it loads: the objects baked into it (their tags, and
+			what they name) must leave its tag data and the tags it keeps in
+			bitmaps.map and sounds.map below its structure BSP, Custom
+			Edition's 23 MB, or the map saved over the one that played could
+			never be played again. The file on disk stays as it was. */
+			{
+				char why[256];
+
+				if (!custom_edition_cache_source_loads(&mem_src, why, sizeof(why)))
+				{
+					error(_error_silent, "forge: '%s' is not saved: the map would not load: %s; remove some of the objects of other maps placed in it",
+						output_map_name, why);
+					free(pending_objs);
+					buf_free(&out);
+					forge_source_map_close(&base_map);
+					return 0;
+				}
 			}
 		}
 	}

@@ -1122,6 +1122,66 @@ static void custom_edition_cache_report_log(
 
 /* ---------- public code */
 
+boolean custom_edition_cache_source_loads(
+	struct cache_file_source *source,
+	char *message,
+	long message_size)
+{
+	struct custom_edition_file files[NUMBER_OF_RESOURCE_MAP_TYPES];
+	struct resource_map storage[NUMBER_OF_RESOURCE_MAP_TYPES];
+	struct resource_map *maps[NUMBER_OF_RESOURCE_MAP_TYPES];
+	struct custom_edition_load_report *report;
+	uint8_t *tag_cache;
+	enum cache_file_status status;
+	short type;
+
+	if (message && message_size > 0)
+		message[0] = 0;
+	memset(files, 0, sizeof(files));
+	memset(maps, 0, sizeof(maps));
+	report = calloc(1, sizeof(*report));
+	tag_cache = malloc(CUSTOM_EDITION_TAG_CACHE_BYTES);
+	if (!report || !tag_cache)
+	{
+		free(report);
+		free(tag_cache);
+		return TRUE;
+	}
+	for (type = _resource_map_bitmaps; type < NUMBER_OF_RESOURCE_MAP_TYPES; type++)
+	{
+		char resource_path[MAP_PATH_SIZE];
+
+		if (!custom_edition_resource_map_path((enum resource_map_type)type, resource_path) ||
+			!custom_edition_file_open(&files[type], resource_path))
+		{
+			continue;
+		}
+		if (resource_map_open(&files[type].source, (enum resource_map_type)type, &storage[type]) == _cache_file_status_ok)
+		{
+			maps[type] = &storage[type];
+		}
+	}
+	status = custom_edition_cache_load(source, maps, tag_cache, CUSTOM_EDITION_TAG_CACHE_BYTES, report);
+	if (status != _cache_file_status_ok && message && message_size > 0)
+	{
+		snprintf(message, (size_t)message_size, "%s (tag %ld, 0x%08lX; 0x%lX bytes of tag data, 0x%lX of resource map tags, 0x%lX the most)",
+			cache_file_status_describe(status), (long)report->problem_tag_index, (unsigned long)report->problem_location,
+			(unsigned long)report->tag_data_bytes, (unsigned long)report->resource_tag_bytes,
+			(unsigned long)(report->lowest_structure_bsp_address ?
+				report->lowest_structure_bsp_address - CUSTOM_EDITION_TAG_CACHE_ADDRESS : CUSTOM_EDITION_TAG_CACHE_BYTES));
+	}
+	for (type = _resource_map_bitmaps; type < NUMBER_OF_RESOURCE_MAP_TYPES; type++)
+	{
+		if (maps[type])
+			resource_map_close(maps[type]);
+		custom_edition_file_close(&files[type]);
+	}
+	free(tag_cache);
+	free(report);
+
+	return status == _cache_file_status_ok;
+}
+
 boolean custom_edition_cache_refuse(
 	void const *header,
 	char const *build,
