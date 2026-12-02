@@ -70,6 +70,11 @@ long halo_screen_ui_offset_current(void);
 #include "../src/steam_downloads.h"
 #include "debug_report.h"
 #include "tag_files_upload.h"
+#include "halo_overlay_menu.h"
+#include "halo_upload_popup.h"
+#include "halo_ui_pointer.h"
+
+long halo_screen_width(void);
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -6175,17 +6180,168 @@ void social_menu_join_draw(
 		_campaign_score_text_center, &grey);
 }
 
-/* ---------- an upload's panel
+/* ---------- a transfer's panel
 
-A problem report's debug.txt (debug_report.c) or a tag profile's files
-(tag_files_upload.c) being sent: a panel as a join's (social_menu_join_draw),
-with how far it is (a report's one request runs its bar), and how it ended,
-for a few seconds. The game goes on under it. */
+A problem report's files being sent (debug_report.c), a tag profile's files
+being uploaded (tag_files_upload.c) or downloaded (tag_rebuild.c's): a
+panel in the middle of the screen, the screen dimmed behind it, as a join's
+(social_menu_join_draw), with how far it is (a report's requests run their
+bar) and how it ended. While it is up it takes the input
+(halo_upload_popup.h): B or Escape cancels; ended, A, B, Enter, Escape or a
+click on its button closes it. */
 
 enum
 {
-	SOCIAL_UPLOAD_PANEL_WIDTH = 380,
+	SOCIAL_UPLOAD_PANEL_WIDTH = 400,
 };
+
+enum
+{
+	_social_upload_none,
+	_social_upload_report,
+	_social_upload_files,
+	_social_upload_download,
+};
+
+/* (where its button was drawn, in the menus' 480 lines, for a click) */
+static struct
+{
+	real x0, y0, x1, y1;
+	boolean drawn;
+	unsigned long pad_held[4];
+} social_upload;
+
+/* the transfer shown: its kind, heading, line, how far, and its state
+(working, done, failed: the *_status enums are alike) */
+static short social_upload_of(
+	char *heading,
+	long heading_size,
+	char *line,
+	long line_size,
+	real *done,
+	short *state)
+{
+	char name[64];
+
+	*done = 0.0f;
+	*state = debug_report_status(line, line_size, done);
+	if (*state != _debug_report_none)
+	{
+		snprintf(heading, (size_t)heading_size, "%s", *state == _debug_report_working ? "SENDING YOUR REPORT" :
+			*state == _debug_report_failed ? "REPORT NOT SENT" : "REPORT SENT");
+		return _social_upload_report;
+	}
+	*state = tag_files_upload_status(name, sizeof(name), line, line_size, done);
+	if (*state != _tag_files_status_none)
+	{
+		snprintf(heading, (size_t)heading_size, "%s %s", *state == _tag_files_status_working ? "UPLOADING" :
+			*state == _tag_files_status_failed ? "NOT UPLOADED:" : "UPLOADED:", name);
+		return _social_upload_files;
+	}
+	*state = tag_rebuild_files_status(name, sizeof(name), line, line_size, done);
+	if (*state != _tag_rebuild_files_none)
+	{
+		snprintf(heading, (size_t)heading_size, "%s %s", *state == _tag_rebuild_files_working ? "DOWNLOADING" :
+			*state == _tag_rebuild_files_failed ? "NOT DOWNLOADED:" : "DOWNLOADED:", name);
+		return _social_upload_download;
+	}
+	return _social_upload_none;
+}
+
+int social_menu_upload_modal(
+	void)
+{
+	char heading[96];
+	char line[200];
+	real done;
+	short state;
+
+	return social_upload_of(heading, sizeof(heading), line, sizeof(line), &done, &state) != _social_upload_none;
+}
+
+/* the panel's button pressed (A, B, Escape, Enter, a click): working, the
+transfer cancelled (`cancel` alone); ended, the panel closed */
+static void social_upload_press(
+	boolean cancel)
+{
+	char heading[96];
+	char line[200];
+	real done;
+	short state;
+	short kind = social_upload_of(heading, sizeof(heading), line, sizeof(line), &done, &state);
+	/* (the *_status enums alike: 1 working) */
+	boolean working = state == _debug_report_working;
+
+	if (kind == _social_upload_none || (working && !cancel))
+		return;
+	switch (kind)
+	{
+	case _social_upload_report:
+		if (working)
+			debug_report_cancel();
+		else
+			debug_report_dismiss();
+		break;
+	case _social_upload_files:
+		if (working)
+			tag_files_upload_cancel();
+		else
+			tag_files_upload_dismiss();
+		break;
+	case _social_upload_download:
+		if (working)
+			tag_rebuild_cancel();
+		else
+			tag_rebuild_files_dismiss();
+		break;
+	}
+	ui_play_audio_feedback_sound(working ? 3 /* back */ : 2 /* forward */);
+}
+
+unsigned char social_menu_upload_take_pad(
+	short port,
+	unsigned long buttons)
+{
+	unsigned long pressed;
+
+	if (port < 0 || port >= (short)NUMBEROF(social_upload.pad_held))
+		return FALSE;
+	if (!social_menu_upload_modal())
+	{
+		social_upload.pad_held[port] = buttons;
+		return FALSE;
+	}
+	pressed = buttons & ~social_upload.pad_held[port];
+	social_upload.pad_held[port] = buttons;
+	if (pressed & (1UL << HALO_OVERLAY_PAD_B))
+		social_upload_press(TRUE);
+	else if (pressed & ((1UL << HALO_OVERLAY_PAD_A) | (1UL << HALO_OVERLAY_PAD_START)))
+		social_upload_press(FALSE);
+	return TRUE;
+}
+
+void social_menu_upload_key(
+	int virtual_key)
+{
+	if (virtual_key == 0x1B /* escape */)
+		social_upload_press(TRUE);
+	else if (virtual_key == 0x0D /* return */ || virtual_key == ' ')
+		social_upload_press(FALSE);
+}
+
+void social_menu_upload_pointer(
+	struct halo_ui_pointer const *pointer)
+{
+	real x;
+	real y;
+
+	if (!pointer->left_clicks || !social_upload.drawn)
+		return;
+	x = (real)(pointer->click_x + (long)(halo_screen_width() - 640) / 2);
+	y = (real)pointer->click_y;
+	if (x >= social_upload.x0 && x <= social_upload.x1 && y >= social_upload.y0 && y <= social_upload.y1)
+		social_upload_press(TRUE);
+}
 
 void social_menu_upload_draw(
 	short screen_width,
@@ -6196,39 +6352,40 @@ void social_menu_upload_draw(
 	real_argb_color white;
 	real_argb_color blue;
 	real_argb_color red;
+	real_argb_color grey;
 	char heading[96];
-	char line[160];
-	char name[64];
+	char line[200];
 	real done = 0.0f;
-	boolean failed = FALSE;
-	boolean report = debug_report_status(line, sizeof(line), &done, &failed);
+	short state;
+	short kind = social_upload_of(heading, sizeof(heading), line, sizeof(line), &done, &state);
+	boolean working = state == _debug_report_working;
+	boolean failed = state == _debug_report_failed;
 	real scale;
 	real height;
 	real y;
 
-	if (!report && !tag_files_upload_status(name, sizeof(name), line, sizeof(line), &done, &failed))
-		return;
-	if (screen_width <= 0 || screen_height <= 0 || !card_font("ui\\small_ui", &text) ||
+	social_upload.drawn = FALSE;
+	if (kind == _social_upload_none || screen_width <= 0 || screen_height <= 0 || !card_font("ui\\small_ui", &text) ||
 		!card_font("ui\\large_ui", &title))
 	{
 		return;
 	}
-	if (report)
-		snprintf(heading, sizeof(heading), "%s", done < 0.0f ? "SENDING YOUR REPORT" : failed ? "REPORT NOT SENT" :
-			"REPORT SENT");
-	else
-		snprintf(heading, sizeof(heading), "%s %s", failed ? "FILES NOT SENT:" : done >= 1.0f ? "FILES SENT:" :
-			"UPLOADING", name);
 	card_color(&white, 1.0f, 1.0f, 1.0f);
 	card_color(&blue, 0.55f, 0.72f, 1.0f);
 	card_color(&red, 1.0f, 0.45f, 0.4f);
+	card_color(&grey, 0.65f, 0.65f, 0.65f);
+	/* (the screen behind dimmed) */
+	text.scale = 1.0f;
+	text.left = text.top = 0.0f;
+	text.width = screen_width;
+	campaign_score_panel_quad(&text, 0.0f, 0.0f, screen_width, screen_height, 0xB0000000);
+	/* (the panel, in the middle, in the screen's 480 lines) */
 	scale = (real)screen_height / 480.0f;
-	height = 14.0f + title.line_height + 10.0f + 2.0f * text.line_height + 12.0f;
+	height = 14.0f + title.line_height + 10.0f + 2.0f * text.line_height + 14.0f + 26.0f + 12.0f;
 	text.scale = title.scale = scale;
 	text.width = title.width = SOCIAL_UPLOAD_PANEL_WIDTH;
 	text.left = title.left = (screen_width - SOCIAL_UPLOAD_PANEL_WIDTH * scale) / 2.0f;
-	/* (the lower third: the menus behind it still seen) */
-	text.top = title.top = (real)screen_height * 0.68f - height * scale / 2.0f;
+	text.top = title.top = (screen_height - height * scale) / 2.0f;
 	campaign_score_panel_quad(&text, 0.0f, 0.0f, SOCIAL_UPLOAD_PANEL_WIDTH, height, CAMPAIGN_SCORE_CARD_FILL);
 	campaign_score_panel_frame(&text, 0.0f, 0.0f, SOCIAL_UPLOAD_PANEL_WIDTH, height, CAMPAIGN_SCORE_PANEL_EDGE);
 	y = 14.0f;
@@ -6241,7 +6398,7 @@ void social_menu_upload_draw(
 	{
 		real const bar_left = 40.0f;
 		real const bar_right = SOCIAL_UPLOAD_PANEL_WIDTH - 40.0f;
-		real bar_top = y + text.line_height + 6.0f;
+		real bar_top = y + text.line_height + 8.0f;
 
 		campaign_score_panel_quad(&text, bar_left, bar_top, bar_right, bar_top + 4.0f, 0x60FFFFFF);
 		if (done < 0.0f)
@@ -6257,6 +6414,23 @@ void social_menu_upload_draw(
 			campaign_score_panel_quad(&text, bar_left, bar_top, bar_left + (bar_right - bar_left) * MIN(done, 1.0f),
 				bar_top + 4.0f, failed ? 0xFFFF6A5A : 0xFF2896FF);
 		}
+	}
+	y += 2.0f * text.line_height + 14.0f;
+	/* (its button: CANCEL while it works, OK once it ended) */
+	{
+		real const width = 150.0f;
+		real const x0 = (SOCIAL_UPLOAD_PANEL_WIDTH - width) / 2.0f;
+
+		campaign_score_panel_quad(&text, x0, y, x0 + width, y + 24.0f, 0xFF16324F);
+		campaign_score_panel_frame(&text, x0, y, x0 + width, y + 24.0f, CAMPAIGN_SCORE_PANEL_EDGE);
+		campaign_score_panel_text(&text, working ? "B: CANCEL" : "A: OK", NULL, x0, x0 + width, y + 4.0f, 1.0f,
+			_campaign_score_text_center, working ? &grey : &white);
+		/* (in the menus' 480 lines, for a click) */
+		social_upload.x0 = text.left / scale + x0;
+		social_upload.x1 = social_upload.x0 + width;
+		social_upload.y0 = text.top / scale + y;
+		social_upload.y1 = social_upload.y0 + 24.0f;
+		social_upload.drawn = TRUE;
 	}
 }
 

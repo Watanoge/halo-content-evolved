@@ -1452,6 +1452,61 @@ void hud_zoomed_layout_end(
 	render.camera.window_bounds = *saved_window_bounds;
 }
 
+/* port: the rectangle a static element is drawn in, in the viewport's
+pixels, as hud_draw_static_element draws it (the universal HUD's text goes
+by the boxes it borrows: port/linux/game/universal_hud.c); FALSE when it
+has no bitmap */
+boolean hud_static_element_rectangle(
+	short local_player_index,
+	struct hud_absolute_placement_definition const *absolute_placement,
+	struct static_hud_element_definition const *static_element,
+	boolean in_multiplayer,
+	real_rectangle2d *rectangle)
+{
+	struct bitmap_group *bitmap_group;
+	struct bitmap_data *bitmap;
+	real_rectangle2d const *clip;
+	real_rectangle2d default_clip;
+	real_rectangle2d bounds;
+	boolean is_interface_bitmap;
+	point2d point;
+
+	if (static_element->interface_bitmap.index == NONE)
+		return FALSE;
+	bitmap_group = bitmap_group_get(static_element->interface_bitmap.index);
+	bitmap = bitmap_group ? bitmap_group_get_bitmap_from_sequence(static_element->interface_bitmap.index,
+		static_element->sequence_index, 0) : NULL;
+	if (!bitmap)
+		return FALSE;
+	is_interface_bitmap = bitmap_group->type == _bitmap_group_type_interface_bitmaps;
+	clip = get_sprite_clip_rect(static_element->interface_bitmap.index, static_element->sequence_index, 0);
+	if (!clip)
+	{
+		default_clip.x0 = 0.0f;
+		default_clip.y0 = 0.0f;
+		default_clip.x1 = is_interface_bitmap ? (real)bitmap->width : 1.0f;
+		default_clip.y1 = is_interface_bitmap ? (real)bitmap->height : 1.0f;
+		clip = &default_clip;
+	}
+	hud_calculate_point(local_player_index, absolute_placement, &static_element->placement, NULL,
+		in_multiplayer && !TEST_FLAG(static_element->placement.multiplayer_scaling_flags, _hud_dont_scale_offset_bit),
+		0.0f, &point);
+	hud_calculate_bitmap_bounds(bitmap, absolute_placement->corner, clip, &bounds, is_interface_bitmap);
+	/* (as hud_draw_bitmap_with_meter scales it: an MCC map's own bitmap on
+	its canvas, mcc_hud_draw.c) */
+	{
+		real foreign_scale = mcc_hud_foreign_bitmap_scale(&static_element->placement, bitmap);
+		real scale_x = static_element->placement.scale.i * foreign_scale;
+		real scale_y = static_element->placement.scale.j * foreign_scale;
+
+		rectangle->x0 = point.x + bounds.x0 * scale_x;
+		rectangle->x1 = point.x + bounds.x1 * scale_x;
+		rectangle->y0 = point.y + bounds.y0 * scale_y;
+		rectangle->y1 = point.y + bounds.y1 * scale_y;
+	}
+	return TRUE;
+}
+
 void hud_draw_static_element(
 	short local_player_index,
 	struct hud_absolute_placement_definition const *absolute_placement,

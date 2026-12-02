@@ -56,6 +56,13 @@ struct weapon_hud_overlay_definition;
 
 /* ---------- prototypes/HUD_DRAW.C */
 
+/* port: the rectangle a static element is drawn in (hud_draw.c) */
+boolean hud_static_element_rectangle(
+	short local_player_index,
+	struct hud_absolute_placement_definition const *absolute_placement,
+	struct static_hud_element_definition const *static_element,
+	boolean in_multiplayer,
+	real_rectangle2d *rectangle);
 long get_return_eip(
 	void);
 real hud_globals_get_scale(

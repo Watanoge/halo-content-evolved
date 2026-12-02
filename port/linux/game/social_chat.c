@@ -3001,7 +3001,8 @@ void social_chat_update(
 	{
 		char said[160];
 
-		debug_report_poll(said, sizeof(said));
+		(void)said;
+		debug_report_tick();
 	}
 
 	if (!social_chat_replaces_upstream())

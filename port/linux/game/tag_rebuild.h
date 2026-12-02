@@ -143,4 +143,19 @@ besides its owner's (a creator profile's player: their code) */
 void tag_rebuild_rules_by(char const *code);
 /* how many multiplayer and campaign rules come with it (planned) */
 short tag_rebuild_rules_count(void);
+/* a download of a profile's files from the community server (its owner sent
+them: UPLOAD FILES), for the popup (social_menu_upload_draw): the
+profile's name, a line of how it goes (or how it ended, for a while), how
+far (0-1; below 0 not known); its _tag_rebuild_files_*. _dismiss closes
+its end's popup; tag_rebuild_cancel stops it */
+enum
+{
+	_tag_rebuild_files_none,
+	_tag_rebuild_files_working,
+	_tag_rebuild_files_done,
+	_tag_rebuild_files_failed,
+};
+short tag_rebuild_files_status(char *name, long name_size, char *line, long line_size, real *done);
+void tag_rebuild_files_dismiss(void);
+
 #endif

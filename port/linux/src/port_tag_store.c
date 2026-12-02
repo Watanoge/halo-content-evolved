@@ -518,6 +518,11 @@ static int inflate_bytes(const unsigned char *stored, unsigned long stored_size,
 	return uncompress(destination, &length, stored, (uLong)stored_size) == Z_OK && (unsigned long)length == size;
 }
 
+int port_tag_store_inflate(const void *stored, unsigned long stored_size, void *destination, unsigned long size)
+{
+	return inflate_bytes((const unsigned char *)stored, stored_size, (unsigned char *)destination, size);
+}
+
 /* a folder's pack and index, read for its bundles to be (the one of that
 folder already, else one of none); -1 if they cannot be */
 static long folder_open(const char *folder)

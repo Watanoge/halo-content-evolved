@@ -53,6 +53,7 @@ extern unsigned char network_aim_assist_block_mouse(void);
 #include "controller_buttons.h"
 #include "controller_remap.h"
 #include "halo_host_dashboard.h"
+#include "halo_upload_popup.h"
 #include "server_mode.h" /* port: halo_server_hosting, the host's screen a menu */
 /* (network_replay_playback.c: a replay played, or the host's game watched
 live; ui_widget.c: a player's own menu up) */
@@ -264,7 +265,7 @@ int halo_linux_mouse_look(short gamepad_index, float *yaw, float *pitch)
 	mouse_polls_unconsumed = 0;
 	pthread_mutex_unlock(&mouse_lock);
 	/* (none while the overlay menu is open: what was moved is dropped) */
-	if ((x == 0.0f && y == 0.0f) || overlay_menu_open())
+	if ((x == 0.0f && y == 0.0f) || overlay_menu_open() || social_menu_upload_modal())
 		return FALSE;
 	*yaw = -x * scale * mouse_sensitivity();
 	*pitch = (invert ? y : -y) * scale * vertical_sensitivity;
@@ -474,7 +475,9 @@ static void overlay_pad_take(int port, XINPUT_GAMEPAD *pad, SDL_Gamepad *gamepad
 	}
 	/* (the overlay first, which opens over the host's screen too) */
 	overlay_took_pad[port] = FALSE;
-	if (overlay_menu_take_pad((short)port, buttons) || host_dashboard_take_pad((short)port, buttons))
+	/* (and a transfer's panel, modal as the overlay is: social_menu.c) */
+	if (overlay_menu_take_pad((short)port, buttons) || host_dashboard_take_pad((short)port, buttons) ||
+		social_menu_upload_take_pad((short)port, buttons))
 	{
 		overlay_took_pad[port] = TRUE;
 		overlay_held_buttons[port] = pad->wButtons;
@@ -541,7 +544,8 @@ int halo_linux_touch_move(short controller_index, float *forward, float *strafe)
 	if (controller_index != 0)
 		return FALSE;
 #if defined(HALO_ANDROID) || defined(HALO_WEB)
-	if (!touch_input_move(forward, strafe) || network_chat_controller() == 0 || overlay_menu_open())
+	if (!touch_input_move(forward, strafe) || network_chat_controller() == 0 || overlay_menu_open() ||
+		social_menu_upload_modal())
 	{
 		*forward = 0.0f;
 		*strafe = 0.0f;
@@ -715,7 +719,8 @@ static int pad_gyro(short gamepad_index, float *gyro_yaw, float *gyro_pitch)
 
 	*gyro_yaw = 0.0f;
 	*gyro_pitch = 0.0f;
-	if (!gyro->enabled || gamepad_index < 0 || network_chat_keyboard_open() || overlay_menu_open())
+	if (!gyro->enabled || gamepad_index < 0 || network_chat_keyboard_open() || overlay_menu_open() ||
+		social_menu_upload_modal())
 		return FALSE;
 	count = sdl_gamepads(gamepads);
 	gamepad = port_gamepad(gamepads, count, gamepad_index);
@@ -772,7 +777,8 @@ int halo_linux_touch_look(short gamepad_index, float *yaw, float *pitch, float *
 	}
 	/* (none while the chat's on-screen keyboard is up: what was swiped is
 	dropped, not saved for after) */
-	if ((network_chat_keyboard_open() && network_chat_controller() == 0) || overlay_menu_open())
+	if ((network_chat_keyboard_open() && network_chat_controller() == 0) || overlay_menu_open() ||
+		social_menu_upload_modal())
 	{
 		*yaw = 0.0f;
 		*pitch = 0.0f;
@@ -2728,6 +2734,14 @@ DWORD WINAPI XInputDebugGetKeystroke(PXINPUT_DEBUG_KEYSTROKE keystroke)
 	while (platform_next_keystroke(&next))
 	{
 		BOOL key_up = (next.flags & XINPUT_DEBUG_KEYSTROKE_FLAG_KEYUP) != 0;
+
+		/* (a transfer's panel up: its keys alone, nothing typed or pressed
+		elsewhere; key ups pass, so none is left latched down) */
+		if (social_menu_upload_modal() && !key_up)
+		{
+			social_menu_upload_key(next.virtual_key);
+			continue;
+		}
 
 		/* (| opens the overlay menu or closes it, but where a line is typed;
 		game.overlay_menu off, it opens it no more than the buttons do) */

@@ -660,6 +660,7 @@ struct widget_instance;
 #include "tag_pack.h" /* port: port/linux/game/tag_pack.c */
 #include "tag_rebuild.h" /* port: port/linux/game/tag_rebuild.c */
 #include "profile_pictures.h" /* port: port/linux/game/profile_pictures.c */
+#include "halo_upload_popup.h" /* port: a transfer's modal panel, port/linux/game/social_menu.c */
 #include "map_manager.h" /* port: port/linux/game/map_manager.c */
 #include "interface/ui_widget_event_handler_functions.h"
 #include "interface/ui_widget_text_search_and_replace_functions.h"
@@ -7373,8 +7374,15 @@ static void ui_widgets_process_mouse(
 	menus or the game (port/linux/game/overlay_menu.c) */
 	/* port: and the firing range's pictures panel (port/linux/game/profile_pictures.c) */
 	pointer_active = halo_ui_pointer_update(ui_mouse_menus_active() || overlay_menu_open() ||
-		social_chat_wants_pointer() || profile_pictures_panel_shown(), &pointer) != 0;
-	if (overlay_menu_open())
+		social_chat_wants_pointer() || profile_pictures_panel_shown() || social_menu_upload_modal(), &pointer) != 0;
+	/* port: a transfer's panel takes it, modal (port/linux/game/social_menu.c) */
+	if (social_menu_upload_modal())
+	{
+		if (pointer_active)
+			social_menu_upload_pointer(&pointer);
+		pointer_active = FALSE;
+	}
+	else if (overlay_menu_open())
 	{
 		if (pointer_active)
 			overlay_menu_pointer(&pointer);

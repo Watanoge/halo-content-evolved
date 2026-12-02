@@ -31,6 +31,8 @@ viewport (a split screen's own), as Firefight's HUD text is. */
 #include "items/weapon_definitions.h"
 #include "tag_files/tag_groups.h"
 
+#include "cseries/errors.h"
+#include "scenario/scenario.h"
 #include "tag_injector.h"
 #include "universal_hud.h"
 
@@ -72,12 +74,39 @@ long universal_hud_stock(
 		"weapons\\assault rifle\\assault rifle");
 }
 
+/* (each local player's boxes: their rectangles, and whether noted) */
+#define UNIVERSAL_HUD_PLAYERS 4
+
+static struct
+{
+	real_rectangle2d rectangle;
+	boolean noted;
+} universal_hud_boxes[UNIVERSAL_HUD_PLAYERS][NUMBER_OF_UNIVERSAL_HUD_BOXES];
+
+void universal_hud_box_note(
+	short local_player_index,
+	short box,
+	real_rectangle2d const *rectangle)
+{
+	if (local_player_index < 0 || local_player_index >= UNIVERSAL_HUD_PLAYERS || box < 0 ||
+		box >= NUMBER_OF_UNIVERSAL_HUD_BOXES)
+	{
+		return;
+	}
+	/* (the ammunition's first background drawn: the box) */
+	if (rectangle && box == _universal_hud_box_ammo && universal_hud_boxes[local_player_index][box].noted)
+		return;
+	universal_hud_boxes[local_player_index][box].noted = rectangle != NULL;
+	if (rectangle)
+		universal_hud_boxes[local_player_index][box].rectangle = *rectangle;
+}
+
 boolean universal_hud_static_left_out(
 	long bitmap_index)
 {
 	char const *bitmap_name = bitmap_index == NONE ? NULL : tag_get_name(bitmap_index);
 
-	return bitmap_name && (strstr(bitmap_name, "outline") || strstr(bitmap_name, "meter"));
+	return !bitmap_name || !strstr(bitmap_name, "background");
 }
 
 boolean universal_hud_weapon_uses(
@@ -89,7 +118,7 @@ boolean universal_hud_weapon_uses(
 
 /* a line of words at (x, y) of the 640x480 view, `text_scale` of the font's
 size, in its color, with a shadow under it */
-static void universal_hud_text(
+static void universal_hud_text_at(
 	long font_index,
 	short line_height,
 	real vx0,
@@ -99,7 +128,8 @@ static void universal_hud_text(
 	real x,
 	real y,
 	real text_scale,
-	real_argb_color const *color)
+	real_argb_color const *color,
+	boolean centered)
 {
 	real_argb_color shadow = { 0.0f, 0.0f, 0.0f, 0.0f };
 	wchar_t wide[64];
@@ -112,6 +142,21 @@ static void universal_hud_text(
 	for (index = 0; index < (long)NUMBEROF(wide) - 1 && ascii_text[index]; index++)
 		wide[index] = (wchar_t)(unsigned char)ascii_text[index];
 	wide[index] = 0;
+	/* (centered on x: its ink's width taken off half) */
+	if (centered)
+	{
+		rectangle2d measure;
+		rectangle2d ink;
+		rectangle2d cursor;
+
+		draw_string_set_draw_mode(font_index, NONE, _universal_text_left, 0, color);
+		measure.x0 = 0;
+		measure.y0 = 0;
+		measure.x1 = 4096;
+		measure.y1 = (short)(line_height * 2);
+		draw_unicode_string_compute_bounds(&measure, wide, &ink, &cursor);
+		x -= (real)(ink.x1 > ink.x0 ? ink.x1 - ink.x0 : 0) * text_scale / 2.0f;
+	}
 	shadow.alpha = color->alpha * 0.8f;
 	for (pass = 0; pass < 2; pass++)
 	{
@@ -128,6 +173,21 @@ static void universal_hud_text(
 		rasterizer_draw_unicode_string(&bounds, NULL, NULL, 0, wide);
 	}
 	rasterizer_text_set_scale(1.0f, 0.0f, 0.0f);
+}
+
+static void universal_hud_text(
+	long font_index,
+	short line_height,
+	real vx0,
+	real vy0,
+	real scale,
+	char const *ascii_text,
+	real x,
+	real y,
+	real text_scale,
+	real_argb_color const *color)
+{
+	universal_hud_text_at(font_index, line_height, vx0, vy0, scale, ascii_text, x, y, text_scale, color, FALSE);
 }
 
 /* a percentage of a 0-1 fraction, kept in 0-100 */
@@ -157,7 +217,6 @@ void universal_hud_draw(
 	char line[64];
 	short magazine;
 
-	(void)local_player_index;
 	if (!weapon || font_index == NONE)
 		return;
 	font = font_definition_get(font_index);
@@ -182,16 +241,57 @@ void universal_hud_draw(
 
 		if (weapon->magazine_count <= 0 || state->rounds_loaded_maximum <= 0)
 			return;
+		real middle = UNIVERSAL_HUD_LEFT + 40.0f;
+		real top = UNIVERSAL_HUD_CLIP_TOP;
+		short player = local_player_index >= 0 && local_player_index < UNIVERSAL_HUD_PLAYERS ? local_player_index : 0;
+
+		/* (below the ammunition's box and the grenades', centered between
+		them: the left of the one to the right of the other) */
+		if (universal_hud_boxes[player][_universal_hud_box_ammo].noted)
+		{
+			real_rectangle2d const *ammo = &universal_hud_boxes[player][_universal_hud_box_ammo].rectangle;
+			real right = ammo->x1;
+			real bottom = ammo->y1;
+
+			if (universal_hud_boxes[player][_universal_hud_box_grenades].noted)
+			{
+				real_rectangle2d const *grenades = &universal_hud_boxes[player][_universal_hud_box_grenades].rectangle;
+
+				right = MAX(right, grenades->x1);
+				bottom = MAX(bottom, grenades->y1);
+				middle = (MIN(ammo->x0, grenades->x0) + right) / 2.0f / scale;
+			}
+			else
+				middle = (ammo->x0 + right) / 2.0f / scale;
+			top = bottom / scale + 2.0f;
+		}
+		/* (where it went, once a level: debug.txt, for a layout that misses) */
+		{
+			static long logged_level = NONE;
+			long level = global_scenario_index;
+
+			if (level != logged_level)
+			{
+				logged_level = level;
+				error(_error_silent, "universal hud: ammo box %s %.0f,%.0f-%.0f,%.0f, grenades %s %.0f,%.0f-%.0f,%.0f, "
+					"clip count at %.0f,%.0f (x%.2f)", universal_hud_boxes[player][_universal_hud_box_ammo].noted ? "at" :
+					"none", (double)universal_hud_boxes[player][_universal_hud_box_ammo].rectangle.x0,
+					(double)universal_hud_boxes[player][_universal_hud_box_ammo].rectangle.y0,
+					(double)universal_hud_boxes[player][_universal_hud_box_ammo].rectangle.x1,
+					(double)universal_hud_boxes[player][_universal_hud_box_ammo].rectangle.y1,
+					universal_hud_boxes[player][_universal_hud_box_grenades].noted ? "at" : "none",
+					(double)universal_hud_boxes[player][_universal_hud_box_grenades].rectangle.x0,
+					(double)universal_hud_boxes[player][_universal_hud_box_grenades].rectangle.y0,
+					(double)universal_hud_boxes[player][_universal_hud_box_grenades].rectangle.x1,
+					(double)universal_hud_boxes[player][_universal_hud_box_grenades].rectangle.y1,
+					(double)(middle * scale), (double)(top * scale), (double)scale);
+			}
+		}
+		/* (low: yellow; empty: red) */
 		low = state->rounds_loaded <= (short)(state->rounds_loaded_maximum * UNIVERSAL_HUD_LOW_FRACTION);
 		snprintf(line, sizeof(line), "%d / %d", (int)state->rounds_loaded, (int)state->rounds_loaded_maximum);
-		universal_hud_text(font_index, line_height, vx0, vy0, scale, line, UNIVERSAL_HUD_LEFT, UNIVERSAL_HUD_CLIP_TOP,
-			0.8f, state->rounds_loaded <= 0 ? &red : low ? &amber : &blue);
-		if (state->reloading || (low && blink))
-		{
-			universal_hud_text(font_index, line_height, vx0, vy0, scale, state->reloading ? "RELOADING" :
-				state->rounds_remaining > 0 ? "RELOAD" : "LOW AMMO", UNIVERSAL_HUD_LEFT,
-				UNIVERSAL_HUD_CLIP_TOP + UNIVERSAL_HUD_LINE * 0.9f, 0.6f, &amber);
-		}
+		universal_hud_text_at(font_index, line_height, vx0, vy0, scale, line, middle, top, 0.8f,
+			state->rounds_loaded <= 0 ? &red : low ? &amber : &blue, TRUE);
 		return;
 	}
 

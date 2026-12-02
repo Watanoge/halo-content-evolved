@@ -45,6 +45,10 @@ void port_tag_store_close(long handle);
 `files` (`file_count` of them: the folder's) has: the pack is written
 again when they are a quarter of it; with no tag files, the pack and its
 index go. 0 if it cannot be read or written (it is as it was). */
+/* zlib's bytes (`stored_size` of them) inflated into exactly `size` at
+destination: 0 unless they are that many (the community server's parts:
+tag_rebuild.c) */
+int port_tag_store_inflate(const void *stored, unsigned long stored_size, void *destination, unsigned long size);
 int port_tag_store_collect(const char *folder, const char *const *files, long file_count);
 /* The tag file `file` of the folder `from` written into the folder `to`, its
 regions added to that folder's pack as port_tag_store_write adds them. 0 if

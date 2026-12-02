@@ -232,6 +232,11 @@ struct rebuild_job
 	short edit_count;
 	struct rebuild_rules rules[REBUILD_RULES];
 	short rules_count;
+	/* its owner sent its files, whole, of this revision (the server's
+	profile.files): they are downloaded as they are, not its maps */
+	boolean from_files;
+	short files_count;
+	double files_bytes;
 	char answer[REBUILD_ANSWER_BYTES];
 };
 
@@ -412,6 +417,29 @@ static boolean instructions_read(
 				break;
 			server_json_get_string(&document, author, job->authors[job->author_count], sizeof(job->authors[0]));
 			job->author_count++;
+		}
+		/* (its files, when its owner sent them all, of this revision) */
+		{
+			int files = server_json_member(&document, profile, "files");
+			int token;
+			int complete = 0;
+			int current = 0;
+			double count = 0.0;
+
+			token = files >= 0 ? server_json_member(&document, files, "complete") : -1;
+			if (token >= 0)
+				server_json_get_boolean(&document, token, &complete);
+			token = files >= 0 ? server_json_member(&document, files, "current") : -1;
+			if (token >= 0)
+				server_json_get_boolean(&document, token, &current);
+			token = files >= 0 ? server_json_member(&document, files, "bytes") : -1;
+			if (token >= 0)
+				server_json_get_number(&document, token, &job->files_bytes);
+			token = files >= 0 ? server_json_member(&document, files, "count") : -1;
+			if (token >= 0)
+				server_json_get_number(&document, token, &count);
+			job->files_count = (short)count;
+			job->from_files = complete && current;
 		}
 		authors = server_json_member(&document, profile, "pictures");
 		for (index = 0; authors >= 0 && index < PROFILE_PICTURES_CHOSEN; index++)
@@ -1266,6 +1294,432 @@ static void finish(
 	rebuild.state = _tag_rebuild_done;
 }
 
+/* ---------- its files, downloaded from the community server
+
+A profile its owner sent the files of (UPLOAD FILES: tag_files_upload.c),
+whole and of its revision, is downloaded as they are: its folder as a
+network game's share has it (profile.toml, each tag's .tagref, the pack
+and its index). GET /tag-profiles/<id>/files lists them; each is read in
+parts of FILES_PART_BYTES (deflated, base64: GET .../files/<name>?offset=
+&length=), FILES_LANES files at once, written into the share folder
+.shared/<FILES_SHARE_PREFIX + id>; once all are, it is copied into the
+profiles as a network game's share is (port_tag_profiles_shared_import), a
+downloaded profile it was before let go, and finish() gives it its owner's
+identity, settings, pictures and rules. The popup (social_menu_upload_draw)
+says how it goes; its B cancels it (tag_rebuild_cancel). */
+
+#define FILES_PART_BYTES (2L * 1024L * 1024L)
+#define FILES_ANSWER_BYTES (3L * 1024L * 1024L + 4096L)
+#define FILES_LANES 3
+#define FILES_MAXIMUM 600
+#define FILES_ENDED_SHOWN 6000UL
+
+extern long port_tag_profiles_downloaded_find(char const *id);
+extern long port_tag_profiles_shared_import(char const *id);
+extern int port_tag_profiles_shared_delete(char const *id);
+extern int port_tag_profiles_shared_remove(char const *name);
+extern int port_tag_profiles_shared_files_begin(char const *id);
+extern int port_tag_profiles_shared_file_write(char const *id, char const *name, unsigned long offset,
+	void const *bytes, unsigned long size);
+extern int port_tag_store_inflate(void const *stored, unsigned long stored_size, void *destination, unsigned long size);
+
+struct files_fetch_file
+{
+	char name[128];
+	unsigned long size;
+	unsigned long have;
+};
+
+static struct
+{
+	boolean active;
+	char share[40];
+	struct files_fetch_file *files;
+	short file_count;
+	short next;
+	struct
+	{
+		short file;
+		int ticket;
+		char *answer;
+	} lanes[FILES_LANES];
+	double total;
+	double done;
+	unsigned long began;
+	/* (how it ended, for the popup) */
+	boolean failed;
+	boolean dismissed;
+} files_fetch;
+
+static void files_fetch_release(
+	boolean delete_share)
+{
+	short lane;
+
+	for (lane = 0; lane < FILES_LANES; lane++)
+	{
+		if (files_fetch.lanes[lane].ticket)
+			community_net_forget(files_fetch.lanes[lane].ticket);
+		files_fetch.lanes[lane].ticket = 0;
+		if (files_fetch.lanes[lane].answer)
+			free(files_fetch.lanes[lane].answer);
+		files_fetch.lanes[lane].answer = NULL;
+	}
+	if (files_fetch.files)
+		free(files_fetch.files);
+	files_fetch.files = NULL;
+	if (delete_share && files_fetch.share[0])
+		port_tag_profiles_shared_delete(files_fetch.share);
+	files_fetch.active = FALSE;
+}
+
+static void files_fetch_fail(
+	char const *why)
+{
+	files_fetch_release(TRUE);
+	files_fetch.failed = TRUE;
+	files_fetch.dismissed = FALSE;
+	rebuild_fail(why);
+	rebuild.ended_at = system_milliseconds() | 1;
+}
+
+/* a name in an address: its spaces and the like as %XX */
+static void files_url_name(
+	char const *name,
+	char *encoded,
+	size_t size)
+{
+	static char const digits[] = "0123456789ABCDEF";
+	size_t length = 0;
+
+	for (; *name && length + 4 < size; name++)
+	{
+		unsigned char character = (unsigned char)*name;
+
+		if ((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
+			(character >= '0' && character <= '9') || character == '-' || character == '_' || character == '.')
+		{
+			encoded[length++] = (char)character;
+		}
+		else
+		{
+			encoded[length++] = '%';
+			encoded[length++] = digits[character >> 4];
+			encoded[length++] = digits[character & 15];
+		}
+	}
+	encoded[length] = 0;
+}
+
+static boolean files_fetch_begin(
+	struct rebuild_job *job)
+{
+	char server[256];
+	char url[384];
+
+	files_fetch_release(FALSE);
+	if (!community_net_address(server, sizeof(server)))
+		return FALSE;
+	/* (its share folder: "s" and the id's first 31 digits) */
+	snprintf(files_fetch.share, sizeof(files_fetch.share), "s%.31s", job->id);
+	snprintf(url, sizeof(url), "%s/tag-profiles/%s/files", server, job->id);
+	rebuild.ticket = community_net_get(url, NULL, REBUILD_ANSWER_BYTES);
+	if (!rebuild.ticket)
+		return FALSE;
+	files_fetch.active = TRUE;
+	files_fetch.file_count = 0;
+	files_fetch.next = 0;
+	files_fetch.total = 0.0;
+	files_fetch.done = 0.0;
+	files_fetch.failed = FALSE;
+	files_fetch.dismissed = FALSE;
+	files_fetch.began = system_milliseconds();
+	snprintf(rebuild.message, sizeof(rebuild.message), "Asking for its files...");
+	return TRUE;
+}
+
+/* the list of its files taken: the share folder made, the lanes started */
+static boolean files_list_read(
+	struct rebuild_job *job)
+{
+	struct server_json_document document;
+	int data, list;
+	int index;
+
+	if (!server_json_parse_tokens(&document, job->answer, (int)strlen(job->answer), 8, 65536))
+		return FALSE;
+	data = server_json_member(&document, 0, "data");
+	list = data >= 0 ? server_json_member(&document, data, "files") : -1;
+	/* (malloc, never calloc: the game's free takes only its own malloc's) */
+	files_fetch.files = (struct files_fetch_file *)malloc(FILES_MAXIMUM * sizeof(*files_fetch.files));
+	if (files_fetch.files)
+		memset(files_fetch.files, 0, FILES_MAXIMUM * sizeof(*files_fetch.files));
+	for (index = 0; list >= 0 && files_fetch.files && index < FILES_MAXIMUM; index++)
+	{
+		int element = server_json_element(&document, list, index);
+		struct files_fetch_file *file = &files_fetch.files[files_fetch.file_count];
+		int token;
+		int stored = 0;
+		double size = 0.0;
+
+		if (element < 0)
+			break;
+		token = server_json_member(&document, element, "stored");
+		if (token >= 0)
+			server_json_get_boolean(&document, token, &stored);
+		token = server_json_member(&document, element, "size");
+		if (token >= 0)
+			server_json_get_number(&document, token, &size);
+		token = server_json_member(&document, element, "name");
+		if (!stored || token < 0 || !server_json_get_string(&document, token, file->name, sizeof(file->name)))
+		{
+			server_json_document_free(&document);
+			return FALSE;
+		}
+		file->size = (unsigned long)size;
+		files_fetch.total += size;
+		files_fetch.file_count++;
+	}
+	server_json_document_free(&document);
+	return files_fetch.file_count > 0 && port_tag_profiles_shared_files_begin(files_fetch.share);
+}
+
+/* a lane's next part asked for: the next file not taken when its own is
+done (an empty one written at once); FALSE when it has nothing left */
+static boolean files_lane_ask(
+	struct rebuild_job *job,
+	short lane)
+{
+	char server[256];
+	char name[400];
+	char url[768];
+	struct files_fetch_file *file;
+
+	files_fetch.lanes[lane].ticket = 0;
+	for (;;)
+	{
+		short at = files_fetch.lanes[lane].file;
+
+		if (at != NONE && files_fetch.files[at].have < files_fetch.files[at].size)
+			break;
+		if (files_fetch.next >= files_fetch.file_count)
+		{
+			files_fetch.lanes[lane].file = NONE;
+			return FALSE;
+		}
+		at = files_fetch.next++;
+		files_fetch.lanes[lane].file = at;
+		if (!files_fetch.files[at].size && !port_tag_profiles_shared_file_write(files_fetch.share, files_fetch.files[at].name,
+			0, "", 0))
+		{
+			files_fetch_fail("Could not write a file");
+			return FALSE;
+		}
+	}
+	file = &files_fetch.files[files_fetch.lanes[lane].file];
+	if (!files_fetch.lanes[lane].answer)
+		files_fetch.lanes[lane].answer = (char *)malloc(FILES_ANSWER_BYTES);
+	if (!files_fetch.lanes[lane].answer || !community_net_address(server, sizeof(server)))
+	{
+		files_fetch_fail("Out of memory");
+		return FALSE;
+	}
+	files_url_name(file->name, name, sizeof(name));
+	snprintf(url, sizeof(url), "%s/tag-profiles/%s/files/%s?offset=%lu&length=%ld", server, job->id, name, file->have,
+		FILES_PART_BYTES);
+	files_fetch.lanes[lane].ticket = community_net_get(url, NULL, FILES_ANSWER_BYTES);
+	if (!files_fetch.lanes[lane].ticket)
+	{
+		files_fetch_fail("Server not reached");
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* a lane's part come: inflated and written; FALSE when it is no part */
+static boolean files_lane_take(
+	short lane)
+{
+	struct files_fetch_file *file = &files_fetch.files[files_fetch.lanes[lane].file];
+	char *answer = files_fetch.lanes[lane].answer;
+	char *data = strstr(answer, "\"data\":\"");
+	char *end;
+	unsigned char *packed;
+	unsigned char *bytes;
+	unsigned long want = file->size - file->have < (unsigned long)FILES_PART_BYTES ? file->size - file->have :
+		(unsigned long)FILES_PART_BYTES;
+	int packed_size;
+	boolean taken;
+
+	if (!data)
+		return FALSE;
+	data += 8;
+	end = strchr(data, '"');
+	if (!end)
+		return FALSE;
+	*end = 0;
+	packed = (unsigned char *)malloc(strlen(data) / 4 * 3 + 4);
+	bytes = (unsigned char *)malloc(want ? want : 1);
+	packed_size = packed ? server_base64_decode(data, packed, (int)(strlen(data) / 4 * 3 + 4)) : -1;
+	taken = packed && bytes && packed_size > 0 && port_tag_store_inflate(packed, (unsigned long)packed_size, bytes, want) &&
+		port_tag_profiles_shared_file_write(files_fetch.share, file->name, file->have, bytes, want);
+	if (packed)
+		free(packed);
+	if (bytes)
+		free(bytes);
+	if (taken)
+	{
+		file->have += want;
+		files_fetch.done += (double)want;
+	}
+	return taken;
+}
+
+/* the files written: copied into the profiles, the one of before let go */
+static void files_fetch_import(
+	struct rebuild_job *job)
+{
+	long before;
+	long copy;
+	char marker[64];
+	short index;
+
+	files_fetch_release(FALSE);
+	port_tag_profiles_scan();
+	before = port_tag_profiles_downloaded_find(job->id);
+	if (before != NONE)
+		port_tag_profiles_delete(before);
+	copy = port_tag_profiles_shared_import(files_fetch.share);
+	/* (the share folder and its marker let go: the copy is the profile) */
+	port_tag_profiles_shared_delete(files_fetch.share);
+	snprintf(marker, sizeof(marker), "%s.imported", files_fetch.share);
+	port_tag_profiles_shared_remove(marker);
+	if (copy == NONE || copy < 0)
+	{
+		files_fetch_fail("Could not make the profile");
+		return;
+	}
+	snprintf(rebuild.folder, sizeof(rebuild.folder), "%s", port_tag_profiles_folder(copy));
+	rebuild.into_downloaded = TRUE;
+	/* (each of its tags the files hold: made; finish() gives them their
+	settings and the profile its owner's identity) */
+	port_tag_profiles_downloaded_writes(1);
+	for (index = 0; index < job->tag_count; index++)
+		job->tags[index].made = !job->tags[index].stock;
+	finish(job);
+}
+
+static void files_fetch_tick(
+	struct rebuild_job *job,
+	unsigned long now)
+{
+	short lane;
+	boolean working = FALSE;
+
+	(void)now;
+	/* (its list asked for) */
+	if (!files_fetch.files)
+	{
+		int status = 0;
+		int result;
+
+		if (!rebuild.ticket)
+			return;
+		result = community_net_poll(rebuild.ticket, &status, job->answer, REBUILD_ANSWER_BYTES);
+		if (result == _community_net_waiting)
+			return;
+		rebuild.ticket = 0;
+		if (result != _community_net_answered || status != 200 || !files_list_read(job))
+		{
+			files_fetch_fail("Could not list its files");
+			return;
+		}
+		for (lane = 0; lane < FILES_LANES; lane++)
+			files_fetch.lanes[lane].file = NONE;
+		for (lane = 0; lane < FILES_LANES && files_fetch.active; lane++)
+			files_lane_ask(job, lane);
+	}
+	for (lane = 0; lane < FILES_LANES && files_fetch.active; lane++)
+	{
+		int status = 0;
+		int result;
+
+		if (!files_fetch.lanes[lane].ticket)
+			continue;
+		result = community_net_poll(files_fetch.lanes[lane].ticket, &status, files_fetch.lanes[lane].answer,
+			FILES_ANSWER_BYTES);
+		if (result == _community_net_waiting)
+		{
+			working = TRUE;
+			continue;
+		}
+		files_fetch.lanes[lane].ticket = 0;
+		if (result != _community_net_answered || status != 200 || !files_lane_take(lane))
+		{
+			files_fetch_fail("Download stopped: try again");
+			return;
+		}
+		working |= files_lane_ask(job, lane);
+	}
+	if (!files_fetch.active)
+		return;
+	for (lane = 0; lane < FILES_LANES; lane++)
+		working |= files_fetch.lanes[lane].ticket != 0;
+	if (!working)
+		files_fetch_import(job);
+}
+
+short tag_rebuild_files_status(
+	char *name,
+	long name_size,
+	char *line,
+	long line_size,
+	real *done)
+{
+	unsigned long now = system_milliseconds();
+
+	*done = 0.0f;
+	snprintf(name, (size_t)name_size, "%s", rebuild.title);
+	if (rebuild.state == _tag_rebuild_downloading && rebuild.job && rebuild.job->from_files)
+	{
+		unsigned long seconds = (now - files_fetch.began) / 1000;
+
+		if (!files_fetch.files)
+		{
+			*done = -1.0f;
+			snprintf(line, (size_t)line_size, "Asking the server");
+		}
+		else
+		{
+			*done = files_fetch.total > 0.0 ? (real)(files_fetch.done / files_fetch.total) : 0.0f;
+			snprintf(line, (size_t)line_size, "%.0f of %.0f MB, %.0f KB/s", files_fetch.done / 1048576.0,
+				files_fetch.total / 1048576.0 + 0.5, seconds ? files_fetch.done / 1024.0 / (double)seconds : 0.0);
+		}
+		return _tag_rebuild_files_working;
+	}
+	/* (how it ended, a while, of a download of files alone) */
+	if ((rebuild.state != _tag_rebuild_done && rebuild.state != _tag_rebuild_failed) || !files_fetch.share[0] ||
+		files_fetch.dismissed || !rebuild.ended_at || now - rebuild.ended_at > FILES_ENDED_SHOWN)
+	{
+		return _tag_rebuild_files_none;
+	}
+	/* (its end in a few words: the rest in the Tag Injector's own lines) */
+	if (rebuild.state == _tag_rebuild_done)
+		snprintf(line, (size_t)line_size, rebuild.incomplete ? "Downloaded, %d of %d tags" : "Downloaded",
+			rebuild.made_count, rebuild.tag_total);
+	else
+		snprintf(line, (size_t)line_size, "%s", rebuild.message);
+	*done = rebuild.state == _tag_rebuild_done ? 1.0f : 0.0f;
+	return rebuild.state == _tag_rebuild_done ? _tag_rebuild_files_done : _tag_rebuild_files_failed;
+}
+
+void tag_rebuild_files_dismiss(
+	void)
+{
+	files_fetch.dismissed = TRUE;
+	files_fetch.share[0] = 0;
+}
+
 /* ---------- public code */
 
 boolean tag_rebuild_start(
@@ -1312,6 +1766,17 @@ boolean tag_rebuild_start(
 void tag_rebuild_cancel(
 	void)
 {
+	/* (its files from the server: stopped, what came let go) */
+	if (rebuild.state == _tag_rebuild_downloading && rebuild.job && rebuild.job->from_files)
+	{
+		files_fetch_release(TRUE);
+		snprintf(rebuild.message, sizeof(rebuild.message), "Cancelled");
+		rebuild_release();
+		rebuild.ended_at = system_milliseconds() | 1;
+		files_fetch.failed = TRUE;
+		rebuild.state = _tag_rebuild_failed;
+		return;
+	}
 	/* (once begun, it goes on to its end: its checklist up, nothing else
 	taken) */
 	if (rebuild.state == _tag_rebuild_downloading || rebuild.state == _tag_rebuild_extracting)
@@ -1437,6 +1902,23 @@ boolean tag_rebuild_confirm(
 {
 	if (rebuild.state != _tag_rebuild_planned || !rebuild.job)
 		return FALSE;
+	/* (its files, from the community server: no maps, no checklist; the
+	popup says how it goes, social_menu_upload_draw) */
+	if (rebuild.job->from_files)
+	{
+		if (!files_fetch_begin(rebuild.job))
+		{
+			snprintf(rebuild.message, sizeof(rebuild.message), "Its files cannot be asked for now: try again.");
+			return FALSE;
+		}
+		snprintf(rebuild.title, sizeof(rebuild.title), "%s", rebuild.job->name[0] ? rebuild.job->name : "Tag profile");
+		rebuild.working_since = system_milliseconds();
+		rebuild.ended_at = 0;
+		rebuild.shown = FALSE;
+		rebuild.state = _tag_rebuild_downloading;
+		tag_publish_downloaded(rebuild.job->id, "rebuild");
+		return TRUE;
+	}
 	/* (its MCC maps' Workshop items need a Steam sign-in) */
 	if (tag_rebuild_steam_needed() && !steam_downloads_signed_in())
 	{
@@ -1572,6 +2054,16 @@ void tag_rebuild_tick(
 			rebuild_fail("The profile's instructions could not be read.");
 			return;
 		}
+		/* (its owner sent its files: downloaded whole, none of its maps
+		needed) */
+		if (job->from_files)
+		{
+			job->map_count = 0;
+			snprintf(rebuild.message, sizeof(rebuild.message), "Its files are on the community server (%.0f MB): "
+				"downloaded as its owner has them, no maps needed.", job->files_bytes / 1048576.0 + 0.5);
+			rebuild.state = _tag_rebuild_planned;
+			return;
+		}
 		rebuild.planning_since = now;
 		snprintf(rebuild.message, sizeof(rebuild.message), "Looking for its maps...");
 		rebuild.state = _tag_rebuild_planning;
@@ -1614,6 +2106,12 @@ void tag_rebuild_tick(
 		return;
 	case _tag_rebuild_downloading:
 	case _tag_rebuild_extracting:
+		/* (its files, from the community server) */
+		if (job->from_files)
+		{
+			files_fetch_tick(job, now);
+			return;
+		}
 		archive_lane(job);
 		steam_lane(job, now);
 		shared_lane();

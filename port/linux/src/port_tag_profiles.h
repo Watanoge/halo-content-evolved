@@ -156,6 +156,26 @@ void port_tag_profiles_shared_extras_set(const char *const *names, long count);
 long port_tag_profiles_shared_build(long profile, unsigned long group, const char *multiplayer, const char *campaign,
 	const char *archive);
 int port_tag_profiles_shared_unpack(const char *archive, const char *id);
+/* (the community server's copy of a profile: tag_files_upload.c and
+tag_rebuild.c) _upload_files lists a profile's files as _shared_build
+shares them (its tags' files on, MCC's own content left out: counted in
+left_out, the pack and its index as they are, and a profile.toml of them,
+written to toml_path): names, paths and sizes, at most `maximum`; how many,
+-1 if they cannot be listed. _file_read_at reads a file's bytes;
+_file_hash_* hashes a file (the first 16 bytes of its BLAKE2b, as 32 hex
+digits) a step of bytes at a time: _step 1 done, 0 more, -1 failed.
+_shared_files_begin makes the shared folder `id` anew (empty, not copied
+into the profiles yet); _shared_file_write writes a file of it, from an
+offset (0 makes it anew) */
+long port_tag_profiles_upload_files(long profile, const char *toml_path, char (*names)[128], char (*paths)[1024],
+	unsigned long *sizes, long maximum, long *left_out);
+int port_tag_profiles_file_read_at(const char *path, unsigned long offset, void *buffer, unsigned long size);
+void *port_tag_profiles_file_hash_begin(const char *path);
+int port_tag_profiles_file_hash_step(void *state, unsigned long step, char *digits, unsigned long size);
+void port_tag_profiles_file_hash_end(void *state);
+int port_tag_profiles_shared_files_begin(const char *id);
+int port_tag_profiles_shared_file_write(const char *id, const char *name, unsigned long offset, const void *bytes,
+	unsigned long size);
 /* A client's copy of a share it downloaded, its own to play and change: a
 profile named as the host's with " (online)" (its tags, settings and pack),
 and the host's multiplayer or campaign profile playing it, if the share has one; made

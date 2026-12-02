@@ -58,8 +58,23 @@ enum
 	_universal_hud_parts_box,
 };
 extern short universal_hud_parts;
+/* where a box was drawn for a local player, in the viewport's pixels (NULL:
+none): the borrowed ammunition box (this frame's: noted NULL before its HUD
+is drawn) and the grenades' (the last frame's); the clip's count goes
+under them, centered between them */
+enum
+{
+	_universal_hud_box_ammo,
+	_universal_hud_box_grenades,
+	NUMBER_OF_UNIVERSAL_HUD_BOXES
+};
+void universal_hud_box_note(
+	short local_player_index,
+	short box,
+	real_rectangle2d const *rectangle);
 /* whether a static element of a stock HUD drawn with its box alone is left
-out: its bullets' row's outline (by its bitmap's name) */
+out: any but its background (by its bitmap's name: the bullets' row and its
+outline are not) */
 boolean universal_hud_static_left_out(
 	long bitmap_index);
 

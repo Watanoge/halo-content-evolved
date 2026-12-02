@@ -637,6 +637,23 @@ static void render_grenade_hud(
 		hud_state->last_grenade_flash_time = NONE;
 	}
 
+	/* port: where the grenades' box is, which the universal HUD's clip count
+	goes under (port/linux/game/universal_hud.c): its panel's, else its
+	background's */
+	{
+		real_rectangle2d box;
+
+		if (hud_static_element_rectangle(local_player_index, &definition->absolute_placement,
+				&definition->grenade_count_panel.background, local_player_count() > 1, &box) ||
+			hud_static_element_rectangle(local_player_index, &definition->absolute_placement, &definition->background,
+				local_player_count() > 1, &box))
+		{
+			universal_hud_box_note(local_player_index, _universal_hud_box_grenades, &box);
+		}
+		else
+			universal_hud_box_note(local_player_index, _universal_hud_box_grenades, NULL);
+	}
+
 	if (definition->background.interface_bitmap.index != NONE)
 	{
 		hud_draw_static_element(
@@ -1788,10 +1805,22 @@ static void render_weapon_hud(
 		if (!TEST_FLAG(element->header.runtime_flags, _hud_element_runtime_invalid_bit) &&
 			TEST_FLAG(map_type_flags, element->header.use_on_map_type) &&
 			weapon_hud_state_index_valid(element->header.state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES) &&
-			/* port: the universal HUD's borrowed box: not its bullets' outline */
+			/* port: the universal HUD's borrowed box: its background alone, none
+			of its bullets' row */
 			!(universal_hud_parts == _universal_hud_parts_box &&
 				universal_hud_static_left_out(element->static_element.interface_bitmap.index)))
 		{
+			/* port: where the box is, the universal HUD's clip count under it */
+			if (universal_hud_parts == _universal_hud_parts_box)
+			{
+				real_rectangle2d box;
+
+				if (hud_static_element_rectangle(local_player_index, placement, &element->static_element,
+					local_player_count() > 1, &box))
+				{
+					universal_hud_box_note(local_player_index, _universal_hud_box_ammo, &box);
+				}
+			}
 			/* (the zoomed view's, at the middle: hud_zoomed_layout_begin) */
 			rectangle2d window_bounds;
 			boolean zoomed_layout = hud_multitexture_overlays_follow_zoom(&element->static_element.multitexture_overlays);
@@ -2131,11 +2160,27 @@ static void universal_hud_draw_weapon_state(
 
 		if (stock != NONE)
 		{
+			/* (its warnings this weapon's, not the stock one's: its ammunition
+			low at a clip or less, its clip at a quarter) */
+			struct weapon_hud_interface_definition *stock_definition = weapon_hud_interface_definition_get(stock);
+			struct weapon_flash_state_definition cutoffs = stock_definition->flash_cutoffs;
+
+			if (!energy && weapon_state->magazine_count > 0)
+			{
+				short clip = weapon_state->magazines[0].rounds_loaded_maximum;
+
+				/* (a weapon of a few rounds a clip, a rocket launcher's: when
+				none is left to load) */
+				stock_definition->flash_cutoffs.total_ammo = (short)(clip >= 8 ? clip / 2 : 0);
+				stock_definition->flash_cutoffs.loaded_ammo = (short)MAX(1, clip / 4);
+			}
 			universal_hud_parts = energy ? _universal_hud_parts_all : _universal_hud_parts_box;
+			universal_hud_box_note(local_player_index, _universal_hud_box_ammo, NULL);
 			mcc_hud_weapon_frame_begin(stock);
 			render_weapon_hud(stock, local_player_index, definition, weapon_state, NULL, NULL, NULL);
 			mcc_hud_weapon_frame_end();
 			universal_hud_parts = _universal_hud_parts_all;
+			stock_definition->flash_cutoffs = cutoffs;
 		}
 		universal_hud_draw(local_player_index, &shown, stock != NONE);
 	}

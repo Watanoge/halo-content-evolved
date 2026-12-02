@@ -3,8 +3,10 @@
 A problem report (debug_report.h): debug.txt (its last DEBUG_REPORT_BYTES
 when longer: the newest lines are what a report is about) POSTed as text to
 the community server's /reports/debug, with the player's words, this
-platform and build in its address. The platforms' HTTPS layers send text
-alone, so the file's NUL bytes are left out. */
+platform and build in its address; then halo.log, when there is one, to
+/reports/log, beside it in the account's folder on the server. The
+platforms' HTTPS layers send text alone, so the files' NUL bytes are left
+out. Cancelled (the popup's B), the request waited on is let go. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,14 +19,22 @@ alone, so the file's NUL bytes are left out. */
 #include "debug_report.h"
 #include "social.h"
 
-/* (the most of debug.txt sent: the server takes 8 MB of text) */
+/* (the most of a file sent: the server takes 8 MB of text) */
 #define DEBUG_REPORT_BYTES (4L * 1024L * 1024L)
 #define DEBUG_REPORT_PATH "d:\\debug.txt"
+#define DEBUG_REPORT_LOG_PATH "d:\\halo.log"
+/* (the end said on the popup this long, unless dismissed) */
+#define DEBUG_REPORT_ENDED_SHOWN 6000UL
 
 extern void platform_log(char const *format, ...);
+extern unsigned long system_milliseconds(void);
 
-/* (the end said on the popup this long) */
-#define DEBUG_REPORT_ENDED_SHOWN 5000UL
+enum
+{
+	_report_idle,
+	_report_debug,
+	_report_log,
+};
 
 static struct
 {
@@ -33,13 +43,13 @@ static struct
 	char answer[1024];
 	/* (the popup's: what is sent, since when, and how it ended) */
 	long size;
+	long log_size;
 	unsigned long began;
 	unsigned long ended_at;
 	boolean failed;
+	boolean dismissed;
 	char said[160];
 } debug_report;
-
-extern unsigned long system_milliseconds(void);
 
 /* `text` as an address's query value (letters, digits and -_.~ as they are) */
 static void url_encode(
@@ -70,12 +80,13 @@ static void url_encode(
 	encoded[length] = 0;
 }
 
-/* debug.txt's last DEBUG_REPORT_BYTES, its NUL bytes left out (malloc'd: the
+/* a file's last DEBUG_REPORT_BYTES, its NUL bytes left out (malloc'd: the
 caller frees it), NULL when there is none */
 static char *debug_report_read(
+	char const *path,
 	long *size)
 {
-	FILE *file = fopen(DEBUG_REPORT_PATH, "rb");
+	FILE *file = fopen(path, "rb");
 	long length;
 	long start;
 	char *text;
@@ -104,7 +115,27 @@ static char *debug_report_read(
 	}
 	text[kept] = 0;
 	*size = kept;
+	if (!kept)
+	{
+		free(text);
+		return NULL;
+	}
 	return text;
+}
+
+static void debug_report_end(
+	boolean failed,
+	char const *said)
+{
+	if (debug_report.ticket)
+		community_net_forget(debug_report.ticket);
+	debug_report.ticket = 0;
+	debug_report.state = _report_idle;
+	debug_report.ended_at = system_milliseconds() | 1;
+	debug_report.failed = failed;
+	debug_report.dismissed = FALSE;
+	snprintf(debug_report.said, sizeof(debug_report.said), "%s", said);
+	platform_log("debug report: %s", said);
 }
 
 boolean debug_report_send(
@@ -119,7 +150,7 @@ boolean debug_report_send(
 	long size;
 
 	why[0] = 0;
-	if (debug_report.state == _debug_report_sending)
+	if (debug_report.state != _report_idle)
 	{
 		snprintf(why, (size_t)why_size, "A report is being sent already.");
 		return FALSE;
@@ -134,11 +165,9 @@ boolean debug_report_send(
 		snprintf(why, (size_t)why_size, "Say what went wrong first.");
 		return FALSE;
 	}
-	text = debug_report_read(&size);
-	if (!text || !size)
+	text = debug_report_read(DEBUG_REPORT_PATH, &size);
+	if (!text)
 	{
-		if (text)
-			free(text);
 		snprintf(why, (size_t)why_size, "There is no debug.txt: turn on Write debug.txt in the overlay, play until it "
 			"happens again, then report.");
 		return FALSE;
@@ -155,69 +184,90 @@ boolean debug_report_send(
 		return FALSE;
 	}
 	platform_log("debug report: sending %ld bytes of debug.txt", size);
-	debug_report.state = _debug_report_sending;
+	debug_report.state = _report_debug;
 	debug_report.size = size;
+	debug_report.log_size = 0;
 	debug_report.began = system_milliseconds();
 	debug_report.ended_at = 0;
+	debug_report.dismissed = FALSE;
 	return TRUE;
 }
 
-short debug_report_poll(
-	char *message,
-	long message_size)
+void debug_report_tick(
+	void)
 {
 	int status = 0;
 	int result;
 
-	message[0] = 0;
-	if (debug_report.state != _debug_report_sending)
-		return _debug_report_idle;
+	if (debug_report.state == _report_idle)
+		return;
 	result = community_net_poll(debug_report.ticket, &status, debug_report.answer, sizeof(debug_report.answer));
 	if (result == _community_net_waiting)
-		return _debug_report_sending;
+		return;
 	debug_report.ticket = 0;
-	debug_report.state = _debug_report_idle;
-	debug_report.ended_at = system_milliseconds();
-	debug_report.failed = !(result == _community_net_answered && status == 200);
-	if (result == _community_net_answered && status == 200)
+	if (debug_report.state == _report_log)
 	{
-		snprintf(message, (size_t)message_size, "Report sent. Thanks: we read it with your debug.txt.");
-		snprintf(debug_report.said, sizeof(debug_report.said), "%s", message);
-		platform_log("debug report: sent");
-		return _debug_report_sent;
+		/* (debug.txt is there: a halo.log not taken is said, not a failure) */
+		debug_report_end(FALSE, result == _community_net_answered && status == 200 ?
+			"Files sent" : "debug.txt sent (halo.log failed)");
+		return;
 	}
-	if (result == _community_net_answered && status == 429)
-		snprintf(message, (size_t)message_size, "A report was sent a moment ago: wait a minute, then send again.");
-	else if (result == _community_net_answered)
-		snprintf(message, (size_t)message_size, "The server refused the report (%d).", status);
-	else
-		snprintf(message, (size_t)message_size, "The server did not answer: try again.");
-	snprintf(debug_report.said, sizeof(debug_report.said), "%s", message);
-	platform_log("debug report: not sent (%d, %d)", result, status);
-	return _debug_report_failed;
+	if (result != _community_net_answered || status != 200)
+	{
+		debug_report_end(TRUE, result != _community_net_answered ? "Server did not answer" :
+			status == 429 ? "File sent recently: wait a minute" : "Server refused it");
+		return;
+	}
+	/* (then halo.log, beside it, when there is one) */
+	{
+		char *text = debug_report_read(DEBUG_REPORT_LOG_PATH, &debug_report.log_size);
+
+		debug_report.ticket = text ? community_net_send_text("/reports/log", text, "text/plain", NULL) : 0;
+		if (text)
+			free(text);
+		if (!debug_report.ticket)
+		{
+			debug_report_end(FALSE, "debug.txt sent (no halo.log)");
+			return;
+		}
+		debug_report.state = _report_log;
+	}
 }
 
-boolean debug_report_status(
+void debug_report_cancel(
+	void)
+{
+	if (debug_report.state == _report_idle)
+		return;
+	debug_report_end(TRUE, debug_report.state == _report_log ? "Cancelled (debug.txt was sent)" : "Cancelled");
+}
+
+void debug_report_dismiss(
+	void)
+{
+	debug_report.dismissed = TRUE;
+}
+
+short debug_report_status(
 	char *line,
 	long line_size,
-	real *done,
-	boolean *failed)
+	real *done)
 {
 	unsigned long now = system_milliseconds();
 
-	*failed = FALSE;
-	if (debug_report.state == _debug_report_sending)
+	if (debug_report.state != _report_idle)
 	{
-		/* (one request: how far it is is not known, so the bar runs) */
+		/* (a request: how far it is is not known, so the bar runs) */
 		*done = -1.0f;
-		snprintf(line, (size_t)line_size, "Sending %ld KB of debug.txt (%lu s)", (debug_report.size + 1023) / 1024,
-			(now - debug_report.began) / 1000);
-		return TRUE;
+		if (debug_report.state == _report_debug)
+			snprintf(line, (size_t)line_size, "debug.txt, %ld KB", (debug_report.size + 1023) / 1024);
+		else
+			snprintf(line, (size_t)line_size, "halo.log, %ld KB", (debug_report.log_size + 1023) / 1024);
+		return _debug_report_working;
 	}
-	if (!debug_report.ended_at || now - debug_report.ended_at > DEBUG_REPORT_ENDED_SHOWN)
-		return FALSE;
+	if (!debug_report.ended_at || debug_report.dismissed || now - debug_report.ended_at > DEBUG_REPORT_ENDED_SHOWN)
+		return _debug_report_none;
 	*done = debug_report.failed ? 0.0f : 1.0f;
-	*failed = debug_report.failed;
 	snprintf(line, (size_t)line_size, "%s", debug_report.said);
-	return TRUE;
+	return debug_report.failed ? _debug_report_failed : _debug_report_done;
 }

@@ -2246,6 +2246,216 @@ long port_tag_profiles_shared_build(long profile, unsigned long group, const cha
 	return written ? shared.tag_count : 0;
 }
 
+/* ---------- a profile's files on the community server (tag_files_upload.c,
+tag_rebuild.c): its folder as a network game's share has it */
+
+long port_tag_profiles_upload_files(long profile, const char *toml_path, char (*names)[128], char (*paths)[1024],
+	unsigned long *sizes, long maximum, long *left_out)
+{
+	struct tag_profile *found = profile_get(profile);
+	struct tag_profile shared;
+	struct archive_entry entry;
+	char *text;
+	long count = 0;
+	long index;
+
+	*left_out = 0;
+	if (!found || profile == SHARED_PROFILE || maximum < 4)
+		return -1;
+	memset(&shared, 0, sizeof(shared));
+	text_copy(shared.name, sizeof(shared.name), found->name);
+	shared.tags = calloc((size_t)(found->tag_count ? found->tag_count : 1), sizeof(*shared.tags));
+	if (!shared.tags)
+		return -1;
+	/* (its tags on, as port_tag_profiles_shared_build shares them: a stock
+	tag's settings alone; MCC's own content never) */
+	for (index = 0; index < found->tag_count; index++)
+	{
+		struct tag_profile_tag *tag = &found->tags[index];
+		long other;
+
+		if (!tag->enabled || (!tag->size && !tag->stock))
+			continue;
+		if (!tag->stock && tag_mcc_own_content(profile, index))
+		{
+			(*left_out)++;
+			continue;
+		}
+		if (!tag->stock)
+		{
+			if (count >= maximum - 3 || !archive_entry_file(&entry, found, tag->file))
+				continue;
+			for (other = 0; other < count && strcmp(names[other], entry.name); other++)
+			{
+			}
+			if (other == count)
+			{
+				text_copy(names[count], 128, entry.name);
+				text_copy(paths[count], 1024, entry.path);
+				sizes[count] = entry.size;
+				count++;
+			}
+		}
+		shared.tags[shared.tag_count] = *tag;
+		shared.tags[shared.tag_count].enabled = 1;
+		shared.tags[shared.tag_count].options[tag_option_index("failed")][0] = 0;
+		shared.tag_count++;
+	}
+	if (!shared.tag_count)
+	{
+		free(shared.tags);
+		return 0;
+	}
+	/* (the pack they share and its index, as they are) */
+	if (archive_entry_file(&entry, found, "tags.pack"))
+	{
+		text_copy(names[count], 128, entry.name);
+		text_copy(paths[count], 1024, entry.path);
+		sizes[count++] = entry.size;
+	}
+	if (archive_entry_file(&entry, found, "tags.index"))
+	{
+		text_copy(names[count], 128, entry.name);
+		text_copy(paths[count], 1024, entry.path);
+		sizes[count++] = entry.size;
+	}
+	/* (and a profile.toml of them alone, written where it is read from) */
+	text = profile_text(&shared);
+	free(shared.tags);
+	if (!text || !file_write(toml_path, text, (unsigned long)strlen(text)))
+	{
+		free(text);
+		return -1;
+	}
+	text_copy(names[count], 128, "profile.toml");
+	text_copy(paths[count], 1024, toml_path);
+	sizes[count++] = (unsigned long)strlen(text);
+	free(text);
+	return count;
+}
+
+int port_tag_profiles_file_read_at(const char *path, unsigned long offset, void *buffer, unsigned long size)
+{
+	FILE *stream = fopen(path, "rb");
+	int read;
+
+	if (!stream)
+		return 0;
+	read = fseek(stream, (long)offset, SEEK_SET) == 0 && fread(buffer, 1, size, stream) == size;
+	fclose(stream);
+	return read;
+}
+
+/* (a file's hash taken a step at a time) */
+struct file_hash_state
+{
+	FILE *stream;
+	crypto_blake2b_ctx context;
+};
+
+void *port_tag_profiles_file_hash_begin(const char *path)
+{
+	struct file_hash_state *state = calloc(1, sizeof(*state));
+
+	if (!state)
+		return NULL;
+	state->stream = fopen(path, "rb");
+	if (!state->stream)
+	{
+		free(state);
+		return NULL;
+	}
+	crypto_blake2b_init(&state->context, 16);
+	return state;
+}
+
+int port_tag_profiles_file_hash_step(void *opaque, unsigned long step, char *digits, unsigned long size)
+{
+	struct file_hash_state *state = opaque;
+	unsigned char chunk[0x10000];
+	unsigned long done = 0;
+
+	if (!state || !state->stream || size < 33)
+		return -1;
+	while (done < step)
+	{
+		size_t count = fread(chunk, 1, sizeof(chunk), state->stream);
+
+		if (!count)
+		{
+			unsigned char hash[16];
+			int index;
+
+			if (ferror(state->stream))
+				return -1;
+			crypto_blake2b_final(&state->context, hash);
+			for (index = 0; index < 16; index++)
+				snprintf(digits + index * 2, 3, "%02x", hash[index]);
+			return 1;
+		}
+		crypto_blake2b_update(&state->context, chunk, count);
+		done += (unsigned long)count;
+	}
+	return 0;
+}
+
+void port_tag_profiles_file_hash_end(void *opaque)
+{
+	struct file_hash_state *state = opaque;
+
+	if (!state)
+		return;
+	if (state->stream)
+		fclose(state->stream);
+	free(state);
+}
+
+/* the marker beside a share a client took a copy of (shared_imported_path's) */
+static void shared_imported_path(const char *id, char *path, size_t size);
+
+int port_tag_profiles_shared_files_begin(const char *id)
+{
+	char root[MAXIMUM_PATH_LENGTH];
+	char folder[MAXIMUM_PATH_LENGTH];
+	char marker[MAXIMUM_PATH_LENGTH];
+
+	if (!shared_id_valid(id) || !strcmp(id, "host"))
+		return 0;
+	if (port_tag_profiles.shared_open &&
+		!strcmp(port_tag_profiles.profiles[SHARED_PROFILE].folder + strlen(SHARED_FOLDER) + 1, id))
+		port_tag_profiles_shared_close();
+	posix_make_directory(profiles_root(root, sizeof(root)));
+	snprintf(folder, sizeof(folder), "%s/%s", root, SHARED_FOLDER);
+	posix_make_directory(folder);
+	port_tag_profiles_shared_path(id, folder, sizeof(folder));
+	folder_delete(folder);
+	/* (copied again into the profiles once whole: port_tag_profiles_shared_import) */
+	shared_imported_path(id, marker, sizeof(marker));
+	remove(marker);
+	return posix_make_directory(folder) == 0;
+}
+
+int port_tag_profiles_shared_file_write(const char *id, const char *name, unsigned long offset, const void *bytes,
+	unsigned long size)
+{
+	char path[MAXIMUM_PATH_LENGTH];
+	size_t length;
+	FILE *stream;
+	int written;
+
+	if (!shared_id_valid(id) || !archive_name_valid(name))
+		return 0;
+	port_tag_profiles_shared_path(id, path, sizeof(path));
+	length = strlen(path);
+	snprintf(path + length, sizeof(path) - length, "/%s", name);
+	stream = fopen(path, offset ? "r+b" : "wb");
+	if (!stream)
+		return 0;
+	written = fseek(stream, (long)offset, SEEK_SET) == 0 && (!size || fwrite(bytes, 1, size, stream) == size);
+	written = fclose(stream) == 0 && written;
+	return written;
+}
+
 /* an archive unpacked into the folder `id` of the shared, baked (1) or props
 (2) profiles */
 static int archive_unpack(const char *archive, const char *id, int baked)
