@@ -1787,7 +1787,10 @@ static void render_weapon_hud(
 
 		if (!TEST_FLAG(element->header.runtime_flags, _hud_element_runtime_invalid_bit) &&
 			TEST_FLAG(map_type_flags, element->header.use_on_map_type) &&
-			weapon_hud_state_index_valid(element->header.state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES))
+			weapon_hud_state_index_valid(element->header.state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES) &&
+			/* port: the universal HUD's borrowed box: not its bullets' outline */
+			!(universal_hud_parts == _universal_hud_parts_box &&
+				universal_hud_static_left_out(element->static_element.interface_bitmap.index)))
 		{
 			/* (the zoomed view's, at the middle: hud_zoomed_layout_begin) */
 			rectangle2d window_bounds;
@@ -1822,7 +1825,9 @@ static void render_weapon_hud(
 
 		if (!TEST_FLAG(element->header.runtime_flags, _hud_element_runtime_invalid_bit) &&
 			TEST_FLAG(map_type_flags, element->header.use_on_map_type) &&
-			weapon_hud_state_index_valid(element->header.state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES))
+			weapon_hud_state_index_valid(element->header.state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES) &&
+			/* port: the universal HUD's borrowed box: no bullets' row */
+			universal_hud_parts != _universal_hud_parts_box)
 		{
 			byte value;
 			rectangle2d window_bounds;
@@ -1944,7 +1949,9 @@ static void render_weapon_hud(
 
 		if (!TEST_FLAG(element->runtime_flags, _hud_element_runtime_invalid_bit) &&
 			TEST_FLAG(map_type_flags, element->use_on_map_type) &&
-			weapon_hud_state_index_valid(element->state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES))
+			weapon_hud_state_index_valid(element->state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES) &&
+			/* port: the universal HUD's borrowed box: no bullets' icons */
+			universal_hud_parts != _universal_hud_parts_box)
 		{
 			state_index = element->state_type;
 			hud_draw_weapon_overlays(
@@ -2116,7 +2123,22 @@ static void universal_hud_draw_weapon_state(
 		if (trigger->age_generated_per_round > 0.0f)
 			shown.has_battery = TRUE;
 	}
-	universal_hud_draw(local_player_index, &shown);
+	/* the stock HUD's parts borrowed (the assault rifle's box and count, the
+	plasma rifle's battery and heat), drawn with this weapon's state */
+	{
+		boolean energy = universal_hud_weapon_energy(definition);
+		long stock = universal_hud_stock(energy);
+
+		if (stock != NONE)
+		{
+			universal_hud_parts = energy ? _universal_hud_parts_all : _universal_hud_parts_box;
+			mcc_hud_weapon_frame_begin(stock);
+			render_weapon_hud(stock, local_player_index, definition, weapon_state, NULL, NULL, NULL);
+			mcc_hud_weapon_frame_end();
+			universal_hud_parts = _universal_hud_parts_all;
+		}
+		universal_hud_draw(local_player_index, &shown, stock != NONE);
+	}
 }
 
 void hud_render_weapon_interface(

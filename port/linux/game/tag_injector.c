@@ -110,6 +110,7 @@ machine's, and a network game's machines must have the same tag table.
 #include "tag_bundle.h"
 #include "tag_editor.h"
 #include "tag_injector.h"
+#include "universal_hud.h"
 #include "tag_names.h"
 #include "randomizer.h"
 #include "halo_port_capacity.h"
@@ -1392,6 +1393,27 @@ static short weapon_stock_hud(
 
 	return weapon_stock_hud_choose(setting, bundle_tag_name(&bundle->loaded, bundle_index),
 		(struct weapon_definition const *)bundle_tag_root(&bundle->loaded, bundle_index));
+}
+
+/* the stock HUD a bundle's weapon of the UNIVERSAL HUD borrows its parts
+from (universal_hud.c): the assault rifle's box and count for a weapon with
+a magazine of rounds, the plasma rifle's battery and heat for one without;
+NONE for a weapon of another HUD */
+static short weapon_universal_stock_hud(
+	struct injected_bundle const *bundle,
+	long bundle_index)
+{
+	long weapon_tag = bundle_entry(bundle, bundle_index);
+	char const *setting = weapon_tag == NONE ? "own" : port_tag_profiles_tag_option(bundle->profile, weapon_tag, "hud");
+	struct weapon_definition const *weapon =
+		(struct weapon_definition const *)bundle_tag_root(&bundle->loaded, bundle_index);
+
+	if (weapon_tag == NONE || port_tag_profiles_tag_is_stock(bundle->profile, weapon_tag) ||
+		(setting[0] && strcmp(setting, "universal")))
+	{
+		return NONE;
+	}
+	return stock_hud_find(universal_hud_weapon_energy(weapon) ? "plasma_rifle" : "assault_rifle");
 }
 
 /* ---------- each weapon added's own HUD
@@ -5800,6 +5822,9 @@ long tag_injector_tags_read(
 				bundle_tag_kept(bundle, WEAPON_DEFINITION_TAG, bundle_tag_name(&bundle->loaded, tag)))
 				continue;
 			hud = weapon_stock_hud(bundle, tag);
+			/* (UNIVERSAL's: the parts it borrows) */
+			if (hud == NONE)
+				hud = weapon_universal_stock_hud(bundle, tag);
 			if (hud == NONE || tag_loaded(WEAPON_HUD_INTERFACE_GROUP_TAG, stock_huds[hud].tag) != NONE)
 				continue;
 			for (known = 0; known < found && huds[known] != hud; known++)

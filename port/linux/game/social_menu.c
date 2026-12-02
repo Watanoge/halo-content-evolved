@@ -69,6 +69,7 @@ long halo_screen_ui_offset_current(void);
 #include "../src/server_json.h"
 #include "../src/steam_downloads.h"
 #include "debug_report.h"
+#include "tag_files_upload.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -221,8 +222,6 @@ enum
 	_typing_sync_code,
 	_typing_name,
 	_typing_setup_name,
-	/* (a problem report's words: debug_report.c) */
-	_typing_report,
 };
 
 /* a new install waits this long for the server's word before asking the
@@ -516,8 +515,6 @@ static struct
 	/* the keyboard */
 	short typing;
 	wchar_t typed[SOCIAL_MENU_TYPED_LENGTH + 1];
-	/* (a problem report's words: the free text keyboard's 63 characters) */
-	wchar_t report_typed[64];
 	/* the screen's request, what it is, and the action's */
 	int fetch_ticket;
 	short fetching;
@@ -2441,33 +2438,11 @@ static void keyboard_open(
 	social_menu.typing = typing;
 }
 
-/* the keyboard for a problem report's words (a free text's, longer than a
-name's) */
-static void report_keyboard_open(
-	void)
-{
-	csmemset(social_menu.report_typed, 0, sizeof(social_menu.report_typed));
-	if (!virtual_keyboard_launch_text(social_menu.report_typed, (word)sizeof(social_menu.report_typed),
-		"WHAT WENT WRONG?", FALSE))
-	{
-		message_set("The keyboard did not open.");
-		return;
-	}
-	social_menu.typing = _typing_report;
-}
-
 void social_menu_poll(
 	void)
 {
 	unsigned long now = system_milliseconds();
 
-	/* (a problem report's answer: said once it comes) */
-	{
-		char said[160];
-
-		if (debug_report_poll(said, sizeof(said)) != _debug_report_sending && said[0])
-			message_set("%s", said);
-	}
 
 	/* (a friend's code typed, once the keyboard has closed) */
 	if (social_menu.typing != _typing_none && !virtual_keyboard_active())
@@ -2475,22 +2450,7 @@ void social_menu_poll(
 		short wanted = social_menu.typing;
 
 		social_menu.typing = _typing_none;
-		/* (a problem report's words typed: debug.txt sent with them) */
-		if (wanted == _typing_report)
-		{
-			char reason[sizeof(social_menu.report_typed) / sizeof(wchar_t) * 3 + 1];
-			char why[160];
-
-			utf8_from_wide(social_menu.report_typed, reason, sizeof(reason));
-			if (virtual_keyboard_last_exit_saved_text())
-			{
-				if (debug_report_send(reason, why, sizeof(why)))
-					message_set("Sending your report and debug.txt...");
-				else
-					message_set("%s", why);
-			}
-		}
-		else if (virtual_keyboard_last_exit_saved_text())
+		if (virtual_keyboard_last_exit_saved_text())
 		{
 			char code[SOCIAL_MENU_TYPED_LENGTH * 3 + 1];
 
@@ -5492,9 +5452,10 @@ void social_menu_details(
 		break;
 	case _row_report_problem:
 		snprintf(title, (size_t)title_size, "REPORT A PROBLEM");
-		text_add(text, text_size, "A types what went wrong, then\nsends it with this device's\ndebug.txt to the OpenCE team.\n"
-			"Your last debug.txt replaces the\none sent before; what you say of\neach is kept, with its date.\n\n"
-			"No debug.txt? Turn on Write\ndebug.txt in the overlay first.");
+		text_add(text, text_size, "A opens the chat with /bug typed:\nsay what went wrong and send it.\nThis device's debug.txt "
+			"goes to\nthe OpenCE team with it. Your\nlast debug.txt replaces the one\nsent before; what you say of each\n"
+			"is kept, with its date. In a game,\n/bug in the chat does the same.\n\nNo debug.txt? Turn on Write\n"
+			"debug.txt in the overlay first.");
 		break;
 	case _row_clear_rank:
 		snprintf(title, (size_t)title_size, "CLEAR RANK");
@@ -5752,8 +5713,10 @@ short social_menu_choose(
 			message_set("The community server is not reached.");
 			break;
 		}
-		report_keyboard_open();
-		return social_menu.typing != _typing_none ? _social_menu_typing : _social_menu_stays;
+		/* (what went wrong typed in the chat's box, quick everywhere and the
+		system's keyboard on Android: /bug sends it, debug_report.c) */
+		social_chat_open_typed("/bug ");
+		break;
 	case _row_code:
 		if (!config_boolean("social.friend_requests"))
 			social_menu.code_shown = TRUE;
@@ -6210,6 +6173,91 @@ void social_menu_join_draw(
 	y += 2.0f * text.line_height + 12.0f;
 	campaign_score_panel_text(&text, "B: CANCEL", NULL, 16.0f, SOCIAL_JOIN_PANEL_WIDTH - 16.0f, y, 1.0f,
 		_campaign_score_text_center, &grey);
+}
+
+/* ---------- an upload's panel
+
+A problem report's debug.txt (debug_report.c) or a tag profile's files
+(tag_files_upload.c) being sent: a panel as a join's (social_menu_join_draw),
+with how far it is (a report's one request runs its bar), and how it ended,
+for a few seconds. The game goes on under it. */
+
+enum
+{
+	SOCIAL_UPLOAD_PANEL_WIDTH = 380,
+};
+
+void social_menu_upload_draw(
+	short screen_width,
+	short screen_height)
+{
+	struct campaign_score_panel text;
+	struct campaign_score_panel title;
+	real_argb_color white;
+	real_argb_color blue;
+	real_argb_color red;
+	char heading[96];
+	char line[160];
+	char name[64];
+	real done = 0.0f;
+	boolean failed = FALSE;
+	boolean report = debug_report_status(line, sizeof(line), &done, &failed);
+	real scale;
+	real height;
+	real y;
+
+	if (!report && !tag_files_upload_status(name, sizeof(name), line, sizeof(line), &done, &failed))
+		return;
+	if (screen_width <= 0 || screen_height <= 0 || !card_font("ui\\small_ui", &text) ||
+		!card_font("ui\\large_ui", &title))
+	{
+		return;
+	}
+	if (report)
+		snprintf(heading, sizeof(heading), "%s", done < 0.0f ? "SENDING YOUR REPORT" : failed ? "REPORT NOT SENT" :
+			"REPORT SENT");
+	else
+		snprintf(heading, sizeof(heading), "%s %s", failed ? "FILES NOT SENT:" : done >= 1.0f ? "FILES SENT:" :
+			"UPLOADING", name);
+	card_color(&white, 1.0f, 1.0f, 1.0f);
+	card_color(&blue, 0.55f, 0.72f, 1.0f);
+	card_color(&red, 1.0f, 0.45f, 0.4f);
+	scale = (real)screen_height / 480.0f;
+	height = 14.0f + title.line_height + 10.0f + 2.0f * text.line_height + 12.0f;
+	text.scale = title.scale = scale;
+	text.width = title.width = SOCIAL_UPLOAD_PANEL_WIDTH;
+	text.left = title.left = (screen_width - SOCIAL_UPLOAD_PANEL_WIDTH * scale) / 2.0f;
+	/* (the lower third: the menus behind it still seen) */
+	text.top = title.top = (real)screen_height * 0.68f - height * scale / 2.0f;
+	campaign_score_panel_quad(&text, 0.0f, 0.0f, SOCIAL_UPLOAD_PANEL_WIDTH, height, CAMPAIGN_SCORE_CARD_FILL);
+	campaign_score_panel_frame(&text, 0.0f, 0.0f, SOCIAL_UPLOAD_PANEL_WIDTH, height, CAMPAIGN_SCORE_PANEL_EDGE);
+	y = 14.0f;
+	campaign_score_panel_text(&title, heading, NULL, 16.0f, SOCIAL_UPLOAD_PANEL_WIDTH - 16.0f, y, 1.0f,
+		_campaign_score_text_center, &white);
+	y += title.line_height + 10.0f;
+	campaign_score_panel_text(&text, line, NULL, 16.0f, SOCIAL_UPLOAD_PANEL_WIDTH - 16.0f, y, 1.0f,
+		_campaign_score_text_center, failed ? &red : &blue);
+	/* (how far along; one not known, a stripe running along it) */
+	{
+		real const bar_left = 40.0f;
+		real const bar_right = SOCIAL_UPLOAD_PANEL_WIDTH - 40.0f;
+		real bar_top = y + text.line_height + 6.0f;
+
+		campaign_score_panel_quad(&text, bar_left, bar_top, bar_right, bar_top + 4.0f, 0x60FFFFFF);
+		if (done < 0.0f)
+		{
+			real phase = (real)(system_milliseconds() % 1400) / 1400.0f;
+			real stripe = (bar_right - bar_left) * 0.25f;
+			real x0 = bar_left + (bar_right - bar_left - stripe) * phase;
+
+			campaign_score_panel_quad(&text, x0, bar_top, x0 + stripe, bar_top + 4.0f, 0xFF2896FF);
+		}
+		else if (done > 0.0f)
+		{
+			campaign_score_panel_quad(&text, bar_left, bar_top, bar_left + (bar_right - bar_left) * MIN(done, 1.0f),
+				bar_top + 4.0f, failed ? 0xFFFF6A5A : 0xFF2896FF);
+		}
+	}
 }
 
 /* ---------- the chat's (a player's name clicked: social_chat.c) */

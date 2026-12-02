@@ -133,6 +133,7 @@ are kept in memory alone, gone with the game.
 #include "../src/community_net.h"
 #include "../src/port_config.h"
 #include "../src/server_json.h"
+#include "debug_report.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1852,6 +1853,20 @@ static void social_chat_command(
 		social_chat_invite_command(rest);
 		return;
 	}
+	/* (a problem report: debug.txt sent with these words, debug_report.c;
+	the popup says how it goes) */
+	if (!strcmp(word, "bug"))
+	{
+		char why[160];
+
+		if (!rest[0])
+			social_chat_notice("Type what went wrong after /bug, then send it.");
+		else if (!debug_report_send(rest, why, sizeof(why)))
+			social_chat_notice(why);
+		else
+			social_chat_close();
+		return;
+	}
 	/* (the lines shown here, gone: this machine's alone, as IRC's) */
 	if (!strcmp(word, "clear"))
 	{
@@ -1888,6 +1903,7 @@ static void social_chat_command(
 	social_chat_notice("/add NAME or FRIEND CODE - send a friend request");
 	social_chat_notice("/mute NAME, /unmute NAME - hide or show a player's lines");
 	social_chat_notice("/block NAME, /unblock NAME, /report NAME");
+	social_chat_notice("/bug WHAT WENT WRONG - send your debug.txt to the OpenCE team");
 	social_chat_notice("/clear - empty this chat; /help - this list");
 }
 
@@ -2023,6 +2039,23 @@ void social_chat_open_private(
 	social_chat_open(_social_chat_private, halo_keyboard_typed_last() ? NONE : 0);
 	social_chat.channel = _social_chat_private;
 	social_chat.peer = index;
+	/* (asked to write: the system's keyboard up at once) */
+	if (social_chat_keyboard.system)
+	{
+		social_chat_keyboard.system_up = TRUE;
+		halo_system_keyboard_again();
+	}
+}
+
+void social_chat_open_typed(
+	char const *text)
+{
+	social_chat_close();
+	social_chat_open(social_chat_everyone_channel(_social_chat_global), halo_keyboard_typed_last() ? NONE : 0);
+	if (!social_chat.open)
+		return;
+	csstrncpy(social_chat.typed, text ? text : "", sizeof(social_chat.typed) - 1);
+	social_chat.typed[sizeof(social_chat.typed) - 1] = 0;
 	/* (asked to write: the system's keyboard up at once) */
 	if (social_chat_keyboard.system)
 	{
@@ -2962,6 +2995,14 @@ void social_chat_update(
 	void)
 {
 	unsigned long now = system_milliseconds();
+
+	/* (a problem report's answer, whatever screen is shown: its popup says
+	it, social_menu_upload_draw) */
+	{
+		char said[160];
+
+		debug_report_poll(said, sizeof(said));
+	}
 
 	if (!social_chat_replaces_upstream())
 	{
@@ -4064,6 +4105,9 @@ void social_chat_draw(
 		(short)(render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0));
 	/* (a friend's game being joined: its panel, over the box too) */
 	social_menu_join_draw((short)(render.camera.viewport_bounds.x1 - render.camera.viewport_bounds.x0),
+		(short)(render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0));
+	/* (a problem report or a tag profile's files being sent: theirs) */
+	social_menu_upload_draw((short)(render.camera.viewport_bounds.x1 - render.camera.viewport_bounds.x0),
 		(short)(render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0));
 }
 

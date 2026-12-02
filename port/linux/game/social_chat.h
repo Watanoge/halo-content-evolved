@@ -44,6 +44,9 @@ short social_chat_everyone_channel(short fallback);
 of this code (its name as shown), typed on the keyboard or the on-screen
 one as the player last used */
 void social_chat_open_private(char const *code, wchar_t const *name);
+/* the box opened to everyone with `text` typed already (a command's start:
+"/bug "), the system's keyboard up where there is one */
+void social_chat_open_typed(char const *text);
 /* (social_menu.c's RECENT PLAYERS) the accounts a private line may go to
 (this game's room's, those that wrote or were written to), the newest first:
 how many, at most maximum */

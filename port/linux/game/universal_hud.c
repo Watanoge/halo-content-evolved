@@ -28,6 +28,8 @@ viewport (a split screen's own), as Firefight's HUD text is. */
 #include "text/draw_string.h"
 #include "text/font_group.h"
 #include "text/unicode.h"
+#include "items/weapon_definitions.h"
+#include "tag_files/tag_groups.h"
 
 #include "tag_injector.h"
 #include "universal_hud.h"
@@ -46,6 +48,37 @@ enum
 {
 	_universal_text_left = 0,
 };
+
+/* (under a borrowed box: where the clip's count is, below the box) */
+#define UNIVERSAL_HUD_CLIP_TOP 46.0f
+
+short universal_hud_parts = _universal_hud_parts_all;
+
+boolean universal_hud_weapon_energy(
+	struct weapon_definition const *weapon)
+{
+	struct weapon_magazine_definition const *magazine;
+
+	if (!weapon || weapon->weapon.magazines.count <= 0)
+		return TRUE;
+	magazine = TAG_BLOCK_GET_ELEMENT(&weapon->weapon.magazines, 0, struct weapon_magazine_definition);
+	return magazine->rounds_loaded_maximum <= 0;
+}
+
+long universal_hud_stock(
+	boolean energy)
+{
+	return tag_loaded('wphi', energy ? "weapons\\plasma rifle\\plasma rifle" :
+		"weapons\\assault rifle\\assault rifle");
+}
+
+boolean universal_hud_static_left_out(
+	long bitmap_index)
+{
+	char const *bitmap_name = bitmap_index == NONE ? NULL : tag_get_name(bitmap_index);
+
+	return bitmap_name && (strstr(bitmap_name, "outline") || strstr(bitmap_name, "meter"));
+}
 
 boolean universal_hud_weapon_uses(
 	long weapon_definition_index)
@@ -108,7 +141,8 @@ static long universal_hud_percent(
 
 void universal_hud_draw(
 	short local_player_index,
-	struct universal_hud_weapon const *weapon)
+	struct universal_hud_weapon const *weapon,
+	boolean borrowed)
 {
 	real_argb_color blue = { 1.0f, 0.45f, 0.75f, 1.0f };
 	real_argb_color amber = { 1.0f, 1.0f, 0.78f, 0.25f };
@@ -138,6 +172,28 @@ void universal_hud_draw(
 	scale = vh / 480.0f;
 	if (scale <= 0.0f)
 		return;
+
+	/* a stock HUD's parts borrowed: its box has the ammunition left, its
+	battery and heat theirs; under the box, the clip's rounds of its size */
+	if (borrowed)
+	{
+		struct universal_hud_magazine const *state = &weapon->magazines[0];
+		boolean low;
+
+		if (weapon->magazine_count <= 0 || state->rounds_loaded_maximum <= 0)
+			return;
+		low = state->rounds_loaded <= (short)(state->rounds_loaded_maximum * UNIVERSAL_HUD_LOW_FRACTION);
+		snprintf(line, sizeof(line), "%d / %d", (int)state->rounds_loaded, (int)state->rounds_loaded_maximum);
+		universal_hud_text(font_index, line_height, vx0, vy0, scale, line, UNIVERSAL_HUD_LEFT, UNIVERSAL_HUD_CLIP_TOP,
+			0.8f, state->rounds_loaded <= 0 ? &red : low ? &amber : &blue);
+		if (state->reloading || (low && blink))
+		{
+			universal_hud_text(font_index, line_height, vx0, vy0, scale, state->reloading ? "RELOADING" :
+				state->rounds_remaining > 0 ? "RELOAD" : "LOW AMMO", UNIVERSAL_HUD_LEFT,
+				UNIVERSAL_HUD_CLIP_TOP + UNIVERSAL_HUD_LINE * 0.9f, 0.6f, &amber);
+		}
+		return;
+	}
 
 	/* the magazines: rounds loaded / left; the second one smaller */
 	for (magazine = 0; magazine < weapon->magazine_count && magazine < 2; magazine++)

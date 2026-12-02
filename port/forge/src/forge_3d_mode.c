@@ -12348,11 +12348,13 @@ void forge_3d_update(float dt)
 				/* (a map's own just adopted: its saved lock, if any, now) */
 				if (best >= 0)
 					forge_saved_lock_match(best);
-				/* (LOCK IN PLACE: not picked up, its settings say how to undo it) */
+				/* (LOCK IN PLACE: not picked up; its settings opened, where FINE
+				TUNE moves or unlocks it) */
 				if (best >= 0 && g_forge.live_instances[best].locked)
 				{
-					forge_set_status("'%s' is locked in place: Object Settings > FINE TUNE unlocks it",
-						g_forge.live_instances[best].tag_path[0] ? g_forge.live_instances[best].tag_path : "This object");
+					forge_select_instance(best);
+					g_forge.grabbed_for_settings = 1;
+					forge_props_open();
 				}
 				else if (best >= 0)
 				{
@@ -13328,7 +13330,8 @@ void forge_3d_draw_hud(
 
 				format_clean_uppercase_item_name(g_forge.hovered_object_label, upper_lbl, sizeof(upper_lbl));
 				if (hover_locked)
-					snprintf(buf, sizeof(buf), "%s (LOCKED)   %s SETTINGS   %s COPY", upper_lbl, p_look_settings, p_copy);
+					snprintf(buf, sizeof(buf), "%s %s (LOCKED)   %s SETTINGS   %s COPY", p_click, upper_lbl, p_look_settings,
+						p_copy);
 				else
 					snprintf(buf, sizeof(buf), "%s %s   %s SETTINGS   %s COPY", p_click, upper_lbl, p_look_settings, p_copy);
 				draw_ce_menu_str_box(0, font_index, (short)(cx - 180), (short)(cy + 16), (short)(cx + 180), (short)(cy + 42), 2, buf,

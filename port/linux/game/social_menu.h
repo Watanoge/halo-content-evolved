@@ -236,6 +236,9 @@ char const *social_menu_join_seeking(void);
 void social_menu_join_posted(void);
 /* (social_chat.c's draw, over everything) the panel, in the view's pixels */
 void social_menu_join_draw(short screen_width, short screen_height);
+/* a problem report's or a tag profile's files' upload: its panel, how far it
+is and how it ended (from the chat's draw, over every screen) */
+void social_menu_upload_draw(short screen_width, short screen_height);
 
 /* ---------- the chat's: a player's name clicked (social_chat.c) */
 

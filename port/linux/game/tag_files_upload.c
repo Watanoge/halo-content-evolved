@@ -24,10 +24,21 @@ its fingerprint is of. */
 #include "tag_files_upload.h"
 #include "tag_publish.h"
 
-/* (a part's bytes: its base64 is 4 MB, under the server's 8 MB) */
-#define TAG_FILES_PART_BYTES (3L * 1024L * 1024L)
+/* (a part's bytes, deflated (zlib's fastest: a bundle's tags shrink
+several times) then base64, under the server's 8 MB body and 4 MB part; and
+how many files go at once, each its parts in order) */
+#define TAG_FILES_PART_BYTES (4L * 1024L * 1024L)
+#define TAG_FILES_DEFLATE_LEVEL 1
+#define TAG_FILES_LANES 3
+
+/* (the game's zlib, source/memory/zlib 1.1.3: port_tag_store.c's) */
+extern int compress2(unsigned char *destination, unsigned long *destination_length, unsigned char const *source,
+	unsigned long source_length, int level);
+extern unsigned long system_milliseconds(void);
 #define TAG_FILES_MAXIMUM 256
 #define TAG_FILES_ANSWER_SIZE COMMUNITY_NET_ANSWER_MAXIMUM
+/* (the end shown on the popup this long) */
+#define TAG_FILES_ENDED_SHOWN 5000UL
 
 extern char const *port_tag_profiles_name(long profile);
 extern char const *port_tag_profiles_id(long profile);
@@ -53,6 +64,14 @@ enum
 	_upload_sending,
 };
 
+/* a file being sent, one part at a time (its parts in order) */
+struct upload_lane
+{
+	short file;
+	int ticket;
+	short stalls;
+};
+
 struct upload_file
 {
 	long tag;
@@ -72,15 +91,19 @@ static struct
 	/* those missing, by their index in files */
 	short missing[TAG_FILES_MAXIMUM];
 	short missing_count;
-	short current;
+	/* (the next of those missing a lane takes) */
+	short next;
+	struct upload_lane lanes[TAG_FILES_LANES];
 	unsigned long total;
 	unsigned long sent;
-	/* (the part asked: its bytes, sent once answered; parts answered in a
-	row without the server getting further) */
-	unsigned long part;
-	short stalls;
+	/* (for its speed: when the parts began, and what was sent by then) */
+	unsigned long began;
+	unsigned long began_sent;
 	char message[200];
 	boolean message_new;
+	/* (the popup's: when it ended, and whether it failed) */
+	unsigned long ended_at;
+	boolean failed;
 	char answer[TAG_FILES_ANSWER_SIZE];
 } upload;
 
@@ -110,8 +133,29 @@ static void upload_end(
 	va_end(arguments);
 	upload.message_new = TRUE;
 	upload.state = _upload_idle;
+	if (upload.ticket)
+		community_net_forget(upload.ticket);
 	upload.ticket = 0;
+	{
+		short lane;
+
+		for (lane = 0; lane < TAG_FILES_LANES; lane++)
+		{
+			if (upload.lanes[lane].ticket)
+				community_net_forget(upload.lanes[lane].ticket);
+			upload.lanes[lane].ticket = 0;
+		}
+	}
+	upload.ended_at = system_milliseconds();
+	upload.failed = strstr(upload.message, " sent.") == NULL && strstr(upload.message, "already") == NULL;
 	platform_log("tag files: %s", upload.message);
+}
+
+static void upload_finish(
+	void)
+{
+	upload_end("%s: its %d file%s sent.", port_tag_profiles_name(upload.profile), upload.missing_count,
+		upload.missing_count == 1 ? "" : "s");
 }
 
 /* the answer's data's token, else -1 (and the server's error.have, when it says one, in *have) */
@@ -244,46 +288,57 @@ boolean tag_files_upload_start(
 	upload.total = 0;
 	upload.sent = 0;
 	upload.missing_count = 0;
-	upload.current = 0;
-	upload.stalls = 0;
+	upload.next = 0;
 	return TRUE;
 }
 
-/* the next part of the file sent, else FALSE (ended, its message said) */
-static boolean upload_part_send(
-	void)
+/* a lane sending its file's next part: the next file not taken when its own
+is done; FALSE when it has nothing left (or failed: the upload's message
+said) */
+static boolean upload_lane_send(
+	short lane)
 {
+	struct upload_lane *sending = &upload.lanes[lane];
 	struct upload_file *file;
 	unsigned long count;
+	unsigned long packed_size;
 	unsigned char *bytes;
+	unsigned char *packed;
 	char *text;
 	char path[128];
 	long handle;
 	unsigned long size = 0;
 
-	while (upload.current < upload.missing_count &&
-		upload.files[upload.missing[upload.current]].have >= upload.files[upload.missing[upload.current]].size)
+	sending->ticket = 0;
+	/* (its file done, or none yet: the next one not taken) */
+	while (sending->file == NONE || upload.files[sending->file].have >= upload.files[sending->file].size)
 	{
-		upload.current++;
+		if (upload.next >= upload.missing_count)
+		{
+			sending->file = NONE;
+			return FALSE;
+		}
+		sending->file = upload.missing[upload.next++];
+		sending->stalls = 0;
 	}
-	if (upload.current >= upload.missing_count)
-	{
-		upload_end("%s: its %d file%s sent.", port_tag_profiles_name(upload.profile), upload.missing_count,
-			upload.missing_count == 1 ? "" : "s");
-		return FALSE;
-	}
-	file = &upload.files[upload.missing[upload.current]];
+	file = &upload.files[sending->file];
 	count = file->size - file->have < (unsigned long)TAG_FILES_PART_BYTES ? file->size - file->have :
 		(unsigned long)TAG_FILES_PART_BYTES;
+	/* (zlib 1.1.3's bound: a thousandth more, and 12 bytes) */
+	packed_size = count + count / 1000 + 16;
 	bytes = (unsigned char *)malloc(count);
-	text = (char *)malloc(4 * ((count + 2) / 3) + 1);
-	handle = bytes && text ? port_tag_profiles_bundle_open(upload.profile, file->tag, &size) : -1;
-	if (handle < 0 || size != file->size || !port_tag_profiles_bundle_read_at(handle, file->have, bytes, count))
+	packed = (unsigned char *)malloc(packed_size);
+	text = (char *)malloc(4 * ((packed_size + 2) / 3) + 1);
+	handle = bytes && packed && text ? port_tag_profiles_bundle_open(upload.profile, file->tag, &size) : -1;
+	if (handle < 0 || size != file->size || !port_tag_profiles_bundle_read_at(handle, file->have, bytes, count) ||
+		compress2(packed, &packed_size, bytes, count, TAG_FILES_DEFLATE_LEVEL) != 0)
 	{
 		if (handle >= 0)
 			port_tag_profiles_bundle_close(handle);
 		if (bytes)
 			free(bytes);
+		if (packed)
+			free(packed);
 		if (text)
 			free(text);
 		upload_end("%s: a file could not be read (it changed since; publish its changes, then send again).",
@@ -291,20 +346,40 @@ static boolean upload_part_send(
 		return FALSE;
 	}
 	port_tag_profiles_bundle_close(handle);
-	server_base64_encode(bytes, (int)count, text);
 	free(bytes);
-	snprintf(path, sizeof(path), "/tag-profiles/%s/files/%s?offset=%lu", upload.id, file->fingerprint, file->have);
-	upload.ticket = social_enabled() ? community_net_send_text(path, text, "text/plain", NULL) : 0;
+	server_base64_encode(packed, (int)packed_size, text);
+	free(packed);
+	snprintf(path, sizeof(path), "/tag-profiles/%s/files/%s?offset=%lu&z=1", upload.id, file->fingerprint, file->have);
+	sending->ticket = social_enabled() ? community_net_send_text(path, text, "text/plain", NULL) : 0;
 	free(text);
-	if (!upload.ticket)
+	if (!sending->ticket)
 	{
 		upload_end("%s: the files stopped (the community server is not reached). Send again to go on.",
 			port_tag_profiles_name(upload.profile));
 		return FALSE;
 	}
-	upload.part = count;
-	upload.state = _upload_sending;
 	return TRUE;
+}
+
+/* the lanes started on the files missing (the upload ends once none has
+anything left) */
+static void upload_lanes_start(
+	void)
+{
+	short lane;
+	boolean any = FALSE;
+
+	upload.next = 0;
+	upload.state = _upload_sending;
+	for (lane = 0; lane < TAG_FILES_LANES; lane++)
+	{
+		upload.lanes[lane].file = NONE;
+		upload.lanes[lane].ticket = 0;
+	}
+	for (lane = 0; lane < TAG_FILES_LANES && upload.state == _upload_sending; lane++)
+		any |= upload_lane_send(lane);
+	if (!any && upload.state == _upload_sending)
+		upload_finish();
 }
 
 /* the server's list of those missing, taken */
@@ -319,7 +394,7 @@ static void upload_listed(
 	if (data < 0 || missing < 0)
 	{
 		char type[32] = "";
-		int error = data < 0 && document.tokens ? server_json_member(&document, 0, "error") : -1;
+		int error = document.tokens ? server_json_member(&document, 0, "error") : -1;
 		int token = error >= 0 ? server_json_member(&document, error, "type") : -1;
 
 		if (token >= 0)
@@ -368,20 +443,24 @@ static void upload_listed(
 	}
 	platform_log("tag files: %d of %d files of %s to send, %lu bytes", upload.missing_count, upload.file_count,
 		port_tag_profiles_name(upload.profile), upload.total - upload.sent);
-	upload.current = 0;
-	upload_part_send();
+	upload.began = system_milliseconds();
+	upload.began_sent = upload.sent;
+	upload_lanes_start();
 }
 
-/* a part's answer: the next sent, or from where the server is */
-static void upload_part_answered(
+/* a lane's part answered: its next sent, or from where the server is */
+static void upload_lane_answered(
+	short lane,
 	int status)
 {
 	struct server_json_document document;
-	struct upload_file *file = &upload.files[upload.missing[upload.current]];
+	struct upload_lane *sending = &upload.lanes[lane];
+	struct upload_file *file = &upload.files[sending->file];
 	unsigned long have = file->have;
 	int data = upload_answer_data(&document, status, &have);
 	int token = data >= 0 ? server_json_member(&document, data, "have") : -1;
 	double number = 0.0;
+	short other;
 
 	if (data >= 0 && token >= 0 && server_json_get_number(&document, token, &number))
 		have = (unsigned long)number;
@@ -396,8 +475,8 @@ static void upload_part_answered(
 	if (have > file->size)
 		have = file->size;
 	/* (a refusal that says no new place: tried again a few times, then ended) */
-	upload.stalls = (short)(have == file->have ? upload.stalls + 1 : 0);
-	if (upload.stalls >= 3)
+	sending->stalls = (short)(have == file->have ? sending->stalls + 1 : 0);
+	if (sending->stalls >= 3)
 	{
 		upload_end("%s: the server keeps refusing a file (%d). Send again later.",
 			port_tag_profiles_name(upload.profile), status);
@@ -405,31 +484,61 @@ static void upload_part_answered(
 	}
 	upload.sent = upload.sent - file->have + have;
 	file->have = have;
-	upload_part_send();
+	if (upload_lane_send(lane) || upload.state != _upload_sending)
+		return;
+	/* (this lane has nothing left: the upload ends with the last) */
+	for (other = 0; other < TAG_FILES_LANES; other++)
+	{
+		if (upload.lanes[other].ticket)
+			return;
+	}
+	upload_finish();
 }
 
 void tag_files_upload_tick(
 	void)
 {
-	int status = 0;
-	int result;
+	short lane;
 
-	if (upload.state == _upload_idle || !upload.ticket)
+	if (upload.state == _upload_idle)
 		return;
-	result = community_net_poll(upload.ticket, &status, upload.answer, sizeof(upload.answer));
-	if (result == _community_net_waiting)
-		return;
-	upload.ticket = 0;
-	if (result != _community_net_answered)
+	if (upload.state == _upload_listing)
 	{
-		upload_end("%s: the server did not answer. Send again to go on from there.",
-			port_tag_profiles_name(upload.profile));
+		int status = 0;
+		int result;
+
+		if (!upload.ticket)
+			return;
+		result = community_net_poll(upload.ticket, &status, upload.answer, sizeof(upload.answer));
+		if (result == _community_net_waiting)
+			return;
+		upload.ticket = 0;
+		if (result != _community_net_answered)
+			upload_end("%s: the server did not answer: try again.", port_tag_profiles_name(upload.profile));
+		else
+			upload_listed(status);
 		return;
 	}
-	if (upload.state == _upload_listing)
-		upload_listed(status);
-	else
-		upload_part_answered(status);
+	for (lane = 0; lane < TAG_FILES_LANES && upload.state == _upload_sending; lane++)
+	{
+		struct upload_lane *sending = &upload.lanes[lane];
+		int status = 0;
+		int result;
+
+		if (!sending->ticket)
+			continue;
+		result = community_net_poll(sending->ticket, &status, upload.answer, sizeof(upload.answer));
+		if (result == _community_net_waiting)
+			continue;
+		sending->ticket = 0;
+		if (result != _community_net_answered)
+		{
+			upload_end("%s: the server did not answer. Send again to go on from there.",
+				port_tag_profiles_name(upload.profile));
+			return;
+		}
+		upload_lane_answered(lane, status);
+	}
 }
 
 boolean tag_files_upload_busy(
@@ -440,6 +549,46 @@ boolean tag_files_upload_busy(
 		return FALSE;
 	if (percent)
 		*percent = (short)(upload.total ? (unsigned long long)upload.sent * 100 / upload.total : 0);
+	return TRUE;
+}
+
+boolean tag_files_upload_status(
+	char *name,
+	long name_size,
+	char *line,
+	long line_size,
+	real *done,
+	boolean *failed)
+{
+	unsigned long now = system_milliseconds();
+
+	*failed = FALSE;
+	*done = 0.0f;
+	if (upload.state == _upload_idle)
+	{
+		/* (the end said for a while) */
+		if (!upload.ended_at || now - upload.ended_at > TAG_FILES_ENDED_SHOWN)
+			return FALSE;
+		snprintf(name, (size_t)name_size, "%s", port_tag_profiles_name(upload.profile));
+		snprintf(line, (size_t)line_size, "%s", upload.message);
+		*done = upload.failed ? 0.0f : 1.0f;
+		*failed = upload.failed;
+		return TRUE;
+	}
+	snprintf(name, (size_t)name_size, "%s", port_tag_profiles_name(upload.profile));
+	if (upload.state == _upload_listing)
+	{
+		snprintf(line, (size_t)line_size, "Asking the server which files it needs");
+		return TRUE;
+	}
+	{
+		unsigned long seconds = (now - upload.began) / 1000;
+		unsigned long rate = seconds ? (upload.sent - upload.began_sent) / seconds : 0;
+
+		*done = upload.total ? (real)((double)upload.sent / (double)upload.total) : 0.0f;
+		snprintf(line, (size_t)line_size, "%d file%s: %lu of %lu MB, %lu KB/s", upload.missing_count,
+			upload.missing_count == 1 ? "" : "s", upload.sent >> 20, (upload.total + 0x80000) >> 20, rate >> 10);
+	}
 	return TRUE;
 }
 

@@ -35,13 +35,44 @@ struct universal_hud_weapon
 	struct universal_hud_magazine magazines[2];
 };
 
+struct weapon_definition;
+
+/* whether a weapon is an energy one (no magazine of rounds: a plasma
+weapon's battery): the plasma rifle's battery and heat are borrowed for it,
+else the assault rifle's ammunition box and count */
+boolean universal_hud_weapon_energy(
+	struct weapon_definition const *weapon);
+
+/* the stock weapon HUD whose parts the universal HUD borrows for such a
+weapon, NONE when the level has not got it (the Tag Injector reads it in as
+the level loads) */
+long universal_hud_stock(
+	boolean energy);
+
+/* which of a stock HUD's parts are drawn for the universal HUD
+(hud_weapon.c's render_weapon_hud): all of them, an energy weapon's; or a
+magazine's, its box and count alone, never its bullets' row or outline */
+enum
+{
+	_universal_hud_parts_all,
+	_universal_hud_parts_box,
+};
+extern short universal_hud_parts;
+/* whether a static element of a stock HUD drawn with its box alone is left
+out: its bullets' row's outline (by its bitmap's name) */
+boolean universal_hud_static_left_out(
+	long bitmap_index);
+
 /* whether the weapon of the definition is drawn with the universal HUD */
 boolean universal_hud_weapon_uses(
 	long weapon_definition_index);
 
-/* the universal HUD of a local player's weapon, drawn */
+/* the universal HUD's words of a local player's weapon, drawn: with a stock
+HUD's parts borrowed (`borrowed`), its clip's count alone under them (an
+energy weapon's: nothing); else every line */
 void universal_hud_draw(
 	short local_player_index,
-	struct universal_hud_weapon const *weapon);
+	struct universal_hud_weapon const *weapon,
+	boolean borrowed);
 
 #endif

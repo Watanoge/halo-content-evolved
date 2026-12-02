@@ -25,6 +25,17 @@ boolean tag_files_upload_busy(
 	long profile,
 	short *percent);
 
+/* the popup's (social_menu.c's): the profile's name, a line of how it goes
+(or how it ended, for a while after), and how far (0-1); FALSE when there
+is nothing to show */
+boolean tag_files_upload_status(
+	char *name,
+	long name_size,
+	char *line,
+	long line_size,
+	real *done,
+	boolean *failed);
+
 /* what the last upload ended with, once (NULL for nothing new) */
 char const *tag_files_upload_message(
 	void);

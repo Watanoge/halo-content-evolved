@@ -23,12 +23,23 @@ alone, so the file's NUL bytes are left out. */
 
 extern void platform_log(char const *format, ...);
 
+/* (the end said on the popup this long) */
+#define DEBUG_REPORT_ENDED_SHOWN 5000UL
+
 static struct
 {
 	short state;
 	int ticket;
 	char answer[1024];
+	/* (the popup's: what is sent, since when, and how it ended) */
+	long size;
+	unsigned long began;
+	unsigned long ended_at;
+	boolean failed;
+	char said[160];
 } debug_report;
+
+extern unsigned long system_milliseconds(void);
 
 /* `text` as an address's query value (letters, digits and -_.~ as they are) */
 static void url_encode(
@@ -145,6 +156,9 @@ boolean debug_report_send(
 	}
 	platform_log("debug report: sending %ld bytes of debug.txt", size);
 	debug_report.state = _debug_report_sending;
+	debug_report.size = size;
+	debug_report.began = system_milliseconds();
+	debug_report.ended_at = 0;
 	return TRUE;
 }
 
@@ -163,9 +177,12 @@ short debug_report_poll(
 		return _debug_report_sending;
 	debug_report.ticket = 0;
 	debug_report.state = _debug_report_idle;
+	debug_report.ended_at = system_milliseconds();
+	debug_report.failed = !(result == _community_net_answered && status == 200);
 	if (result == _community_net_answered && status == 200)
 	{
 		snprintf(message, (size_t)message_size, "Report sent. Thanks: we read it with your debug.txt.");
+		snprintf(debug_report.said, sizeof(debug_report.said), "%s", message);
 		platform_log("debug report: sent");
 		return _debug_report_sent;
 	}
@@ -175,6 +192,32 @@ short debug_report_poll(
 		snprintf(message, (size_t)message_size, "The server refused the report (%d).", status);
 	else
 		snprintf(message, (size_t)message_size, "The server did not answer: try again.");
+	snprintf(debug_report.said, sizeof(debug_report.said), "%s", message);
 	platform_log("debug report: not sent (%d, %d)", result, status);
 	return _debug_report_failed;
+}
+
+boolean debug_report_status(
+	char *line,
+	long line_size,
+	real *done,
+	boolean *failed)
+{
+	unsigned long now = system_milliseconds();
+
+	*failed = FALSE;
+	if (debug_report.state == _debug_report_sending)
+	{
+		/* (one request: how far it is is not known, so the bar runs) */
+		*done = -1.0f;
+		snprintf(line, (size_t)line_size, "Sending %ld KB of debug.txt (%lu s)", (debug_report.size + 1023) / 1024,
+			(now - debug_report.began) / 1000);
+		return TRUE;
+	}
+	if (!debug_report.ended_at || now - debug_report.ended_at > DEBUG_REPORT_ENDED_SHOWN)
+		return FALSE;
+	*done = debug_report.failed ? 0.0f : 1.0f;
+	*failed = debug_report.failed;
+	snprintf(line, (size_t)line_size, "%s", debug_report.said);
+	return TRUE;
 }

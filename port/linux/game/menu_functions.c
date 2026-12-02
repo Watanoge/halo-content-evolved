@@ -11716,7 +11716,7 @@ static boolean tags_choose(struct widget_instance *widget)
 				ui_play_audio_feedback_sound(SOUND_ERROR);
 				break;
 			}
-			tags_message("Sending its files: this row shows how far.");
+			tags_message("Sending its files: the panel shows how far.");
 			ui_play_audio_feedback_sound(SOUND_FORWARD);
 			break;
 		}

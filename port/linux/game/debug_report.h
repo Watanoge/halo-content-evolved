@@ -33,4 +33,13 @@ short debug_report_poll(
 	char *message,
 	long message_size);
 
+/* the popup's (social_menu.c's): a line of how it goes (or how it ended, for
+a while after), how far (0-1; below 0: not known, the bar runs), and
+whether it failed; FALSE when there is nothing to show */
+boolean debug_report_status(
+	char *line,
+	long line_size,
+	real *done,
+	boolean *failed);
+
 #endif
