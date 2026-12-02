@@ -62,6 +62,7 @@ extern boolean firefight_active(void);
 extern long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, real_point3d const *at, real facing,
 	short team);
 extern void firefight_vehicle_driver_watch(long vehicle_index);
+extern void firefight_vehicle_fresh(long vehicle_tag_index);
 
 static short map_forge_team_to_engine_team(int16_t forge_team_designator)
 {
@@ -3371,6 +3372,9 @@ static long forge_ai_vehicle_tag(int vehicle)
 	tag = s_ai_vehicles[vehicle].mp_path ? forge_ai_tag_find('vehi', s_ai_vehicles[vehicle].mp_path) : NONE;
 	if (tag == NONE)
 		tag = forge_ai_tag_need('vehi', s_ai_vehicles[vehicle].path);
+	/* (b40's Wraith is created on fire, for its wrecks: not this one, its
+	model in Forge either) */
+	firefight_vehicle_fresh(tag);
 	return tag;
 }
 

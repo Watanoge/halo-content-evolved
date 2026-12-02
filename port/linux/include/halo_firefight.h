@@ -868,6 +868,9 @@ long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, real_point
 /* a vehicle an AI drove let go once its driver is out of it, so it stops
 acting on the driver's last input and whoever gets in drives it */
 void firefight_vehicle_driver_watch(long vehicle_index);
+/* a vehicle tag no longer created on fire (a campaign Wraith's creation
+effect, for its level's wrecks) */
+void firefight_vehicle_fresh(long vehicle_tag_index);
 /* an actor's chosen drop over an edge: no falling damage until it lands;
 the drops landed each Firefight tick; forgotten at a game's start */
 void firefight_actor_drop(long unit_index);

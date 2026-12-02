@@ -271,6 +271,8 @@ extern unsigned long tag_pack_content(char const *name);
 extern long port_tag_packs_find(const char *name);
 extern long port_tag_packs_map_count(long pack);
 extern const char *port_tag_packs_map(long pack, long index);
+extern boolean tag_injector_tag_injected(long tag_index);
+extern void firefight_vehicle_fresh(long vehicle_tag_index);
 static struct tag_import_donor *s_forge_pack_donor;
 static int s_forge_pack_donor_map = -1;
 
@@ -2511,6 +2513,8 @@ static void patch_vehicle_tag_for_player_driving(long vehi_tag_idx, char const *
 
 	if (vehi_tag_idx == NONE)
 		return;
+	/* (never made on fire: firefight_spawner.c) */
+	firefight_vehicle_fresh(vehi_tag_idx);
 
 	ud = (struct unit_definition *)tag_get('vehi', vehi_tag_idx);
 	if (ud)
@@ -2833,7 +2837,12 @@ static void xbox_visit_tag_index(struct xbox_runtime_closure *cl, int32_t abs_id
 		grp != 'smet' && grp != 'spla')
 	{
 		long ex = tag_loaded((long)grp, tname);
-		if (ex != NONE)
+
+		/* port: never a Tag Injector profile's tag of the path: a profile
+		brings mods' tags under the game's own paths (a map's own elite
+		biped, or animations), and a campaign elite read after it stood in
+		that body (a Flood elite driving a Forge AI spawn's Ghost) */
+		if (ex != NONE && !tag_injector_tag_injected(ex))
 		{
 			cl->runtime_handles[abs_idx] = ex;
 			return;
@@ -3856,7 +3865,13 @@ long forge_resolve_engine_tag(uint32_t group_tag, char const *tag_path, uint32_t
 	/* 2. Dynamically load from custom_tags\*.ocetags or Xbox map cache into global_tag_instances! */
 	idx = register_dynamic_cached_tag(group_tag, tag_path, out_actual_group);
 	if (idx != NONE)
+	{
+		/* (a campaign Wraith is created on fire, for its level's wrecks:
+		never one placed or driven here) */
+		if (group_tag == 'vehi')
+			firefight_vehicle_fresh(idx);
 		return idx;
+	}
 
 	return NONE;
 }

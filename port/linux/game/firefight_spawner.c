@@ -4115,12 +4115,32 @@ static void project_point_to_ground(real_point3d *pt, real hover_offset)
 	}
 }
 
+/* port: a vehicle made whole, not on fire: a campaign level's Wraith tag
+(Keyes', b40) is created burning (its creation effect, for the level's
+wrecks), and every one made of it, Firefight's or a Forge AI spawn's or one
+placed in Forge, came with a blast of fire. The level's tag, in memory */
+void firefight_vehicle_fresh(long vehicle_tag_index)
+{
+	struct object_definition *definition;
+	char const *name;
+
+	if (vehicle_tag_index == NONE)
+		return;
+	definition = object_definition_get(vehicle_tag_index);
+	if (!definition || definition->object.creation_effect.index == NONE)
+		return;
+	name = tag_get_name(definition->object.creation_effect.index);
+	if (name && strstr(name, "burning"))
+		definition->object.creation_effect.index = NONE;
+}
+
 static void patch_vehicle_for_ai_driver(long vehicle_tag_index, boolean is_banshee, boolean is_hover)
 {
 	struct ff_vehicle_ai_tag_layout *vdef;
 
 	if (vehicle_tag_index == NONE)
 		return;
+	firefight_vehicle_fresh(vehicle_tag_index);
 	vdef = (struct ff_vehicle_ai_tag_layout *)tag_get(VEHICLE_DEFINITION_TAG, vehicle_tag_index);
 	if (!vdef)
 		return;
