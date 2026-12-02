@@ -638,20 +638,29 @@ static void render_grenade_hud(
 	}
 
 	/* port: where the grenades' box is, which the universal HUD's clip count
-	goes under (port/linux/game/universal_hud.c): its panel's, else its
-	background's */
+	goes under (port/linux/game/universal_hud.c): its background's and its
+	panel's together */
 	{
 		real_rectangle2d box;
+		real_rectangle2d panel;
+		boolean has_box = hud_static_element_rectangle(local_player_index, &definition->absolute_placement,
+			&definition->background, local_player_count() > 1, &box);
 
 		if (hud_static_element_rectangle(local_player_index, &definition->absolute_placement,
-				&definition->grenade_count_panel.background, local_player_count() > 1, &box) ||
-			hud_static_element_rectangle(local_player_index, &definition->absolute_placement, &definition->background,
-				local_player_count() > 1, &box))
+			&definition->grenade_count_panel.background, local_player_count() > 1, &panel))
 		{
-			universal_hud_box_note(local_player_index, _universal_hud_box_grenades, &box);
+			if (has_box)
+			{
+				box.x0 = MIN(box.x0, panel.x0);
+				box.y0 = MIN(box.y0, panel.y0);
+				box.x1 = MAX(box.x1, panel.x1);
+				box.y1 = MAX(box.y1, panel.y1);
+			}
+			else
+				box = panel;
+			has_box = TRUE;
 		}
-		else
-			universal_hud_box_note(local_player_index, _universal_hud_box_grenades, NULL);
+		universal_hud_box_note(local_player_index, _universal_hud_box_grenades, has_box ? &box : NULL);
 	}
 
 	if (definition->background.interface_bitmap.index != NONE)
@@ -1834,6 +1843,9 @@ static void render_weapon_hud(
 				&element->static_element,
 				state_flags[state_index],
 				hud_state->last_weapon_flash_time[state_index]);
+			/* (where the box was drawn: the universal HUD's log) */
+			if (universal_hud_parts == _universal_hud_parts_box)
+				universal_hud_box_drawn(local_player_index, hud_draw_last_left, hud_draw_last_top);
 			if (zoomed_layout)
 				hud_zoomed_layout_end(&window_bounds);
 		}

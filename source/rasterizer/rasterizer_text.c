@@ -794,9 +794,39 @@ void rasterizer_text_set_scale(
 }
 
 /* port: a character's quad, scaled (rasterizer_text_set_scale) */
+/* port: the next character's corner as drawn, kept (the universal HUD's
+log: rasterizer_text_corner_watch) */
+static boolean text_corner_watched;
+static real text_corner_x, text_corner_y;
+
+void rasterizer_text_corner_watch(
+	void)
+{
+	text_corner_watched = TRUE;
+	text_corner_x = text_corner_y = -1.0f;
+}
+
+void rasterizer_text_corner_get(
+	real *x,
+	real *y)
+{
+	text_corner_watched = FALSE;
+	*x = text_corner_x;
+	*y = text_corner_y;
+}
+
 static void rasterizer_text_draw_scaled_character(
 	struct dynamic_screen_vertex const *vertices)
 {
+	if (text_corner_watched)
+	{
+		real scale = text_scale;
+
+		text_corner_watched = FALSE;
+		text_corner_x = text_scale_origin_x + (vertices[0].position.x - text_scale_origin_x) * scale + text_offset_x;
+		text_corner_y = text_scale_origin_y + (vertices[0].position.y - text_scale_origin_y) * scale + text_offset_y;
+	}
+
 	struct dynamic_screen_vertex scaled[NUMBER_OF_VERTICES_PER_QUADRILATERAL];
 	short vertex_index;
 

@@ -1408,6 +1408,9 @@ nothing on: a client left in a Forge session made a Slayer match Forge */
 extern struct network_game *network_game_server_get_game(struct network_game_server *server);
 extern struct network_game *network_game_client_get_game(struct network_game_client *client);
 
+/* (the menu event that last turned a Forge session on: debug.txt's) */
+static char s_forge_enabled_by[128];
+
 int forge_network_game_is_forge(void)
 {
 	extern boolean firing_range_requested(void);
@@ -1492,6 +1495,7 @@ boolean pc_menu_event_function_invoke(
 
 	/* Scope Forge session strictly to Multiplayer -> Forge flows */
 	{
+		int was_enabled = g_forge_session_enabled;
 		extern boolean firefight_active(void);
 		extern boolean multiplayer_firefight_mode(void);
 		/* (Forge chosen comes first: Firefight's mode and variant are still
@@ -1528,6 +1532,9 @@ boolean pc_menu_event_function_invoke(
 			g_forge_session_enabled = 0;
 			forge_variant_give_back();
 		}
+		/* (what turned it on, said as a level loads as Forge) */
+		if (!was_enabled && g_forge_session_enabled)
+			snprintf(s_forge_enabled_by, sizeof(s_forge_enabled_by), "%s on %s", fn_name ? fn_name : "?", w_name);
 	}
 
 	/* Forge -> Edit Maps screen initialization & activation */
@@ -2847,9 +2854,26 @@ void menu_tags_loaded(char const *map_name)
 	}
 	else
 	{
+		int was_enabled = g_forge_session_enabled;
+
 		if (!g_forge_session_enabled && forge_variant_is_forge())
 		{
 			g_forge_session_enabled = 1;
+		}
+		/* (debug.txt: why a level loads as Forge, for one that should not) */
+		if (g_forge_session_enabled)
+		{
+			struct game_variant const *variant = game_engine_get_variant();
+			char name[48];
+			int i;
+
+			for (i = 0; variant && i < 47 && variant->human_readable_game_description[i]; i++)
+				name[i] = (char)variant->human_readable_game_description[i];
+			name[i] = 0;
+			error(_error_silent, "forge: %s loads as Forge (session %s before it, last turned on by %s, variant '%s', "
+				"engine %d, connection %d, network game %d)", map_name ? map_name : "?",
+				was_enabled ? "already on" : "off", s_forge_enabled_by[0] ? s_forge_enabled_by : "nothing", name, variant ? (int)variant->game_engine_index : -1,
+				(int)game_connection(), (int)network_game_is_active());
 		}
 		forge_reset_transient_session_state(1);
 		if (game_connection() == 0 /* _game_connection_local */ || !network_game_is_active())

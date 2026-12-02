@@ -72,6 +72,13 @@ void universal_hud_box_note(
 	short local_player_index,
 	short box,
 	real_rectangle2d const *rectangle);
+/* the ammunition box's top left as hud_draw_bitmap_internal drew it
+(its vertices', hud_draw_last_left/top): the count's placement is checked
+against it */
+void universal_hud_box_drawn(
+	short local_player_index,
+	short left,
+	short top);
 /* whether a static element of a stock HUD drawn with its box alone is left
 out: any but its background (by its bitmap's name: the bullets' row and its
 outline are not) */

@@ -1637,6 +1637,8 @@ void hud_draw_static_element(
 
 /* port: the left of the last picture drawn (hud_draw.h) */
 short hud_draw_last_left;
+/* port: (and its top: the universal HUD's log, universal_hud.c) */
+short hud_draw_last_top;
 
 static void hud_draw_bitmap_internal(
 	void *meter_parameters,
@@ -1680,8 +1682,12 @@ static void hud_draw_bitmap_internal(
 
 	/* port: where it is drawn (hud_draw_last_left) */
 	hud_draw_last_left = SHORT_MAX;
+	hud_draw_last_top = SHORT_MAX;
 	for (vertex_index = 0; vertex_index < 4; vertex_index++)
+	{
 		hud_draw_last_left = (short)MIN(hud_draw_last_left, vertices[vertex_index].position.x);
+		hud_draw_last_top = (short)MIN(hud_draw_last_top, vertices[vertex_index].position.y);
+	}
 
 	if (reticle_scale != 1.0f)
 	{

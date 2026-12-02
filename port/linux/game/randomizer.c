@@ -2791,8 +2791,8 @@ void randomizer_tags_loaded(char const *scenario_name)
 	host alone swaps with) */
 	if (!firefight && !game && !network_game_distributed_client() && !community_challenge_running())
 		campaign_profile = tag_campaign_level_profile();
-	/* (an MCC map's co-op game: as it is, tag_multiplayer_campaign_takes) */
-	else if (!firefight && !community_challenge_running() && !mcc_vanilla_level)
+	/* (a co-op game's, an MCC campaign level's too: tag_multiplayer_campaign_takes) */
+	else if (!firefight && !community_challenge_running() && (!mcc_vanilla_level || mcc_solo_level))
 	{
 		campaign_profile = tag_campaign_level_profile_shared(tag_multiplayer_campaign_level_profile(scenario_name),
 			network_game_distributed_client() ? NONE : tag_multiplayer_game_campaign_profile());

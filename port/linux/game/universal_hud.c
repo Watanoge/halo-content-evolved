@@ -16,6 +16,7 @@ weapon whose profile's "hud" setting is UNIVERSAL (the default, "" or
 Lines are in the HUD's font, in a 640x480 view scaled to the player's
 viewport (a split screen's own), as Firefight's HUD text is. */
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -83,6 +84,22 @@ static struct
 	boolean noted;
 } universal_hud_boxes[UNIVERSAL_HUD_PLAYERS][NUMBER_OF_UNIVERSAL_HUD_BOXES];
 
+/* (each local player's ammunition box as drawn, its first this frame) */
+static struct
+{
+	short left;
+	short top;
+	boolean drawn;
+} universal_hud_drawn[UNIVERSAL_HUD_PLAYERS];
+
+/* (each local player's count's place as drawn against as asked: the text's
+own placement corrected by it, the next frame) */
+static struct
+{
+	real x;
+	real y;
+} universal_hud_text_correction[UNIVERSAL_HUD_PLAYERS];
+
 void universal_hud_box_note(
 	short local_player_index,
 	short box,
@@ -96,9 +113,25 @@ void universal_hud_box_note(
 	/* (the ammunition's first background drawn: the box) */
 	if (rectangle && box == _universal_hud_box_ammo && universal_hud_boxes[local_player_index][box].noted)
 		return;
+	if (!rectangle && box == _universal_hud_box_ammo)
+		universal_hud_drawn[local_player_index].drawn = FALSE;
 	universal_hud_boxes[local_player_index][box].noted = rectangle != NULL;
 	if (rectangle)
 		universal_hud_boxes[local_player_index][box].rectangle = *rectangle;
+}
+
+void universal_hud_box_drawn(
+	short local_player_index,
+	short left,
+	short top)
+{
+	if (local_player_index < 0 || local_player_index >= UNIVERSAL_HUD_PLAYERS)
+		return;
+	if (universal_hud_drawn[local_player_index].drawn)
+		return;
+	universal_hud_drawn[local_player_index].left = left;
+	universal_hud_drawn[local_player_index].top = top;
+	universal_hud_drawn[local_player_index].drawn = TRUE;
 }
 
 boolean universal_hud_static_left_out(
@@ -118,6 +151,14 @@ boolean universal_hud_weapon_uses(
 
 /* a line of words at (x, y) of the 640x480 view, `text_scale` of the font's
 size, in its color, with a shadow under it */
+void rasterizer_text_corner_watch(void);
+void rasterizer_text_corner_get(real *x, real *y);
+
+/* (a correction past this many pixels is the text's placement's: below it,
+a character's cell and its ink differ) */
+#define UNIVERSAL_HUD_CORRECTION_LEAST 6.0f
+#define UNIVERSAL_HUD_CORRECTION_MOST 400.0f
+
 static void universal_hud_text_at(
 	long font_index,
 	short line_height,
@@ -129,11 +170,16 @@ static void universal_hud_text_at(
 	real y,
 	real text_scale,
 	real_argb_color const *color,
-	boolean centered)
+	boolean centered,
+	short watched_player)
 {
 	real_argb_color shadow = { 0.0f, 0.0f, 0.0f, 0.0f };
 	wchar_t wide[64];
 	rectangle2d bounds;
+	real_rectangle2d first_ink = { 0.0f, 0.0f, 0.0f, 0.0f };
+	real draw_scale = scale * text_scale;
+	real correction_x = 0.0f;
+	real correction_y = 0.0f;
 	long index;
 	short pass;
 
@@ -142,35 +188,83 @@ static void universal_hud_text_at(
 	for (index = 0; index < (long)NUMBEROF(wide) - 1 && ascii_text[index]; index++)
 		wide[index] = (wchar_t)(unsigned char)ascii_text[index];
 	wide[index] = 0;
-	/* (centered on x: its ink's width taken off half) */
-	if (centered)
+	/* (its ink as drawn, measured at the scale it is drawn at: centered on
+	x, its ink's middle there) */
 	{
 		rectangle2d measure;
-		rectangle2d ink;
-		rectangle2d cursor;
+		real_rectangle2d ink;
+		wchar_t first[2];
 
-		draw_string_set_draw_mode(font_index, NONE, _universal_text_left, 0, color);
 		measure.x0 = 0;
 		measure.y0 = 0;
 		measure.x1 = 4096;
 		measure.y1 = (short)(line_height * 2);
-		draw_unicode_string_compute_bounds(&measure, wide, &ink, &cursor);
-		x -= (real)(ink.x1 > ink.x0 ? ink.x1 - ink.x0 : 0) * text_scale / 2.0f;
+		draw_string_set_draw_mode(font_index, NONE, _universal_text_left, 0, color);
+		rasterizer_text_set_scale(draw_scale, 0.0f, 0.0f);
+		rasterizer_unicode_string_ink_bounds(&measure, wide, &ink);
+		first[0] = wide[0];
+		first[1] = 0;
+		rasterizer_unicode_string_ink_bounds(&measure, first, &first_ink);
+		rasterizer_text_set_scale(1.0f, 0.0f, 0.0f);
+		if (centered)
+			x -= (ink.x0 + ink.x1) / 2.0f * text_scale;
+	}
+	if (watched_player >= 0 && watched_player < UNIVERSAL_HUD_PLAYERS)
+	{
+		correction_x = universal_hud_text_correction[watched_player].x;
+		correction_y = universal_hud_text_correction[watched_player].y;
 	}
 	shadow.alpha = color->alpha * 0.8f;
 	for (pass = 0; pass < 2; pass++)
 	{
 		real offset = pass ? 0.0f : 1.0f;
-		real ox = vx0 + (x + offset) * scale;
-		real oy = vy0 + (y + offset) * scale;
+		real ox = vx0 + (x + offset) * scale - correction_x;
+		real oy = vy0 + (y + offset) * scale - correction_y;
+		boolean watching = pass && watched_player >= 0 && watched_player < UNIVERSAL_HUD_PLAYERS;
 
 		draw_string_set_draw_mode(font_index, NONE, _universal_text_left, 0, pass ? color : &shadow);
 		bounds.x0 = (short)ox;
 		bounds.y0 = (short)oy;
 		bounds.x1 = (short)(ox + UNIVERSAL_HUD_WIDTH * scale * 2.0f);
 		bounds.y1 = (short)(oy + line_height * 2);
-		rasterizer_text_set_scale(scale * text_scale, ox, oy);
+		rasterizer_text_set_scale(draw_scale, ox, oy);
+		if (watching)
+			rasterizer_text_corner_watch();
 		rasterizer_draw_unicode_string(&bounds, NULL, NULL, 0, wide);
+		/* (where its first character went against where it was asked: the
+		difference taken off the next frame's place) */
+		if (watching)
+		{
+			real drawn_x, drawn_y;
+			real asked_x = (real)bounds.x0 + first_ink.x0 * draw_scale;
+			real asked_y = (real)bounds.y0 + first_ink.y0 * draw_scale;
+			real error_x, error_y;
+			static unsigned long logged_at[UNIVERSAL_HUD_PLAYERS];
+			unsigned long now = system_milliseconds();
+
+			rasterizer_text_corner_get(&drawn_x, &drawn_y);
+			if (drawn_x >= 0.0f)
+			{
+				error_x = drawn_x - asked_x + correction_x;
+				error_y = drawn_y - asked_y + correction_y;
+				universal_hud_text_correction[watched_player].x =
+					fabsf(error_x) > UNIVERSAL_HUD_CORRECTION_LEAST && fabsf(error_x) < UNIVERSAL_HUD_CORRECTION_MOST ?
+					error_x : 0.0f;
+				universal_hud_text_correction[watched_player].y =
+					fabsf(error_y) > UNIVERSAL_HUD_CORRECTION_LEAST && fabsf(error_y) < UNIVERSAL_HUD_CORRECTION_MOST ?
+					error_y : 0.0f;
+				if (!logged_at[watched_player] || now - logged_at[watched_player] > 30000UL)
+				{
+					logged_at[watched_player] = now | 1;
+					error(_error_silent, "universal hud: count's first character asked at %.0f,%.0f, drawn at "
+						"%.0f,%.0f (off %.0f,%.0f, corrected %.0f,%.0f); box drawn at %d,%d",
+						(double)asked_x, (double)asked_y, (double)drawn_x, (double)drawn_y, (double)error_x,
+						(double)error_y, (double)correction_x, (double)correction_y,
+						universal_hud_drawn[watched_player].drawn ? (int)universal_hud_drawn[watched_player].left : -1,
+						universal_hud_drawn[watched_player].drawn ? (int)universal_hud_drawn[watched_player].top : -1);
+				}
+			}
+		}
 	}
 	rasterizer_text_set_scale(1.0f, 0.0f, 0.0f);
 }
@@ -187,7 +281,7 @@ static void universal_hud_text(
 	real text_scale,
 	real_argb_color const *color)
 {
-	universal_hud_text_at(font_index, line_height, vx0, vy0, scale, ascii_text, x, y, text_scale, color, FALSE);
+	universal_hud_text_at(font_index, line_height, vx0, vy0, scale, ascii_text, x, y, text_scale, color, FALSE, NONE);
 }
 
 /* a percentage of a 0-1 fraction, kept in 0-100 */
@@ -225,8 +319,10 @@ void universal_hud_draw(
 	line_height = (short)(font->ascending_height + font->descending_height);
 	if (line_height <= 0)
 		return;
-	vx0 = (real)render.camera.viewport_bounds.x0;
-	vy0 = (real)render.camera.viewport_bounds.y0;
+	/* (the text's bounds are the viewport's own, as the HUD's points are,
+	hud_calculate_point: its corner is not added) */
+	vx0 = 0.0f;
+	vy0 = 0.0f;
 	vh = (real)(render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0);
 	scale = vh / 480.0f;
 	if (scale <= 0.0f)
@@ -285,13 +381,18 @@ void universal_hud_draw(
 					(double)universal_hud_boxes[player][_universal_hud_box_grenades].rectangle.x1,
 					(double)universal_hud_boxes[player][_universal_hud_box_grenades].rectangle.y1,
 					(double)(middle * scale), (double)(top * scale), (double)scale);
+				error(_error_silent, "universal hud: viewport %d,%d-%d,%d, window %d,%d-%d,%d",
+					(int)render.camera.viewport_bounds.x0, (int)render.camera.viewport_bounds.y0,
+					(int)render.camera.viewport_bounds.x1, (int)render.camera.viewport_bounds.y1,
+					(int)render.camera.window_bounds.x0, (int)render.camera.window_bounds.y0,
+					(int)render.camera.window_bounds.x1, (int)render.camera.window_bounds.y1);
 			}
 		}
 		/* (low: yellow; empty: red) */
 		low = state->rounds_loaded <= (short)(state->rounds_loaded_maximum * UNIVERSAL_HUD_LOW_FRACTION);
 		snprintf(line, sizeof(line), "%d / %d", (int)state->rounds_loaded, (int)state->rounds_loaded_maximum);
 		universal_hud_text_at(font_index, line_height, vx0, vy0, scale, line, middle, top, 0.8f,
-			state->rounds_loaded <= 0 ? &red : low ? &amber : &blue, TRUE);
+			state->rounds_loaded <= 0 ? &red : low ? &amber : &blue, TRUE, player);
 		return;
 	}
 

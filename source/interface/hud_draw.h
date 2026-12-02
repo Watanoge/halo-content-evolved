@@ -156,6 +156,7 @@ void hud_draw_numbers(
 (hud_unit.c: the motion sensor's, which the text chat goes above:
 port/linux/game/network_chat.c) */
 extern short hud_draw_last_left;
+extern short hud_draw_last_top;
 
 /* ---------- public code */
 

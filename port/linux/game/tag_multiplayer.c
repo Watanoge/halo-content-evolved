@@ -1232,12 +1232,13 @@ boolean tag_multiplayer_map_takes(
 	char const *leaf;
 	short index;
 
-	if (!level_name || !level_name[0] || custom_edition_level_name(level_name))
+	if (!level_name || !level_name[0])
 		return FALSE;
-	/* (an MCC map's multiplayer level, whatever its name: an MCC package
-	may name its maps as the campaign's) */
-	if (mcc_level_name(level_name))
-		return !mcc_maps_level_campaign(level_name);
+	/* (a Custom Edition map's, and an MCC map's, whatever its name: an MCC
+	package may name its maps as the campaign's, and its campaign levels
+	are played in multiplayer games too) */
+	if (custom_edition_level_name(level_name) || mcc_level_name(level_name))
+		return TRUE;
 	leaf = tag_name_strip_path(level_name);
 	for (index = 0; index < 10; index++)
 	{
@@ -1253,9 +1254,12 @@ boolean tag_multiplayer_campaign_takes(
 	char const *leaf;
 	short index;
 
-	/* (never an MCC map's: its co-op plays as it is, randomizer.c) */
-	if (!level_name || !level_name[0] || custom_edition_level_name(level_name) || mcc_level_name(level_name))
+	/* (an MCC map's campaign level's co-op too, randomizer.c; never a
+	Custom Edition map's, which plays no campaign profile) */
+	if (!level_name || !level_name[0] || custom_edition_level_name(level_name))
 		return FALSE;
+	if (mcc_level_name(level_name))
+		return mcc_maps_level_campaign(level_name);
 	leaf = tag_name_strip_path(level_name);
 	for (index = 0; index < 10; index++)
 	{
