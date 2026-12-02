@@ -414,6 +414,7 @@ void xgpu_static_range_remove(const void *start, int indices);
 BSP's among them, which the game lets go only later, after the next map's
 data may have been read over it) */
 void xgpu_static_forget_all(void);
+void xgpu_static_buffers_invalidate(const void *address, unsigned long size);
 /* the visibility tests ended at an index so far, and the number (from 1) of
 the one whose count GetVisibilityTestResult last gave there, 0 for none. A
 test's count is read two or more frames after it, and never for one dropped

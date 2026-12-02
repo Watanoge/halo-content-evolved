@@ -36,3 +36,18 @@ int host_steam_unseal(const char *sealed, char *out, int out_size)
 void host_steam_seal_forget(void)
 {
 }
+
+/* Android's performance hint (host_sdl.c): none here */
+void host_frame_paced(int64_t interval)
+{
+	(void)interval;
+}
+
+/* whether SDL's text input still runs (Android's keyboard closed by hand
+stops it): the Switch's keyboard is the system's applet, which ends the
+typing itself, so it is taken to run till the game stops it */
+int host_sdl_text_input_active(uint32_t window)
+{
+	(void)window;
+	return 1;
+}

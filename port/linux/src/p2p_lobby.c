@@ -357,7 +357,7 @@ static int listing_version_shown(const struct listing *listing, const unsigned c
 			(listing->mod_version == HALO_PORT_MOD_NETWORK_VERSION || (listing->flags & _listing_closed));
 	/* (its own version, or a plain game's of another whose layout this
 	build plays: network_legacy.c) */
-	if (listing->version == HALO_PORT_NETWORK_VERSION || network_legacy_joinable((unsigned)listing->version))
+	if (HALO_PORT_NETWORK_VERSION_PLAYS(listing->version, 0) || network_legacy_joinable((unsigned)listing->version))
 		return 1;
 	return listing->version >= OLDEST_SHOWN_NETWORK_VERSION && chupathingy_host(key_hash, listing->flags);
 }
@@ -426,12 +426,42 @@ static int put_text(unsigned char *bytes, const char *text, int maximum)
 	return 1 + length;
 }
 
+/* (p2p.h: the host's advertisement's version, and its listing's) */
+unsigned int network_version_advertised(int mcc)
+{
+	long chosen = config_integer("network.advertise_version");
+	unsigned int version = HALO_PORT_NETWORK_VERSION_ADVERTISED;
+
+	if (chosen > 0 && chosen <= 0xFFFF && HALO_PORT_NETWORK_VERSION_PLAYS(chosen, 0))
+		version = (unsigned int)chosen;
+	if (mcc && !HALO_PORT_NETWORK_VERSION_PLAYS(version, 1))
+		version = HALO_PORT_NETWORK_VERSION;
+	return version;
+}
+
+/* whether a map is an MCC map's level: "mcc_maps", then a separator, in
+either case (as port/linux/game/mcc_cache.c's mcc_level_name has it) */
+static int listing_mcc_map(const char *map)
+{
+	static const char prefix[] = "mcc_maps";
+	size_t index;
+
+	for (index = 0; index < sizeof(prefix) - 1; index++)
+	{
+		if ((map[index] >= 'A' && map[index] <= 'Z' ? map[index] + 'a' - 'A' : map[index]) != prefix[index])
+			return 0;
+	}
+	return map[index] == '\\' || map[index] == '/';
+}
+
 /* the listing of the game hosted, signed: flags (_listing_closed for a
 tombstone), with the invite's token */
 static int listing_make_token(unsigned char *bytes, int flags, const unsigned char *token)
 {
 	unsigned char *signed_part = bytes;
 	unsigned char data[sizeof(signature_label) - 1 + MAXIMUM_LISTING_SIZE];
+	/* (the version advertised: network.advertise_version's) */
+	unsigned int version = network_version_advertised(listing_mcc_map(lobby.map));
 	int size = 0;
 
 	if (lobby.has_password && !(flags & _listing_closed))
@@ -441,8 +471,11 @@ static int listing_make_token(unsigned char *bytes, int flags, const unsigned ch
 	bytes[size++] = 'H';
 	bytes[size++] = 'L';
 	bytes[size++] = lobby.modded ? LISTING_FORMAT_MODDED : LISTING_FORMAT;
-	bytes[size++] = (unsigned char)(HALO_PORT_NETWORK_VERSION >> 8);
-	bytes[size++] = (unsigned char)HALO_PORT_NETWORK_VERSION;
+	/* (a modded game's is this build's own: its mod version says the rest) */
+	if (lobby.modded)
+		version = HALO_PORT_NETWORK_VERSION;
+	bytes[size++] = (unsigned char)(version >> 8);
+	bytes[size++] = (unsigned char)version;
 	bytes[size++] = (unsigned char)flags;
 	put_long(bytes + size, ++lobby.sequence);
 	size += 4;
@@ -978,7 +1011,7 @@ static void update_probes(void)
 			/* (another network version's, a Chupathingy host's shown greyed,
 			is not joined, so its host is not reached for a ping either) */
 			if (!game->used || !game->has_token || game->probing || game->master || started[index] ||
-				game->listing.network_version != HALO_PORT_NETWORK_VERSION ||
+				!HALO_PORT_NETWORK_VERSION_PLAYS(game->listing.network_version, 0) ||
 				(game->probed_time && !elapsed(game->probed_time, PROBE_REFRESH)))
 			{
 				continue;
@@ -1537,7 +1570,7 @@ int p2p_lobby_brokers_reached(void)
 
 static const char *const sort_names[NUMBER_OF_P2P_LOBBY_SORTS] =
 {
-	"servers", "players", "name", "map", "type", "locked", "ping",
+	"dedicated", "players", "name", "map", "type", "locked", "ping",
 };
 
 int p2p_lobby_filter(struct p2p_listing *games, int count, const struct p2p_lobby_choices *choices,
@@ -1610,7 +1643,7 @@ static int sort_order(const struct p2p_listing *first, const struct p2p_listing 
 		/* (those with none known go after these: p2p_lobby_sort) */
 		difference = first->ping - second->ping;
 		break;
-	case P2P_LOBBY_SORT_SERVERS:
+	case P2P_LOBBY_SORT_DEDICATED:
 		/* (as p2p_lobby_games has them: then those joining has not failed,
 		and the open ones) */
 		difference = second->dedicated - first->dedicated;
@@ -1630,7 +1663,7 @@ version last, and by ping, those whose ping is not known yet (not timed, or
 a password's, whose host is not) after those whose is */
 static int sort_group(const struct p2p_listing *game, int order)
 {
-	if (game->network_version != HALO_PORT_NETWORK_VERSION)
+	if (!HALO_PORT_NETWORK_VERSION_PLAYS(game->network_version, 0))
 		return 2;
 	return order == P2P_LOBBY_SORT_PING && game->ping < 0;
 }

@@ -562,6 +562,32 @@ void xgpu_static_forget_all(void)
 	}
 }
 
+/* the loader is about to write [address, address + size), or start a new map (NULL): every range that overlaps it is
+let go (d3d8_gl.c's) */
+void xgpu_static_buffers_invalidate(const void *address, unsigned long size)
+{
+	unsigned long start = (unsigned long)address;
+	int kind;
+	long index;
+
+	if (!address)
+	{
+		xgpu_static_forget_all();
+		return;
+	}
+	for (kind = 0; kind < 2; kind++)
+	{
+		for (index = (long)static_lists[kind].count - 1; index >= 0; index--)
+		{
+			unsigned long entry_start = static_lists[kind].entries[index].start;
+			unsigned long entry_size = static_lists[kind].entries[index].size;
+
+			if (entry_start < start + size && start < entry_start + entry_size)
+				static_forget(&static_lists[kind], entry_start);
+		}
+	}
+}
+
 /* display.shadow_resolution: the size the shadow maps are drawn at, as in
 d3d8_gl.c. Each object's shadow is drawn from above into a 128x128 map,
 blurred into another and projected onto the level under it

@@ -48,6 +48,9 @@ menu gets FRIENDLY FIRE too.
 #include "custom_edition_cache.h"
 #include "custom_campaigns.h"
 #include "cache_file_formats.h"
+#include "networking/network_game_manager.h"
+#include "game/game_engine.h"
+#include "game_modes.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +66,7 @@ int platform_audio_devices(int recording, char (*names)[128], int maximum);
 /* the game's network server (this machine hosts: network_game_globals.c) */
 void *global_network_game_server_get(void);
 boolean network_game_is_active(void);
+struct network_game *network_game_get_game(void);
 
 /* cache_files.c's (port) */
 void *cache_files_tag_instances(long *count);
@@ -92,7 +96,8 @@ adds to */
 texts (SETTINGS, and END GAME or FRIENDLY FIRE), and a campaign level's
 played as a multiplayer map its SAVE MAP.. and LEAVE GAME and their texts
 (pause_campaign_stripped_rows) */
-#define PAUSE_PATCH_TAGS 8
+#define PAUSE_PATCH_TAGS 44
+#define PAUSE_MAXIMUM_ADDED 3
 /* what a frame of ui.map's is drawn as in a game map, which has not got it */
 #define BLANK_PNG "ce/port/blank__0.png"
 #define UI_WIDGET_DEFINITION_TAG 'DeLa'
@@ -514,6 +519,7 @@ static char const *const port_function_names[] =
 	"port host round edit", "port host round add", "port host round back",
 	/* (a custom campaign's main menu's BACK TO HALO: custom_campaign_patch) */
 	"port custom campaign back",
+	"port team red", "port team blue",
 };
 
 /* the PC version's game data functions that the Xbox's have not, from
@@ -779,8 +785,11 @@ static long map_tag(long group_tag, char const *name, char const *file, long lin
 {
 	long index = tag_loaded(group_tag, name);
 
-	/* (a game map has few of ui.map's: those are none) */
-	if (index == NONE && !build.game_map && !build.campaign_ui)
+	/* (a game map has few of ui.map's: those are none; the choose team
+	screen's prompts and button picture are a game map's: ui.map need not
+	have them) */
+	if (index == NONE && !build.game_map && !build.campaign_ui && strcmp(name, "ui\\shell\\main_menu\\button_key_sm") &&
+		strcmp(name, "ui\\shell\\bitmaps\\menu_bkds"))
 		problem(file, line, "the map has no tag", name);
 	return index;
 }
@@ -1820,40 +1829,167 @@ static void *pause_button(struct cache_file_tag_instance *instances, struct ui_w
 	button->event_handlers.address = handlers;
 	return button;
 }
+/* the PC version's functions of the choose team button (157) and restart
+(163), and the Xbox's of New Game (31): found by the function a widget runs,
+which protected maps cannot hide */
+#define PAUSE_FUNCTION_CHOOSE_TEAM 157
+#define PAUSE_FUNCTION_RESTART 163
+#define PAUSE_FUNCTION_NEW_GAME 31
+#define PAUSE_TEAM_SCREEN "pause/choose_team/choose_team_screen"
 
-/* the list's buttons: SETTINGS, and the host's END GAME or network co-op's
-FRIENDLY FIRE (whose text says the machine's choice: menu_functions.c), put
-before LEAVE GAME or REVERT TO SAVED (quit); returns how many were added, and
-how much taller the list grew for them (growth) */
+/* whether the widget, its children, or the screens its handlers open run the function */
+static boolean definition_runs(struct ui_widget_definition const *definition, long function, long depth)
+{
+	struct ui_widget_event_handler_reference const *handlers = TAG_BLOCK_ADDRESS(definition->event_handlers);
+	struct ui_widget_child_reference const *children = TAG_BLOCK_ADDRESS(definition->child_widgets);
+	long index;
+
+	if (depth > 5)
+		return FALSE;
+	for (index = 0; index < definition->event_handlers.count; index++)
+	{
+		long target = handlers[index].widget_tag.index;
+
+		if (TEST_FLAG(handlers[index].flags, _event_handler_run_function_bit) && handlers[index].function == function)
+			return TRUE;
+		if (TEST_FLAG(handlers[index].flags, _event_handler_open_widget_bit) && target != NONE &&
+			DATUM_INDEX_TO_ABSOLUTE_INDEX(target) < build.first_index &&
+			definition_runs(tag_get(UI_WIDGET_DEFINITION_TAG, target), function, depth + 1))
+		{
+			return TRUE;
+		}
+	}
+	for (index = 0; index < definition->child_widgets.count; index++)
+	{
+		long child = children[index].widget_tag.index;
+
+		if (child != NONE && DATUM_INDEX_TO_ABSOLUTE_INDEX(child) < build.first_index &&
+			definition_runs(tag_get(UI_WIDGET_DEFINITION_TAG, child), function, depth + 1))
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* the game's teams can be chosen: a team game, no auto balance, not Infection */
+static boolean pause_team_enabled(void)
+{
+	struct network_game *game = network_game_get_game();
+
+	return game && game->variant.universal_variant.teams && !game->variant_options.auto_team_balance &&
+		game->variant_options.mode != _game_mode_infection;
+}
+
+static void pause_widget_grey(struct ui_widget_definition *widget, long depth)
+{
+	struct ui_widget_child_reference const *children = TAG_BLOCK_ADDRESS(widget->child_widgets);
+	long child;
+
+	if (widget->type == _widget_type_text_box)
+	{
+		widget->text_color.alpha = 0.4f;
+		widget->text_color.red = widget->text_color.green = widget->text_color.blue = 0.6f;
+	}
+	for (child = 0; depth < 3 && child < widget->child_widgets.count; child++)
+	{
+		if (children[child].widget_tag.index != NONE)
+			pause_widget_grey(tag_get(UI_WIDGET_DEFINITION_TAG, children[child].widget_tag.index), depth + 1);
+	}
+}
+
+/* a button kept in its list but greyed out, taking no events */
+static void pause_button_disable(struct ui_widget_definition *button)
+{
+	button->event_handlers.count = 0;
+	pause_widget_grey(button, 0);
+}
+
+/* the list's buttons that run a function: choose team in a game that has no
+choice, restart and new game on a machine that is not the host's */
+static void pause_restrict(struct ui_widget_definition const *list, boolean host)
+{
+	struct ui_widget_child_reference const *children = TAG_BLOCK_ADDRESS(list->child_widgets);
+	long child;
+
+	for (child = 0; child < list->child_widgets.count; child++)
+	{
+		struct ui_widget_definition *button;
+
+		if (children[child].widget_tag.index == NONE ||
+			DATUM_INDEX_TO_ABSOLUTE_INDEX(children[child].widget_tag.index) >= build.first_index)
+		{
+			continue;
+		}
+		button = tag_get(UI_WIDGET_DEFINITION_TAG, children[child].widget_tag.index);
+		if ((!pause_team_enabled() && definition_runs(button, PAUSE_FUNCTION_CHOOSE_TEAM, 0)) ||
+			(!host && (definition_runs(button, PAUSE_FUNCTION_RESTART, 0) ||
+				definition_runs(button, PAUSE_FUNCTION_NEW_GAME, 0))))
+		{
+			pause_button_disable(button);
+		}
+	}
+}
+
 static long pause_list_patch(struct cache_file_tag_instance *instances, struct ui_widget_definition *list, long quit,
-	boolean host, short *growth)
+	boolean host, boolean authored_settings, short *growth)
 {
 	struct ui_widget_child_reference *children = TAG_BLOCK_ADDRESS(list->child_widgets);
-	long count = list->child_widgets.count, added = host || build.coop ? 2 : 1, child;
-	struct ui_widget_child_reference *grown = allocate((count + added) * sizeof(struct ui_widget_child_reference));
+	long count = list->child_widgets.count, added = 0, child;
+	struct ui_widget_child_reference *grown;
 	struct ui_widget_definition const *model = tag_get(UI_WIDGET_DEFINITION_TAG, children[quit].widget_tag.index);
 	long settings_widget = widget_named(PAUSE_SETTINGS_SCREEN);
 	short spacing = count >= 2 ? (short)(children[count - 1].vertical_offset - children[count - 2].vertical_offset) :
 		PAUSE_BUTTON_SPACING;
-	char const *names[2];
-	void *buttons[2];
-	long tags[2];
+	boolean inject_team = custom_edition_cache_tags_loaded() && !build.campaign && !build.coop && !definition_runs(list, PAUSE_FUNCTION_CHOOSE_TEAM, 0);
+	char const *names[PAUSE_MAXIMUM_ADDED];
+	void *buttons[PAUSE_MAXIMUM_ADDED];
+	long tags[PAUSE_MAXIMUM_ADDED];
 
-	if (!grown || settings_widget == NONE || spacing <= 0)
+	if (settings_widget == NONE || spacing <= 0)
 		return 0;
-	names[0] = "pause/settings_button";
-	tags[0] = next_tag();
-	buttons[0] = pause_button(instances, model, names[0], "SETTINGS",
-		function_index("profile set edit begin", "pause", 0), build.widget_tags[settings_widget], NULL, NONE);
-	names[1] = build.coop ? "pause/friendly_fire_button" : "pause/end_game_button";
-	tags[1] = added > 1 ? next_tag() : NONE;
-	buttons[1] = build.coop ?
-		pause_button(instances, model, names[1], "FRIENDLY FIRE ON",
+	if (!authored_settings)
+	{
+		names[added] = "pause/settings_button";
+		tags[added] = next_tag();
+		buttons[added++] = pause_button(instances, model, "pause/settings_button", "SETTINGS",
+			function_index("profile set edit begin", "pause", 0), build.widget_tags[settings_widget], NULL, NONE);
+	}
+	if (inject_team && widget_named(PAUSE_TEAM_SCREEN) != NONE)
+	{
+		names[added] = "pause/choose_team_button";
+		tags[added] = next_tag();
+		buttons[added] = pause_button(instances, model, names[added], "CHOOSE TEAM",
+			function_index("unwired choose team", "pause", 0), build.widget_tags[widget_named(PAUSE_TEAM_SCREEN)],
+			NULL, NONE);
+		if (buttons[added] && !pause_team_enabled())
+			pause_button_disable(buttons[added]);
+		added++;
+	}
+	if (!authored_settings && build.coop)
+	{
+		names[added] = "pause/friendly_fire_button";
+		tags[added] = next_tag();
+		buttons[added++] = pause_button(instances, model, "pause/friendly_fire_button", "FRIENDLY FIRE ON",
 			function_index("port coop friendly fire", "pause", 0), NONE, "FRIENDLY FIRE OFF",
-			game_data_input_index("port coop friendly fire text", "pause", 0)) :
-		host ? pause_button(instances, model, names[1], "END GAME",
-			function_index("port pause end game", "pause", 0), NONE, NULL, NONE) : NULL;
-	if (!buttons[0] || (added > 1 && !buttons[1]))
+			game_data_input_index("port coop friendly fire text", "pause", 0));
+	}
+	else if (!authored_settings && host)
+	{
+		names[added] = "pause/end_game_button";
+		tags[added] = next_tag();
+		buttons[added++] = pause_button(instances, model, "pause/end_game_button", "END GAME",
+			function_index("port pause end game", "pause", 0), NONE, NULL, NONE);
+	}
+	if (!added)
+		return 0;
+	for (child = 0; child < added; child++)
+	{
+		if (!buttons[child])
+			return 0;
+	}
+	grown = allocate((count + added) * sizeof(struct ui_widget_child_reference));
+	if (!grown)
 		return 0;
 	for (child = 0; child < added; child++)
 		instance_set(instances, UI_WIDGET_DEFINITION_TAG, tags[child], names[child], "", buttons[child]);
@@ -1877,13 +2013,28 @@ static long pause_list_patch(struct cache_file_tag_instance *instances, struct u
 	Xbox's of two rows does, and draws within its bounds) */
 	{
 		short room = (short)(list->bounds.y1 - list->bounds.y0);
-		short column = (short)((count + added - 1) * spacing + model->bounds.y1 - model->bounds.y0);
+		short height = (short)(model->bounds.y1 - model->bounds.y0);
+		short column = (short)((count + added - 1) * spacing + height);
+		short old_column = (short)((count - 1) * spacing + height);
+		short off_centre = (short)(children[0].vertical_offset - (room - old_column) / 2);
 
 		*growth = 0;
-		if (column <= room)
+		if (column <= room && (!custom_edition_cache_tags_loaded() || (off_centre >= -4 && off_centre <= 4)))
 		{
 			for (child = 0; child < count + added; child++)
 				grown[child].vertical_offset = (short)((room - column) / 2 + child * spacing);
+		}
+		else if (column <= room)
+		{
+			/* the map placed its own rows (a staircase, say): they keep their places,
+			and the new buttons follow the same steps */
+			short step = count >= 2 ?
+				(short)(children[count - 1].horizontal_offset - children[count - 2].horizontal_offset) : 0;
+
+			for (child = 0; child < added; child++)
+				grown[quit + child].horizontal_offset = (short)(children[quit].horizontal_offset + child * step);
+			for (child = quit + added; child < count + added; child++)
+				grown[child].horizontal_offset = (short)(children[child - added].horizontal_offset + added * step);
 		}
 		else
 		{
@@ -1907,7 +2058,8 @@ static boolean pause_box_stock(struct ui_widget_definition const *box)
 /* the port's box's height for the number of buttons (tools/port_settings.py's
 pause_box_height: the Xbox's of two is 159), and its footer band, the button
 key's, at its bottom */
-#define PAUSE_BOX_HEIGHT(buttons) (159 + ((buttons) - 2) * PAUSE_BUTTON_SPACING)
+#define PAUSE_LIST_IN_BOX 25
+#define PAUSE_BOX_HEIGHT(buttons) (159 + (MIN((buttons), 4) - 2) * PAUSE_BUTTON_SPACING)
 #define PAUSE_BOX_FOOTER 28
 
 /* the stock box's pieces drawn with the port's taller box: its frame for
@@ -1931,7 +2083,7 @@ static short pause_box_redraw(struct ui_widget_definition const *box, long butto
 		group = bitmap_group_get(build.bitmap_tags[bitmap]);
 		sequence = TAG_BLOCK_ADDRESS(group->sequences);
 		/* (one frame: the one for the number of buttons) */
-		sequence->first_bitmap_index = (short)PIN(buttons - PAUSE_BOX_FIRST_BUTTONS, 0, group->bitmaps.count - 1);
+		sequence->first_bitmap_index = (short)PIN(MIN(buttons, 4) - PAUSE_BOX_FIRST_BUTTONS, 0, group->bitmaps.count - 1);
 		sequence->bitmap_count = 1;
 		reference_set(&definition->background_bitmap, BITMAP_GROUP_TAG, build.bitmap_tags[bitmap]);
 		/* (as high as the box: its texture's rows below it, empty, cropped,
@@ -1950,15 +2102,24 @@ shorter box */
 static void pause_box_fit(struct ui_widget_definition *screen, long box_child, long list_child, short list_top,
 	short height)
 {
-	struct ui_widget_child_reference *children = screen->child_widgets.address;
-	short room = (short)(screen->bounds.y1 - screen->bounds.y0 - 4);
+	struct ui_widget_child_reference *children = TAG_BLOCK_ADDRESS(screen->child_widgets);
+	short room = (short)(screen->bounds.y1 - screen->bounds.y0);
 	short top = children[box_child].vertical_offset;
 	short up = (short)MAX(0, MIN(top - 2, top + height - room));
 	long child;
 
-	children[box_child].vertical_offset -= up;
-	children[list_child].vertical_offset -= up;
-	top = children[box_child].vertical_offset;
+	if (custom_edition_cache_tags_loaded())
+	{
+		top = (short)MAX(2, (room - height) / 2);
+		children[list_child].vertical_offset = (short)(top + PAUSE_LIST_IN_BOX);
+		children[box_child].vertical_offset = top;
+	}
+	else
+	{
+		children[box_child].vertical_offset -= up;
+		children[list_child].vertical_offset -= up;
+		top = children[box_child].vertical_offset;
+	}
 	for (child = 0; child < screen->child_widgets.count; child++)
 	{
 		struct ui_widget_definition const *widget;
@@ -1993,15 +2154,15 @@ buttons than the port's box holds. */
 #define PAUSE_BOX_WIDTH 226
 /* (the Xbox's: the list 8 in from the box, 43 down; the key 25 in) */
 #define PAUSE_LIST_LEFT 8
-#define PAUSE_LIST_TOP 43
+#define PAUSE_LIST_TOP PAUSE_LIST_IN_BOX
 #define PAUSE_KEY_LEFT 25
-#define PAUSE_BOX_MOST_BUTTONS 4
+#define PAUSE_BOX_MOST_BUTTONS 5
 
 /* the screen's box: a widget of three pieces (the Xbox's pausebox2, Custom
 Edition's pausebox4), else NONE */
 static long pause_box_child(struct ui_widget_definition const *screen, long list_child)
 {
-	struct ui_widget_child_reference const *children = screen->child_widgets.address;
+	struct ui_widget_child_reference const *children = TAG_BLOCK_ADDRESS(screen->child_widgets);
 	long child;
 
 	for (child = 0; child < screen->child_widgets.count; child++)
@@ -2012,7 +2173,7 @@ static long pause_box_child(struct ui_widget_definition const *screen, long list
 		if (child == list_child || children[child].widget_tag.index == NONE)
 			continue;
 		box = tag_get(UI_WIDGET_DEFINITION_TAG, children[child].widget_tag.index);
-		pieces = box->child_widgets.address;
+		pieces = TAG_BLOCK_ADDRESS(box->child_widgets);
 		if (box->child_widgets.count == 3 && tag_name_ends(pieces[0].widget_tag.index, "_left") &&
 			tag_name_ends(pieces[1].widget_tag.index, "_left_center") &&
 			tag_name_ends(pieces[2].widget_tag.index, "_right"))
@@ -2026,7 +2187,7 @@ static long pause_box_child(struct ui_widget_definition const *screen, long list
 /* the screen's pause list (a column list with the quit button), else NONE */
 static long pause_list_child(struct ui_widget_definition const *screen, long quit_function)
 {
-	struct ui_widget_child_reference const *children = screen->child_widgets.address;
+	struct ui_widget_child_reference const *children = TAG_BLOCK_ADDRESS(screen->child_widgets);
 	long child;
 
 	for (child = 0; child < screen->child_widgets.count; child++)
@@ -2045,7 +2206,7 @@ static long pause_list_child(struct ui_widget_definition const *screen, long qui
 /* the screen's button key (what is below its list), else NONE */
 static long pause_key_child(struct ui_widget_definition const *screen, long list_child, long box_child)
 {
-	struct ui_widget_child_reference const *children = screen->child_widgets.address;
+	struct ui_widget_child_reference const *children = TAG_BLOCK_ADDRESS(screen->child_widgets);
 	long child;
 
 	for (child = 0; child < screen->child_widgets.count; child++)
@@ -2118,7 +2279,7 @@ static boolean pause_rebuild(struct tag_block const *screens, long quit_function
 		{
 			continue;
 		}
-		children = definition->child_widgets.address;
+		children = TAG_BLOCK_ADDRESS(definition->child_widgets);
 		list = tag_get(UI_WIDGET_DEFINITION_TAG, children[list_child].widget_tag.index);
 		box = tag_get(UI_WIDGET_DEFINITION_TAG, children[box_child].widget_tag.index);
 		width = (short)(definition->bounds.x1 - definition->bounds.x0);
@@ -2128,7 +2289,7 @@ static boolean pause_rebuild(struct tag_block const *screens, long quit_function
 		list->bounds.x0 = list->bounds.y0 = 0;
 		list->bounds.x1 = PAUSE_LIST_WIDTH;
 		list->bounds.y1 = PAUSE_LIST_HEIGHT;
-		rows = list->child_widgets.address;
+		rows = TAG_BLOCK_ADDRESS(list->child_widgets);
 		for (child = 0; child < list->child_widgets.count; child++)
 		{
 			struct ui_widget_definition *row = rows[child].widget_tag.index == NONE ? NULL :
@@ -2163,7 +2324,7 @@ static boolean pause_rebuild(struct tag_block const *screens, long quit_function
 		box->bounds.x0 = box->bounds.y0 = 0;
 		box->bounds.x1 = PAUSE_BOX_WIDTH;
 		box->bounds.y1 = (short)PAUSE_BOX_HEIGHT(PAUSE_BOX_MOST_BUTTONS);
-		pieces = box->child_widgets.address;
+		pieces = TAG_BLOCK_ADDRESS(box->child_widgets);
 		for (child = 0, piece_x = 0; child < 3; child++)
 		{
 			struct ui_widget_definition *piece = tag_get(UI_WIDGET_DEFINITION_TAG, pieces[child].widget_tag.index);
@@ -2213,6 +2374,8 @@ static boolean pause_rebuild(struct tag_block const *screens, long quit_function
 	return TRUE;
 }
 
+#include "custom_edition_menu_tags.inl"
+
 static void pause_patch(struct cache_file_tag_instance *instances)
 {
 	long collection = tag_loaded('Soul', MULTIPLAYER_COLLECTION);
@@ -2221,7 +2384,7 @@ static void pause_patch(struct cache_file_tag_instance *instances)
 	struct tag_block const *screens;
 	long patched_list = NONE, added = 0, buttons = 0, screen;
 	short grow = 0, box_height = 0;
-	boolean box_redrawn = FALSE, rebuilt;
+	boolean box_redrawn = FALSE, rebuilt, authored_settings;
 
 	/* MCC supplies its own Settings and game-options buttons. */
 	if (mcc_cache_tags_loaded())
@@ -2229,7 +2392,8 @@ static void pause_patch(struct cache_file_tag_instance *instances)
 	if (collection == NONE || quit_function == NONE)
 		return;
 	screens = tag_get('Soul', collection);
-	rebuilt = pause_rebuild(screens, quit_function, host || build.coop ? 2 : 1);
+	authored_settings = custom_edition_pause_has_settings(screens, quit_function);
+	rebuilt = !authored_settings && pause_rebuild(screens, quit_function, (host || build.coop ? 2 : 1) + (custom_edition_cache_tags_loaded() && !build.coop));
 	for (screen = 0; screen < screens->count; screen++)
 	{
 		long screen_tag = ((struct tag_reference const *)TAG_BLOCK_ADDRESS_AT(screens))[screen].index;
@@ -2261,14 +2425,18 @@ static void pause_patch(struct cache_file_tag_instance *instances)
 			quit = pause_quit_button(list, quit_function);
 			if (quit == NONE || patched_list != NONE)
 				continue;
-			added = pause_list_patch(instances, list, quit, host, &grow);
+			added = pause_list_patch(instances, list, quit, host, authored_settings, &grow);
 			if (!added)
 				return;
 			buttons = list->child_widgets.count;
+			if (custom_edition_cache_tags_loaded())
+				pause_restrict(list, host);
 			patched_list = children[child].widget_tag.index;
 			list_child = child;
 		}
 		if (list_child == NONE)
+			continue;
+		if (authored_settings && custom_edition_pause_center(definition, list_child))
 			continue;
 		for (child = 0; child < definition->child_widgets.count; child++)
 		{
@@ -2343,7 +2511,7 @@ static void ingame_join_key_patch(void)
 		if (screen_tag == NONE)
 			continue;
 		definition = tag_get(UI_WIDGET_DEFINITION_TAG, screen_tag);
-		screen_children = definition->child_widgets.address;
+		screen_children = TAG_BLOCK_ADDRESS(definition->child_widgets);
 		if ((list_child = pause_list_child(definition, quit_function)) == NONE)
 			continue;
 		for (child = 0; child < definition->child_widgets.count; child++)
@@ -2363,7 +2531,7 @@ static void ingame_join_key_patch(void)
 	if (key_tag == NONE)
 		return;
 	box = tag_get(UI_WIDGET_DEFINITION_TAG, box_tag);
-	children = box->child_widgets.address;
+	children = TAG_BLOCK_ADDRESS(box->child_widgets);
 	for (child = 0; child < box->child_widgets.count; child++)
 	{
 		struct ui_widget_definition const *key;
@@ -2450,7 +2618,7 @@ static char const *pause_campaign_box_bitmap(long tag_index)
 /* the screen offset of the prompts under the list (B and A), else NONE */
 static short pause_campaign_prompts(struct ui_widget_definition const *screen)
 {
-	struct ui_widget_child_reference const *children = screen->child_widgets.address;
+	struct ui_widget_child_reference const *children = TAG_BLOCK_ADDRESS(screen->child_widgets);
 	long child;
 
 	for (child = 0; child < screen->child_widgets.count; child++)
@@ -2467,7 +2635,7 @@ static short pause_campaign_prompts(struct ui_widget_definition const *screen)
 /* the prompts move down with the last row */
 static void pause_campaign_shift_prompts(struct ui_widget_definition *widget, short shift)
 {
-	struct ui_widget_child_reference *children = widget->child_widgets.address;
+	struct ui_widget_child_reference *children = TAG_BLOCK_ADDRESS(widget->child_widgets);
 	long child;
 
 	for (child = 0; child < widget->child_widgets.count; child++)
@@ -2496,7 +2664,7 @@ static void pause_campaign_grow_box(struct ui_widget_definition *widget, short s
 
 	if (!widget || shift <= 0 || widget->child_widgets.count <= 0)
 		return;
-	children = widget->child_widgets.address;
+	children = TAG_BLOCK_ADDRESS(widget->child_widgets);
 	for (child = 0; child < widget->child_widgets.count; child++)
 	{
 		struct ui_widget_definition *child_widget;
@@ -2591,7 +2759,7 @@ static void pause_network_patch(void)
 	if (item_widget == NONE || screen_widget == NONE)
 		return;
 	item = tag_get(UI_WIDGET_DEFINITION_TAG, build.widget_tags[item_widget]);
-	handlers = item->event_handlers.address;
+	handlers = TAG_BLOCK_ADDRESS(item->event_handlers);
 	for (handler = 0; handler < item->event_handlers.count; handler++)
 	{
 		if (TEST_FLAG(handlers[handler].flags, _event_handler_open_widget_bit))
@@ -2615,7 +2783,7 @@ static void profile_settings_hide(void)
 	if (list_widget == NONE)
 		return;
 	list = tag_get(UI_WIDGET_DEFINITION_TAG, build.widget_tags[list_widget]);
-	children = list->child_widgets.address;
+	children = TAG_BLOCK_ADDRESS(list->child_widgets);
 	for (child = 0; child < list->child_widgets.count && place_count < (long)NUMBEROF(places); child++)
 	{
 		struct ui_widget_definition *item = tag_get(UI_WIDGET_DEFINITION_TAG, children[child].widget_tag.index);
@@ -2659,7 +2827,7 @@ static void pause_settings_patch(void)
 		return;
 	build.pause_settings = TRUE;
 	ok = tag_get(UI_WIDGET_DEFINITION_TAG, build.widget_tags[ok_widget]);
-	handlers = ok->event_handlers.address;
+	handlers = TAG_BLOCK_ADDRESS(ok->event_handlers);
 	for (handler = 0; handler < ok->event_handlers.count; handler++)
 	{
 		if (handlers[handler].function == settings_save)
@@ -2754,7 +2922,7 @@ static void pause_campaign_patch(struct cache_file_tag_instance *instances)
 	if (screen == NONE)
 		return;
 	definition = tag_get(UI_WIDGET_DEFINITION_TAG, screen);
-	children = definition->child_widgets.address;
+	children = TAG_BLOCK_ADDRESS(definition->child_widgets);
 	for (child = 0; child < definition->child_widgets.count; child++)
 	{
 		struct ui_widget_definition *list;
@@ -2767,7 +2935,7 @@ static void pause_campaign_patch(struct cache_file_tag_instance *instances)
 		list = tag_get(UI_WIDGET_DEFINITION_TAG, children[child].widget_tag.index);
 		if (list->type != _widget_type_column_list || list->child_widgets.count < 2)
 			continue;
-		rows = list->child_widgets.address;
+		rows = TAG_BLOCK_ADDRESS(list->child_widgets);
 		/* (REVERT TO SAVED, by its tag: it opens its confirmation rather
 		than running a function, and a map's list need not have it second) */
 		for (revert = 0; revert < list->child_widgets.count; revert++)
@@ -2788,9 +2956,9 @@ static void pause_campaign_patch(struct cache_file_tag_instance *instances)
 				return;
 		}
 		if (pause_list_patch(instances, list, revert, build.stripped_campaign && network_game_is_active() &&
-			global_network_game_server_get() != NULL, &grow))
+			global_network_game_server_get() != NULL, FALSE, &grow))
 		{
-			struct ui_widget_child_reference *placed = list->child_widgets.address;
+			struct ui_widget_child_reference *placed = TAG_BLOCK_ADDRESS(list->child_widgets);
 			struct ui_widget_definition const *button =
 				tag_get(UI_WIDGET_DEFINITION_TAG, placed[0].widget_tag.index);
 			short height = (short)(button->bounds.y1 - button->bounds.y0);

@@ -422,6 +422,12 @@ void xgpu_static_forget_all(void)
 {
 }
 
+void xgpu_static_buffers_invalidate(const void *address, unsigned long size)
+{
+	(void)address;
+	(void)size;
+}
+
 /* display.shadow_resolution, display.per_pixel_lighting and
 display.anti_aliasing are the OpenGL renderer's (d3d8_gl.c): here the shadow
 maps stay the Xbox's 128x128, every draw is lit as its vertex shader lights

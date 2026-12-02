@@ -171,9 +171,6 @@ GAME_DATA_FILES = [Path("port/assets/firefight/rank_icons.bin"),
                    Path("port/assets/map_archive/map_categories.txt")]
 # internet play's UPnP (port/linux/src/posix_upnp.c)
 MINIUPNPC_DIR = Path("port/third_party/miniupnpc")
-# the Custom Edition maps' Ogg Vorbis decoder (custom_edition_sounds.c),
-# compiled as the port's game units are
-STB_VORBIS_SOURCE = Path("port/third_party/stb_vorbis/stb_vorbis.c")
 # miniupnpc's own build's definitions (its Makefile), and a static library
 MINIUPNPC_DEFINES = ["-DMINIUPNP_STATICLIB", "-DMINIUPNPC_SET_SOCKET_TIMEOUT", "-DMINIUPNPC_GET_SRC_ADDR",
                      "-D_BSD_SOURCE", "-D_DEFAULT_SOURCE"]
@@ -666,7 +663,6 @@ def generate_linux_build(n: Writer, sln: Any) -> None:
         # (Content Extended's Forge: tools/forge_build.py)
         for source in forge_sources():
             add_object(source, forge_cflags(game_cflags, ZLIB_DIR))
-        add_object(STB_VORBIS_SOURCE, game_cflags)
 
         platform_dir = Path(config["platform_sources"])
         platform_cflags = " ".join([

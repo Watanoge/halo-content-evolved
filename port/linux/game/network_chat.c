@@ -5,8 +5,8 @@ The text chat of network games (port/linux/NETCODE.md), as the PC version
 had it: T (controls.chat) starts a line to everyone, Y (controls.team_chat)
 one to the player's team; Tab, while typing, turns it to everyone, the team
 or the vehicle in turn; Enter sends it, Escape lets it go. A controller's
-D-pad Up (the touch controls' too) opens an on-screen keyboard instead,
-whose keys the stick moves through and A types, a tap types (the
+D-pad Up (a browser's touch controls' too) opens an on-screen keyboard
+instead, whose keys the stick moves through and A types, a tap types (the
 touchscreen), and the controller then drives nothing else (xinput_sdl.c's
 halo_chat_pad_buttons, halo_chat_taps). On Android, its touch controls'
 D-pad Up brings up Android's keyboard in its place, as a player profile's
@@ -374,8 +374,7 @@ static struct
 go as the next starts) */
 static boolean chat_in_game;
 
-/* (system_milliseconds) when "Text chat is off in this game" was last said
-(once a while, however often D-pad Up is pressed) */
+/* throttle the chat availability notice when D-pad Up is held */
 static unsigned long chat_off_noticed_at;
 static boolean chat_off_noticed;
 
@@ -923,31 +922,54 @@ static byte chat_host_config_flags(
 	return flags;
 }
 
-/* the host's chat settings: the host's own, or as it sent them (none, and
-no chat, till it does) */
-static byte chat_config_flags(
+/* the host's flags, or NONE until a client receives them; zero means off */
+static short chat_config_flags(
 	void)
 {
 	if (chat_host())
 		return chat_host_config_flags();
-	return chat_config.known ? chat_config.flags : 0;
+	return chat_config.known ? chat_config.flags : NONE;
 }
 
 static void chat_send_to_clients(void *message, byte type, word size);
 
-/* (the host, in a game) its chat settings sent to every client as they
-change, and each CHAT_CONFIG_MILLISECONDS */
+static void chat_send_config(
+	long machine_index,
+	byte flags,
+	short host_machine)
+{
+	struct
+	{
+		struct distributed_message_header header;
+		struct distributed_chat_config config;
+	} message;
+
+	csmemset(&message, 0, sizeof(message));
+	message.config.flags = flags;
+	if (host_machine != NONE)
+	{
+		message.config.flags |= (byte)FLAG(_chat_config_host_machine_bit);
+		message.config.pad[0] = (byte)host_machine;
+	}
+	if (machine_index == NONE)
+		chat_send_to_clients(&message, _distributed_message_chat_config, (word)sizeof(message));
+	else
+		distributed_send_to_machine_reliably(machine_index, &message, _distributed_message_chat_config, 1,
+			(word)sizeof(message));
+}
+
+void network_chat_send_config(
+	long machine_index)
+{
+	chat_send_config(machine_index, chat_host_config_flags(), network_game_client_get_local_machine_index());
+}
+
 static void chat_host_update_config(
 	void)
 {
 	byte flags = chat_host_config_flags();
 	unsigned long now = system_milliseconds();
 	short host_machine = network_game_client_get_local_machine_index();
-	struct
-	{
-		struct distributed_message_header header;
-		struct distributed_chat_config config;
-	} message;
 
 	if (chat_config.known && flags == chat_config.flags &&
 		chat_config.host_named == (host_machine != NONE) &&
@@ -959,14 +981,7 @@ static void chat_host_update_config(
 	chat_config.host_named = host_machine != NONE;
 	chat_config.host_machine = host_machine;
 	chat_config.sent = now;
-	csmemset(&message, 0, sizeof(message));
-	message.config.flags = flags;
-	if (host_machine != NONE)
-	{
-		message.config.flags |= (byte)FLAG(_chat_config_host_machine_bit);
-		message.config.pad[0] = (byte)host_machine;
-	}
-	chat_send_to_clients(&message, _distributed_message_chat_config, (word)sizeof(message));
+	chat_send_config(NONE, flags, host_machine);
 }
 
 void network_chat_handle_config(
@@ -978,6 +993,8 @@ void network_chat_handle_config(
 	if (game_connection() != _game_connection_network_client || !from_stream)
 		return;
 	csmemcpy(&config, entries, sizeof(config));
+	if (!chat_config.known)
+		chat_off_noticed = FALSE;
 	chat_config.known = TRUE;
 	chat_config.host_named = TEST_FLAG(config.flags, _chat_config_host_machine_bit) != 0;
 	chat_config.host_machine = chat_config.host_named ? (short)config.pad[0] : 0;
@@ -990,12 +1007,13 @@ word network_chat_config_entry_size(
 	return sizeof(struct distributed_chat_config);
 }
 
-/* what is wrong with a line the host's settings refuse: the chat off, or a
-link where links are not allowed; NULL for none */
+/* why a line cannot be sent; an empty line checks permission to open chat */
 static char const *chat_refused(
-	byte flags,
+	short flags,
 	char const *text)
 {
+	if (flags == NONE)
+		return "Waiting for host chat settings";
 	if (!TEST_FLAG(flags, _chat_config_allowed_bit))
 		return "Text chat is off in this game";
 	if (!TEST_FLAG(flags, _chat_config_links_bit) && chat_text_has_link(text))
@@ -2124,15 +2142,15 @@ void network_chat_update(
 						_social_chat_team : social_chat_everyone_channel(_social_chat_match), pressed ? NONE : requested_port != NONE ? requested_port : 0);
 				}
 			}
-			/* (no typing where the host has the chat off: it says so, once a
-			while) */
-			else if (!TEST_FLAG(chat_config_flags(), _chat_config_allowed_bit))
+			/* (no typing where the host has the chat off, or has not said
+			yet: it says so, once a while) */
+			else if (chat_refused(chat_config_flags(), ""))
 			{
 				if (!chat_off_noticed || now - chat_off_noticed_at >= CHAT_LINE_MILLISECONDS + CHAT_FADE_MILLISECONDS)
 				{
 					chat_off_noticed = TRUE;
 					chat_off_noticed_at = now;
-					chat_add_notice("Text chat is off in this game");
+					chat_add_notice(chat_refused(chat_config_flags(), ""));
 				}
 			}
 			else if (pressed)
@@ -2233,7 +2251,7 @@ its host letting its players chat */
 boolean network_chat_available(
 	void)
 {
-	return chat_network_game() && game_in_progress() && TEST_FLAG(chat_config_flags(), _chat_config_allowed_bit);
+	return chat_network_game() && game_in_progress() && !chat_refused(chat_config_flags(), "");
 }
 
 /* ---------- drawing */

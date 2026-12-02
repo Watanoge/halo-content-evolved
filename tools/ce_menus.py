@@ -721,6 +721,12 @@ def pause_art(art):
                      f'\t\t<frame png="ce/port/pause/pausebox_{piece}__0.png" width="{width}" height="256"/>\n'
                      '\t</bitmap>')
     for piece in ("left", "center", "right"):
+        name = f"pause/teambox_{piece}"
+        width = 4 if piece == "center" else 16
+        frames = [((MENUS / "port_svg" / f"{name}__{index}.svg").read_text(), width, 256)
+                  for index in range(2)]
+        lines.append(art.port_picture(name, frames))
+    for piece in ("left", "center", "right"):
         lines.append(art.port_picture(f"pause/objectives_{piece}", [
             (port_settings.pause_box_svg(piece, height, header=True), 4 if piece == "center" else 16, 256)
             for height in port_settings.PAUSE_BOX_EXTRA_HEIGHTS]))

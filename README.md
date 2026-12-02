@@ -649,7 +649,7 @@ tells you to close the game and start it again. To update by hand, install
 the new APK over the old one, or copy the new files over the old ones on
 the SD card or the console. Your saves and settings stay.
 
-## MCC maps
+## MCC maps and campaigns
 
 OpenCE supports Halo 1 MCC Workshop maps through Steam discovery on Windows/Linux, package imports on Android, or manual installation.
 
@@ -692,11 +692,19 @@ Create a folder such as `mcc_maps/MercuryRising` beside your existing `maps` and
 
 Map-only packages are valid, but copying only the maps from a complete package loses its metadata features. See the [package layout guide](docs/mcc_maps.md#installation-and-menus).
 
-### Shared MCC resources
+### Browser
 
 Some maps need MCC’s standard resources. Copy these files once into your game data folder:
 
-| File in your MCC installation | Destination in OpenCE |
+### Local installation
+
+Copy the complete downloaded Workshop folder from `steamapps/workshop/content/976730/<workshop ID>` into `mcc_maps`. Keep its contents unchanged: OpenCE reads the nested maps, metadata and previews, showing the authored mod and level names instead of the numeric folder name. Steam Discovery is not required for local packages.
+
+The manual method still works: create `mcc_maps/MyCampaign` and place `.map` files directly inside it, with any supplied `bitmaps.map` and `sounds.map`. Metadata and previews are optional; without them, the menu uses folder/map names and its placeholder picture. Do not mix resources from different packages.
+
+If Steam Discovery is unavailable or disabled, required base resources can be copied from your MCC installation into these locations:
+
+| MCC installation file | OpenCE destination |
 | --- | --- |
 | `halo1/maps/bitmaps.map` | `mcc_maps/_shared/singleplayer/bitmaps.map` |
 | `halo1/maps/custom_edition/bitmaps.map` | `mcc_maps/_shared/multiplayer/bitmaps.map` |

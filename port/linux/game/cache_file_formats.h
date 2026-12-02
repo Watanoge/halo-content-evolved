@@ -330,6 +330,7 @@ struct custom_edition_conversion_report
 	/* widget event handlers that ran Halo PC's own functions, made to run
 	none, and 1 when the multiplayer pause menu was made the Xbox's resume
 	and quit */
+	/* Legacy report fields; CE widget actions and children are now preserved. */
 	int32_t widget_functions_cleared;
 	/* (and those given the port's number for them instead, and the game
 	data inputs: custom_edition_widget_renumber_set) */

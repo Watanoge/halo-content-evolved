@@ -338,10 +338,6 @@ function first), of which the Xbox has 41 */
 #define UI_WIDGET_GAME_DATA_INPUTS_OFFSET 0x48
 #define UI_WIDGET_GAME_DATA_INPUT_BYTES 0x24
 #define XBOX_GAME_DATA_INPUT_COUNT 41
-/* the multiplayer pause menu's list, and the Xbox's two items of it */
-#define MULTIPLAYER_PAUSE_LIST_NAME "ui\\shell\\multiplayer_game\\pause_game\\mp_pause_list"
-#define MULTIPLAYER_PAUSE_RESUME_NAME "resume_game_button"
-#define MULTIPLAYER_PAUSE_QUIT_NAME "quit_netgame_button"
 #define UNICODE_STRING_LIST_BYTES 0x0C
 #define UNICODE_STRING_LIST_STRINGS_OFFSET 0x00
 #define SCORE_KEY_PLACEHOLDER_CHARACTERS 4
@@ -3885,11 +3881,10 @@ static void multiplayer_score_hint_convert(
 }
 
 /* Halo PC's widgets run its own functions besides the Xbox's, numbered past
-them: this build answers none by those numbers (its menus' own are other
-numbers, from PC_MENU_FUNCTION_BASE), and a handler running one would only
-log an invalid function. Those handlers run none, unless the port gives the
-function a number of its own (custom_edition_widget_renumber_set: a custom
-campaign's ui.map), as it does the game data inputs past the Xbox's 41. */
+them, which custom_edition_menu.c answers for the map's own widgets. The
+port gives some a number of its own instead (custom_edition_widget_renumber_set:
+a custom campaign's ui.map), as it does the game data inputs past the Xbox's
+41; the rest are left as the map has them. */
 static custom_edition_widget_renumber_proc widget_event_function_renumber;
 static custom_edition_widget_renumber_proc widget_game_data_input_renumber;
 
@@ -3901,7 +3896,7 @@ void custom_edition_widget_renumber_set(
 	widget_game_data_input_renumber = game_data_input;
 }
 
-static void widget_pc_functions_clear(
+static void widget_pc_functions_renumber(
 	struct load_state const *state,
 	uint32_t widget_offset,
 	char const *map_name,
@@ -3914,7 +3909,8 @@ static void widget_pc_functions_clear(
 	uint32_t inputs_offset;
 	int32_t input_index;
 
-	if (loaded_block_get(
+	if (widget_event_function_renumber &&
+		loaded_block_get(
 			state->tag_cache + widget_offset + UI_WIDGET_EVENT_HANDLERS_OFFSET,
 			CUSTOM_EDITION_TAG_CACHE_ADDRESS,
 			state->used_bytes,
@@ -3931,15 +3927,12 @@ static void widget_pc_functions_clear(
 
 			if (!(flags & UI_WIDGET_EVENT_HANDLER_RUN_FUNCTION_FLAG) || function < XBOX_WIDGET_FUNCTION_COUNT)
 				continue;
-			renumbered = widget_event_function_renumber ? widget_event_function_renumber(map_name, function) : -1;
+			renumbered = widget_event_function_renumber(map_name, function);
 			if (renumbered >= 0 && renumbered <= INT16_MAX)
 			{
 				write_u16(handler + UI_WIDGET_EVENT_HANDLER_FUNCTION_OFFSET, (uint16_t)renumbered);
 				report->widget_functions_renumbered++;
-				continue;
 			}
-			write_u32(handler + UI_WIDGET_EVENT_HANDLER_FLAGS_OFFSET, flags & ~UI_WIDGET_EVENT_HANDLER_RUN_FUNCTION_FLAG);
-			report->widget_functions_cleared++;
 		}
 	}
 	if (widget_game_data_input_renumber &&
@@ -3967,76 +3960,6 @@ static void widget_pc_functions_clear(
 			}
 		}
 	}
-
-	return;
-}
-
-/* whether a tag's name ends in `item` (the last part of its path) */
-static int tag_name_item_is(
-	char const *name,
-	char const *item)
-{
-	char const *last = strrchr(name, '\\');
-
-	return !strcmp(last ? last + 1 : name, item);
-}
-
-/* Halo PC's multiplayer pause menu has its game options and settings
-between the Xbox's resume and quit, and they open screens of Halo PC's
-functions (none here, widget_pc_functions_clear). The list keeps the Xbox's
-two, moved to the middle of its box of rows. */
-static void multiplayer_pause_list_convert(
-	struct load_state const *state,
-	uint32_t widget_offset,
-	struct custom_edition_conversion_report *report)
-{
-	uint8_t *block = state->tag_cache + widget_offset + UI_WIDGET_CHILD_WIDGETS_OFFSET;
-	int32_t child_count;
-	uint32_t children_offset;
-	uint8_t *children;
-	int16_t row;
-	int32_t child_index;
-	int32_t kept = 0;
-
-	if (!loaded_block_get(
-			block,
-			CUSTOM_EDITION_TAG_CACHE_ADDRESS,
-			state->used_bytes,
-			UI_WIDGET_CHILD_BYTES,
-			&child_count,
-			&children_offset) ||
-		child_count < 2)
-	{
-		return;
-	}
-	children = state->tag_cache + children_offset;
-	/* (the rows' spacing, from the first two) */
-	row = (int16_t)(read_s16(children + UI_WIDGET_CHILD_BYTES + UI_WIDGET_CHILD_VERTICAL_OFFSET) -
-		read_s16(children + UI_WIDGET_CHILD_VERTICAL_OFFSET));
-	for (child_index = 0; child_index < child_count; child_index++)
-	{
-		uint8_t *child = children + (uint32_t)child_index * UI_WIDGET_CHILD_BYTES;
-		uint32_t handle = read_u32(child + TAG_REFERENCE_INDEX_OFFSET);
-		char const *name = custom_edition_cache_tag_name(state->tag_cache, state->used_bytes, (int32_t)(handle & 0xFFFF));
-
-		if (name && (tag_name_item_is(name, MULTIPLAYER_PAUSE_RESUME_NAME) || tag_name_item_is(name, MULTIPLAYER_PAUSE_QUIT_NAME)))
-		{
-			if (kept != child_index)
-				memmove(children + (uint32_t)kept * UI_WIDGET_CHILD_BYTES, child, UI_WIDGET_CHILD_BYTES);
-			kept++;
-		}
-	}
-	if (kept == 0 || kept == child_count)
-	{
-		return;
-	}
-	for (child_index = 0; child_index < kept; child_index++)
-	{
-		write_u16(children + (uint32_t)child_index * UI_WIDGET_CHILD_BYTES + UI_WIDGET_CHILD_VERTICAL_OFFSET,
-			(uint16_t)(row * (child_index + (child_count - kept) / 2)));
-	}
-	write_u32(block + TAG_BLOCK_COUNT_OFFSET, (uint32_t)kept);
-	report->pause_menu_trimmed = 1;
 
 	return;
 }
@@ -4258,9 +4181,7 @@ enum cache_file_status custom_edition_cache_convert(
 		if (group_tag == UI_WIDGET_DEFINITION_GROUP_TAG &&
 			tag_cache_offset(&state, read_u32(instance + TAG_INSTANCE_ADDRESS_OFFSET), UI_WIDGET_DEFINITION_BYTES, &offset))
 		{
-			widget_pc_functions_clear(&state, offset, map_name, report);
-			if (!strcmp(custom_edition_cache_tag_name(tag_cache, loaded_bytes, tag_index), MULTIPLAYER_PAUSE_LIST_NAME))
-				multiplayer_pause_list_convert(&state, offset, report);
+			widget_pc_functions_renumber(&state, offset, map_name, report);
 		}
 		if (!shader_type)
 		{

@@ -989,14 +989,6 @@ static boolean custom_edition_cache_tags_convert(
 		error(_error_silent, "custom edition: %ld menu event handlers and %ld game data inputs of Halo PC's own functions run the port's",
 			(long)conversion.widget_functions_renumbered, (long)conversion.widget_inputs_renumbered);
 	}
-	if (conversion.widget_functions_cleared || conversion.pause_menu_trimmed)
-	{
-		error(
-			_error_silent,
-			"custom edition: %ld menu event handlers of Halo PC's own functions run none%s",
-			(long)conversion.widget_functions_cleared,
-			conversion.pause_menu_trimmed ? "; the multiplayer pause menu is the Xbox's resume and quit" : "");
-	}
 
 	return custom_edition_cache_tags_validate(tag_cache, report) &&
 		custom_edition_bitmaps_verify(tag_cache, loaded_bytes) &&

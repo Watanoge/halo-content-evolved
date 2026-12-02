@@ -104,6 +104,11 @@ browser (PUBLIC, and network.public_lobby) */
 int p2p_hosting_listed(void);
 /* whether the game hosted is offered for internet play, not the local network's alone */
 int p2p_hosting_internet(void);
+/* the network version a host advertises (its game's advertisement, its
+server browser listing): network.advertise_version's when this build plays
+with it, else HALO_PORT_NETWORK_VERSION_ADVERTISED; in a game on an MCC map
+(mcc) one an MCC game plays with (halo_port_limits.h) */
+unsigned int network_version_advertised(int mcc);
 /* the password of the game hosted for the internet (Server Setup's
 PASSWORD; NULL or empty: none): its listing lets only those who know it
 join from the server browser (its invite link still joins it). Setting or
@@ -319,11 +324,12 @@ enum
 };
 /* network.browser_sort's orders (a column title's), each in its own first
 direction: dedicated servers first, then the most players, then by name
-(servers); the most players; by name, map or type (A to Z); those with a
-password first; the lowest ping first (those not timed yet last, either way) */
+(dedicated); the most players (players, the default); by name, map or type
+(A to Z); those with a password first; the lowest ping first (those not
+timed yet last, either way) */
 enum
 {
-	P2P_LOBBY_SORT_SERVERS,
+	P2P_LOBBY_SORT_DEDICATED,
 	P2P_LOBBY_SORT_PLAYERS,
 	P2P_LOBBY_SORT_NAME,
 	P2P_LOBBY_SORT_MAP,
@@ -351,7 +357,9 @@ int p2p_lobby_filter(struct p2p_listing *games, int count, const struct p2p_lobb
 network version last; equal ones keep their order */
 void p2p_lobby_sort(struct p2p_listing *games, int count, int order, int reverse);
 /* network.browser_sort's text: an order's name, "-" before it reversed
-("-players"); an unknown one is servers' */
+("-players"); an unknown one is players', and so is "servers" (the name
+dedicated's order had while it was the default, which every config.toml
+was written with) */
 int p2p_lobby_sort_parse(const char *text, int *reverse);
 void p2p_lobby_sort_text(int order, int reverse, char *text, int size);
 
@@ -405,8 +413,16 @@ void p2p_hardware_id_sanitize(char *destination, int size, const char *source);
 
 /* the real address (network byte order) of the internet play peer of this
 virtual address (network byte order): where its packets come from; 0 if
-it is no peer's */
+it is no peer's. A peer reached over IPv6 has a stand-in in 240.0.0.0/4
+(reserved, no machine's) from its /64, the same for every address in it */
 unsigned long p2p_peer_endpoint_address(unsigned long virtual_address);
+/* the same as text, whole (an IPv4 address, or an IPv6 peer's /64:
+"2001:db8:1:2::/64"), for the host's own files; nonzero if it is a peer's */
+int p2p_peer_endpoint_text(unsigned long virtual_address, char *text, int size);
+/* an IPv6 address or /64 as a person may write it in the host's files
+(length bytes of text: "2001:DB8:B:0::/64", "2001:db8:b::1"), as
+p2p_peer_endpoint_text writes its /64, into normal; 0 if it is none */
+int p2p_address_text_normal(const char *text, int length, char *normal, int size);
 
 /* ---- map sharing between the players of a game (port/linux/game/map_share.c)
 

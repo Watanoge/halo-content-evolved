@@ -992,12 +992,12 @@ static boolean render_object_shadow_begin(
 	shadow_color.green = shadow_color.green * shadow_intensity + (1.f - shadow_intensity);
 	shadow_color.blue = shadow_color.blue * shadow_intensity + (1.f - shadow_intensity);
 
-	/* port: the rasterizer writes the shadow volume's radius only when it
-	draws the shadow (into the main target, with environment shadows on), and
-	answers TRUE either way: without this, render_object_shadow_end cast a
-	volume of whatever the stack held, and a negative one halted the game in
-	structure_clusters_in_sphere (radius>=0.f, Two Betrayals on the PS5) */
-	data->shadow_bounding_radius = 0.f;
+	/* port: the shadow begin sets this only when it draws a shadow, but it
+	returns TRUE either way and the end reads the value. Unset, it was what the
+	stack held: a negative number on 32-bit ARM, which
+	structure_clusters_in_sphere asserts on. */
+	data->shadow_bounding_radius = radius;
+
 	return rasterizer_environment_shadow_begin(
 		data->object_index,
 		&data->shadow_matrix,

@@ -2246,7 +2246,6 @@ boolean network_game_client_initiate_join_game(
 		&client->join_parameters,
 		join_parameters,
 		sizeof(*join_parameters));
-
 	success = network_connection_connect(client->connection, address, 0);
 
 	if (success == TRUE)
@@ -3558,7 +3557,8 @@ the system link list does (network_game_join_game_from_server_list) */
 void platform_show_message(char const *title, char const *message);
 
 /* whether this client can join the advertised game: its host's network
-version is this machine's (HALO_PORT_NETWORK_VERSION), and it plays the
+version is one this machine plays with (HALO_PORT_NETWORK_VERSION_PLAYS,
+or network_legacy.c's), and it plays the
 distributed netcode (a host of this version built before the lockstep
 netcode was removed may play that). A modded game (randomized, or a campaign
 with skulls) advertises HALO_PORT_ADVERTISED_MODDED_VERSION in the version's
@@ -3573,8 +3573,8 @@ boolean network_game_client_advertised_game_compatible(
 	boolean tell)
 {
 	long game_index = client ? game - client->available_games : NONE;
-	unsigned int ours = HALO_PORT_NETWORK_VERSION;
 	unsigned int theirs;
+	unsigned int ours = HALO_PORT_NETWORK_VERSION;
 	unsigned int their_mod = 0;
 	boolean modded;
 	boolean distributed;
@@ -3685,7 +3685,7 @@ void network_game_client_tell_version(
 	unsigned int ours = HALO_PORT_NETWORK_VERSION;
 	char message[400];
 
-	if (theirs == ours)
+	if (HALO_PORT_NETWORK_VERSION_PLAYS(theirs, FALSE))
 	{
 		csprintf(message,
 			"The host is using the lockstep network code, which this version no longer has.\n\n"

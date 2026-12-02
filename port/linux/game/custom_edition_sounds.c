@@ -32,6 +32,8 @@ the channels (port/linux/src/dsound_sdl.c decodes it).
 #include "custom_edition_cache.h"
 #include "mcc_loading.h"
 
+#define STB_VORBIS_NO_STDIO
+#define STB_VORBIS_NO_PUSHDATA_API
 #define STB_VORBIS_HEADER_ONLY
 #include "../../third_party/stb_vorbis/stb_vorbis.c"
 

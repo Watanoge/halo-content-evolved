@@ -1869,6 +1869,15 @@ void halo_custom_edition_texels_channels(const void *texels, unsigned char chann
 	}
 }
 
+/* (custom_edition_bitmaps.c: the order, and whether the bitmap's texels are
+sampled with normalized coordinates, which this renderer does not tell
+apart: its order alone) */
+void halo_custom_edition_texels_register(const void *texels, unsigned char channel_order, int normalized)
+{
+	(void)normalized;
+	halo_custom_edition_texels_channels(texels, channel_order);
+}
+
 void halo_custom_edition_texels_forget(void)
 {
 	custom_edition_hud_meter_active = 0;

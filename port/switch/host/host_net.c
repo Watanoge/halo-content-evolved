@@ -1582,3 +1582,52 @@ int64_t mbedtls_ms_time(void)
 {
 	return (int64_t)(armTicksToNs(armGetSystemTick()) / 1000000ULL);
 }
+
+/* ---------- IPv6 (internet play's tunnel: p2p.c): none on the Switch,
+whose libnx sockets are IPv4's alone. The tunnel then has only its IPv4
+socket, as before the desktop builds had one of each */
+
+int posix_socket_udp6(const unsigned char *bind_address, unsigned short port, unsigned short *bound_port)
+{
+	(void)bind_address;
+	(void)port;
+	if (bound_port)
+		*bound_port = 0;
+	last_error = WSAEAFNOSUPPORT;
+	return -1;
+}
+
+int posix_socket_sendto6(int socket, const void *buffer, int length, const unsigned char *address,
+	unsigned short port)
+{
+	(void)socket;
+	(void)buffer;
+	(void)length;
+	(void)address;
+	(void)port;
+	last_error = WSAEAFNOSUPPORT;
+	return -1;
+}
+
+int posix_socket_recvfrom6(int socket, void *buffer, int length, unsigned char *address, unsigned short *port)
+{
+	(void)socket;
+	(void)buffer;
+	(void)length;
+	(void)address;
+	(void)port;
+	last_error = WSAEAFNOSUPPORT;
+	return -1;
+}
+
+int posix_local_ipv6_address(unsigned char *address)
+{
+	(void)address;
+	return 0;
+}
+
+int posix_ipv6_address_present(const unsigned char *address)
+{
+	(void)address;
+	return 0;
+}

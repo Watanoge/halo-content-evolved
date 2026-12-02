@@ -130,11 +130,6 @@ int host_sdl_get_hint_boolean(const char *name, int default_value)
 	return SDL_GetHintBoolean(name, default_value != 0) ? 1 : 0;
 }
 
-int host_sdl_text_input_active(uint32_t window)
-{
-	return SDL_TextInputActive(window_of(window)) ? 1 : 0;
-}
-
 /* text input with the two properties the guest sets: one line or more, and
 SDL_TEXTINPUT_TYPE_* */
 int host_sdl_start_text_input(uint32_t window, int multiline, int type)

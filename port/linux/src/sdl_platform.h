@@ -188,6 +188,11 @@ void platform_screen_keyboard(BOOL show, BOOL password);
 layout's while it is (SDL's text input), not the keys' US ones */
 void platform_text_layout(BOOL wanted);
 #endif
+#ifdef HALO_ANDROID
+/* whether the keyboard last brought up is gone though the game still asks for
+it (closed by hand, with back), or never came */
+BOOL platform_screen_keyboard_lost(void);
+#endif
 BOOL platform_next_keystroke(struct platform_keystroke *keystroke);
 /* the multiplayer scoreboard (game_engine.c) open or not: while it is, the
 mouse wheel and Page Up/Down scroll it instead of switching weapons; how
