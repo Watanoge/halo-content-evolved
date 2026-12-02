@@ -5651,9 +5651,22 @@ static int append_forge_map_metadata_and_preview_trailer(
 		{
 			char actor_line[512];
 
-			line_len = snprintf(actor_line, sizeof(actor_line), "%s|%s|%s\r\n",
-				edits->ai_actors[i].group_tag == 'weap' ? "AI_WEAPON" : "AI_ACTOR",
-				edits->ai_actors[i].map, edits->ai_actors[i].path);
+			uint32_t group = edits->ai_actors[i].group_tag;
+
+			/* (any other group, a spawn effect's or a VEHICLE's, with its
+			four letters: an AI_ACTOR line was read back as an actor's) */
+			if (group == 'weap' || group == 'actv')
+			{
+				line_len = snprintf(actor_line, sizeof(actor_line), "%s|%s|%s\r\n",
+					group == 'weap' ? "AI_WEAPON" : "AI_ACTOR",
+					edits->ai_actors[i].map, edits->ai_actors[i].path);
+			}
+			else
+			{
+				line_len = snprintf(actor_line, sizeof(actor_line), "AI_TAG|%c%c%c%c|%s|%s\r\n",
+					(char)(group >> 24), (char)(group >> 16), (char)(group >> 8), (char)group,
+					edits->ai_actors[i].map, edits->ai_actors[i].path);
+			}
 			if (line_len > 0 && state_buf.data)
 			{
 				uint32_t o = buf_alloc(&state_buf, (uint32_t)line_len, 1);
@@ -5679,7 +5692,7 @@ static int append_forge_map_metadata_and_preview_trailer(
 				if (!ai->active || !ai->actor_variant_path[0])
 					continue;
 				line_len = snprintf(ai_line, sizeof(ai_line),
-					"AI_SPAWN|%.4f|%.4f|%.4f|%.4f|%d|%d|%d|%d|%d|%u|%d|%d|%d|%d|%s|%s|fx=%d|ck=%d|ht=%d|gl=%d|gn=%d|gw=%d|gs=%d|gf=%d|ga=%d|ev=%d|im=%d|rm=%d|rb=%d\r\n",
+					"AI_SPAWN|%.4f|%.4f|%.4f|%.4f|%d|%d|%d|%d|%d|%u|%d|%d|%d|%d|%s|%s|fx=%d|ck=%d|ht=%d|gl=%d|gn=%d|gw=%d|gs=%d|gf=%d|ga=%d|ev=%d|im=%d|rm=%d|rb=%d|vh=%d\r\n",
 					ai->x, ai->y, ai->z, ai->yaw,
 					(int)ai->team, (int)ai->unit_count,
 					(int)ai->respawn_alive, (int)ai->respawn_delay_seconds, (int)ai->respawn_total,
@@ -5688,7 +5701,8 @@ static int append_forge_map_metadata_and_preview_trailer(
 					ai->actor_variant_path, ai->weapon_path, (int)ai->spawn_effect, (int)ai->cloaked,
 					(int)ai->hover_height, (int)ai->goal, (int)ai->goal_link, (int)ai->goal_who, (int)ai->goal_start,
 					(int)ai->goal_follow, (int)ai->goal_alert, (int)ai->respawn_event,
-					(int)ai->initial_event, (int)ai->respawn_mode, (int)ai->respawn_begin_seconds);
+					(int)ai->initial_event, (int)ai->respawn_mode, (int)ai->respawn_begin_seconds,
+					(int)ai->vehicle);
 				if (line_len > 0 && state_buf.data)
 				{
 					uint32_t o = buf_alloc(&state_buf, (uint32_t)line_len, 1);
@@ -6933,14 +6947,22 @@ int forge_export_scenario_map(
 	}
 
 	/* Relocate existing tag_instance name strings to the end of tag_data
-	 * to free contiguous 32-byte tag_instance slots after base_map.tag_count, then bake each object! */
+	 * to free contiguous 32-byte tag_instance slots after base_map.tag_count, then bake each object!
+	 * port: only the names in the room the index grows into (before the
+	 * scenario's data, out_map_alloc_tag_instance's limit). A save over a
+	 * save has its names after it already, moved there by the first save;
+	 * moved again by each save, every save left a dead copy of all of them
+	 * in the tag data (168 KB on floodfight, 84 copies of some), until the
+	 * tag data no longer fit below the structure BSP and the map could not
+	 * be played. */
 	if (pending_count > 0 || (edits && edits->placed_object_count > 0))
 	{
 		for (i = 0; i < base_map.tag_count; i++)
 		{
 			uint32_t io = tag_data_offset + 0x28u + (uint32_t)i * 32u;
 			uint32_t naddr = read_u32(out.data + io + 0x10u);
-			if (naddr >= CE_TAG_BASE_ADDR && tag_data_offset + (naddr - CE_TAG_BASE_ADDR) < out.size)
+			if (naddr >= CE_TAG_BASE_ADDR && naddr - CE_TAG_BASE_ADDR < scnr_off &&
+				tag_data_offset + (naddr - CE_TAG_BASE_ADDR) < out.size)
 			{
 				char const *nm = (char const *)(out.data + tag_data_offset + (naddr - CE_TAG_BASE_ADDR));
 				size_t nlen = strlen(nm);

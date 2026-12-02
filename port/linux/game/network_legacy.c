@@ -126,9 +126,14 @@ void network_legacy_set_host(unsigned version)
 	}
 }
 
+/* (Forge's games are told apart by their own version, forge_net_override.h's,
+which this unit is not built with: a Forge game's host asked for it, and a
+join request of this build's 44 was refused as another version's) */
+extern long forge_get_network_version(void);
+
 unsigned network_legacy_host_version(void)
 {
-	return legacy.version ? legacy.version : HALO_PORT_NETWORK_VERSION;
+	return legacy.version ? legacy.version : (unsigned)forge_get_network_version();
 }
 
 boolean network_legacy_host_without_epoch(void)

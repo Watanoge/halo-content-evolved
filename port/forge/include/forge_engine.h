@@ -617,6 +617,13 @@ network carry it as they are */
 #define FORGE_GROUP_AI_MENU 'aigp'
 #define FORGE_AI_GROUP_PATH "forge_group\\"
 #define FORGE_AI_RANDOM_PATH "forge_random\\"
+/* a BOARDED VEHICLES row's path (its number forge_ai.c's s_ai_vehicles'): a
+spawn of a vehicle, its PILOT any actor that can drive it */
+#define FORGE_AI_VEHICLE_PATH "forge_vehicle\\"
+int forge_ai_vehicle_count(void);
+char const *forge_ai_vehicle_name(int vehicle);
+/* a BOARDED VEHICLES row's vehicle tag (its path FORGE_AI_VEHICLE_PATH's), NONE when not read */
+long forge_ai_vehicle_row_tag(char const *path);
 #define FORGE_AI_RANDOM_RANK 0x8000u
 /* the Actors tab's first level: a side's row (FORGE_AI_FACTION_PATH and the
 side's number) opens its groups, or a side of one group that group's ranks.
@@ -624,7 +631,7 @@ FORGE_AI_PROFILE_GROUP is the group of the Tag Injector profile's actors, a
 row of its own there, listing them all */
 #define FORGE_GROUP_AI_FACTION 'aifc'
 #define FORGE_AI_FACTION_PATH "forge_faction\\"
-#define FORGE_AI_PROFILE_GROUP 10
+#define FORGE_AI_PROFILE_GROUP 11
 int forge_ai_group_faction(int group);
 int forge_ai_faction_count(void);
 char const *forge_ai_faction_name(int faction);
@@ -641,8 +648,8 @@ int forge_ai_tag_is_poor(char const *path);
 /* the rows of an AI spawn's properties. Its panel's first page has UNIT
 SETTINGS >, SPAWN SETTINGS > and GOAL SETTINGS >, then ROT SNAP, DROP TO FLOOR
 and DELETE; each page opens on its rows and closes on < BACK:
-	UNIT    AI, TEAM, LOADOUT, CLOAKED, GAME MODE, FLYING HEIGHT (a flying
-	        unit's alone)
+	UNIT    AI, TEAM, LOADOUT, VEHICLE (a unit that walks), CLOAKED, GAME MODE,
+	        FLYING HEIGHT (a flying unit's alone)
 	SPAWN   INITIAL SPAWN (on start, or an event), INITIAL UNITS, RESPAWN
 	        (OFF, KEEP ALIVE, ON EVENT); KEEP ALIVE's count, RESPAWNS BEGIN and
 	        TIME BETWEEN; ON EVENT's EVENT and SPAWN PER EVENT; RESPAWN LIMIT,
@@ -690,6 +697,8 @@ enum forge_ai_spawn_row
 	_forge_ai_row_respawn_mode,
 	_forge_ai_row_respawn_begin,
 	_forge_ai_row_respawn_count,
+	/* (UNIT's VEHICLE: ON FOOT, GHOST or WRAITH, each unit placed driving it) */
+	_forge_ai_row_vehicle,
 	NUMBER_OF_FORGE_AI_ROWS
 };
 
@@ -806,6 +815,11 @@ peer from before them reads the effect alone) */
 #define FORGE_AI_PACKED_EFFECT_MASK 0x0F
 #define FORGE_AI_PACKED_CLOAKED 0x10
 #define FORGE_AI_PACKED_HEIGHT_SHIFT 5
+#define FORGE_AI_PACKED_HEIGHT_MASK 0x7F
+/* (VEHICLE, above HEIGHT: a peer from before it reads HEIGHT unmasked, which
+does no harm, a spawn with a vehicle being no flyer's) */
+#define FORGE_AI_PACKED_VEHICLE_SHIFT 12
+#define FORGE_AI_PACKED_VEHICLE_MASK 0x0F
 int forge_ai_spawn_effect_packed(struct forge_ai_spawn_entry const *entry);
 /* a spawn's units past its first as they start: how many it has laid out (0: one
 at its point), and where unit `index` stands. Forge's preview draws them */

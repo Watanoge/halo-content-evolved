@@ -30,6 +30,7 @@
 #include "ai/encounters.h"
 #include "ai/ai_globals.h"
 #include "game/game_engine.h"
+#include "models/model_animation_definitions.h"
 #include "game/players.h"
 #include "scenario/scenario.h"
 #include "math/real_math.h"
@@ -58,6 +59,9 @@ calloc's, and live across maps) */
 extern void *cache_files_tag_instances(long *count);
 extern boolean unit_can_hold_weapon_definition(long unit_index, long weapon_definition_index);
 extern boolean firefight_active(void);
+extern long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, real_point3d const *at, real facing,
+	short team);
+extern void firefight_vehicle_driver_watch(long vehicle_index);
 
 static short map_forge_team_to_engine_team(int16_t forge_team_designator)
 {
@@ -277,6 +281,8 @@ enum
 	_forge_ai_group_flood,
 	_forge_ai_group_sentinels,
 	_forge_ai_group_other,
+	/* (BOARDED VEHICLES: a vehicle and its PILOT, FORGE_AI_VEHICLE_PATH's rows) */
+	_forge_ai_group_vehicles,
 	NUMBER_OF_FORGE_AI_GROUPS
 };
 
@@ -285,13 +291,13 @@ each its own row whatever its name) */
 static char const *const s_ai_group_names[NUMBER_OF_FORGE_AI_GROUPS + 1] =
 {
 	"GRUNTS", "JACKALS", "ELITES", "HUNTERS", "ENGINEERS", "MARINES", "CREW", "FLOOD", "SENTINELS", "OTHER",
-	"TAG PROFILE"
+	"BOARDED VEHICLES", "TAG PROFILE"
 };
 typedef char forge_ai_profile_group_assert[FORGE_AI_PROFILE_GROUP == NUMBER_OF_FORGE_AI_GROUPS ? 1 : -1];
 
 /* the Actors tab's first level: the groups' sides (OTHER and TAG PROFILE have
 none, and are rows of their own) */
-static char const *const s_ai_faction_names[] = { "UNSC", "COVENANT", "FLOOD", "SENTINELS" };
+static char const *const s_ai_faction_names[] = { "UNSC", "COVENANT", "FLOOD", "SENTINELS", "BOARDED VEHICLES" };
 
 static short const s_ai_group_factions[NUMBER_OF_FORGE_AI_GROUPS] =
 {
@@ -299,7 +305,8 @@ static short const s_ai_group_factions[NUMBER_OF_FORGE_AI_GROUPS] =
 	0, 0,          /* marines, crew */
 	2,             /* flood */
 	3,             /* sentinels */
-	NONE           /* other */
+	NONE,          /* other */
+	4              /* boarded vehicles: its side's one group */
 };
 
 /* a tag's kind: the first whose prefix its leaf starts with, and that has
@@ -348,6 +355,9 @@ static struct forge_ai_kind
 static char const *const s_ai_poor_tags[] = { "unarmed", "airdef", "ranged", "melee", "cinematic" };
 
 static char const *forge_ai_path_leaf(char const *path);
+static int forge_ai_vehicle_valid(int vehicle);
+static long forge_ai_vehicle_tag(int vehicle);
+static int forge_ai_pilot_pick(struct forge_ai_spawn_entry *entry, int dir);
 
 /* the kind of an actor's tag; FORGE_AI_KIND_OTHER for an actor of no kind (a
 Custom Edition map's), FORGE_AI_KIND_HIDDEN for one not offered */
@@ -428,6 +438,8 @@ int forge_ai_row_group(struct forge_catalog_entry const *entry)
 		return FORGE_AI_PROFILE_GROUP;
 	if (group == NONE)
 		group = forge_ai_path_group(entry->tag_path, FORGE_AI_GROUP_PATH);
+	if (group == NONE && forge_ai_path_group(entry->tag_path, FORGE_AI_VEHICLE_PATH) != NONE)
+		group = _forge_ai_group_vehicles;
 	return group != NONE ? group : forge_ai_kind_group(forge_ai_kind_of(entry->tag_path));
 }
 
@@ -1918,9 +1930,13 @@ boolean forge_ai_actor_runs(long actor_index)
 there, as Firefight's do: a goal's */
 boolean forge_ai_actor_walks_straight(long actor_index)
 {
-	struct forge_ai_goal_slot *slot = forge_ai_goal_of_actor(actor_try_and_get(actor_index));
+	struct actor_datum *actor = actor_try_and_get(actor_index);
+	struct forge_ai_goal_slot *slot = forge_ai_goal_of_actor(actor);
+	struct unit_datum *unit = actor ? unit_try_and_get(actor->meta.unit_index) : NULL;
 
-	return slot != NULL;
+	/* (a driver's is a drive: forge_ai_actor_drives_straight, its vehicle
+	being no wall to it) */
+	return slot != NULL && !(unit && unit->object.parent_object_index != NONE);
 }
 
 /* the nearest living player of a goal's (any, red, blue), NONE for none */
@@ -3283,6 +3299,517 @@ struct actor_starting_location *forge_ai_location_for_unit(
 	return place;
 }
 
+/* ---------- a spawn's VEHICLE
+
+Each unit a spawn with a VEHICLE places gets a vehicle of its own and drives
+it, as Firefight's enemy Ghosts and Wraiths are driven
+(firefight_vehicle_new_driven). Made the tick after the unit, on the host, at a
+clear spot near it (a spawn of several lays its units out 0.8 apart). The map's
+own Ghost first (ghost_mp, every multiplayer map that has one), else the
+campaign's from Forge's pack (b40 has both), which a saved map names on an
+AI_TAG line. A unit with no animations for the seat (grunts, jackals) walks.
+Empty ones are left for players to take, the oldest past a few gone once no
+player is near */
+#define FORGE_AI_VEHICLE_PENDING 64
+#define FORGE_AI_VEHICLE_TRACKED 128
+/* (empty vehicles kept for players to take, past them the oldest go) */
+#define FORGE_AI_VEHICLE_EMPTY_KEPT 6
+/* (no empty vehicle goes with a player this near, world units) */
+#define FORGE_AI_VEHICLE_PLAYER_NEAR 12.0f
+/* (how far apart vehicles start, and the rings tried round a unit) */
+#define FORGE_AI_VEHICLE_CLEARANCE 3.5f
+#define FORGE_AI_VEHICLE_RING 4.5f
+
+static int forge_ai_object_is_placed(long object_index);
+
+static struct
+{
+	char const *label;
+	char const *path; /* NULL: on foot */
+	char const *mp_path; /* the multiplayer maps' own, taken first; NULL: none */
+	char const *map; /* the campaign level of Forge's pack it is copied from */
+	/* its driver rides out of sight in it (firefight_spawner.c hides a
+	Wraith's): any driving animations do, its seat's own or not */
+	int hidden_driver;
+} const s_ai_vehicles[] =
+{
+	{ "NONE", NULL, NULL, NULL, 0 },
+	{ "GHOST", "vehicles\\ghost\\ghost", "vehicles\\ghost\\ghost_mp", "b40", 0 },
+	{ "WRAITH", "vehicles\\wraith\\wraith", NULL, "b40", 1 },
+};
+
+static struct
+{
+	long unit_index;
+	int vehicle;
+	float yaw;
+} s_ai_vehicle_pending[FORGE_AI_VEHICLE_PENDING];
+static int s_ai_vehicle_pending_count;
+
+static struct
+{
+	long vehicle_index;
+	long empty_since; /* game time it was last seen empty from, -1 ridden */
+} s_ai_vehicle_tracked[FORGE_AI_VEHICLE_TRACKED];
+static int s_ai_vehicle_tracked_count;
+static int s_ai_vehicle_refused_logged;
+
+static int forge_ai_vehicle_valid(int vehicle)
+{
+	return vehicle > 0 && vehicle < (int)NUMBEROF(s_ai_vehicles) ? vehicle : 0;
+}
+
+/* a VEHICLE's tag in the level: the map's own first, else read from Forge's
+pack in a running Forge game (forge_ai_tag_need) */
+static long forge_ai_vehicle_tag(int vehicle)
+{
+	long tag;
+
+	vehicle = forge_ai_vehicle_valid(vehicle);
+	if (!vehicle)
+		return NONE;
+	tag = s_ai_vehicles[vehicle].mp_path ? forge_ai_tag_find('vehi', s_ai_vehicles[vehicle].mp_path) : NONE;
+	if (tag == NONE)
+		tag = forge_ai_tag_need('vehi', s_ai_vehicles[vehicle].path);
+	return tag;
+}
+
+int forge_ai_vehicle_count(void)
+{
+	return (int)NUMBEROF(s_ai_vehicles);
+}
+
+char const *forge_ai_vehicle_name(int vehicle)
+{
+	return s_ai_vehicles[forge_ai_vehicle_valid(vehicle)].label;
+}
+
+long forge_ai_vehicle_row_tag(char const *path)
+{
+	int vehicle = forge_ai_path_group(path, FORGE_AI_VEHICLE_PATH);
+
+	return vehicle != NONE && forge_ai_vehicle_valid(vehicle) ? forge_ai_vehicle_tag(vehicle) : NONE;
+}
+
+/* ---------- a BOARDED VEHICLE's PILOT
+
+A pilot drives a vehicle when its unit's animations have the vehicle's
+driver's seat's label (a Ghost's G-driver). A vehicle whose driver rides out of
+sight (a Wraith) takes any unit with driving animations: those labels
+firefight_spawner.c's vehicle_seat_fit_driver turns the seat to, but its last,
+"stand", which is no driving. Grunts and jackals have none */
+static char const *const s_ai_driver_labels[] = { "G-driver", "W-driver", "B-driver", "S-driver" };
+
+/* a vehicle tag's driver's seat's label as the tag has it, kept by the tag's
+name before vehicle_seat_fit_driver changes it in memory */
+#define FORGE_AI_SEAT_LABELS 8
+static struct
+{
+	char name[FORGE_TAG_PATH_MAX];
+	char label[TAG_STRING_LENGTH + 1];
+} s_ai_seat_labels[FORGE_AI_SEAT_LABELS];
+static int s_ai_seat_label_count;
+
+static char const *forge_ai_vehicle_seat_label(long vehicle_tag)
+{
+	struct unit_definition *definition = unit_definition_get(vehicle_tag);
+	char const *name = tag_get_name(vehicle_tag);
+	struct unit_seat *seat;
+	int i;
+
+	if (!definition || !name || definition->unit.seats.count <= 0)
+		return NULL;
+	for (i = 0; i < s_ai_seat_label_count; i++)
+	{
+		if (!_stricmp(s_ai_seat_labels[i].name, name))
+			return s_ai_seat_labels[i].label;
+	}
+	seat = TAG_BLOCK_GET_ELEMENT(&definition->unit.seats, 0, struct unit_seat);
+	if (s_ai_seat_label_count == FORGE_AI_SEAT_LABELS)
+		return seat->label;
+	snprintf(s_ai_seat_labels[s_ai_seat_label_count].name, sizeof(s_ai_seat_labels[0].name), "%s", name);
+	snprintf(s_ai_seat_labels[s_ai_seat_label_count].label, sizeof(s_ai_seat_labels[0].label), "%s", seat->label);
+	return s_ai_seat_labels[s_ai_seat_label_count++].label;
+}
+
+/* whether an animation graph has a seat's animations, with something to hold */
+static int forge_ai_graph_has_seat(long graph_tag, char const *label)
+{
+	struct animation_graph *graph;
+	short i;
+
+	if (graph_tag == NONE || !label || !label[0])
+		return 0;
+	graph = animation_graph_definition_get(graph_tag);
+	for (i = 0; graph && i < graph->unit_seats.count; i++)
+	{
+		struct animation_graph_unit_seat *seat =
+			TAG_BLOCK_GET_ELEMENT(&graph->unit_seats, i, struct animation_graph_unit_seat);
+
+		if (!_stricmp(seat->label, label) && seat->weapon_classes.count > 0)
+			return 1;
+	}
+	return 0;
+}
+
+/* whether an actor's unit can drive a VEHICLE */
+static int forge_ai_actor_drives(long variant_tag, int vehicle)
+{
+	long vehicle_tag = forge_ai_vehicle_tag(vehicle);
+	struct actor_variant_definition *variant;
+	long graph;
+	int i;
+
+	if (variant_tag == NONE || vehicle_tag == NONE)
+		return 0;
+	variant = (struct actor_variant_definition *)tag_get('actv', variant_tag);
+	if (!variant || variant->unit_reference.index == NONE)
+		return 0;
+	graph = unit_definition_get(variant->unit_reference.index)->object.animation_graph.index;
+	if (forge_ai_graph_has_seat(graph, forge_ai_vehicle_seat_label(vehicle_tag)))
+		return 1;
+	for (i = 0; s_ai_vehicles[forge_ai_vehicle_valid(vehicle)].hidden_driver && i < (int)NUMBEROF(s_ai_driver_labels); i++)
+	{
+		if (forge_ai_graph_has_seat(graph, s_ai_driver_labels[i]))
+			return 1;
+	}
+	return 0;
+}
+
+/* whether a palette row is an actor's own (not RANDOM, nor a vehicle's) */
+static int forge_ai_row_is_actor(struct forge_catalog_entry const *row)
+{
+	return row->group_tag == FORGE_GROUP_AI_SPAWN && !forge_ai_row_is_random(row) &&
+		forge_ai_path_group(row->tag_path, FORGE_AI_VEHICLE_PATH) == NONE && forge_catalog_entry_allowed(row);
+}
+
+/* a vehicle spawn's PILOT, the palette's actors `dir` on from its own that
+can drive it (0: its own if it can, else the first that can, elites first).
+With none to tell (the vehicle not read yet: a client's, a level loading),
+the first elite stands in, as the host's settings follow: 1 with a pilot */
+static int forge_ai_pilot_pick(struct forge_ai_spawn_entry *entry, int dir)
+{
+	short rows[128];
+	int count = 0, place = -1, pass, i, step;
+
+	for (pass = 0; pass < 2; pass++)
+	{
+		for (i = 0; i < g_forge.catalog_count && count < (int)NUMBEROF(rows); i++)
+		{
+			struct forge_catalog_entry const *row = &g_forge.catalog[i];
+
+			if (!forge_ai_row_is_actor(row) || (forge_ai_row_group(row) == _forge_ai_group_elites) != (pass == 0))
+				continue;
+			if (entry->actor_variant_path[0] && !_stricmp(row->tag_path, entry->actor_variant_path))
+				place = count;
+			rows[count++] = (short)i;
+		}
+	}
+	if (!count)
+		return 0;
+	if (!dir && place >= 0 && forge_ai_actor_drives(forge_ai_tag_need('actv', entry->actor_variant_path), entry->vehicle))
+		return 1;
+	for (step = 1; step <= count; step++)
+	{
+		int base = place >= 0 ? place : (dir < 0 ? 0 : -1);
+		int at = ((base + (dir < 0 ? -step : step)) % count + count) % count;
+		struct forge_catalog_entry const *row = &g_forge.catalog[rows[at]];
+
+		if (forge_ai_actor_drives(forge_ai_tag_need('actv', row->tag_path), entry->vehicle))
+		{
+			snprintf(entry->actor_variant_path, sizeof(entry->actor_variant_path), "%s", row->tag_path);
+			entry->gametype_flags &= ~FORGE_AI_RANDOM_RANK;
+			return 1;
+		}
+	}
+	if (dir)
+	{
+		forge_set_status("No other actor here can drive a %s", forge_ai_vehicle_name(entry->vehicle));
+		return 0;
+	}
+	if (!entry->actor_variant_path[0])
+	{
+		snprintf(entry->actor_variant_path, sizeof(entry->actor_variant_path), "%s",
+			g_forge.catalog[rows[0]].tag_path);
+		error(_error_silent, "forge ai: no actor found to drive a %s; %s stands in",
+			forge_ai_vehicle_name(entry->vehicle), entry->actor_variant_path);
+	}
+	return 1;
+}
+
+/* (randomizer.c's online Forge game: a vehicle tag to copy into the level, one
+a VEHICLE may want that the map has not got its own of) */
+int forge_ai_vehicle_wanted(char const *name)
+{
+	int i;
+
+	for (i = 1; name && i < (int)NUMBEROF(s_ai_vehicles); i++)
+	{
+		if (!_stricmp(s_ai_vehicles[i].path, name))
+			return !s_ai_vehicles[i].mp_path || forge_ai_tag_find('vehi', s_ai_vehicles[i].mp_path) == NONE;
+	}
+	return 0;
+}
+
+/* (from forge_ai_unit_placed) the unit's vehicle, made next tick */
+static void forge_ai_vehicle_queue(long unit_index, int entry_index)
+{
+	int count = 0;
+	struct forge_ai_spawn_entry const *entries = forge_ai_playing_spawns(&count);
+	int vehicle;
+
+	if (!entries || entry_index < 0 || entry_index >= count)
+		return;
+	vehicle = forge_ai_vehicle_valid(entries[entry_index].vehicle);
+	if (!vehicle || forge_ai_entry_flies(&entries[entry_index]) ||
+		s_ai_vehicle_pending_count == FORGE_AI_VEHICLE_PENDING)
+	{
+		return;
+	}
+	s_ai_vehicle_pending[s_ai_vehicle_pending_count].unit_index = unit_index;
+	s_ai_vehicle_pending[s_ai_vehicle_pending_count].vehicle = vehicle;
+	s_ai_vehicle_pending[s_ai_vehicle_pending_count].yaw = entries[entry_index].yaw;
+	s_ai_vehicle_pending_count++;
+}
+
+/* whether a vehicle stands within `distance` of `point` */
+static int forge_ai_vehicle_near(real_point3d const *point, float distance)
+{
+	struct object_iterator iterator;
+	struct object_datum *object;
+
+	object_iterator_new(&iterator, _object_mask_vehicle, 0);
+	while ((object = (struct object_datum *)object_iterator_next(&iterator)) != NULL)
+	{
+		union real_point3d origin;
+
+		object_get_origin(iterator.index, &origin);
+		if (distance_squared3d(point, (real_point3d const *)&origin) < distance * distance)
+			return 1;
+	}
+	return 0;
+}
+
+/* a spot near `unit_point` with no vehicle in the way and the level's ground
+under it: the unit's own, else round it in two rings */
+static void forge_ai_vehicle_spot(real_point3d const *unit_point, float yaw, real_point3d *spot)
+{
+	int ring, step;
+
+	*spot = *unit_point;
+	if (!forge_ai_vehicle_near(unit_point, FORGE_AI_VEHICLE_CLEARANCE))
+		return;
+	for (ring = 1; ring <= 2; ring++)
+	{
+		for (step = 0; step < 8; step++)
+		{
+			float angle = yaw + (float)step * (_pi / 4.0f);
+			real_point3d candidate = *unit_point;
+			real_vector3d down = { 0.0f, 0.0f, -6.0f };
+			struct collision_result collision;
+
+			candidate.x += cosf(angle) * FORGE_AI_VEHICLE_RING * (float)ring;
+			candidate.y += sinf(angle) * FORGE_AI_VEHICLE_RING * (float)ring;
+			candidate.z += 2.0f;
+			if (!collision_test_vector(FLAG(_collision_test_structure_bit), &candidate, &down, NONE, &collision))
+				continue;
+			candidate.z = collision.point.z;
+			if (!forge_ai_vehicle_near(&candidate, FORGE_AI_VEHICLE_CLEARANCE))
+			{
+				*spot = candidate;
+				return;
+			}
+		}
+	}
+}
+
+static void forge_ai_vehicle_track(long vehicle_index)
+{
+	if (s_ai_vehicle_tracked_count == FORGE_AI_VEHICLE_TRACKED)
+	{
+		int i, kept = 0;
+
+		for (i = 0; i < s_ai_vehicle_tracked_count; i++)
+		{
+			if (object_try_and_get_and_verify_type(s_ai_vehicle_tracked[i].vehicle_index, _object_mask_vehicle))
+				s_ai_vehicle_tracked[kept++] = s_ai_vehicle_tracked[i];
+		}
+		s_ai_vehicle_tracked_count = kept;
+		if (s_ai_vehicle_tracked_count == FORGE_AI_VEHICLE_TRACKED)
+			return;
+	}
+	s_ai_vehicle_tracked[s_ai_vehicle_tracked_count].vehicle_index = vehicle_index;
+	s_ai_vehicle_tracked[s_ai_vehicle_tracked_count].empty_since = -1;
+	s_ai_vehicle_tracked_count++;
+}
+
+static int forge_ai_vehicle_is_tracked(long vehicle_index)
+{
+	int i;
+
+	for (i = 0; vehicle_index != NONE && i < s_ai_vehicle_tracked_count; i++)
+	{
+		if (s_ai_vehicle_tracked[i].vehicle_index == vehicle_index)
+			return 1;
+	}
+	return 0;
+}
+
+/* whether a unit rides in the vehicle (seated, alive or not) */
+static int forge_ai_vehicle_ridden(long vehicle_index)
+{
+	struct object_iterator iterator;
+	struct unit_datum *unit;
+
+	object_iterator_new(&iterator, _object_mask_biped, 0);
+	while ((unit = (struct unit_datum *)object_iterator_next(&iterator)) != NULL)
+	{
+		if (unit->object.parent_object_index == vehicle_index && !TEST_FLAG(unit->object.damage_flags, _object_dead_bit))
+			return 1;
+	}
+	return 0;
+}
+
+static int forge_ai_vehicle_player_near(long vehicle_index)
+{
+	struct data_iterator iterator;
+	struct player_datum *player;
+	union real_point3d origin;
+
+	object_get_origin(vehicle_index, &origin);
+	data_iterator_new(&iterator, player_data);
+	while ((player = (struct player_datum *)data_iterator_next(&iterator)) != NULL)
+	{
+		union real_point3d where;
+
+		if (player->unit_index == NONE || !object_try_and_get_and_verify_type(player->unit_index, _object_mask_unit))
+			continue;
+		object_get_origin(player->unit_index, &where);
+		if (distance_squared3d((real_point3d const *)&origin, (real_point3d const *)&where) <
+			FORGE_AI_VEHICLE_PLAYER_NEAR * FORGE_AI_VEHICLE_PLAYER_NEAR)
+		{
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* each tick, the host's: the units placed made drivers, and once a second
+the empty vehicles past FORGE_AI_VEHICLE_EMPTY_KEPT gone, oldest first */
+static void forge_ai_vehicles_update(long now)
+{
+	int i, kept = 0, empty = 0;
+
+	for (i = 0; i < s_ai_vehicle_pending_count; i++)
+	{
+		long unit_index = s_ai_vehicle_pending[i].unit_index;
+		struct unit_datum *unit = (struct unit_datum *)object_try_and_get_and_verify_type(unit_index, _object_mask_unit);
+		long tag;
+		union real_point3d origin;
+		real_point3d spot;
+		long vehicle_index;
+
+		if (!unit || unit->unit.actor_index == NONE || unit->object.parent_object_index != NONE ||
+			TEST_FLAG(unit->object.damage_flags, _object_dead_bit))
+		{
+			continue;
+		}
+		tag = forge_ai_vehicle_tag(s_ai_vehicle_pending[i].vehicle);
+		if (tag == NONE)
+		{
+			if (s_ai_vehicle_refused_logged++ < 4)
+				error(_error_silent, "forge ai: no %s tag in this level for a spawn's VEHICLE",
+					s_ai_vehicles[s_ai_vehicle_pending[i].vehicle].label);
+			continue;
+		}
+		object_get_origin(unit_index, &origin);
+		forge_ai_vehicle_spot((real_point3d const *)&origin, s_ai_vehicle_pending[i].yaw, &spot);
+		vehicle_index = firefight_vehicle_new_driven(tag, unit_index, &spot, s_ai_vehicle_pending[i].yaw,
+			unit->object.owner_team_index);
+		if (vehicle_index != NONE)
+			forge_ai_vehicle_track(vehicle_index);
+		else if (s_ai_vehicle_refused_logged++ < 4)
+		{
+			error(_error_silent, "forge ai: %s cannot drive a %s (no animations for its seat): it walks",
+				tag_get_name(unit->definition_index), s_ai_vehicles[s_ai_vehicle_pending[i].vehicle].label);
+		}
+	}
+	s_ai_vehicle_pending_count = 0;
+
+	/* (one its driver left, turned over or killed: no longer firing on its
+	own, and driven by whoever gets in) */
+	for (i = 0; i < s_ai_vehicle_tracked_count; i++)
+		firefight_vehicle_driver_watch(s_ai_vehicle_tracked[i].vehicle_index);
+
+	if (now % TICKS_PER_SECOND)
+		return;
+	for (i = 0; i < s_ai_vehicle_tracked_count; i++)
+	{
+		long vehicle_index = s_ai_vehicle_tracked[i].vehicle_index;
+		struct object_datum *vehicle = object_try_and_get_and_verify_type(vehicle_index, _object_mask_vehicle);
+
+		if (!vehicle)
+			continue;
+		if (forge_ai_vehicle_ridden(vehicle_index))
+			s_ai_vehicle_tracked[i].empty_since = -1;
+		else
+		{
+			if (s_ai_vehicle_tracked[i].empty_since < 0)
+				s_ai_vehicle_tracked[i].empty_since = now;
+			empty++;
+		}
+		s_ai_vehicle_tracked[kept++] = s_ai_vehicle_tracked[i];
+	}
+	s_ai_vehicle_tracked_count = kept;
+	while (empty > FORGE_AI_VEHICLE_EMPTY_KEPT)
+	{
+		int oldest = -1;
+
+		for (i = 0; i < s_ai_vehicle_tracked_count; i++)
+		{
+			if (s_ai_vehicle_tracked[i].empty_since >= 0 &&
+				!forge_ai_vehicle_player_near(s_ai_vehicle_tracked[i].vehicle_index) &&
+				(oldest < 0 || s_ai_vehicle_tracked[i].empty_since < s_ai_vehicle_tracked[oldest].empty_since))
+			{
+				oldest = i;
+			}
+		}
+		if (oldest < 0)
+			break;
+		object_delete(s_ai_vehicle_tracked[oldest].vehicle_index);
+		s_ai_vehicle_tracked[oldest] = s_ai_vehicle_tracked[--s_ai_vehicle_tracked_count];
+		empty--;
+	}
+}
+
+/* the AI's vehicles gone (Forge mode, where the AI stands as models), and
+none to make */
+static void forge_ai_vehicles_delete(void)
+{
+	int i;
+
+	for (i = 0; i < s_ai_vehicle_tracked_count; i++)
+	{
+		if (object_try_and_get_and_verify_type(s_ai_vehicle_tracked[i].vehicle_index, _object_mask_vehicle) &&
+			!forge_ai_object_is_placed(s_ai_vehicle_tracked[i].vehicle_index))
+		{
+			object_delete(s_ai_vehicle_tracked[i].vehicle_index);
+		}
+	}
+	s_ai_vehicle_tracked_count = 0;
+	s_ai_vehicle_pending_count = 0;
+}
+
+/* (actor_moving.c) whether an actor drives a spawn's VEHICLE: on a map with
+no pathfinding it takes the straight drives Firefight's drivers take */
+boolean forge_ai_actor_drives_straight(long actor_index)
+{
+	struct actor_datum *actor = actor_try_and_get(actor_index);
+	struct unit_datum *unit = actor ? unit_try_and_get(actor->meta.unit_index) : NULL;
+
+	return unit && forge_ai_vehicle_is_tracked(unit->object.parent_object_index);
+}
+
 /* ---------- a spawn's units as they play: CLOAKED and HEIGHT
 
 A cloaked spawn's unit has the engine's cloak, as an actor variant with active
@@ -3402,6 +3929,8 @@ void forge_ai_units_update(void)
 	{
 		/* (another level, or the same again: its units are gone) */
 		s_ai_kept_count = 0;
+		s_ai_vehicle_tracked_count = 0;
+		s_ai_vehicle_pending_count = 0;
 	}
 	if (now == s_ai_kept_tick)
 		return;
@@ -3411,8 +3940,10 @@ void forge_ai_units_update(void)
 	if (game_connection() == _game_connection_network_client)
 	{
 		s_ai_kept_count = 0;
+		s_ai_vehicle_pending_count = 0;
 		return;
 	}
+	forge_ai_vehicles_update(now);
 	forge_ai_goals_update(now);
 	for (i = 0; i < s_ai_kept_count; i++)
 	{
@@ -3472,6 +4003,7 @@ void forge_ai_unit_placed(long unit_index, struct actor_starting_location const 
 	if (slot > 0 && slot <= s_built.weapon_count)
 		forge_ai_weapon_give(unit_index, s_built.weapons[slot - 1]);
 	forge_ai_unit_keep(unit_index, s_ai_placing_entry);
+	forge_ai_vehicle_queue(unit_index, s_ai_placing_entry);
 	s_ai_placing_entry = -1;
 	/* (not as the level loads: there is no one to see it, and no clients yet) */
 	if (s_ai_placing_effect != _forge_ai_effect_none && game_time_get() > 0)
@@ -3544,6 +4076,15 @@ static void forge_ai_saved_tags_parse(char const *text, char const *line, uint32
 		cur += line_size;
 		memset(actor, 0, sizeof(*actor));
 		actor->group_tag = group_tag;
+		/* (AI_TAG|: its group's four letters first, effe or vehi) */
+		if (!group_tag)
+		{
+			if (strlen(cur) < 5 || cur[4] != '|')
+				continue;
+			actor->group_tag = ((uint32_t)(unsigned char)cur[0] << 24) | ((uint32_t)(unsigned char)cur[1] << 16) |
+				((uint32_t)(unsigned char)cur[2] << 8) | (uint32_t)(unsigned char)cur[3];
+			cur += 5;
+		}
 		if (sscanf(cur, "%31[^|]|%255[^\r\n]", actor->map, actor->path) == 2)
 			s_saved.actor_count++;
 	}
@@ -3564,6 +4105,7 @@ void forge_ai_saved_parse(char const *text)
 		s_saved.actors = (struct forge_ai_actor_entry *)calloc(FORGE_MAX_AI_ACTORS, sizeof(*s_saved.actors));
 	forge_ai_saved_tags_parse(text, "AI_ACTOR|", 'actv');
 	forge_ai_saved_tags_parse(text, "AI_WEAPON|", 'weap');
+	forge_ai_saved_tags_parse(text, "AI_TAG|", 0);
 	cur = strstr(text, "AI_SPAWNS_SAVED|");
 	if (!cur || sscanf(cur + 16, "%d", &replace_own) != 1)
 		return;
@@ -3603,11 +4145,15 @@ void forge_ai_saved_parse(char const *text)
 			char const *end = cur + strcspn(cur, "\r\n");
 			char const *cloaked = strstr(cur, "|ck=");
 			char const *height = strstr(cur, "|ht=");
+			char const *vehicle = strstr(cur, "|vh=");
 
 			if (cloaked && cloaked < end)
 				entry->cloaked = atoi(cloaked + 4) ? 1 : 0;
 			if (height && height < end)
 				entry->hover_height = (uint8_t)forge_ai_hover_height_valid(atoi(height + 4));
+			/* (VEHICLE: none on a map saved before it) */
+			if (vehicle && vehicle < end)
+				entry->vehicle = (uint8_t)forge_ai_vehicle_valid(atoi(vehicle + 4));
 		}
 		/* (after those: the GOAL, none on a map saved before it) */
 		{
@@ -3862,6 +4408,7 @@ int forge_ai_spawn_entry_new(int32_t live_idx, char const *variant_path, float x
 	struct forge_scenario_edit_state *edits = &g_forge.edit_state;
 	struct forge_ai_spawn_entry *entry;
 	int random_group = forge_ai_path_group(variant_path, FORGE_AI_RANDOM_PATH);
+	int vehicle = forge_ai_path_group(variant_path, FORGE_AI_VEHICLE_PATH);
 	int index;
 
 	(void)live_idx;
@@ -3886,6 +4433,19 @@ int forge_ai_spawn_entry_new(int32_t live_idx, char const *variant_path, float x
 	/* (Firefight is chosen, on a spawn's GAME MODE row) */
 	entry->gametype_flags |= FORGE_AI_MODES_NOT_FIREFIGHT;
 	snprintf(entry->actor_variant_path, sizeof(entry->actor_variant_path), "%s", variant_path);
+	/* (BOARDED VEHICLES: the vehicle, and the first actor that can drive it) */
+	if (vehicle != NONE)
+	{
+		entry->vehicle = (uint8_t)forge_ai_vehicle_valid(vehicle);
+		entry->actor_variant_path[0] = 0;
+		if (!entry->vehicle || !forge_ai_pilot_pick(entry, 0))
+		{
+			entry->active = 0;
+			forge_set_status("No actor of this map can drive a %s", forge_ai_vehicle_name(vehicle));
+			/* (-2: refused, its reason in the status; -1 is no room) */
+			return -2;
+		}
+	}
 	entry->x = x;
 	entry->y = y;
 	entry->z = z;
@@ -3984,6 +4544,7 @@ void forge_ai_spawn_copy_settings(int source_entry, int32_t live_idx)
 	entry->spawn_effect = source->spawn_effect;
 	entry->cloaked = source->cloaked;
 	entry->hover_height = source->hover_height;
+	entry->vehicle = source->vehicle;
 	entry->goal = source->goal;
 	entry->goal_link = source->goal_link;
 	entry->goal_who = source->goal_who;
@@ -4071,6 +4632,18 @@ static void forge_ai_entry_name(struct forge_ai_spawn_entry const *entry, char *
 {
 	int kind = forge_ai_kind_of(entry->actor_variant_path);
 	int i;
+
+	/* (a BOARDED VEHICLE: the vehicle, then its pilot) */
+	if (forge_ai_vehicle_valid(entry->vehicle))
+	{
+		struct forge_ai_spawn_entry pilot = *entry;
+		char name[48];
+
+		pilot.vehicle = 0;
+		forge_ai_entry_name(&pilot, name, sizeof(name));
+		snprintf(text, text_size, "%s: %s", forge_ai_vehicle_name(entry->vehicle), name);
+		return;
+	}
 
 	/* (a profile's actor: its palette row's name, without the "[C] ") */
 	for (i = 0; !(entry->gametype_flags & FORGE_AI_RANDOM_RANK) && i < g_forge.catalog_count; i++)
@@ -4225,6 +4798,16 @@ void forge_ai_spawn_row_text(int32_t live_idx, int row, char *label, size_t labe
 	switch (row)
 	{
 	case _forge_ai_row_variant:
+		/* (a BOARDED VEHICLE's: who drives it) */
+		if (forge_ai_vehicle_valid(entry->vehicle))
+		{
+			struct forge_ai_spawn_entry pilot = *entry;
+
+			pilot.vehicle = 0;
+			snprintf(label, label_size, "PILOT:");
+			forge_ai_entry_name(&pilot, value, value_size);
+			break;
+		}
 		snprintf(label, label_size, "AI:");
 		forge_ai_entry_name(entry, value, value_size);
 		break;
@@ -4302,6 +4885,10 @@ void forge_ai_spawn_row_text(int32_t live_idx, int row, char *label, size_t labe
 		snprintf(label, label_size, "SPAWN EFFECT:");
 		snprintf(value, value_size, "%s", s_ai_spawn_effects[entry->spawn_effect < NUMBEROF(s_ai_spawn_effects) ?
 			entry->spawn_effect : 0].label);
+		break;
+	case _forge_ai_row_vehicle:
+		snprintf(label, label_size, "VEHICLE:");
+		snprintf(value, value_size, "%s", s_ai_vehicles[forge_ai_vehicle_valid(entry->vehicle)].label);
 		break;
 	case _forge_ai_row_cloaked:
 		snprintf(label, label_size, "CLOAKED:");
@@ -4497,7 +5084,14 @@ int forge_ai_spawn_row_step(int32_t live_idx, int row, int dir)
 	switch (row)
 	{
 	case _forge_ai_row_variant:
-		forge_ai_variant_step(entry, dir);
+		/* (a BOARDED VEHICLE's PILOT: only those that can drive it) */
+		if (forge_ai_vehicle_valid(entry->vehicle))
+		{
+			if (!forge_ai_pilot_pick(entry, dir))
+				return 0;
+		}
+		else
+			forge_ai_variant_step(entry, dir);
 		snprintf(inst->tag_path, sizeof(inst->tag_path), "%s", entry->actor_variant_path);
 		break;
 	case _forge_ai_row_weapon:
@@ -4585,6 +5179,22 @@ int forge_ai_spawn_row_step(int32_t live_idx, int row, int dir)
 	case _forge_ai_row_cloaked:
 		entry->cloaked = (uint8_t)!entry->cloaked;
 		break;
+	case _forge_ai_row_vehicle:
+	{
+		/* (one vehicle or another, never none: a vehicle spawn stays one) */
+		int vehicles = (int)NUMBEROF(s_ai_vehicles) - 1;
+		int now = forge_ai_vehicle_valid(entry->vehicle);
+
+		if (!now)
+			return 0;
+		entry->vehicle = (uint8_t)(((now - 1 + dir) % vehicles + vehicles) % vehicles + 1);
+		/* (read now, in a solo Forge game, not as the unit appears; and a
+		pilot that can drive it) */
+		forge_ai_vehicle_tag(entry->vehicle);
+		forge_ai_pilot_pick(entry, 0);
+		snprintf(inst->tag_path, sizeof(inst->tag_path), "%s", entry->actor_variant_path);
+		break;
+	}
 	case _forge_ai_row_hover_height:
 		index = forge_ai_table_index(s_ai_hover_heights, NUMBEROF(s_ai_hover_heights), entry->hover_height);
 		entry->hover_height = (uint8_t)s_ai_hover_heights[(index + (int)NUMBEROF(s_ai_hover_heights) + dir) %
@@ -4669,6 +5279,9 @@ int forge_ai_spawn_rows(int32_t live_idx, int *rows)
 	switch (s_page)
 	{
 	case FORGE_AI_PAGE_UNIT:
+		/* (a BOARDED VEHICLE's: the vehicle, then its PILOT) */
+		if (forge_ai_vehicle_valid(entry->vehicle))
+			rows[count++] = _forge_ai_row_vehicle;
 		rows[count++] = _forge_ai_row_variant;
 		rows[count++] = _forge_ai_row_team;
 		rows[count++] = _forge_ai_row_weapon;
@@ -4838,6 +5451,16 @@ void forge_ai_saved_tags_collect(void)
 				}
 			}
 		}
+		/* (a VEHICLE: the campaign's when the map has not got its own) */
+		{
+			int vehicle = forge_ai_vehicle_valid(edits->ai_spawns[i].vehicle);
+
+			if (vehicle && (!s_ai_vehicles[vehicle].mp_path ||
+				forge_ai_tag_find('vehi', s_ai_vehicles[vehicle].mp_path) == NONE))
+			{
+				forge_ai_saved_tag_add('vehi', s_ai_vehicles[vehicle].path, s_ai_vehicles[vehicle].map);
+			}
+		}
 		if (edits->ai_spawns[i].spawn_effect < NUMBEROF(s_ai_spawn_effects) &&
 			s_ai_spawn_effects[edits->ai_spawns[i].spawn_effect].map)
 		{
@@ -4909,7 +5532,10 @@ void forge_ai_spawn_net_apply(
 	if ((spawn_effect & FORGE_AI_PACKED_EFFECT_MASK) < (int)NUMBEROF(s_ai_spawn_effects))
 		entry->spawn_effect = (uint8_t)(spawn_effect & FORGE_AI_PACKED_EFFECT_MASK);
 	entry->cloaked = (spawn_effect & FORGE_AI_PACKED_CLOAKED) ? 1 : 0;
-	entry->hover_height = (uint8_t)forge_ai_hover_height_valid(spawn_effect >> FORGE_AI_PACKED_HEIGHT_SHIFT);
+	entry->hover_height = (uint8_t)forge_ai_hover_height_valid((spawn_effect >> FORGE_AI_PACKED_HEIGHT_SHIFT) &
+		FORGE_AI_PACKED_HEIGHT_MASK);
+	entry->vehicle = (uint8_t)forge_ai_vehicle_valid((spawn_effect >> FORGE_AI_PACKED_VEHICLE_SHIFT) &
+		FORGE_AI_PACKED_VEHICLE_MASK);
 	entry->detached = (uint8_t)detached;
 	g_forge.edit_state.ai_spawns_edited = 1;
 	forge_ai_preview_update(live_idx);
@@ -4918,7 +5544,8 @@ void forge_ai_spawn_net_apply(
 int forge_ai_spawn_effect_packed(struct forge_ai_spawn_entry const *entry)
 {
 	return (entry->spawn_effect & FORGE_AI_PACKED_EFFECT_MASK) | (entry->cloaked ? FORGE_AI_PACKED_CLOAKED : 0) |
-		(forge_ai_hover_height_valid(entry->hover_height) << FORGE_AI_PACKED_HEIGHT_SHIFT);
+		(forge_ai_hover_height_valid(entry->hover_height) << FORGE_AI_PACKED_HEIGHT_SHIFT) |
+		(forge_ai_vehicle_valid(entry->vehicle) << FORGE_AI_PACKED_VEHICLE_SHIFT);
 }
 
 int forge_ai_spawn_grid_count(int32_t live_idx)
@@ -5082,7 +5709,37 @@ static long forge_ai_preview_new(struct forge_ai_spawn_entry const *entry)
 	struct object_placement_data placement;
 	struct object_datum *object;
 	long unit_index;
+	/* (a BOARDED VEHICLE shows as its vehicle) */
+	long vehicle_tag = forge_ai_vehicle_valid(entry->vehicle) ? forge_ai_vehicle_tag(entry->vehicle) : NONE;
 
+	if (vehicle_tag != NONE)
+	{
+		object_placement_data_new(&placement, vehicle_tag, NONE);
+		placement.position.x = entry->x;
+		placement.position.y = entry->y;
+		placement.position.z = entry->z + 0.1f;
+		placement.forward.i = (real)cos((double)entry->yaw);
+		placement.forward.j = (real)sin((double)entry->yaw);
+		placement.forward.k = 0.0f;
+		placement.up.i = 0.0f;
+		placement.up.j = 0.0f;
+		placement.up.k = 1.0f;
+		SET_FLAG(placement.flags, _new_object_never_automatically_delete_bit, TRUE);
+		game_engine_vehicle_always_spawn = TRUE;
+		unit_index = object_new(&placement);
+		game_engine_vehicle_always_spawn = FALSE;
+		object = (struct object_datum *)object_try_and_get_and_verify_type(unit_index, _object_mask_unit);
+		if (object)
+		{
+			/* (no one gets in, nothing hurts it; it stands on the ground) */
+			SET_FLAG(object->object.damage_flags, _object_cannot_take_damage_bit, TRUE);
+			SET_FLAG(object->object.flags, _object_cannot_be_garbage_bit, TRUE);
+			SET_FLAG(object->object.flags, _object_deleted_when_deactivated_bit, FALSE);
+			SET_FLAG(((struct unit_datum *)object)->unit.flags, _unit_impervious_bit, TRUE);
+			object_set_automatic_deactivation(unit_index, FALSE);
+			return unit_index;
+		}
+	}
 	if (unit_definition == NONE)
 		return NONE;
 	object_placement_data_new(&placement, unit_definition, NONE);
@@ -5222,6 +5879,7 @@ void forge_ai_forge_mode_changed(int forge_mode)
 		ai_initialize_for_new_map();
 		forge_ai_corpses_delete();
 		forge_ai_dropped_weapons_delete();
+		forge_ai_vehicles_delete();
 		forge_ai_previews_set(1);
 	}
 	else

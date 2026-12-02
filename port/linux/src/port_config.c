@@ -868,6 +868,13 @@ static const struct config_setting config_settings[] =
 		"and height, 0 to 15: 0 the corner, 7.5 the title-safe frame the game's\n"
 		"own HUD keeps to (for a screen that cuts the game's edges off: a\n"
 		"phone's cut-out or rounded corners, a TV's overscan)." },
+	{ "game.forge_fine_move_step", _config_real, "0.1", "HALO_FORGE_FINE_MOVE_STEP", _environment_value, _platform_all,
+		"Forge's MAP SETTINGS > FINE MOVE STEP: how far an object's FINE TUNE\n"
+		"page moves it on X, Y or Z each step, in world units (0.01 to 1)." },
+	{ "game.forge_fine_rotate_step", _config_real, "0.5", "HALO_FORGE_FINE_ROTATE_STEP", _environment_value,
+		_platform_all,
+		"Forge's MAP SETTINGS > FINE ROTATE STEP: how far an object's FINE TUNE\n"
+		"page turns it on YAW, PITCH or ROLL each step, in degrees (0.1 to 45)." },
 	{ "game.score_hud_custom_color", _config_string, "\"blue\"", "HALO_SCORE_HUD_CUSTOM_COLOR", _environment_value,
 		_platform_all,
 		"Settings > Gameplay > Scoring's CUSTOM COLOR, with game.score_hud_color\n"

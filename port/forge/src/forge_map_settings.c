@@ -1038,6 +1038,64 @@ void forge_map_settings_set_monitor_speed(float speed)
 		net_send_view(-1);
 }
 
+/* ---------- FINE TUNE's steps (this machine's own) */
+
+extern double config_real(const char *name);
+extern int config_write(const char *name, const char *value);
+
+static float const s_fine_move_steps[] = { 0.01f, 0.025f, 0.05f, 0.1f, 0.25f, 0.5f, 1.0f };
+static float const s_fine_rotate_steps[] = { 0.1f, 0.25f, 0.5f, 1.0f, 2.5f, 5.0f, 15.0f, 45.0f };
+
+/* the choice nearest a setting's value */
+static int fine_step_place(float const *steps, int count, float value)
+{
+	int place = 0, k;
+
+	for (k = 1; k < count; k++)
+	{
+		float now = steps[k] - value, best = steps[place] - value;
+
+		if (now * now < best * best)
+			place = k;
+	}
+	return place;
+}
+
+static float fine_step_get(char const *name, float const *steps, int count)
+{
+	return steps[fine_step_place(steps, count, (float)config_real(name))];
+}
+
+static void fine_step_next(char const *name, float const *steps, int count, int dir)
+{
+	int place = fine_step_place(steps, count, (float)config_real(name));
+	char text[32];
+
+	place = PIN(place + (dir < 0 ? -1 : 1), 0, count - 1);
+	snprintf(text, sizeof(text), "%g", (double)steps[place]);
+	config_write(name, text);
+}
+
+float forge_map_settings_fine_move_step(void)
+{
+	return fine_step_get("game.forge_fine_move_step", s_fine_move_steps, (int)NUMBEROF(s_fine_move_steps));
+}
+
+float forge_map_settings_fine_rotate_step(void)
+{
+	return fine_step_get("game.forge_fine_rotate_step", s_fine_rotate_steps, (int)NUMBEROF(s_fine_rotate_steps));
+}
+
+void forge_map_settings_fine_move_step_next(int dir)
+{
+	fine_step_next("game.forge_fine_move_step", s_fine_move_steps, (int)NUMBEROF(s_fine_move_steps), dir);
+}
+
+void forge_map_settings_fine_rotate_step_next(int dir)
+{
+	fine_step_next("game.forge_fine_rotate_step", s_fine_rotate_steps, (int)NUMBEROF(s_fine_rotate_steps), dir);
+}
+
 void forge_map_settings_set_section(int section)
 {
 	/* (switched to at once: a Forge session alone, forge_sections_update) */

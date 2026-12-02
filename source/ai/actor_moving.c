@@ -229,8 +229,13 @@ extern boolean forge_ai_actor_walks_straight(long actor_index);
 /* (a Forge goal unit's straight walk's most climb per half unit: past it a
 slope is a wall - about 40 degrees) */
 #define FORGE_GOAL_STEP_UP 0.4f
+/* port: and a Forge AI spawn's unit driving its VEHICLE drives one, as
+Firefight's drivers do */
+extern boolean forge_ai_actor_drives_straight(long actor_index);
+#define forge_ai_drives_straight(actor_index) forge_ai_actor_drives_straight(actor_index)
 #else
 #define forge_ai_walks_straight(actor_index) FALSE
+#define forge_ai_drives_straight(actor_index) FALSE
 #define FORGE_GOAL_STEP_UP 0.8f
 #endif
 #include "main/console.h"
@@ -2087,13 +2092,14 @@ boolean actor_path_refresh(
 					actor->control.path.destination_original_distance = distance;
 
 				if (!success &&
-					(firefight_active() || forge_ai_walks_straight(actor_index)) &&
+					(firefight_active() || forge_ai_walks_straight(actor_index) || forge_ai_drives_straight(actor_index)) &&
 					!actor->state.flying &&
 					(destination_type == _destination_prop ||
 						destination_type == _destination_raw_location ||
 						/* port: a Forge goal's route point, as its leader walks
-						it (port/forge/src/forge_ai.c) */
-						(destination_type == _destination_move_position && forge_ai_walks_straight(actor_index))))
+						it, or drives it (port/forge/src/forge_ai.c) */
+						(destination_type == _destination_move_position &&
+							(forge_ai_walks_straight(actor_index) || forge_ai_drives_straight(actor_index)))))
 				{
 					struct path_result *fallback_path = &actor->control.path.path;
 					real_point3d const *destination_point = &actor->control.path.destination.point;
@@ -2298,7 +2304,7 @@ void actor_destination_update(
 			map with no pathfinding (Blood Gulch, any multiplayer map's)
 			gives it only straight walks of 8 units at most, and at the end of
 			one short of its point it stood for good */
-			else if (firefight_active() || forge_ai_walks_straight(actor_index))
+			else if (firefight_active() || forge_ai_walks_straight(actor_index) || forge_ai_drives_straight(actor_index))
 			{
 				actor_path_refresh(actor_index, FALSE, NULL);
 			}

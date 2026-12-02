@@ -3961,6 +3961,52 @@ static void enemy_vehicle_note(long vehicle_index)
 	g_ff_next_enemy_vehicle = (short)((g_ff_next_enemy_vehicle + 1) % FF_MAX_ENEMY_VEHICLES);
 }
 
+/* port: a vehicle an AI drove let go once its driver is out of it (it bailed
+from a vehicle turned over, it died): vehicle_seat_driver makes the vehicle
+actively controlled, which keeps the driver's last input on it (a Ghost firing
+on, empty) and keeps the engine from making whoever gets in next its driver
+(units.c's unit_update_driver_and_gunner). Firefight's enemy vehicles, and
+Forge's AI spawns' (port/forge/src/forge_ai.c), each tick */
+void firefight_vehicle_driver_watch(long vehicle_index)
+{
+	struct unit_datum *vehicle = (struct unit_datum *)object_try_and_get_and_verify_type(vehicle_index,
+		_object_mask_vehicle);
+	struct unit_datum *driver;
+
+	if (!vehicle || !TEST_FLAG(vehicle->unit.flags, _unit_actively_controlled_bit) ||
+		vehicle->unit.player_index != NONE || vehicle->unit.actor_index != NONE)
+	{
+		return;
+	}
+	driver = vehicle->unit.driver_object_index != NONE ?
+		(struct unit_datum *)object_try_and_get_and_verify_type(vehicle->unit.driver_object_index, _object_mask_unit) :
+		NULL;
+	if (driver && driver->object.parent_object_index == vehicle_index &&
+		!TEST_FLAG(driver->object.damage_flags, _object_dead_bit))
+	{
+		return;
+	}
+	if (vehicle->unit.driver_object_index != NONE &&
+		(!driver || driver->object.parent_object_index != vehicle_index))
+	{
+		vehicle->unit.driver_object_index = NONE;
+	}
+	if (vehicle->unit.gunner_object_index != NONE &&
+		!object_try_and_get_and_verify_type(vehicle->unit.gunner_object_index, _object_mask_unit))
+	{
+		vehicle->unit.gunner_object_index = NONE;
+	}
+	else if (vehicle->unit.gunner_object_index != NONE &&
+		object_get(vehicle->unit.gunner_object_index)->object.parent_object_index != vehicle_index)
+	{
+		vehicle->unit.gunner_object_index = NONE;
+	}
+	vehicle->unit.control_flags = 0;
+	vehicle->unit.throttle = *global_zero_vector3d;
+	/* (FALSE: the engine's own again, and a unit seated now its driver) */
+	unit_set_actively_controlled(vehicle_index, FALSE);
+}
+
 static boolean enemy_vehicle_noted(long vehicle_index)
 {
 	short i;
@@ -4163,6 +4209,108 @@ static void vehicle_seat_driver(long driver_unit, long vehicle_index, struct uni
 		if (TEST_FLAG(seat->flags, _unit_seat_invisible_bit))
 			object_set_visibility(driver_unit, FALSE);
 	}
+}
+
+/* port: a driver put in a vehicle's seat 0 and given its steering, as an
+enemy vehicle's is (a flyer's, a hovering one's or a ground one's): whether it
+sits there. Firefight's enemy vehicles, and Forge's AI spawns with a VEHICLE
+(firefight_vehicle_new_driven) */
+static boolean vehicle_driver_board(
+	long vehicle_index,
+	long driver_unit,
+	short team,
+	boolean is_banshee,
+	boolean is_hover)
+{
+	struct unit_datum *v_unit = unit_get(vehicle_index);
+	struct unit_datum *d_unit = unit_try_and_get(driver_unit);
+	struct unit_definition *v_def = v_unit ? unit_definition_get(v_unit->definition_index) : NULL;
+
+	if (v_unit && d_unit && v_def && v_def->unit.seats.count > 0)
+	{
+		struct unit_seat *seat0 = TAG_BLOCK_GET_ELEMENT(&v_def->unit.seats, 0, struct unit_seat);
+
+		SET_FLAG(v_unit->unit.flags, _unit_actively_controlled_bit, FALSE);
+		v_unit->object.owner_team_index = team;
+
+		/* Ensure the driver biped animation graph matches seat 0's label so unit_enter_seat succeeds */
+		if (seat0)
+		{
+			vehicle_seat_fit_driver(driver_unit, vehicle_index, seat0);
+			vehicle_seat_driver(driver_unit, vehicle_index, seat0);
+		}
+	}
+	if (!d_unit || d_unit->object.parent_object_index != vehicle_index)
+		return FALSE;
+	if (d_unit->unit.actor_index != NONE)
+	{
+		struct actor_datum *d_actor = actor_get(d_unit->unit.actor_index);
+
+		if (!d_actor)
+			return TRUE;
+		d_actor->input.vehicle_index = vehicle_index;
+		d_actor->input.vehicle_passenger = FALSE;
+		d_actor->input.vehicle_gunner = TRUE;
+		if (is_banshee)
+		{
+			d_actor->state.flying = TRUE;
+			d_actor->input.vehicle_driver_type = _actor_vehicle_driver_directional_flying;
+			vehicle_hover(vehicle_index, FALSE);
+		}
+		else
+		{
+			d_actor->input.vehicle_driver_type = is_hover ?
+				_actor_vehicle_driver_hovering_ground :
+				_actor_vehicle_driver_nondirectional_ground;
+		}
+	}
+	return TRUE;
+}
+
+/* port: a new vehicle of `vehicle_tag` at `at` facing `facing`, of `team`,
+with `driver_unit` (an AI unit just placed) driving it: Forge's AI spawns with
+a VEHICLE (port/forge/src/forge_ai.c). NONE when it cannot be made; deleted
+again, and NONE, when the driver has no way into its seat */
+long firefight_vehicle_new_driven(
+	long vehicle_tag,
+	long driver_unit,
+	real_point3d const *at,
+	real facing,
+	short team)
+{
+	boolean is_banshee, is_hover;
+	struct object_placement_data placement;
+	long vehicle_index;
+
+	if (vehicle_tag == NONE || !unit_try_and_get(driver_unit))
+		return NONE;
+	is_banshee = vehicle_tag_flies(vehicle_tag);
+	is_hover = !is_banshee && vehicle_tag_hovers(vehicle_tag);
+	patch_vehicle_for_ai_driver(vehicle_tag, is_banshee, is_hover);
+
+	object_placement_data_new(&placement, vehicle_tag, NONE);
+	placement.position = *at;
+	if (is_banshee)
+		placement.position.z += 9.0f;
+	else
+		project_point_to_ground(&placement.position, 0.65f);
+	vector3d_from_angle(&placement.forward, facing);
+	placement.owner_team_index = team;
+
+	/* (whatever the game type's vehicle set, which only placements follow) */
+	game_engine_vehicle_always_spawn = TRUE;
+	vehicle_index = object_new(&placement);
+	game_engine_vehicle_always_spawn = FALSE;
+	if (vehicle_index == NONE)
+		return NONE;
+	object_set_automatic_deactivation(vehicle_index, FALSE);
+	object_activate(vehicle_index);
+	if (!vehicle_driver_board(vehicle_index, driver_unit, team, is_banshee, is_hover))
+	{
+		object_delete(vehicle_index);
+		return NONE;
+	}
+	return vehicle_index;
 }
 
 /* how well an Elite variant suits a driver's seat: 0 for one to keep on foot.
@@ -4896,49 +5044,14 @@ static long spawn_boss_vehicle_at(
 		TRUE);
 	if (driver_unit != NONE)
 	{
-		struct unit_datum *v_unit = unit_get(vehicle_index);
 		struct unit_datum *d_unit = unit_try_and_get(driver_unit);
-		struct unit_definition *v_def = v_unit ? unit_definition_get(v_unit->definition_index) : NULL;
 
-		if (v_unit && d_unit && v_def && v_def->unit.seats.count > 0)
-		{
-			struct unit_seat *seat0 = TAG_BLOCK_GET_ELEMENT(&v_def->unit.seats, 0, struct unit_seat);
-
-			SET_FLAG(v_unit->unit.flags, _unit_actively_controlled_bit, FALSE);
-			v_unit->object.owner_team_index = enemy_team;
-
-			/* Ensure the driver biped animation graph matches seat 0's label so unit_enter_seat succeeds */
-			if (seat0)
-			{
-				vehicle_seat_fit_driver(driver_unit, vehicle_index, seat0);
-				vehicle_seat_driver(driver_unit, vehicle_index, seat0);
-			}
-		}
-
+		vehicle_driver_board(vehicle_index, driver_unit, enemy_team, is_banshee, is_hover);
 		if (d_unit && d_unit->unit.actor_index != NONE)
 		{
-			struct actor_datum *d_actor = actor_get(d_unit->unit.actor_index);
 			long player_units[16];
 			short player_count = get_living_player_positions(NULL, player_units, 16);
 
-			if (d_actor && d_unit->object.parent_object_index == vehicle_index)
-			{
-				d_actor->input.vehicle_index = vehicle_index;
-				d_actor->input.vehicle_passenger = FALSE;
-				d_actor->input.vehicle_gunner = TRUE;
-				if (is_banshee)
-				{
-					d_actor->state.flying = TRUE;
-					d_actor->input.vehicle_driver_type = _actor_vehicle_driver_directional_flying;
-					vehicle_hover(vehicle_index, FALSE);
-				}
-				else
-				{
-					d_actor->input.vehicle_driver_type = is_hover ?
-						_actor_vehicle_driver_hovering_ground :
-						_actor_vehicle_driver_nondirectional_ground;
-				}
-			}
 			if (player_count > 0)
 				direct_actor_toward_unit(d_unit->unit.actor_index, player_units[0]);
 		}
@@ -5036,48 +5149,14 @@ static long spawn_specific_enemy_vehicle_at(
 			TRUE);
 		if (driver_unit != NONE)
 		{
-			struct unit_datum *v_unit = unit_get(vehicle_index);
 			struct unit_datum *d_unit = unit_try_and_get(driver_unit);
-			struct unit_definition *v_def = v_unit ? unit_definition_get(v_unit->definition_index) : NULL;
 
-			if (v_unit && d_unit && v_def && v_def->unit.seats.count > 0)
-			{
-				struct unit_seat *seat0 = TAG_BLOCK_GET_ELEMENT(&v_def->unit.seats, 0, struct unit_seat);
-
-				SET_FLAG(v_unit->unit.flags, _unit_actively_controlled_bit, FALSE);
-				v_unit->object.owner_team_index = enemy_team;
-
-				if (seat0)
-				{
-					vehicle_seat_fit_driver(driver_unit, vehicle_index, seat0);
-					vehicle_seat_driver(driver_unit, vehicle_index, seat0);
-				}
-			}
-
+			vehicle_driver_board(vehicle_index, driver_unit, enemy_team, is_banshee, is_hover);
 			if (d_unit && d_unit->unit.actor_index != NONE)
 			{
-				struct actor_datum *d_actor = actor_get(d_unit->unit.actor_index);
 				long player_units[16];
 				short player_count = get_living_player_positions(NULL, player_units, 16);
 
-				if (d_actor && d_unit->object.parent_object_index == vehicle_index)
-				{
-					d_actor->input.vehicle_index = vehicle_index;
-					d_actor->input.vehicle_passenger = FALSE;
-					d_actor->input.vehicle_gunner = TRUE;
-					if (is_banshee)
-					{
-						d_actor->state.flying = TRUE;
-						d_actor->input.vehicle_driver_type = _actor_vehicle_driver_directional_flying;
-						vehicle_hover(vehicle_index, FALSE);
-					}
-					else
-					{
-						d_actor->input.vehicle_driver_type = is_hover ?
-							_actor_vehicle_driver_hovering_ground :
-							_actor_vehicle_driver_nondirectional_ground;
-					}
-				}
 				if (player_count > 0)
 					direct_actor_toward_unit(d_unit->unit.actor_index, player_units[0]);
 			}
@@ -9838,6 +9917,12 @@ void firefight_update_dropships_and_vehicles(void)
 
 	player_vehicle_rewards_update();
 	friendlies_follow_update();
+	/* (an enemy vehicle its driver left: let go, for a player to drive) */
+	for (i = 0; i < FF_MAX_ENEMY_VEHICLES; i++)
+	{
+		if (g_ff_enemy_vehicles[i] != NONE)
+			firefight_vehicle_driver_watch(g_ff_enemy_vehicles[i]);
+	}
 
 	/* Drain queued reinforcement enemies as active alive enemies fall below the safe 28-actor cap */
 	if (g_queued_reinforcement_enemies > 0 &&

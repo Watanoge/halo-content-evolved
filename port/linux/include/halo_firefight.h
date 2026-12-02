@@ -859,6 +859,15 @@ real firefight_straight_walk_ex(real_point3d const *from, real_point3d const *to
 blocked short of it: FALSE for none (firefight_spawner.c) */
 boolean firefight_straight_detour(real_point3d const *from, real_point3d const *to, real step_up, int objects,
 	long ignore_object_index, real_point3d *via);
+/* a new vehicle of `vehicle_tag` at `at` facing `facing`, of `team`, driven
+by `driver_unit` (an AI unit just placed), as an enemy vehicle of Firefight's
+is: NONE when it cannot be made or the driver cannot get in (Forge's AI spawns
+with a VEHICLE, port/forge/src/forge_ai.c; firefight_spawner.c) */
+long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, real_point3d const *at, real facing,
+	short team);
+/* a vehicle an AI drove let go once its driver is out of it, so it stops
+acting on the driver's last input and whoever gets in drives it */
+void firefight_vehicle_driver_watch(long vehicle_index);
 /* an actor's chosen drop over an edge: no falling damage until it lands;
 the drops landed each Firefight tick; forgotten at a game's start */
 void firefight_actor_drop(long unit_index);

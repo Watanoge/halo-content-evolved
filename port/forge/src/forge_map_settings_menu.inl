@@ -7,7 +7,9 @@ held opens it (forge_3d_update). Its pages:
 
 - MAP SETTINGS: DISPLAY NAME, SKYBOX, FOG SETTINGS, PLAYER BIPEDS, RENDER
   DISTANCE (how far a big map is drawn), MONITOR SPEED (how fast Forge's
-  Monitor flies over it), LEVEL SECTION (a campaign level's part the map
+  Monitor flies over it), FINE MOVE STEP and FINE ROTATE STEP (how far an
+  object's FINE TUNE page moves and turns it each step: this machine's own,
+  in config.toml, not the map's), LEVEL SECTION (a campaign level's part the map
   plays, switched to at once: forge_sections.c), DELETE ALL (a page), and UNDO
   and REDO (the undo history's, any player's: forge_3d_history_step);
 - DELETE ALL: each kind of thing in the map with how many there are (the
@@ -87,6 +89,9 @@ enum
 	_map_settings_row_bipeds_menu,
 	_map_settings_row_render_distance,
 	_map_settings_row_monitor_speed,
+	/* (FINE TUNE's steps: this machine's own, any player's to change) */
+	_map_settings_row_fine_move,
+	_map_settings_row_fine_rotate,
 	/* (a campaign level's alone, of more than one section) */
 	_map_settings_row_section,
 	/* (DELETE ALL's page) */
@@ -626,6 +631,22 @@ static void map_settings_row_act(int row, int dir, int enter)
 {
 	int kind, slot;
 
+	/* (FINE TUNE's steps, this machine's own: any player's) */
+	if (row == _map_settings_row_fine_move || row == _map_settings_row_fine_rotate)
+	{
+		if (row == _map_settings_row_fine_move)
+		{
+			forge_map_settings_fine_move_step_next(dir ? dir : 1);
+			forge_set_status("Fine tune moves %g units a step", (double)forge_map_settings_fine_move_step());
+		}
+		else
+		{
+			forge_map_settings_fine_rotate_step_next(dir ? dir : 1);
+			forge_set_status("Fine tune turns %g degrees a step", (double)forge_map_settings_fine_rotate_step());
+		}
+		return;
+	}
+
 	/* (the pages it opens, any player's to see) */
 	if (row == _map_settings_row_fog_menu || row == _map_settings_row_bipeds_menu)
 	{
@@ -884,6 +905,7 @@ static int forge_map_settings_menu_row_has_value(int index)
 	return row != NONE && (map_settings_row_tag(row, &kind, &slot) || row == _map_settings_row_team_movement ||
 		row == _map_settings_row_team_config || row == _map_settings_row_render_distance ||
 		row == _map_settings_row_monitor_speed || row == _map_settings_row_section ||
+		row == _map_settings_row_fine_move || row == _map_settings_row_fine_rotate ||
 		(row >= _map_settings_row_atmosphere && row <= _map_settings_row_fog_sky));
 }
 
@@ -1113,6 +1135,14 @@ static void map_settings_row_text(int row, char *label, size_t label_size, char 
 		snprintf(label, label_size, "MONITOR SPEED:");
 		snprintf(value, value_size, "%gX", (double)forge_map_settings_monitor_speed());
 		break;
+	case _map_settings_row_fine_move:
+		snprintf(label, label_size, "FINE MOVE STEP:");
+		snprintf(value, value_size, "%g UNITS", (double)forge_map_settings_fine_move_step());
+		break;
+	case _map_settings_row_fine_rotate:
+		snprintf(label, label_size, "FINE ROTATE STEP:");
+		snprintf(value, value_size, "%g DEG", (double)forge_map_settings_fine_rotate_step());
+		break;
 	case _map_settings_row_section:
 	{
 		char name[64];
@@ -1187,6 +1217,8 @@ static char const *map_settings_row_help(int row)
 	case _map_settings_row_bipeds_menu: return "What players spawn as, team by team.";
 	case _map_settings_row_render_distance: return "How far the map is drawn: further for big maps.";
 	case _map_settings_row_monitor_speed: return "How fast the Monitor flies in Forge.";
+	case _map_settings_row_fine_move: return "How far FINE TUNE moves an object each step (yours alone).";
+	case _map_settings_row_fine_rotate: return "How far FINE TUNE turns an object each step (yours alone).";
 	case _map_settings_row_section: return "The part of the level the map is. Red boxes: where it is sealed.";
 	case _map_settings_row_atmosphere: return "Fog presets; any value changed is CUSTOM.";
 	case _map_settings_row_fog_indoors: return "Fog in rooms without a sky too (closer in).";

@@ -1692,6 +1692,25 @@ void forge_runtime_reload_catalogs(void)
 	add_ff_preset("enemy_drop", "[FF] Enemy Drop", FORGE_FF_PACK_USAGE(FF_DROP_SPAWN_TYPE_ANY, 0, 0));
 	/* (the AI's routes, in the Actors tab: forge_ai_routes.c) */
 	add_catalog_entry(FORGE_GROUP_AI_ROUTE, _forge_cat_ai_squads, 1, FORGE_AI_ROUTE_PATH, "[AI] AI Route");
+	/* (BOARDED VEHICLES: a vehicle each, its PILOT chosen on its spawn's
+	settings among the actors that can drive it: forge_ai.c) */
+	{
+		int vehicle;
+
+		for (vehicle = 1; vehicle < forge_ai_vehicle_count(); vehicle++)
+		{
+			char path[64];
+			int before = g_forge.catalog_count;
+
+			snprintf(path, sizeof(path), "%s%d", FORGE_AI_VEHICLE_PATH, vehicle);
+			add_catalog_entry(FORGE_GROUP_AI_SPAWN, _forge_cat_ai_squads, 1, path, NULL);
+			if (g_forge.catalog_count > before)
+			{
+				snprintf(g_forge.catalog[before].display_name, sizeof(g_forge.catalog[before].display_name), "%s",
+					forge_ai_vehicle_name(vehicle));
+			}
+		}
+	}
 	/* (the Actors tab's sides: forge_3d_mode.c lists one if it has actors) */
 	{
 		int faction;
@@ -9466,9 +9485,19 @@ static void render_spawn_palette_3d_preview(long object_index, void const *light
 		}
 	}
 
-	obj_def_idx = generator ? forge_generator_model_tag() :
-		load_group == 'actv' ? forge_ai_actor_unit_definition(entry->tag_path) :
-		forge_resolve_engine_tag(entry->group_tag, entry->tag_path, &actual_grp);
+	/* (a BOARDED VEHICLES row shows its vehicle: forge_ai.c) */
+	if (entry->group_tag == FORGE_GROUP_AI_SPAWN &&
+		!strncmp(entry->tag_path, FORGE_AI_VEHICLE_PATH, strlen(FORGE_AI_VEHICLE_PATH)))
+	{
+		obj_def_idx = forge_ai_vehicle_row_tag(entry->tag_path);
+		load_group = 'vehi';
+	}
+	else
+	{
+		obj_def_idx = generator ? forge_generator_model_tag() :
+			load_group == 'actv' ? forge_ai_actor_unit_definition(entry->tag_path) :
+			forge_resolve_engine_tag(entry->group_tag, entry->tag_path, &actual_grp);
+	}
 	if (obj_def_idx == NONE)
 		return;
 

@@ -172,6 +172,14 @@ session alone switches to it at once: forge_sections_update) */
 void forge_map_settings_set_section(int section);
 /* the Monitor's speed's multiple (1 when the map sets none) */
 float forge_map_settings_monitor_speed(void);
+/* FINE MOVE STEP and FINE ROTATE STEP: how far an object's FINE TUNE page
+moves it (world units) and turns it (degrees) each step. This machine's own,
+in config.toml (game.forge_fine_move_step, game.forge_fine_rotate_step), not
+the map's: each one stepped to its next choice by `dir` */
+float forge_map_settings_fine_move_step(void);
+float forge_map_settings_fine_rotate_step(void);
+void forge_map_settings_fine_move_step_next(int dir);
+void forge_map_settings_fine_rotate_step_next(int dir);
 
 /* the tags that can be chosen for a kind, the level's: how many, at most
 `capacity` into `tags` */

@@ -220,7 +220,10 @@ def test_vehicle_drivers_ride_as_their_tag_says():
     # seat's invisibility is applied by hand, as entering is cut short)
     assert '_stricmp(seat->label, "stand") != 0' in spawner
     assert "object_set_visibility(driver_unit, FALSE);" in spawner
-    assert spawner.count("vehicle_seat_driver(driver_unit, vehicle_index, seat0);") == 2
+    # (seated in one place, vehicle_driver_board: Firefight's two kinds of enemy
+    # vehicle, and Forge's AI spawns with a VEHICLE through firefight_vehicle_new_driven)
+    assert spawner.count("vehicle_seat_driver(driver_unit, vehicle_index, seat0);") == 1
+    assert spawner.count("vehicle_driver_board(vehicle_index, driver_unit,") == 3
 
 
 def test_ai_spawns_rebuild_the_encounters_and_are_saved_and_shared():
@@ -241,11 +244,11 @@ def test_ai_spawns_rebuild_the_encounters_and_are_saved_and_shared():
     assert "#undef free" in forge_ai and "#undef malloc" in forge_ai
     # the fields the saved line writes are the fields it reads, in order
     written = re.search(r'"AI_SPAWN\|([^"]+)\\r\\n"', builder).group(1)
-    # (the spawn effect, CLOAKED, HEIGHT, the GOAL and RESPAWN ON's event are last and read apart: an empty
-    # weapon stops the scan short of them)
-    trailing = "|fx=%d|ck=%d|ht=%d|gl=%d|gn=%d|gw=%d|gs=%d|gf=%d|ga=%d|ev=%d|im=%d|rm=%d|rb=%d"
+    # (the spawn effect, CLOAKED, HEIGHT, the GOAL, RESPAWN ON's event and the VEHICLE are last and read
+    # apart: an empty weapon stops the scan short of them)
+    trailing = "|fx=%d|ck=%d|ht=%d|gl=%d|gn=%d|gw=%d|gs=%d|gf=%d|ga=%d|ev=%d|im=%d|rm=%d|rb=%d|vh=%d"
     assert written.endswith(trailing)
-    assert all(f'strstr(cur, "|{key}=")' in forge_ai for key in ("fx", "ck", "ht", "ev", "im", "rm", "rb"))
+    assert all(f'strstr(cur, "|{key}=")' in forge_ai for key in ("fx", "ck", "ht", "ev", "im", "rm", "rb", "vh"))
     written = written[:-len(trailing)]
     read = re.search(r'"(%f\|%f\|%f\|%f[^"]+)"', forge_ai).group(1)
     assert written.count("%") == read.count("%") == 16

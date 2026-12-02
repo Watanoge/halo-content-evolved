@@ -3582,7 +3582,10 @@ int32_t forge_3d_spawn_object_at_slot(
 		if (inst->edit_entry_index < 0)
 		{
 			inst->active = 0;
-			forge_set_status("AI Spawn Limit Reached (%d)!", FORGE_MAX_AI_SPAWNS);
+			/* (-2: refused, forge_ai.c's status says why) */
+			if (inst->edit_entry_index == -1)
+				forge_set_status("AI Spawn Limit Reached (%d)!", FORGE_MAX_AI_SPAWNS);
+			inst->edit_entry_index = -1;
 			return -1;
 		}
 		/* (RANDOM's path is the palette's: a rank's tag stands for it) */
@@ -4215,6 +4218,8 @@ static int forge_ff_zone_row_at(struct forge_live_instance const *inst, int curs
 
 /* the FACTIONS TO SPAWN page: HUMAN, COVENANT, FLOOD, then BACK */
 static int s_props_factions_open = 0;
+/* (an object's FINE TUNE page: forge_fine_tune_step) */
+static int s_props_fine_open = 0;
 static int const s_props_faction_kinds[3] = { FF_DROP_KIND_HUMAN, FF_DROP_KIND_COVENANT, FF_DROP_KIND_FLOOD };
 
 static void forge_ff_factions_summary(unsigned kinds, char *out, size_t size)
@@ -8557,6 +8562,7 @@ static void forge_props_open(void)
 	g_forge.active_modal = _forge_modal_object_properties;
 	g_forge.props_cursor = 0;
 	s_props_factions_open = 0;
+	s_props_fine_open = 0;
 	s_route_taken.count = 0;
 	/* (each panel opens on its first page) */
 	if (g_forge.grabbed_live_index >= 0)
@@ -8753,6 +8759,172 @@ static void forge_props_restore(int32_t live_idx, struct forge_props_snapshot co
 				g_forge.edit_state.default_edits[inst->edit_entry_index].gametype_flags = inst->gametype_flags;
 		}
 	}
+}
+
+/* ---------- FINE TUNE
+
+An object's Object Settings' FINE TUNE button opens a page of X, Y, Z, YAW,
+PITCH and ROLL, each stepped left and right (held, again and again) by MAP
+SETTINGS' FINE MOVE STEP (world units, on the world's axes) and FINE ROTATE
+STEP (degrees, the object's own turns), then BACK. A mouse clicks a value's
+left or right half. An object held is let go where it is first, and stays
+picked, so the Monitor's aim no longer moves it. Each step goes to the others
+as any move does; the last, as the settings close (forge_settings_selection_end,
+one step of the undo history) */
+enum
+{
+	_forge_fine_x = 0,
+	_forge_fine_y,
+	_forge_fine_z,
+	_forge_fine_yaw,
+	_forge_fine_pitch,
+	_forge_fine_roll,
+	NUMBER_OF_FORGE_FINE_ROWS
+};
+
+/* (a step left or right held: again after FORGE_FINE_REPEAT_DELAY_MS, then
+each FORGE_FINE_REPEAT_MS) */
+#define FORGE_FINE_REPEAT_DELAY_MS 350u
+#define FORGE_FINE_REPEAT_MS 60u
+#define FORGE_FINE_DEGREES (3.14159265358979f / 180.0f)
+
+static int s_fine_hold_dir;
+static uint32_t s_fine_hold_ms;
+static uint32_t s_fine_repeat_ms;
+
+/* an angle kept in -180..180 degrees */
+static float forge_fine_angle_wrap(float angle)
+{
+	float const two_pi = 6.28318530718f;
+
+	while (angle > two_pi * 0.5f)
+		angle -= two_pi;
+	while (angle < -two_pi * 0.5f)
+		angle += two_pi;
+	return angle;
+}
+
+/* FINE TUNE's page opened on the object whose settings are open */
+static int forge_fine_tune_open(void)
+{
+	int32_t live_idx = g_forge.grabbed_live_index;
+
+	if (live_idx < 0 || live_idx >= g_forge.live_instance_count || !g_forge.live_instances[live_idx].active)
+		return 0;
+	if (g_forge.koth_group_placing)
+	{
+		forge_set_status("A hill being placed is fine tuned once placed");
+		return 0;
+	}
+	/* (held: let go where it is, and kept picked) */
+	if (!g_forge.grabbed_for_settings)
+	{
+		forge_place_held_item();
+		forge_select_instance(live_idx);
+		g_forge.grabbed_for_settings = 1;
+	}
+	s_props_fine_open = 1;
+	s_fine_hold_dir = 0;
+	g_forge.props_cursor = 0;
+	return 1;
+}
+
+static void forge_fine_tune_row_text(int row, char *label, size_t label_size, char *value, size_t value_size)
+{
+	struct forge_live_instance const *inst = &g_forge.live_instances[g_forge.grabbed_live_index];
+	static char const *const names[NUMBER_OF_FORGE_FINE_ROWS] = { "X:", "Y:", "Z:", "YAW:", "PITCH:", "ROLL:" };
+
+	label[0] = 0;
+	value[0] = 0;
+	if (row < 0 || row >= NUMBER_OF_FORGE_FINE_ROWS)
+		return;
+	snprintf(label, label_size, "%s", names[row]);
+	switch (row)
+	{
+	case _forge_fine_x: snprintf(value, value_size, "%.3f", (double)inst->x); break;
+	case _forge_fine_y: snprintf(value, value_size, "%.3f", (double)inst->y); break;
+	case _forge_fine_z: snprintf(value, value_size, "%.3f", (double)inst->z); break;
+	case _forge_fine_yaw: snprintf(value, value_size, "%.1f DEG", (double)(inst->yaw / FORGE_FINE_DEGREES)); break;
+	case _forge_fine_pitch: snprintf(value, value_size, "%.1f DEG", (double)(inst->pitch / FORGE_FINE_DEGREES)); break;
+	case _forge_fine_roll: snprintf(value, value_size, "%.1f DEG", (double)(inst->roll / FORGE_FINE_DEGREES)); break;
+	}
+}
+
+/* one step of a row of FINE TUNE's, `dir` -1 or 1 */
+static void forge_fine_tune_step(int row, int dir)
+{
+	int32_t live_idx = g_forge.grabbed_live_index;
+	struct forge_live_instance *inst;
+	float move = forge_map_settings_fine_move_step() * (float)dir;
+	float turn = forge_map_settings_fine_rotate_step() * FORGE_FINE_DEGREES * (float)dir;
+	float x, y, z, yaw, pitch, roll;
+	char label[16], value[32];
+
+	if (live_idx < 0 || live_idx >= g_forge.live_instance_count || !g_forge.live_instances[live_idx].active)
+		return;
+	inst = &g_forge.live_instances[live_idx];
+	x = inst->x;
+	y = inst->y;
+	z = inst->z;
+	yaw = inst->yaw;
+	pitch = inst->pitch;
+	roll = inst->roll;
+	switch (row)
+	{
+	case _forge_fine_x: x += move; break;
+	case _forge_fine_y: y += move; break;
+	case _forge_fine_z: z += move; break;
+	case _forge_fine_yaw: yaw = forge_fine_angle_wrap(yaw + turn); break;
+	case _forge_fine_pitch: pitch = forge_fine_angle_wrap(pitch + turn); break;
+	case _forge_fine_roll: roll = forge_fine_angle_wrap(roll + turn); break;
+	default: return;
+	}
+	forge_3d_move_instance_ext(live_idx, x, y, z, yaw, pitch, roll, 0, 1);
+	/* (what the hold and the snapping go by, the same) */
+	g_forge.grab_yaw = inst->yaw;
+	g_forge.grab_pitch = inst->pitch;
+	g_forge.grab_roll = inst->roll;
+	forge_fine_tune_row_text(row, label, sizeof(label), value, sizeof(value));
+	forge_set_status("%s %s", label, value);
+}
+
+/* FINE TUNE's page's input: the arrows, a step held, BACK */
+static void forge_fine_tune_input(int up, int down, int left_held, int right_held, int dir, int enter)
+{
+	int back_row = NUMBER_OF_FORGE_FINE_ROWS;
+	uint32_t now = (uint32_t)system_milliseconds();
+	int held = left_held ? -1 : right_held ? 1 : 0;
+
+	if (g_forge.props_cursor > back_row)
+		g_forge.props_cursor = back_row;
+	if (up)
+		g_forge.props_cursor = g_forge.props_cursor == 0 ? back_row : g_forge.props_cursor - 1;
+	if (down)
+		g_forge.props_cursor = g_forge.props_cursor >= back_row ? 0 : g_forge.props_cursor + 1;
+	if (g_forge.props_cursor == back_row)
+	{
+		s_fine_hold_dir = 0;
+		if (enter)
+			s_props_fine_open = 0;
+		return;
+	}
+	/* (held past the delay: again, at the repeat's pace) */
+	if (held && held == s_fine_hold_dir)
+	{
+		if (!dir && now - s_fine_hold_ms >= FORGE_FINE_REPEAT_DELAY_MS && now - s_fine_repeat_ms >= FORGE_FINE_REPEAT_MS)
+		{
+			dir = held;
+			s_fine_repeat_ms = now;
+		}
+	}
+	else
+	{
+		s_fine_hold_dir = held;
+		s_fine_hold_ms = now;
+		s_fine_repeat_ms = now;
+	}
+	if (dir)
+		forge_fine_tune_step(g_forge.props_cursor, dir);
 }
 
 /* the properties back as forge_props_open found them, which stay open */
@@ -9744,9 +9916,17 @@ void forge_3d_update(float dt)
 		{
 			int props_live = g_forge.grabbed_live_index;
 
+			/* (out of FINE TUNE, to its button: the panel's last row but DONE
+			and UNDO, which the next frame's update puts the cursor on; before
+			any page of the panel's own under it) */
+			if (modal_before_hotkeys == _forge_modal_object_properties && s_props_fine_open)
+			{
+				s_props_fine_open = 0;
+				g_forge.props_cursor = 0x7FFF;
+			}
 			/* (out of an AI spawn's UNIT/SPAWN/GOAL page, to its first page,
 			on the row it was opened from) */
-			if (modal_before_hotkeys == _forge_modal_object_properties && props_live >= 0 &&
+			else if (modal_before_hotkeys == _forge_modal_object_properties && props_live >= 0 &&
 				forge_ai_spawn_page_back(props_live))
 			{
 				int rows[NUMBER_OF_FORGE_AI_ROWS];
@@ -10300,10 +10480,21 @@ void forge_3d_update(float dt)
 		/* (a weapon's, powerup's or vehicle's RESPAWN, after it) */
 		int respawn_row = forge_props_respawn_row(inst, event_bind_row);
 		int max_props_row = respawn_row >= 0 ? respawn_row : event_bind_row >= 0 ? event_bind_row : max_props_row_base;
-		/* (DONE and UNDO, side by side under the rows) */
+		/* (DONE and UNDO, side by side under the rows, and FINE TUNE over them) */
 		int props_done = max_props_row + 1;
 		int props_undo = max_props_row + 2;
+		int props_fine = max_props_row + 3;
 		int dir = (cur_left && !prev_left) ? -1 : ((cur_right && !prev_right) || (cur_enter && !prev_enter) ? 1 : 0);
+
+		/* FINE TUNE: its page of X, Y, Z, YAW, PITCH and ROLL, then BACK */
+		if (s_props_fine_open)
+		{
+			forge_fine_tune_input(cur_up && !prev_up, cur_down && !prev_down, cur_left, cur_right, dir,
+				cur_enter && !prev_enter);
+			if (!s_props_fine_open)
+				g_forge.props_cursor = props_fine;
+			goto update_prev_keys;
+		}
 
 		/* FACTIONS TO SPAWN: a drop point's page of HUMAN, COVENANT and FLOOD,
 		each on or off (one at least), then BACK */
@@ -10354,18 +10545,34 @@ void forge_3d_update(float dt)
 			}
 			goto update_prev_keys;
 		}
-		if (g_forge.props_cursor > props_undo)
-			g_forge.props_cursor = props_undo;
-		/* (round the panel: up from the first row is DONE, down from the buttons the first row) */
+		if (g_forge.props_cursor > props_fine)
+			g_forge.props_cursor = props_fine;
+		/* (round the panel: the rows, FINE TUNE, then DONE and UNDO; up from
+		the first row is DONE, down from the buttons the first row) */
 		if (cur_up && !prev_up)
 		{
 			g_forge.props_cursor = g_forge.props_cursor == 0 ? props_done :
-				g_forge.props_cursor == props_undo ? max_props_row : g_forge.props_cursor - 1;
+				g_forge.props_cursor == props_fine ? max_props_row :
+				g_forge.props_cursor == props_done || g_forge.props_cursor == props_undo ? props_fine :
+				g_forge.props_cursor - 1;
 		}
-		if (cur_down && !prev_down)
-			g_forge.props_cursor = g_forge.props_cursor >= props_done ? 0 : g_forge.props_cursor + 1;
+		else if (cur_down && !prev_down)
+		{
+			g_forge.props_cursor = g_forge.props_cursor == max_props_row ? props_fine :
+				g_forge.props_cursor == props_fine ? props_done :
+				g_forge.props_cursor >= props_done ? 0 : g_forge.props_cursor + 1;
+		}
 		s_undo_hold_fraction = 0.0f;
-		if (g_forge.props_cursor >= props_done)
+		if (g_forge.props_cursor == props_fine)
+		{
+			if (cur_enter && !prev_enter)
+			{
+				forge_fine_tune_open();
+				goto update_prev_keys;
+			}
+			dir = 0;
+		}
+		else if (g_forge.props_cursor >= props_done)
 		{
 			if ((cur_left && !prev_left) || (cur_right && !prev_right))
 				g_forge.props_cursor = g_forge.props_cursor == props_done ? props_undo : props_done;
@@ -13005,6 +13212,8 @@ void forge_3d_draw_hud(
 			int event_row_count = is_event ? forge_event_rows(g_forge.grabbed_live_index, event_rows) : 0;
 			/* (a drop point's FACTIONS TO SPAWN page: its three, then BACK alone) */
 			int factions_page = is_zone && s_props_factions_open;
+			/* (FINE TUNE's page: its six, then BACK alone) */
+			int fine_page = s_props_fine_open;
 			int row_count_base = factions_page ? 3 : is_event ? event_row_count : is_volume ? volume_row_count :
 				is_ai_route ? route_row_count :
 				is_ai_spawn ? ai_row_count : is_tele ? (snap_row ? 7 : 6) :
@@ -13017,9 +13226,12 @@ void forge_3d_draw_hud(
 			int event_bind_row = factions_page || is_event || is_volume || is_ai_route || is_ai_spawn || is_tele ||
 				is_zone || is_route_point || is_ff_spawn ? -1 : forge_props_event_row(inst, row_count_base - 1);
 			int respawn_row = forge_props_respawn_row(inst, event_bind_row);
-			int row_count = respawn_row >= 0 ? respawn_row + 1 : event_bind_row >= 0 ? event_bind_row + 1 : row_count_base;
+			int row_count = fine_page ? NUMBER_OF_FORGE_FINE_ROWS :
+				respawn_row >= 0 ? respawn_row + 1 : event_bind_row >= 0 ? event_bind_row + 1 : row_count_base;
+			/* (FINE TUNE's button, over DONE and UNDO, but on a page) */
+			int fine_button = !fine_page && !factions_page;
 			short box_w = (short)(is_ai_spawn || is_ai_route ? 372 : 312);
-			short box_h = (short)(34 + row_count * 28 + 50);
+			short box_h = (short)(34 + row_count * 28 + 50 + (fine_button ? 30 : 0));
 			short px0 = (short)(window_x0 + 16);
 			short py0 = (short)(window_y0 + 34);
 			short px1 = (short)(px0 + box_w);
@@ -13033,7 +13245,7 @@ void forge_3d_draw_hud(
 			draw_ce_pause_box(px0, py0, box_w, box_h, 1);
 
 			draw_ce_menu_str(1, font_index, (short)(px0 + 14), (short)(py0 + 4),
-				factions_page ? "FACTIONS TO SPAWN" : is_event ? "EVENT" :
+				fine_page ? "FINE TUNE" : factions_page ? "FACTIONS TO SPAWN" : is_event ? "EVENT" :
 					is_volume ? forge_volume_panel_title(g_forge.grabbed_live_index) :
 					is_ai_route ? forge_ai_route_panel_title(g_forge.grabbed_live_index) :
 					is_ai_spawn ? forge_ai_spawn_panel_title(g_forge.grabbed_live_index) :
@@ -13340,6 +13552,11 @@ void forge_3d_draw_hud(
 						(kinds & (1U << s_props_faction_kinds[r])) ? "ON" : "OFF");
 				}
 			}
+			if (fine_page)
+			{
+				for (r = 0; r < NUMBER_OF_FORGE_FINE_ROWS; r++)
+					forge_fine_tune_row_text(r, labels[r], sizeof(labels[0]), values[r], sizeof(values[0]));
+			}
 
 			for (r = 0; r < row_count; r++)
 			{
@@ -13353,7 +13570,7 @@ void forge_3d_draw_hud(
 				/* (a route point's ADD POINT BEFORE and AFTER: two buttons side
 				by side, the one chosen lit while the row is) */
 				s_props_row_split[r & 15] = 0;
-				if (is_ai_route && r < route_row_count && route_rows[r] == _forge_ai_route_row_add)
+				if (!fine_page && is_ai_route && r < route_row_count && route_rows[r] == _forge_ai_route_row_add)
 				{
 					short half = (short)((rx1 - rx0 - 8) / 2);
 					int after = forge_ai_route_add_side();
@@ -13372,17 +13589,18 @@ void forge_3d_draw_hud(
 				{
 					/* (a page's button: its summary on the right, a press opens it;
 					the arrows are for the rows stepped left and right) */
-					int page_button = (is_ai_spawn && r < ai_row_count && FORGE_AI_ROW_IS_PAGE_BUTTON(ai_rows[r])) ||
+					int page_button = !fine_page &&
+						((is_ai_spawn && r < ai_row_count && FORGE_AI_ROW_IS_PAGE_BUTTON(ai_rows[r])) ||
 						(is_ai_route && r < route_row_count && route_rows[r] == _forge_ai_route_row_settings) ||
 						(is_volume && !factions_page && r < volume_row_count &&
-							(volume_rows[r] == _forge_volume_row_effect_page || volume_rows[r] == _forge_volume_row_size_page));
+							(volume_rows[r] == _forge_volume_row_effect_page || volume_rows[r] == _forge_volume_row_size_page)));
 					short label_w = 0;
 
 					/* (a page's button: a click anywhere on it opens it) */
 					if (page_button)
 						s_props_row_has_value[r & 15] = 0;
 					/* (a size KEEP RATIO holds: shown, dimmed) */
-					if (is_volume && !factions_page && r < volume_row_count &&
+					if (is_volume && !factions_page && !fine_page && r < volume_row_count &&
 						forge_volume_row_disabled(g_forge.grabbed_live_index, volume_rows[r]))
 					{
 						col = sel ? 0xFF8C8C8Cu : 0xFF3C5A78u;
@@ -13423,8 +13641,18 @@ void forge_3d_draw_hud(
 			forge_hit_add(_forge_hit_props_row, row_count, (short)(px0 + 14), (short)(py1 - 32), (short)(px0 + 150), (short)(py1 - 8));
 			s_props_row_has_value[row_count & 15] = s_props_row_has_value[(row_count + 1) & 15] = 0;
 			draw_ce_text_button(font_index, (short)(px0 + 14), (short)(py1 - 32), 136, 24,
-				g_forge.props_cursor == row_count, factions_page ? "BACK" : "DONE");
-			if (!factions_page)
+				g_forge.props_cursor == row_count, factions_page || fine_page ? "BACK" : "DONE");
+			if (fine_button)
+			{
+				/* (row_count + 2: the update's props_fine) */
+				forge_hit_add(_forge_hit_props_row, row_count + 2, (short)(px0 + 14), (short)(py1 - 62), (short)(px1 - 14),
+					(short)(py1 - 38));
+				s_props_row_has_value[(row_count + 2) & 15] = 0;
+				s_props_row_split[(row_count + 2) & 15] = 0;
+				draw_ce_text_button(font_index, (short)(px0 + 14), (short)(py1 - 62), (short)(box_w - 28), 24,
+					g_forge.props_cursor == row_count + 2, "FINE TUNE");
+			}
+			if (!factions_page && !fine_page)
 			{
 				forge_hit_add(_forge_hit_props_row, row_count + 1, (short)(px1 - 150), (short)(py1 - 32), (short)(px1 - 14), (short)(py1 - 8));
 				draw_ce_text_button(font_index, (short)(px1 - 150), (short)(py1 - 32), 136, 24,
