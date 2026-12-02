@@ -70,6 +70,7 @@ one, as chosen, so a game listed for every build stays so.
 #include "scenario/scenario.h"
 #include "scenario/scenario_definitions.h"
 #include "tag_files/tag_groups.h"
+#include "cache/cache_files.h"
 #include "units/units.h"
 #include "network_distributed.h"
 #include "custom_edition_cache.h"
@@ -172,7 +173,11 @@ enum
 	/* the profile's weapons a share has at most, a level's swaps of them,
 	and the weapons a MANUAL swap chooses among */
 	MAXIMUM_SHARED_WEAPONS = 64,
-	MAXIMUM_POOL = MAXIMUM_SHARED_WEAPONS + TAG_MULTIPLAYER_STOCK_WEAPONS,
+	/* the map's own weapons its netgame equipment spawns (a Custom Edition
+	map's, or a stock one's custom ones, as the stock ones): RANDOM's,
+	POSITION's and WEAPON's to swap, ADD's to choose among too */
+	MAXIMUM_MAP_WEAPONS = 48,
+	MAXIMUM_POOL = MAXIMUM_SHARED_WEAPONS + MAXIMUM_MAP_WEAPONS,
 	MAXIMUM_MANUAL_CHOICES = 32,
 	/* the place a share is built in before it is named for its hash */
 	TAG_SHARE_BUILDING_LENGTH = 16,
@@ -367,6 +372,11 @@ static struct
 	long *position_rolls;
 	long position_count;
 	long weapon_rolls[TAG_MULTIPLAYER_STOCK_WEAPONS];
+	/* the map's weapons its netgame equipment spawns, stock or not, and
+	WEAPON's roll for each (NONE: not yet) */
+	long map_weapons[MAXIMUM_MAP_WEAPONS];
+	long map_weapon_rolls[MAXIMUM_MAP_WEAPONS];
+	short map_weapon_count;
 	/* SET's weapons (NONE: none) */
 	long loadout_weapons[2];
 	unsigned long random;
@@ -1707,14 +1717,32 @@ static char const *share_file_option(
 	return value;
 }
 
+static short level_map_weapon(long definition_index);
+
 long tag_multiplayer_level_profile(
 	char const *scenario_name)
 {
 	struct network_game *game = network_game_get_game();
+	long profile;
 
 	if (!game || game->variant.game_engine_index == game_engine_none || !tag_multiplayer_map_takes(scenario_name))
+	{
+		if (game && game->variant.game_engine_index != game_engine_none)
+			error(_error_silent, "tag multiplayer: %s takes no multiplayer profile", scenario_name ? scenario_name : "?");
 		return NONE;
-	return level_share_open(scenario_name, _share_profile);
+	}
+	profile = level_share_open(scenario_name, _share_profile);
+	/* (why not, in debug.txt: a game hosted with one whose level has none) */
+	if (profile == NONE && (hosting() || network_game_distributed_client()))
+	{
+		struct share const *share = hosting() ? &tag_multiplayer.hosted :
+			network_game_distributed_client() ? client_share() : NULL;
+
+		error(_error_silent, "tag multiplayer: %s plays no share (%s%s, kind %d, wanted %d, played %d)",
+			scenario_name ? scenario_name : "?", share ? "share " : "no share", share && share->active ? "active" :
+			share ? "inactive" : "", share ? (int)share->kind : -1, (int)_share_profile, (int)tag_multiplayer.game_kind);
+	}
+	return profile;
 }
 
 long tag_multiplayer_forge_level_profile(
@@ -1788,6 +1816,7 @@ void tag_multiplayer_level_loaded(
 		NUMBEROF(loadouts));
 
 	/* the map's own weapons, and those its netgame equipment spawns */
+	tag_multiplayer_level.map_weapon_count = 0;
 	for (weapon = 0; weapon < TAG_MULTIPLAYER_STOCK_WEAPONS; weapon++)
 	{
 		tag_multiplayer_level.stock[weapon] = tag_loaded(WEAPON_DEFINITION_TAG, stock_weapons[weapon].tag);
@@ -1813,6 +1842,13 @@ void tag_multiplayer_level_loaded(
 			{
 				if (item->item.index != NONE && item->item.index == tag_multiplayer_level.stock[weapon])
 					tag_multiplayer_level.stock_spawned[weapon] = TRUE;
+			}
+			/* (every weapon it spawns, the map's custom ones too; the share's
+			are not known yet, and are not the map's) */
+			if (item->item.index != NONE && tag_get_group_tag(item->item.index) == WEAPON_DEFINITION_TAG &&
+				!tag_injector_weapon_objective(item->item.index))
+			{
+				level_map_weapon(item->item.index);
 			}
 		}
 	}
@@ -1841,10 +1877,17 @@ void tag_multiplayer_level_loaded(
 	that it spawns */
 	for (index = 0; index < tag_multiplayer_level.shared_count; index++)
 		tag_multiplayer_level.pool[tag_multiplayer_level.pool_count++] = tag_multiplayer_level.shared[index];
-	for (weapon = 0; tag_multiplayer_level.rotation == _rotation_add && weapon < TAG_MULTIPLAYER_STOCK_WEAPONS; weapon++)
+	for (index = 0; tag_multiplayer_level.rotation == _rotation_add && index < tag_multiplayer_level.map_weapon_count &&
+		tag_multiplayer_level.pool_count < MAXIMUM_POOL; index++)
 	{
-		if (tag_multiplayer_level.stock_spawned[weapon])
-			tag_multiplayer_level.pool[tag_multiplayer_level.pool_count++] = tag_multiplayer_level.stock[weapon];
+		short shared;
+
+		for (shared = 0; shared < tag_multiplayer_level.shared_count &&
+			tag_multiplayer_level.shared[shared] != tag_multiplayer_level.map_weapons[index]; shared++)
+		{
+		}
+		if (shared == tag_multiplayer_level.shared_count)
+			tag_multiplayer_level.pool[tag_multiplayer_level.pool_count++] = tag_multiplayer_level.map_weapons[index];
 	}
 	/* MANUAL's, by the paths the multiplayer profile has (ORIGINAL the map's
 	own), and with ADD the original too */
@@ -1936,6 +1979,45 @@ short tag_multiplayer_level_weapons(
 	return count;
 }
 
+/* (a weapon the map places that the swaps take: neither the share's nor
+a flag or a ball) */
+static boolean level_weapon_swapped(
+	long definition_index)
+{
+	short shared;
+
+	if (definition_index == NONE || tag_get_group_tag(definition_index) != WEAPON_DEFINITION_TAG ||
+		tag_injector_weapon_objective(definition_index))
+	{
+		return FALSE;
+	}
+	for (shared = 0; shared < tag_multiplayer_level.shared_count; shared++)
+	{
+		if (tag_multiplayer_level.shared[shared] == definition_index)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+/* the map weapon's slot (NONE: no room), noted when it is new */
+static short level_map_weapon(
+	long definition_index)
+{
+	short slot;
+
+	for (slot = 0; slot < tag_multiplayer_level.map_weapon_count; slot++)
+	{
+		if (tag_multiplayer_level.map_weapons[slot] == definition_index)
+			return slot;
+	}
+	if (slot >= MAXIMUM_MAP_WEAPONS)
+		return NONE;
+	tag_multiplayer_level.map_weapons[slot] = definition_index;
+	tag_multiplayer_level.map_weapon_rolls[slot] = NONE;
+	tag_multiplayer_level.map_weapon_count++;
+	return slot;
+}
+
 long tag_multiplayer_netgame_item(
 	long equipment_index,
 	long definition_index)
@@ -1949,14 +2031,15 @@ long tag_multiplayer_netgame_item(
 		tag_multiplayer_level.stock[weapon] != definition_index; weapon++)
 	{
 	}
-	/* (not one of the map's weapons: the flag, the ball, a grenade, a
-	powerup) */
-	if (weapon == TAG_MULTIPLAYER_STOCK_WEAPONS)
+	/* (not a weapon the swaps take: the flag, the ball, a grenade, a
+	powerup, the share's own. Any other weapon is, the map's own custom
+	ones too; MANUAL's choices are the stock weapons' alone) */
+	if (!level_weapon_swapped(definition_index))
 		return definition_index;
 	switch (tag_multiplayer_level.replace)
 	{
 	case _replace_manual:
-		if (!tag_multiplayer_level.manual_count[weapon])
+		if (weapon == TAG_MULTIPLAYER_STOCK_WEAPONS || !tag_multiplayer_level.manual_count[weapon])
 			return definition_index;
 		return tag_multiplayer_level.manual[weapon][level_random() % (unsigned long)tag_multiplayer_level.manual_count[weapon]];
 	case _replace_position:
@@ -1968,12 +2051,16 @@ long tag_multiplayer_netgame_item(
 				tag_multiplayer_level.pool[level_random() % (unsigned long)tag_multiplayer_level.pool_count];
 		return tag_multiplayer_level.position_rolls[equipment_index];
 	case _replace_weapon:
-		if (!tag_multiplayer_level.pool_count)
+	{
+		short slot = level_map_weapon(definition_index);
+
+		if (!tag_multiplayer_level.pool_count || slot == NONE)
 			return definition_index;
-		if (tag_multiplayer_level.weapon_rolls[weapon] == NONE)
-			tag_multiplayer_level.weapon_rolls[weapon] =
+		if (tag_multiplayer_level.map_weapon_rolls[slot] == NONE)
+			tag_multiplayer_level.map_weapon_rolls[slot] =
 				tag_multiplayer_level.pool[level_random() % (unsigned long)tag_multiplayer_level.pool_count];
-		return tag_multiplayer_level.weapon_rolls[weapon];
+		return tag_multiplayer_level.map_weapon_rolls[slot];
+	}
 	default:
 		if (!tag_multiplayer_level.pool_count)
 			return definition_index;

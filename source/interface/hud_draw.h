@@ -157,6 +157,11 @@ void hud_draw_numbers(
 port/linux/game/network_chat.c) */
 extern short hud_draw_last_left;
 extern short hud_draw_last_top;
+/* port: the bitmaps drawn between them, their extent (FALSE: none drawn) */
+void hud_draw_extent_begin(
+	void);
+boolean hud_draw_extent_end(
+	real_rectangle2d *extent);
 
 /* ---------- public code */
 

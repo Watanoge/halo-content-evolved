@@ -115,6 +115,7 @@ symbols in this file:
 #include "campaign_score.h" /* port: port/linux/game/campaign_score.c */
 #include "halo_firefight.h" /* port: firefight */
 #include "network_votekick.h" /* port: port/linux/game/network_votekick.c */
+#include "universal_hud.h" /* port: port/linux/game/universal_hud.c */
 #include "text/font_group.h"
 #include "text/text_group.h"
 #include "units/unit_definitions.h"
@@ -1659,6 +1660,9 @@ void hud_draw_screen(
 		if (hud_scripted_globals->show_hud && !cinematic_in_progress())
 		{
 			campaign_score_draw_view(player_index);
+			/* port: the universal HUD's clip count, with the score's text
+			(port/linux/game/universal_hud.c) */
+			universal_hud_draw_pending(render.local_player_index);
 			skulls_hud_draw(render.local_player_index);
 			/* port: firefight */
 			if (firefight_active() && !skull_active(_skull_blind))

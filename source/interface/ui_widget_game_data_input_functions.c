@@ -3601,6 +3601,11 @@ static void player_profile_3wide_list_update(
 		0x78B,
 		definition->child_count == 3,
 		"expected 3 children (list items) for 'player settings select' widget");
+	/* port: a map's own menu laid out otherwise (a Custom Edition map's
+	Halo PC pause menu): its list not drawn, rather than its missing
+	children read (the assertions are logged alone in a release build) */
+	if (definition->type != _ui_widget_type_spinner_list || definition->child_count != 3)
+		return;
 
 	spinner_list_3wide_determine_displayed_item_indices(
 		list_widget,
@@ -3643,6 +3648,8 @@ static void player_profile_3wide_list_update(
 			0x7AF,
 			item && item->type == _ui_widget_type_bitmap,
 			"expected profile item description container widget");
+		if (!(item && item->type == _ui_widget_type_bitmap))
+			continue; /* port: (above) */
 
 		profile_name = item->child;
 		match_vassert(
@@ -3650,18 +3657,24 @@ static void player_profile_3wide_list_update(
 			0x7B2,
 			profile_name && profile_name->type == _ui_widget_type_text_box,
 			"expected a text box widget for profile name");
+		if (!(profile_name && profile_name->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 		color_picture = profile_name->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7B5,
 			color_picture && color_picture->type == _ui_widget_type_bitmap,
 			"expected a container widget for the profile color picture");
+		if (!(color_picture && color_picture->type == _ui_widget_type_bitmap))
+			continue; /* port: (above) */
 		description_fields = color_picture->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7B8,
 			description_fields && description_fields->type == _ui_widget_type_bitmap,
 			"expected a container widget for the profile description fields");
+		if (!(description_fields && description_fields->type == _ui_widget_type_bitmap))
+			continue; /* port: (above) */
 
 		empty_profile_label = description_fields->child;
 		match_vassert(
@@ -3669,42 +3682,56 @@ static void player_profile_3wide_list_update(
 			0x7BB,
 			empty_profile_label && empty_profile_label->type == _ui_widget_type_text_box,
 			"expected a text box widget for the 'empty profile' label");
+		if (!(empty_profile_label && empty_profile_label->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 		current_level_label = empty_profile_label->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7BE,
 			current_level_label && current_level_label->type == _ui_widget_type_text_box,
 			"expected a text box widget for the current level label");
+		if (!(current_level_label && current_level_label->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 		current_level_text = current_level_label->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7C1,
 			current_level_text && current_level_text->type == _ui_widget_type_text_box,
 			"expected a text box widget for the current level text field");
+		if (!(current_level_text && current_level_text->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 		current_skill_label = current_level_text->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7C4,
 			current_skill_label && current_skill_label->type == _ui_widget_type_text_box,
 			"expected a text box widget for the current skill level label");
+		if (!(current_skill_label && current_skill_label->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 		current_skill_text = current_skill_label->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7C7,
 			current_skill_text && current_skill_text->type == _ui_widget_type_text_box,
 			"expected a text box widget for the profile's current skill level text field");
+		if (!(current_skill_text && current_skill_text->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 		controls_label = current_skill_text->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7CA,
 			controls_label && controls_label->type == _ui_widget_type_text_box,
 			"expected a text box widget for the controls label");
+		if (!(controls_label && controls_label->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 		controls_text = controls_label->next;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
 			0x7CD,
 			controls_text && controls_text->type == _ui_widget_type_text_box,
 			"expected a text box widget for the controls text field");
+		if (!(controls_text && controls_text->type == _ui_widget_type_text_box))
+			continue; /* port: (above) */
 
 		profile_index = ((long *)list_widget->parameters.list.list_items)
 			[displayed_item_indices[item_index]];
@@ -3845,6 +3872,17 @@ static void player_profile_1wide_list_update(
 		definition->child_count == 3,
 		"expected qtr-screen profile select wrapper screen to have 3 child widgets (pic, description, list... in that order)");
 
+	/* port: a map's own menu laid out otherwise (a Custom Edition map's
+	Halo PC menus): not drawn, rather than its missing children read (the
+	assertions are logged alone in a release build) */
+	if (!list_widget->parent || !list_widget->parent->child || !list_widget->parent->child->next ||
+		list_widget->parent->child->next->next != list_widget ||
+		list_widget->parameters.list.selected_list_item_index < 0 ||
+		list_widget->parameters.list.selected_list_item_index >= list_widget->parameters.list.number_of_items ||
+		!list_widget->parameters.list.list_items)
+	{
+		return;
+	}
 	name_bitmap = list_widget->parent->child;
 	profile_description = name_bitmap->next;
 	match_vassert(

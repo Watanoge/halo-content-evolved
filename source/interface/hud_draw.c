@@ -1637,6 +1637,28 @@ void hud_draw_static_element(
 
 /* port: the left of the last picture drawn (hud_draw.h) */
 short hud_draw_last_left;
+/* port: what the bitmaps drawn since hud_draw_extent_begin covered, in the
+viewport's pixels (the universal HUD's clip count goes under the digits the
+stock HUD draws: port/linux/game/universal_hud.c) */
+static boolean hud_draw_extent_on;
+static boolean hud_draw_extent_any;
+static real_rectangle2d hud_draw_extent;
+
+void hud_draw_extent_begin(
+	void)
+{
+	hud_draw_extent_on = TRUE;
+	hud_draw_extent_any = FALSE;
+}
+
+boolean hud_draw_extent_end(
+	real_rectangle2d *extent)
+{
+	hud_draw_extent_on = FALSE;
+	if (hud_draw_extent_any && extent)
+		*extent = hud_draw_extent;
+	return hud_draw_extent_any;
+}
 /* port: (and its top: the universal HUD's log, universal_hud.c) */
 short hud_draw_last_top;
 
@@ -1687,6 +1709,19 @@ static void hud_draw_bitmap_internal(
 	{
 		hud_draw_last_left = (short)MIN(hud_draw_last_left, vertices[vertex_index].position.x);
 		hud_draw_last_top = (short)MIN(hud_draw_last_top, vertices[vertex_index].position.y);
+		if (hud_draw_extent_on)
+		{
+			if (!hud_draw_extent_any)
+			{
+				hud_draw_extent.x0 = hud_draw_extent.x1 = vertices[vertex_index].position.x;
+				hud_draw_extent.y0 = hud_draw_extent.y1 = vertices[vertex_index].position.y;
+				hud_draw_extent_any = TRUE;
+			}
+			hud_draw_extent.x0 = MIN(hud_draw_extent.x0, vertices[vertex_index].position.x);
+			hud_draw_extent.x1 = MAX(hud_draw_extent.x1, vertices[vertex_index].position.x);
+			hud_draw_extent.y0 = MIN(hud_draw_extent.y0, vertices[vertex_index].position.y);
+			hud_draw_extent.y1 = MAX(hud_draw_extent.y1, vertices[vertex_index].position.y);
+		}
 	}
 
 	if (reticle_scale != 1.0f)

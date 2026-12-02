@@ -2255,6 +2255,10 @@ static int forge_level_tags(char const *scenario_name, int firefight, long *forg
 	long baked;
 	long props;
 	long profile = NONE;
+	/* (a saved Forge map played in a game of another kind, a Slayer game's:
+	the host's multiplayer profile's share, its weapons swapped as on any
+	map, beside the map's bake) */
+	int multiplayer_share = 0;
 
 	/* (a client that joined a Forge game is told so a moment later: as
 	menu_tags_loaded tells, for the same tags as its host) */
@@ -2266,8 +2270,12 @@ static int forge_level_tags(char const *scenario_name, int firefight, long *forg
 			forge_level_loading_multiplayer();
 	}
 	if (g_forge_session_enabled || saved)
+	{
 		platform_log("Forge: level %s, saved map: %d, all actors: %d", scenario_name ? scenario_name : "?", saved,
 			forge_session_import);
+		error(_error_silent, "forge: level %s, saved map %d, session %d, all actors %d",
+			scenario_name ? scenario_name : "?", saved, g_forge_session_enabled, forge_session_import);
+	}
 	*forge_profile = NONE;
 	*forge_baked = NONE;
 	/* (the last level's actors are not this one's) */
@@ -2293,7 +2301,14 @@ static int forge_level_tags(char const *scenario_name, int firefight, long *forg
 	if (saved)
 		platform_log("Forge: %d actors to copy in", forge_ai_saved_actor_count());
 	if (network_game_get_game())
+	{
 		profile = tag_multiplayer_forge_level_profile(scenario_name);
+		if (profile == NONE && !g_forge_session_enabled && !forge_session_import && !firefight)
+		{
+			profile = tag_multiplayer_level_profile(scenario_name);
+			multiplayer_share = profile != NONE;
+		}
+	}
 	else if (g_forge_session_enabled && forge_tag_profile_folder()[0])
 	{
 		port_tag_profiles_scan();
@@ -2313,6 +2328,8 @@ static int forge_level_tags(char const *scenario_name, int firefight, long *forg
 	if (profile != NONE || baked != NONE || props != NONE || forge_session_import ||
 		(saved && forge_ai_saved_actor_count() > 0))
 		forge_vault_tags_loaded(scenario_name, profile);
+	if (multiplayer_share)
+		tag_multiplayer_level_loaded(custom_profile, custom_roots, custom_root_tags, custom_root_count);
 	return 1;
 }
 #endif
@@ -2615,9 +2632,10 @@ static void game_modes_tags_loaded(char const *scenario_name)
 	}
 }
 
-/* a Custom Edition map's level (cache_files.c): none of the randomizer's,
-the skulls' nor the Tag Injector's, which are this build's maps' alone; its
-game's mode's only */
+/* a Custom Edition map's level (cache_files.c): none of the randomizer's
+nor the skulls', which are this build's maps' alone; Forge's, a multiplayer
+game's Tag Injector share (its weapons swapped as on any map:
+tag_multiplayer_map_takes), else its game's mode's */
 void randomizer_custom_edition_tags_loaded(char const *scenario_name)
 {
 	if (firefight_wanted())
@@ -2634,6 +2652,15 @@ void randomizer_custom_edition_tags_loaded(char const *scenario_name)
 			return;
 	}
 #endif
+	{
+		long profile = tag_multiplayer_level_profile(scenario_name);
+
+		if (profile != NONE)
+		{
+			multiplayer_tags_loaded(scenario_name, profile, 1);
+			return;
+		}
+	}
 	game_modes_tags_loaded(scenario_name);
 }
 

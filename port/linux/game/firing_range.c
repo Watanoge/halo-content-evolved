@@ -454,6 +454,8 @@ static struct
 	long weapon_objects[MAXIMUM_RANGE_WEAPONS];
 	long weapon_empty_since[MAXIMUM_RANGE_WEAPONS];
 	long next_check_time;
+	/* (the game time of the last tick: a revert takes it back) */
+	long last_tick_time;
 
 	/* the mirror's copy of the player (NONE: none), and the player's unit
 	it copies */
@@ -2585,13 +2587,13 @@ void firing_range_tags_injected(
 		firing_range.weapon_count, firing_range.ai_count, MAXIMUM_RANGE_WEAPONS, MAXIMUM_RANGE_AIS);
 }
 
-void firing_range_tags_loaded(
-	char const *scenario_name,
-	long scenario_tag_index)
+/* the range's objects and times forgotten, a level loaded (and its times
+alone as the game reverts, firing_range_tick: a death without a checkpoint
+starts it again, its time from 0, and the weapons were not laid again till
+the time came back to the last check) */
+static void range_times_reset(
+	void)
 {
-	struct scenario *scenario;
-
-	firing_range.active = FALSE;
 	firing_range.mirror_unit = NONE;
 	firing_range.mirrored_unit = NONE;
 	firing_range.next_check_time = 0;
@@ -2623,6 +2625,17 @@ void firing_range_tags_loaded(
 			firing_range.weapon_empty_since[weapon] = NONE;
 		}
 	}
+	firing_range.last_tick_time = 0;
+}
+
+void firing_range_tags_loaded(
+	char const *scenario_name,
+	long scenario_tag_index)
+{
+	struct scenario *scenario;
+
+	firing_range.active = FALSE;
+	range_times_reset();
 	/* (another map loaded: the range is left) */
 	if (!firing_range.requested || !range_map_is(scenario_name))
 	{
@@ -2713,6 +2726,26 @@ void firing_range_tick(
 	if (!firing_range.active || !firing_range.bsp_written)
 		return;
 	now = game_time_get();
+	/* (the game reverted: its time went back) */
+	if (now < firing_range.last_tick_time)
+	{
+		short slot;
+
+		error(_error_silent, "firing range: the game went back from tick %ld to %ld: weapons and targets looked at again",
+			firing_range.last_tick_time, now);
+		/* (its times alone: the objects are found again, or made again when
+		the revert has none, as their handles are checked) */
+		firing_range.next_check_time = 0;
+		for (slot = 0; slot < MAXIMUM_RANGE_WEAPONS; slot++)
+			firing_range.weapon_empty_since[slot] = NONE;
+		for (slot = 0; slot < MAXIMUM_RANGE_BENCHES; slot++)
+		{
+			firing_range.dummies[slot].first_hit = NONE;
+			firing_range.dummies[slot].last_hit = NONE;
+			firing_range.dummies[slot].dead_since = NONE;
+		}
+	}
+	firing_range.last_tick_time = now;
 	/* (the weapons once the player is on its feet, then a few times a
 	second) */
 	if (firing_range.weapon_count && local_player_get_player_index(0) != NONE &&

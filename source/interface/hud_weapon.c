@@ -637,32 +637,6 @@ static void render_grenade_hud(
 		hud_state->last_grenade_flash_time = NONE;
 	}
 
-	/* port: where the grenades' box is, which the universal HUD's clip count
-	goes under (port/linux/game/universal_hud.c): its background's and its
-	panel's together */
-	{
-		real_rectangle2d box;
-		real_rectangle2d panel;
-		boolean has_box = hud_static_element_rectangle(local_player_index, &definition->absolute_placement,
-			&definition->background, local_player_count() > 1, &box);
-
-		if (hud_static_element_rectangle(local_player_index, &definition->absolute_placement,
-			&definition->grenade_count_panel.background, local_player_count() > 1, &panel))
-		{
-			if (has_box)
-			{
-				box.x0 = MIN(box.x0, panel.x0);
-				box.y0 = MIN(box.y0, panel.y0);
-				box.x1 = MAX(box.x1, panel.x1);
-				box.y1 = MAX(box.y1, panel.y1);
-			}
-			else
-				box = panel;
-			has_box = TRUE;
-		}
-		universal_hud_box_note(local_player_index, _universal_hud_box_grenades, has_box ? &box : NULL);
-	}
-
 	if (definition->background.interface_bitmap.index != NONE)
 	{
 		hud_draw_static_element(
@@ -685,6 +659,11 @@ static void render_grenade_hud(
 
 	if (definition->grenade_count_panel.numbers.digits)
 	{
+		real_rectangle2d digits;
+
+		/* port: where its digits are drawn, the universal HUD's clip count
+		under them (port/linux/game/universal_hud.c) */
+		hud_draw_extent_begin();
 		hud_draw_numbers(
 			local_player_index,
 			&definition->absolute_placement,
@@ -696,6 +675,8 @@ static void render_grenade_hud(
 			draw_flags,
 			hud_state->last_grenade_flash_time,
 			0.0f);
+		universal_hud_box_note(local_player_index, _universal_hud_box_grenades,
+			hud_draw_extent_end(&digits) ? &digits : NULL);
 	}
 
 	if (definition->overlays.bitmap.index != NONE)
@@ -1814,22 +1795,11 @@ static void render_weapon_hud(
 		if (!TEST_FLAG(element->header.runtime_flags, _hud_element_runtime_invalid_bit) &&
 			TEST_FLAG(map_type_flags, element->header.use_on_map_type) &&
 			weapon_hud_state_index_valid(element->header.state_type, NUMBER_OF_WEAPON_HUD_FLASH_REFERENCES) &&
-			/* port: the universal HUD's borrowed box: its background alone, none
-			of its bullets' row */
+			/* port: the universal HUD's borrowed box: its box, outline and
+			icon, none of its bullets' row */
 			!(universal_hud_parts == _universal_hud_parts_box &&
-				universal_hud_static_left_out(element->static_element.interface_bitmap.index)))
+				universal_hud_static_left_out(element->header.state_type)))
 		{
-			/* port: where the box is, the universal HUD's clip count under it */
-			if (universal_hud_parts == _universal_hud_parts_box)
-			{
-				real_rectangle2d box;
-
-				if (hud_static_element_rectangle(local_player_index, placement, &element->static_element,
-					local_player_count() > 1, &box))
-				{
-					universal_hud_box_note(local_player_index, _universal_hud_box_ammo, &box);
-				}
-			}
 			/* (the zoomed view's, at the middle: hud_zoomed_layout_begin) */
 			rectangle2d window_bounds;
 			boolean zoomed_layout = hud_multitexture_overlays_follow_zoom(&element->static_element.multitexture_overlays);
@@ -1914,6 +1884,7 @@ static void render_weapon_hud(
 			short value;
 			short decimal_value;
 			rectangle2d window_bounds;
+			real_rectangle2d digits;
 			boolean zoomed_layout = hud_number_shows_only_when_zoomed(&element->number_element);
 
 			if (TEST_FLAG(
@@ -1961,6 +1932,8 @@ static void render_weapon_hud(
 
 			if (zoomed_layout)
 				hud_zoomed_layout_begin(&window_bounds);
+			if (universal_hud_parts == _universal_hud_parts_box)
+				hud_draw_extent_begin();
 			hud_draw_numbers(
 				local_player_index,
 				placement, /* port: honor the resolved MCC child anchor */
@@ -1970,6 +1943,10 @@ static void render_weapon_hud(
 				state_flags[state_index],
 				hud_state->last_weapon_flash_time[state_index],
 				0.0f);
+			/* port: the universal HUD's borrowed box: where its digits are drawn,
+			the clip count under them (port/linux/game/universal_hud.c) */
+			if (universal_hud_parts == _universal_hud_parts_box && hud_draw_extent_end(&digits))
+				universal_hud_box_note(local_player_index, _universal_hud_box_ammo, &digits);
 			if (zoomed_layout)
 				hud_zoomed_layout_end(&window_bounds);
 		}

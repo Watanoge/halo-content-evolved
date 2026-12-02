@@ -80,10 +80,11 @@ void universal_hud_box_drawn(
 	short left,
 	short top);
 /* whether a static element of a stock HUD drawn with its box alone is left
-out: any but its background (by its bitmap's name: the bullets' row and its
-outline are not) */
+out: any not of its total ammunition's state (its state_type 0: the box, its
+outline and the bullet icon, ui\hud\master rounds'), so the bullets' row,
+the loaded rounds' (the assault rifle's own hud_ammo_alphas), is not */
 boolean universal_hud_static_left_out(
-	long bitmap_index);
+	short state_type);
 
 /* whether the weapon of the definition is drawn with the universal HUD */
 boolean universal_hud_weapon_uses(
@@ -92,6 +93,11 @@ boolean universal_hud_weapon_uses(
 /* the universal HUD's words of a local player's weapon, drawn: with a stock
 HUD's parts borrowed (`borrowed`), its clip's count alone under them (an
 energy weapon's: nothing); else every line */
+/* the clip count universal_hud_draw left for after the weapon's HUD
+(hud.c's, with the score's text) */
+void universal_hud_draw_pending(
+	short local_player_index);
+
 void universal_hud_draw(
 	short local_player_index,
 	struct universal_hud_weapon const *weapon,

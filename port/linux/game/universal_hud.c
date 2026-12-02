@@ -135,11 +135,9 @@ void universal_hud_box_drawn(
 }
 
 boolean universal_hud_static_left_out(
-	long bitmap_index)
+	short state_type)
 {
-	char const *bitmap_name = bitmap_index == NONE ? NULL : tag_get_name(bitmap_index);
-
-	return !bitmap_name || !strstr(bitmap_name, "background");
+	return state_type != 0;
 }
 
 boolean universal_hud_weapon_uses(
@@ -293,6 +291,42 @@ static long universal_hud_percent(
 	return percent < 0 ? 0 : percent > 100 ? 100 : percent;
 }
 
+/* (each local player's clip count, drawn after the weapon's HUD) */
+static struct
+{
+	boolean shown;
+	char line[32];
+	real x;
+	real y;
+	real_argb_color color;
+} universal_hud_pending[UNIVERSAL_HUD_PLAYERS];
+
+void universal_hud_draw_pending(
+	short local_player_index)
+{
+	long font_index = hud_get_font_index();
+	struct font_header *font;
+	short line_height;
+	real scale;
+
+	if (local_player_index < 0 || local_player_index >= UNIVERSAL_HUD_PLAYERS ||
+		!universal_hud_pending[local_player_index].shown)
+	{
+		return;
+	}
+	universal_hud_pending[local_player_index].shown = FALSE;
+	font = font_index == NONE ? NULL : font_definition_get(font_index);
+	if (!font)
+		return;
+	line_height = (short)(font->ascending_height + font->descending_height);
+	scale = (real)(render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0) / 480.0f;
+	if (line_height <= 0 || scale <= 0.0f)
+		return;
+	universal_hud_text_at(font_index, line_height, 0.0f, 0.0f, scale, universal_hud_pending[local_player_index].line,
+		universal_hud_pending[local_player_index].x, universal_hud_pending[local_player_index].y, 0.8f,
+		&universal_hud_pending[local_player_index].color, TRUE, local_player_index);
+}
+
 void universal_hud_draw(
 	short local_player_index,
 	struct universal_hud_weapon const *weapon,
@@ -341,8 +375,10 @@ void universal_hud_draw(
 		real top = UNIVERSAL_HUD_CLIP_TOP;
 		short player = local_player_index >= 0 && local_player_index < UNIVERSAL_HUD_PLAYERS ? local_player_index : 0;
 
-		/* (below the ammunition's box and the grenades', centered between
-		them: the left of the one to the right of the other) */
+		/* (below the ammunition's digits and the grenades', centered between
+		them: the left of the one to the right of the other. The digits as
+		drawn: the boxes' bitmaps are mostly empty, the stock bullets' row's
+		place, and centered on them it went down and right) */
 		if (universal_hud_boxes[player][_universal_hud_box_ammo].noted)
 		{
 			real_rectangle2d const *ammo = &universal_hud_boxes[player][_universal_hud_box_ammo].rectangle;
@@ -359,7 +395,7 @@ void universal_hud_draw(
 			}
 			else
 				middle = (ammo->x0 + right) / 2.0f / scale;
-			top = bottom / scale + 2.0f;
+			top = bottom / scale + 5.0f;
 		}
 		/* (where it went, once a level: debug.txt, for a layout that misses) */
 		{
@@ -369,7 +405,7 @@ void universal_hud_draw(
 			if (level != logged_level)
 			{
 				logged_level = level;
-				error(_error_silent, "universal hud: ammo box %s %.0f,%.0f-%.0f,%.0f, grenades %s %.0f,%.0f-%.0f,%.0f, "
+				error(_error_silent, "universal hud: ammo digits %s %.0f,%.0f-%.0f,%.0f, grenades %s %.0f,%.0f-%.0f,%.0f, "
 					"clip count at %.0f,%.0f (x%.2f)", universal_hud_boxes[player][_universal_hud_box_ammo].noted ? "at" :
 					"none", (double)universal_hud_boxes[player][_universal_hud_box_ammo].rectangle.x0,
 					(double)universal_hud_boxes[player][_universal_hud_box_ammo].rectangle.y0,
@@ -391,8 +427,15 @@ void universal_hud_draw(
 		/* (low: yellow; empty: red) */
 		low = state->rounds_loaded <= (short)(state->rounds_loaded_maximum * UNIVERSAL_HUD_LOW_FRACTION);
 		snprintf(line, sizeof(line), "%d / %d", (int)state->rounds_loaded, (int)state->rounds_loaded_maximum);
-		universal_hud_text_at(font_index, line_height, vx0, vy0, scale, line, middle, top, 0.8f,
-			state->rounds_loaded <= 0 ? &red : low ? &amber : &blue, TRUE, player);
+		/* (drawn after the weapon's HUD, with the score's and medals' text:
+		drawn among the HUD's bitmaps it came out about 1.6 times as far
+		from the corner, larger, though asked and drawn at the same place:
+		universal_hud_draw_pending) */
+		universal_hud_pending[player].shown = TRUE;
+		snprintf(universal_hud_pending[player].line, sizeof(universal_hud_pending[player].line), "%s", line);
+		universal_hud_pending[player].x = middle;
+		universal_hud_pending[player].y = top;
+		universal_hud_pending[player].color = state->rounds_loaded <= 0 ? red : low ? amber : blue;
 		return;
 	}
 
