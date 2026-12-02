@@ -1572,10 +1572,41 @@ static void cache_copy_update_write_buffers(
 	return;
 }
 
+/* port: a map already unpacked after its header (its file the size its
+header gives: one packed with zstd on the storage reads so, port/android/host/
+packed_map.h) taken as it is, in inflate's place: as much as there is room
+for, to the map's end */
+static long cache_copy_store(
+	z_stream *zlib_stream,
+	long map_size)
+{
+	uLong left = (uLong)map_size - zlib_stream->total_out;
+	uInt count = zlib_stream->avail_in < zlib_stream->avail_out ? zlib_stream->avail_in : zlib_stream->avail_out;
+
+	if (count > left)
+		count = (uInt)left;
+	csmemcpy(zlib_stream->next_out, zlib_stream->next_in, count);
+	zlib_stream->next_in += count;
+	zlib_stream->avail_in -= count;
+	zlib_stream->next_out += count;
+	zlib_stream->avail_out -= count;
+	zlib_stream->total_in += count;
+	zlib_stream->total_out += count;
+	/* (past the map's end, the last block's rest is not the map's) */
+	if (zlib_stream->total_out == (uLong)map_size)
+	{
+		zlib_stream->avail_in = 0;
+		return Z_STREAM_END;
+	}
+	return Z_OK;
+}
+
 static void cache_copy_run_decompression(
 	struct simple_decompressor_definition *self)
 {
 	z_stream *zlib_stream = &self->zlib_stream;
+	/* port: an Xbox map already unpacked (cache_copy_store) */
+	boolean stored = self->read_file_size == self->header.size;
 
 	for (;;)
 	{
@@ -1636,7 +1667,8 @@ static void cache_copy_run_decompression(
 		if (self->write_requests_pending > 1)
 			decompressor_timer_start(_decompressor_timer_zlib_during_write_file);
 
-		zlib_result = inflate(zlib_stream, 0);
+		zlib_result = stored ? cache_copy_store(zlib_stream, self->header.size - (long)sizeof(self->header)) :
+			inflate(zlib_stream, 0);
 
 		decompressor_timer_stop(_decompressor_timer_zlib);
 		if (self->write_requests_pending > 1)

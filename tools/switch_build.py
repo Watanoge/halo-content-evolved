@@ -564,7 +564,9 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
         if (source.name.startswith("posix_") and source.name != "posix_server.c") or source.name in guest_host_only or source.name in opengl_only:
             continue
         objects.append(guest_object(source, f"{platform_cflags} {forge_source_flags(source)}"))
-    for source in hud_assets_build(n, "switch", gen_dir / "hud_hires_assets.c"):
+    # (the tables here, the files' bytes the host's: embed_assets.py --host, embedded_assets.h)
+    host_assets_c = gen_dir / "embedded_assets_host.c"
+    for source in hud_assets_build(n, "switch", gen_dir / "hud_hires_assets.c", host_assets_c):
         objects.append(guest_object(source, platform_cflags))
     objects.append(guest_object(TOML_DIR / "tomlc17.c", platform_cflags))
     # the menus' XML parser (port/third_party/expat; menu_files.c)
@@ -715,6 +717,10 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
         ANDROID_PORT_DIR / "host" / "host_mcc_hash.c",
         # the game's map cache files kept in memory, as Android's and the PS5's
         ANDROID_PORT_DIR / "host" / "host_memory_files.c",
+        # the maps packed with zstd, read there and packed on a thread of their own, and Zstandard itself,
+        # as Android's and the PS5's
+        ANDROID_PORT_DIR / "host" / "packed_map.c", ANDROID_PORT_DIR / "host" / "host_packed_maps.c",
+        ANDROID_PORT_DIR / "host" / "host_zstd.c",
         # files over a connection of their own, as Android's and the PS5's, with
         # Monocypher's X25519 and ChaCha20-Poly1305
         ANDROID_PORT_DIR / "host" / "host_file_share.c", ANDROID_PORT_DIR / "host" / "host_file_share_crypto.c",
@@ -758,13 +764,17 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
             cflags = " ".join([host_cflags, f"-I{ZLIB_DIR}", *ZLIB_DEFINES])
         if source in upnp_sources:
             cflags = upnp_cflags + (" -w" if source.name != "posix_upnp.c" else "")
-        # (the port's zlib: the high-res HUD's PNGs, and the map lists' IMPORT's .zip files)
-        if source.name in ("host_dk_hud.c", "host_mcc_import.c", "steam_cm.c"):
+        # (the port's zlib: the high-res HUD's PNGs, the map lists' IMPORT's .zip files, and the Xbox maps
+        # unpacked to be packed with zstd)
+        if source.name in ("host_dk_hud.c", "host_mcc_import.c", "steam_cm.c", "host_packed_maps.c"):
             cflags = f"{host_cflags} -I{ZLIB_DIR}"
         # (the Steam client's chunk unpacker: the LZMA SDK's and Zstandard's
         # decoders, whose warnings are not ours)
         if source.name == "steam_unpack.c":
             cflags = f"{host_cflags} -I{ZLIB_DIR} -w"
+        # (Zstandard, whose warnings are not ours)
+        if source.name == "host_zstd.c":
+            cflags = f"{host_cflags} -w"
         # (an MCC map's conversion: the guest's codecs, whose bcdec shifts
         # signed values as the guest's -fwrapv defines)
         if source.name == "host_mcc_convert.c":
@@ -874,6 +884,10 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
     table_obj = host_obj_dir / "host_import_table.c.o"
     n.build(outputs=table_obj, rule="switch_host_cc", inputs=host_table_c, variables={"cflags": host_cflags})
     host_objects.append(table_obj)
+    # the files the guest image's tables number (embed_assets.py --host)
+    assets_obj = host_obj_dir / "embedded_assets_host.c.o"
+    n.build(outputs=assets_obj, rule="switch_host_cc", inputs=host_assets_c, variables={"cflags": host_cflags})
+    host_objects.append(assets_obj)
 
     # The host is linked to an ELF and then packaged into an NRO.
     #

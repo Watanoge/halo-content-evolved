@@ -64,12 +64,17 @@ def test_host_syscall(tmp_path):
     if not cc:
         pytest.skip("no C compiler")
     binary = tmp_path / "host_syscall_test"
+    host = ROOT / "port" / "android" / "host"
+    # (the packed maps' format and the hosts' Zstandard, beside the unit;
+    # Zstandard's own warnings are not ours)
+    zstd = tmp_path / "host_zstd.o"
+    subprocess.run([cc, "-std=c11", "-O2", "-w", "-c", str(host / "host_zstd.c"), "-o", str(zstd)], check=True)
     subprocess.run(
         [cc, "-std=gnu11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
          "-Wno-sign-compare", "-Wno-missing-field-initializers", "-O1",
-         f"-I{ROOT / 'port' / 'android' / 'include'}", f"-I{ROOT / 'port' / 'android' / 'host'}",
+         f"-I{ROOT / 'port' / 'android' / 'include'}", f"-I{host}",
          f"-I{ROOT / 'port' / 'linux' / 'src'}",
-         str(ROOT / "port" / "android" / "tests" / "host_syscall_test.c"),
+         str(ROOT / "port" / "android" / "tests" / "host_syscall_test.c"), str(host / "packed_map.c"), str(zstd),
          "-o", str(binary), "-lpthread"],
         check=True,
     )

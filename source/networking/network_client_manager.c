@@ -399,6 +399,7 @@ void network_game_client_reset_settings_staging(void); /* port: discard partial 
 #include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
 #include "randomizer.h" /* port: port/linux/game/randomizer.c */
 #include "tag_pack.h" /* port: port/linux/game/tag_pack.c */
+#include "map_wire_names.h" /* port: port/linux/game/map_wire_names.c */
 #include "network_extensions.h" /* port: port/linux/game/network_extensions.c */
 #include "network_delta.h" /* port: port/linux/game/network_delta.c */
 #include "network_legacy.h" /* port: port/linux/game/network_legacy.c */
@@ -1373,6 +1374,10 @@ boolean network_game_client_game_settings_updated(
 		"c:\\halo\\SOURCE\\networking\\network_client_manager.c",
 		0x375,
 		client && message_packet);
+
+	/* port: a Halo PC map named as ChupathingyCE names it, played as ours
+	(map_wire_names.h) */
+	custom_edition_level_from_wire_name(message_packet->map.name, sizeof(message_packet->map.name), TRUE);
 
 	if (message_packet->machine_count >= 0 &&
 		message_packet->machine_count <= MAXIMUM_NETWORK_MACHINE_COUNT &&
@@ -2816,6 +2821,12 @@ static boolean add_advertised_game(
 
 	if (advertised_game)
 	{
+		/* port: what the log said of it before (a host advertises every two
+		seconds: said again only when new, or when it changed) */
+		boolean said_before = advertised_game->valid && advertised_game->open == open &&
+			advertised_game->player_count == advertisement->player_count &&
+			advertised_game->machine_count == advertisement->machine_count;
+
 		advertised_game->valid = TRUE;
 		advertised_game->key = advertisement->key;
 		advertised_game->key_id = advertisement->key_id;
@@ -2896,6 +2907,8 @@ static boolean add_advertised_game(
 			sizeof(advertisement->map));
 		/* (from any machine on the network: not trusted to end) */
 		advertised_game->map.name[NUMBEROF(advertised_game->map.name) - 1] = '\0';
+		/* (port: a Halo PC map named as ChupathingyCE names it: map_wire_names.h) */
+		custom_edition_level_from_wire_name(advertised_game->map.name, sizeof(advertised_game->map.name), FALSE);
 
 		advertised_game->machine_count = advertisement->machine_count;
 		advertised_game->player_count = advertisement->player_count;
@@ -2911,13 +2924,16 @@ static boolean add_advertised_game(
 
 		success = TRUE;
 
-		network_event(
-			"there is %s %s net game with %d players and %d machines",
-			advertised_game->open ? "an open" : "a closed",
-			advertised_game->platform == _network_game_platform_xbox ? "XBox" :
-				(advertised_game->platform == _network_game_platform_pc ? "PC" : "<unknown platform>"),
-			advertised_game->player_count,
-			advertised_game->machine_count);
+		if (!said_before)
+		{
+			network_event(
+				"there is %s %s net game with %d players and %d machines",
+				advertised_game->open ? "an open" : "a closed",
+				advertised_game->platform == _network_game_platform_xbox ? "XBox" :
+					(advertised_game->platform == _network_game_platform_pc ? "PC" : "<unknown platform>"),
+				advertised_game->player_count,
+				advertised_game->machine_count);
+		}
 	}
 	else
 	{
@@ -3012,10 +3028,8 @@ static void network_game_client_update_precache_status(
 			struct message_client_map_is_precached_pregame map_is_precached = {0};
 			message_header *message;
 
-			csstrncpy(
-				map_is_precached.map_name,
-				map_name,
-				sizeof(map_is_precached.map_name));
+			/* port: named as the host's game record named it (map_wire_names.h) */
+			map_wire_name_for_host(map_name, map_is_precached.map_name, sizeof(map_is_precached.map_name));
 
 			message = create_network_game_message(
 				_message_client_map_is_precached_pregame,
@@ -3119,7 +3133,16 @@ static boolean network_game_client_idle_searching(
 						0);
 					if (success == TRUE)
 					{
-						network_event("sent out a broadcast game search packet");
+						/* port: once a minute at most (one goes every two
+						seconds while the game list is up: debug.txt was a line
+						of it each time) */
+						static unsigned long said_time = 0;
+
+						if (!said_time || now - said_time >= 60000)
+						{
+							said_time = now ? now : 1;
+							network_event("sent out a broadcast game search packet");
+						}
 						client->last_broadcast_search_time = now;
 					}
 					else

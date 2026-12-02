@@ -137,6 +137,10 @@ def copy_notices(platform, dist):
     # every build: Zstandard's decoder, whose BSD license asks binaries to
     # carry its notice (the LZMA SDK's decoder is public domain)
     shutil.copy2(ROOT / "port/third_party/zstd/LICENSE", dist / "zstd-LICENSE.txt")
+    # the overlay's compression benchmark and packed maps (port/linux/src/compression_benchmark.c,
+    # map_pack.c): Zstandard's encoder beside its decoder, and LZ4 (BSD 2-clause, which asks
+    # binaries to carry its notice)
+    shutil.copy2(ROOT / "port/third_party/lz4/LICENSE", dist / "lz4-LICENSE.txt")
     # voice chat's codec (port/third_party/opus), in every build, whose BSD
     # license asks binaries to carry its notice
     shutil.copy2(ROOT / "port/third_party/opus/COPYING", dist / "opus-COPYING.txt")

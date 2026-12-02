@@ -32,6 +32,7 @@ where its offset falls in their combined offset space.
 #include "tag_schema.h"
 #include "tag_bundle.h"
 #include "map_share.h"
+#include "map_wire_names.h"
 #include "custom_campaigns.h"
 #include "mcc_loading.h"
 
@@ -458,7 +459,9 @@ static boolean maps_folders_search(
 		base[length] = 0;
 		if (maps_folder_has(maps_folder(0), base, MAP_FILE_EXTENSION, path) && map_share_map_hash(path, hash))
 		{
-			map_share_hash_digits(hash, digits);
+			/* (its version's digits: its hash's, but for an Xbox map packed
+			unpacked, map_share_file_version) */
+			snprintf(digits, sizeof(digits), "%08lx", map_share_file_version(path, hash) & 0xFFFFFFFFUL);
 			if (!strcmp(name + length + 1, digits))
 				return TRUE;
 		}
@@ -1078,6 +1081,89 @@ boolean custom_xbox_map_level(
 	last.looked_at = now;
 
 	return last.found;
+}
+
+/* a Halo PC map's file (cache version 7: retail Halo PC's, HaloMD's) */
+static boolean halo_pc_cache_file(
+	char const *path)
+{
+	struct custom_edition_file file;
+	struct cache_file_identity identity;
+	boolean found = FALSE;
+
+	if (!custom_edition_file_open(&file, path))
+		return FALSE;
+	if (cache_file_identify(&file.source, &identity) == _cache_file_status_ok &&
+		identity.version == CACHE_FILE_VERSION_HALO_PC)
+	{
+		found = TRUE;
+	}
+	custom_edition_file_close(&file);
+
+	return found;
+}
+
+boolean custom_halo_pc_map_level(
+	char const *level_name)
+{
+	/* (the last answer, for a second, as custom_xbox_map_level's) */
+	static struct
+	{
+		char name[MAP_PATH_SIZE];
+		boolean found;
+		unsigned long looked_at;
+	} last;
+	char path[MAP_PATH_SIZE];
+	unsigned long now = GetTickCount() | 1;
+
+	if (!level_name ||
+		_strnicmp(level_name, CUSTOM_EDITION_LEVEL_NAME_PREFIX, csstrlen(CUSTOM_EDITION_LEVEL_NAME_PREFIX)) ||
+		strlen(level_name) >= sizeof(last.name))
+	{
+		return FALSE;
+	}
+	if (last.looked_at && now - last.looked_at < 1000 && !csstrcasecmp(last.name, level_name))
+		return last.found;
+	strcpy(last.name, level_name);
+	last.found = custom_edition_map_path(level_name, path) && halo_pc_cache_file(path);
+	last.looked_at = now;
+
+	return last.found;
+}
+
+void custom_edition_level_wire_name(
+	char *name,
+	long size)
+{
+	char wire[MAP_PATH_SIZE];
+
+	if (!name || size <= 0)
+		return;
+	if (map_wire_name_from_level(name, custom_halo_pc_map_level(name), wire, sizeof(wire)) &&
+		(long)strlen(wire) < size)
+	{
+		/* (the rest of the field zeros: it goes out whole) */
+		memset(name, 0, (size_t)size);
+		strcpy(name, wire);
+	}
+}
+
+void custom_edition_level_from_wire_name(
+	char *name,
+	long size,
+	boolean remember)
+{
+	char level_name[MAP_PATH_SIZE];
+
+	if (!name || size <= 0 || !memchr(name, 0, (size_t)size))
+		return;
+	if (map_wire_name_to_level(name, level_name, sizeof(level_name)) && (long)strlen(level_name) < size)
+	{
+		if (remember)
+			map_wire_name_remember(name, level_name);
+		memset(name, 0, (size_t)size);
+		strcpy(name, level_name);
+	}
 }
 
 static void custom_edition_cache_report_log(

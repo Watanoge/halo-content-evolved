@@ -59,6 +59,8 @@ void *host_file_share_test_pointer(unsigned int address);
 #include "host_file_share.h"
 #include "host_file_share_crypto.h"
 #include "host_mcc_hash.h"
+/* (a file's bytes as the game reads them, a packed map's unpacked: what is sent) */
+#include "host_memory_files.h"
 #include "posix.h"
 
 #include <errno.h>
@@ -749,7 +751,7 @@ static void *host_connection_main(void *parameter)
 	unsigned char hello[FS_HELLO_SIZE], reply[FS_REPLY_SIZE], secret[32], token[32];
 	struct host_want *wants = NULL;
 	int want_count = 0, want_at = 0, serve = -1, suite = 0, ended = 0;
-	FILE *file = NULL;
+	struct host_map_file *file = NULL;
 	unsigned open_file = (unsigned)-1;
 	uint32_t file_offset = 0;
 	volatile int const *stop = &host.stop_listening;
@@ -886,18 +888,16 @@ static void *host_connection_main(void *parameter)
 				pthread_mutex_unlock(&host.lock);
 				continue;
 			}
-			if (open_file != want->file || file_offset != want->offset) {
-				if (file)
-					fclose(file);
-				file = fopen(path, "rb");
-				if (!file || fseek(file, (long)want->offset, SEEK_SET)) {
+			if (open_file != want->file) {
+				host_map_close(file);
+				file = host_map_open(path);
+				if (!file) {
 					fs_log("file share: cannot read %s", path);
 					goto done;
 				}
-				setvbuf(file, NULL, _IOFBF, FS_FILE_BUFFER);
 				open_file = want->file;
-				file_offset = want->offset;
 			}
+			file_offset = want->offset;
 			chunk = want->length < FS_RECORD - FS_DATA_HEADER ? want->length : FS_RECORD - FS_DATA_HEADER;
 			if (!host_take_tokens(FS_HEADER + FS_DATA_HEADER + chunk + FS_TAG, stop))
 				break;
@@ -905,7 +905,7 @@ static void *host_connection_main(void *parameter)
 			channel.plain[1] = 0;
 			put16(channel.plain + 2, want->file);
 			put32(channel.plain + 4, want->offset);
-			if (fread(channel.plain + FS_DATA_HEADER, 1, chunk, file) != chunk) {
+			if (host_map_read_at(file, channel.plain + FS_DATA_HEADER, chunk, file_offset) != (long long)chunk) {
 				fs_log("file share: %s ended early", path);
 				goto done;
 			}
@@ -941,8 +941,7 @@ static void *host_connection_main(void *parameter)
 	}
 done:
 	(void)began;
-	if (file)
-		fclose(file);
+	host_map_close(file);
 	free(wants);
 	fs_wipe(secret, sizeof(secret));
 	fs_wipe(token, sizeof(token));

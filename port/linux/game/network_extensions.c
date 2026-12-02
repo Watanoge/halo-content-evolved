@@ -21,6 +21,11 @@ not know, or an older version) leaves the game itself, with the host's text
 for it in an error box (client_cannot_play), as map sharing's failures do:
 the host would remove it anyway, and its notice is not shown in the lobby
 (network_distributed.c takes distributed messages in a game only).
+
+A machine that does not answer in time is no build of ours (an OpenCE or a
+ChupathingyCE client): it is removed from a game that requires a
+capability, but for one kept without an answer (halo_pc_maps), whose
+game's own messages already tell such a build whether it can play.
 */
 
 /* ---------- headers */
@@ -79,8 +84,10 @@ enum
 
 /* ---------- this build's capabilities */
 
-/* map_share.c's: a game on an Xbox multiplayer map of custom_maps */
+/* map_share.c's: a game on an Xbox multiplayer map of custom_maps, and on a
+Halo PC map (HaloMD's) */
 boolean custom_xbox_multiplayer_maps_required(void);
+boolean halo_pc_maps_required(void);
 
 struct capability
 {
@@ -91,6 +98,9 @@ struct capability
 	char const *missing_notice;
 	/* whether the host's current game requires it (NULL: none does yet) */
 	boolean (*required)(void);
+	/* whether a machine that never answers (no build of ours) is kept in a
+	game that requires it: its own build decides by what the game says */
+	boolean kept_without_answer;
 };
 
 /* mcc_share.c's: a capability's data from the host (machine_index NONE) or a
@@ -100,8 +110,12 @@ void mcc_share_file_share_data(long machine_index, void const *payload, long siz
 static struct capability const capabilities[] =
 {
 	{ NETWORK_CAPABILITY_CUSTOM_XBOX_MULTIPLAYER_MAPS, 1,
-		"You need a client with support for custom OG Xbox multiplayer maps.", custom_xbox_multiplayer_maps_required },
-	{ NETWORK_CAPABILITY_FILE_SHARE_TCP, 1, "", NULL },
+		"You need a client with support for custom OG Xbox multiplayer maps.", custom_xbox_multiplayer_maps_required, FALSE },
+	{ NETWORK_CAPABILITY_FILE_SHARE_TCP, 1, "", NULL, FALSE },
+	/* (the game names a HaloMD map as ChupathingyCE does, map_wire_names.h:
+	its clients play it, and OpenCE's find no map of that name) */
+	{ NETWORK_CAPABILITY_HALO_PC_MAPS, 1,
+		"You need a client with support for Halo PC (HaloMD) maps.", halo_pc_maps_required, TRUE },
 };
 
 /* each capability's data handler (EXTENSIONS_KIND_DATA), or NULL */
@@ -109,6 +123,7 @@ static void (*const data_handlers[])(long machine_index, void const *payload, lo
 {
 	NULL,
 	mcc_share_file_share_data,
+	NULL,
 };
 typedef char data_handlers_match[sizeof(data_handlers) / sizeof(data_handlers[0]) ==
 	sizeof(capabilities) / sizeof(capabilities[0]) ? 1 : -1];
@@ -145,6 +160,8 @@ static struct
 		boolean present;
 		unsigned long announced_time;
 		boolean answered;
+		/* (its wait for an answer over without one) */
+		boolean silent;
 		boolean removed;
 		boolean kicked;
 		unsigned long removed_time;
@@ -371,7 +388,8 @@ static long machine_missing(
 	for (index = 0; index < CAPABILITY_COUNT; index++)
 	{
 		if (((required >> index) & 1) &&
-			host.machines[machine_index].capabilities.versions[index] < capabilities[index].version)
+			host.machines[machine_index].capabilities.versions[index] < capabilities[index].version &&
+			!(host.machines[machine_index].silent && capabilities[index].kept_without_answer))
 		{
 			return index;
 		}
@@ -456,10 +474,20 @@ void network_extensions_host_update(
 		missing = machine_missing(machine_index, required);
 		if (missing == NONE)
 			continue;
-		if (host.machines[machine_index].answered ||
-			now - host.machines[machine_index].announced_time >= ANSWER_MILLISECONDS)
-		{
+		if (host.machines[machine_index].answered)
 			machine_remove(machine_index, missing);
+		else if (now - host.machines[machine_index].announced_time >= ANSWER_MILLISECONDS)
+		{
+			host.machines[machine_index].silent = TRUE;
+			missing = machine_missing(machine_index, required);
+			if (missing != NONE)
+				machine_remove(machine_index, missing);
+			else
+			{
+				/* (the game's settings, held from it until now) */
+				error(_error_silent, "network extensions: machine #%ld did not answer: kept", machine_index);
+				network_extensions_server_send_settings(machine_index);
+			}
 		}
 	}
 }
@@ -473,7 +501,8 @@ boolean network_extensions_host_machine_held(
 		return FALSE;
 	required = required_now();
 
-	return required && (!host.machines[machine_index].answered || machine_missing(machine_index, required) != NONE);
+	return required && ((!host.machines[machine_index].answered && !host.machines[machine_index].silent) ||
+		machine_missing(machine_index, required) != NONE);
 }
 
 /* a capability's data (EXTENSIONS_KIND_DATA), from the host (machine_index
@@ -569,6 +598,8 @@ void network_extensions_host_handle(
 	}
 	host.machines[machine_index].capabilities = read;
 	host.machines[machine_index].answered = TRUE;
+	/* (one that answers late is a build of ours, held to what it said) */
+	host.machines[machine_index].silent = FALSE;
 	error(_error_silent, "network extensions: machine #%ld answered with %d capabilities", machine_index, read.count);
 	/* (the game's settings, held from it until now; one without a required
 	capability is removed instead, network_extensions_host_update) */

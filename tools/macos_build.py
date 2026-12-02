@@ -60,6 +60,10 @@ SHARED_HOST_FILES = ("host_arch.c", "host_common.c", "host_loader.c", "host_thre
                      "host_https.c", "host_replay.c", "host_sdl.c",
                      # (the map lists' IMPORT, and the MCC maps folder it reads: host_mcc_hash.c)
                      "host_mcc_import.c", "host_mcc_hash.c")
+# (not the maps packed with zstd, host_packed_maps.c: the game reads them unpacked
+# through the Android host's system calls, host_memory_files.c, which this host's
+# own, host_syscall_macos.c, have not; their imports are weak stubs here, and the
+# host's own reads of a map are host_map_files_macos.c's)
 SHARED_RENDERER_FILES = ("host_vk.c", "host_vk_data.c", "host_vk_draw.c", "host_vk_post.c", "host_vk_present.c",
                          "host_vk_hud.c", "host_vk_profile.c", "host_vk_render.c", "host_vk_shaders.c",
                          "host_vk_texture.c", "host_vk_visibility.c", "host_vk_passes.c")
@@ -266,7 +270,7 @@ def _generate(n: Writer, sln: Any, config_path: Path) -> None:
         n.build(outputs=obj, rule="macos_host_cc", inputs=ZLIB_DIR / name,
                 variables={"cflags": " ".join([host_cflags, *ZLIB_DEFINES, "-w"])})
         host_objects.append(obj)
-    for generated in (guest["host_table_c"], import_stubs):
+    for generated in (guest["host_table_c"], import_stubs, guest["host_assets_c"]):
         obj = host_obj_dir / (generated.name + ".o")
         n.build(outputs=obj, rule="macos_host_cc", inputs=generated, variables={"cflags": host_cflags})
         host_objects.append(obj)

@@ -22,7 +22,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "port/linux/src"
 ZLIB = ROOT / "port/third_party/zlib"
-STEAM_SOURCES = ["steam_cm.c", "steam_crypto.c", "steam_depot.c", "steam_net.c", "steam_unpack.c"]
+STEAM_SOURCES = ["steam_cm.c", "steam_crypto.c", "steam_depot.c", "steam_net.c", "steam_unpack.c",
+                 "compression_benchmark_zstd.c"]
 TOKEN = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiI3NjU2MTE5OTAwMDAwMDAwMSJ9.c2lnbmF0dXJl"
 
 
@@ -43,7 +44,7 @@ def build(work, defines):
         objects.append(work / (source.name + ".o"))
         # (-Wall -Wextra -Werror, but for the unpacker's third-party decoders and the
         # driver, which includes steam_downloads.c and its vendored QR and picture decoders)
-        warnings = ["-w"] if source.name in ("steam_unpack.c", "steam_client_driver.c") else \
+        warnings = ["-w"] if source.name in ("steam_unpack.c", "steam_client_driver.c", "compression_benchmark_zstd.c") else \
             ["-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
         # (platform.h's two calls alone, not the SDK's headers it reads: tools/tests/steam_client_platform.h)
         result = subprocess.run([clang, "-std=gnu11", "-D_GNU_SOURCE", *defines, *warnings,

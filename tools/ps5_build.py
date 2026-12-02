@@ -105,6 +105,9 @@ SHARED_HOST_FILES = ("host_arch.c", "host_common.c", "host_loader.c", "host_thre
                      "host_mcc_hash.c",
                      # (the game's map cache files kept in memory)
                      "host_memory_files.c",
+                     # (the maps packed with zstd, read there and packed on a thread of their own, and
+                     # Zstandard itself)
+                     "packed_map.c", "host_packed_maps.c", "host_zstd.c",
                      # (files over a connection of their own: host_file_share.h)
                      "host_file_share.c", "host_file_share_crypto.c")
 # and the Vulkan renderer's host half (port/ps5/PS5.md, phase 4), less
@@ -413,7 +416,9 @@ RELEASE_LICENSES = (
     ("repo", "port/third_party/musl-math/COPYRIGHT", "licenses/musl-math-COPYRIGHT.txt", None, "musl's maths"),
     ("repo", "port/third_party/stb/LICENSE", "licenses/stb-LICENSE.txt", None, "stb_truetype and stb_image"),
     ("repo", "port/third_party/zstd/LICENSE", "licenses/zstd-LICENSE.txt", None,
-     "Zstandard's decoder, the Steam Workshop screen's downloads"),
+     "Zstandard, the Steam Workshop screen's downloads and the overlay's compression benchmark"),
+    ("repo", "port/third_party/lz4/LICENSE", "licenses/lz4-LICENSE.txt", None,
+     "LZ4, the overlay's compression benchmark"),
     ("repo", "port/third_party/stb_vorbis/LICENSE", "licenses/stb_vorbis-LICENSE.txt", None, "stb_vorbis"),
     ("repo", "port/third_party/smaa/LICENSE", "licenses/smaa-LICENSE.txt", None, "SMAA"),
     ("repo", "port/third_party/qrcodegen/LICENSE", "licenses/qrcodegen-LICENSE.txt", None,
@@ -718,7 +723,9 @@ def _generate(n: Writer, sln: Any, config_path: Path) -> None:
                     root / LINUX_DIR / "src" / "server_json.c",
                     # (the file connection's X25519 and ChaCha20-Poly1305: host_file_share_crypto.c)
                     root / MONOCYPHER_DIR / "monocypher.c",
-                    guest["host_table_c"], import_stubs]
+                    guest["host_table_c"], import_stubs,
+                    # (the files the guest image's tables number: embed_assets.py --host)
+                    guest["host_assets_c"]]
     for source in host_sources:
         obj = obj_dir / (source.name + ".o")
         cflags = host_cflags
@@ -728,7 +735,7 @@ def _generate(n: Writer, sln: Any, config_path: Path) -> None:
             cflags += " " + shlex.quote(f'-DHALO_PS5_RADV_PINS="{radv_pins_text()}"')
         # (the Steam client's chunk unpacker: the LZMA SDK's and Zstandard's
         # decoders, whose warnings are not ours)
-        if source.name == "steam_unpack.c":
+        if source.name in ("steam_unpack.c", "host_zstd.c"):
             cflags += " -w"
         # (an MCC map's conversion: the guest's codecs, whose bcdec shifts
         # signed values as the guest's -fwrapv defines)

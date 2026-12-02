@@ -95,7 +95,10 @@ its end, a bad key) is dropped whole.
    The host cannot share this map." before the notice came); a SlipstreamCE
    client is sent them as soon as its answer comes, a round trip after its
    acceptance. Map sharing does not offer such a machine a map only such
-   clients can play.
+   clients can play. A capability may keep a machine that never answers
+   (`kept_without_answer`): once its wait is over it is sent the settings
+   and plays by what they say. A machine that answers without it is still
+   removed.
 7. A game that requires nothing removes no one: OpenCE clients join
    SlipstreamCE hosts as now.
 
@@ -122,6 +125,28 @@ multiplayer maps"), which an OpenCE machine cannot load
 Edition's, and deletes such a download). The host requires it while its
 game's map is one (`custom_xbox_multiplayer_maps_required`, map_share.c),
 and map sharing offers such a map only to machines that have it.
+
+Its second: Halo PC maps (cache version 7: HaloMD's) in `custom_maps`
+(`halo_pc_maps`, docs/custom_edition_caches.md, "Halo PC maps"), which a
+build loads only once it reads that version. Required while the host's
+game's map is one (`halo_pc_maps_required`, map_share.c), offered by map
+sharing only to machines that have it. A Custom Edition map whose broken
+data only this build corrects is not gated: a machine that cannot load it is
+on its own.
+
+It is kept without an answer: ChupathingyCE's clients play these maps but
+never answer, and nothing else tells them from OpenCE's (to a host without
+Delta's tag their join request is an OpenCE client's). The game names the
+map as ChupathingyCE does instead (`map_wire_names.c`): `maps_md\<name>.md`
+in the game record and the advertisement for `custom_maps\<name>`, but for
+Halo PC's own maps (`bloodgulch`, `a10`, ...), which stay
+`custom_maps\<name>` as ChupathingyCE names those of either edition. A
+ChupathingyCE client finds the map in its `maps_md` and checks for itself
+whether its build plays HaloMD maps; an OpenCE client finds no map of that
+name. Our client reads `maps_md\<name>.md` and `maps_pc\<name>.pc` back as
+`custom_maps\<name>`, and names the map as its host did when it says it has
+precached it. Only older SlipstreamCE builds, which answer without the
+capability, are removed.
 
 ## To offer upstream
 

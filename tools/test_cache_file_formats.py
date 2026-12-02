@@ -320,12 +320,16 @@ def add_hud_placement(blob, placement, scale, flags):
     blob.u16(placement + 0x0C, flags)
 
 
-def add_weapon_hud(blob, placements, bitmap_index=None):
+def add_weapon_hud(blob, placements, bitmap_index=None, misaligned=False):
     """A weapon HUD interface with a static element for each of the first two
     placements and a crosshair of one item for the third, each (scale, flags);
-    the first static and the crosshair draw the bitmap of tag bitmap_index."""
+    the first static and the crosshair draw the bitmap of tag bitmap_index.
+    Misaligned, its statics are 3 bytes past a multiple of 4, as every block
+    of HaloMD's sunset_7 is."""
     hud = blob.reserve(0x17C)
-    statics = blob.reserve(2 * 0xB4)
+    if misaligned:
+        blob.reserve(3, align=1)
+    statics = blob.reserve(2 * 0xB4, align=1 if misaligned else 4)
     crosshairs = blob.reserve(0x68)
     items = blob.reserve(0x6C)
     blob.block(hud + 0x60, 2, statics)
@@ -397,8 +401,21 @@ class Map:
                  font_style_reference=NONE, pitch_ranges=1, bsp_sizes=(0x1000,), sound_compression=1,
                  model=None, bsp_material=None, shaders=(), animation_overlay=None,
                  weapon_hud=None, hud_bitmap_flags=None, in_map_bitmap=None, strings_name="test\\strings",
-                 strings=("hello", "world!"), name=b"test", tags_checksum=0):
+                 strings=("hello", "world!"), name=b"test", tags_checksum=0,
+                 halo_pc=False, halo_pc_bitmap_name="test\\external bitmap", halo_pc_bad_string=False,
+                 script_strings_inside_syntax=False, weapon_hud_misaligned=False):
         self.bsp_sizes = bsp_sizes
+        # a Halo PC map (version 7): no tag held by a resource map; its stock
+        # bitmap and sound whole in the map, their pixels and samples at
+        # (made-up) offsets of Halo PC's own bitmaps.map and sounds.map; its
+        # string list in the map too, with a string outside its tags when
+        # asked; no font or HUD message text
+        self.halo_pc = halo_pc
+        self.halo_pc_bitmap_name = halo_pc_bitmap_name
+        self.halo_pc_bad_string = halo_pc_bad_string
+        # the scenario's script strings inside its script syntax data (HaloMD's flatgulch_1)
+        self.script_strings_inside_syntax = script_strings_inside_syntax
+        self.weapon_hud_misaligned = weapon_hud_misaligned
         # the header's name and the tag data's checksum, by which Chimera's
         # map list knows a map
         self.name = name
@@ -460,6 +477,9 @@ class Map:
             ("hmt ", "test\\hud messages", True),
             ("weap", "test\\weapon", False),
         ] + list(self.extra_tags)
+        if self.halo_pc:
+            tags = [(group, self.halo_pc_bitmap_name if name == "test\\external bitmap" else name, False)
+                    for group, name, _ in tags if group not in ("font", "hmt ")]
         if self.model is not None:
             tags.append(("mod2", "test\\model", False))
         tags += [(group, f"test\\shader {index}", False) for index, (group, _) in enumerate(self.shaders)]
@@ -526,6 +546,11 @@ class Map:
             tag_data.u32(element + 0x1C, ((salt + tag_index) << 16) | tag_index)
             file_offset += size
         address_of["test\\scenario"] = scenario
+        if self.script_strings_inside_syntax:
+            syntax = tag_data.add(bytes(range(256)) * 4)
+            tag_data.data(scenario + 0x474, 1024, data_address=syntax)
+            tag_data.data(scenario + 0x488, 0x400, data_address=syntax + 512)
+            address_of["script syntax"] = syntax
         # a bitmap kept in the map, its pixels in the map too
         group = tag_data.reserve(0x6C)
         bitmap = tag_data.reserve(0x30)
@@ -545,6 +570,42 @@ class Map:
         sound = tag_data.reserve(0xA4)
         tag_data.u32(sound + 0x98, self.pitch_ranges)
         address_of["test\\sound"] = sound
+        if self.halo_pc:
+            # the stock bitmap, whole, its pixels at Halo PC's offset
+            group = tag_data.reserve(0x6C)
+            element = tag_data.reserve(0x30)
+            tag_data.block(group + 0x60, 1, element)
+            tag_data.u32(element, code("bitm"))
+            tag_data.u16(element + 0x0E, 1 << 8)
+            tag_data.u32(element + 0x18, 0x00ABC000)
+            tag_data.u32(element + 0x1C, self.bitmap_pixels_size)
+            address_of[self.halo_pc_bitmap_name] = group
+            address_of["halo pc bitmap data"] = element
+            # the stock sound, whole: its pitch ranges and permutations, its
+            # samples at Halo PC's offset
+            struct.pack_into("<hh", tag_data.bytes, sound + 0x6C - BASE, SOUND_ENTRY_FIELDS["encoding"],
+                             self.sound_compression)
+            ranges = tag_data.reserve(0x48 * self.pitch_ranges)
+            tag_data.block(sound + 0x98, self.pitch_ranges, ranges)
+            permutations = []
+            for range_index in range(self.pitch_ranges):
+                permutation = tag_data.reserve(0x7C)
+                tag_data.block(ranges + range_index * 0x48 + 0x3C, 1, permutation)
+                tag_data.data(permutation + 0x40, self.sound_samples_size, flags=1, file_offset=0x00DEF000)
+                permutations.append(permutation)
+            address_of["halo pc permutations"] = permutations
+            # the string list, in the map
+            strings = tag_data.reserve(0x0C)
+            references = tag_data.reserve(20 * len(self.strings))
+            tag_data.block(strings, len(self.strings), references)
+            for string_index, text in enumerate(self.strings):
+                encoded = text.encode("utf-16-le") + b"\0\0"
+                string_address = tag_data.add(encoded)
+                if self.halo_pc_bad_string and string_index == 0:
+                    string_address = BASE + TAG_CACHE_BYTES - 4
+                tag_data.data(references + string_index * 20, len(encoded), data_address=string_address)
+            address_of[self.strings_name] = strings
+            address_of["halo pc string references"] = references
         address_of["test\\weapon"] = tag_data.add(bytes(0x100))
         for group_name, name, external in self.extra_tags:
             address_of[name] = tag_data.add(bytes(0x40))
@@ -559,7 +620,8 @@ class Map:
             if self.hud_bitmap_flags is not None:
                 tag_data.u16(address_of["test\\in map bitmap"] + 6, self.hud_bitmap_flags)
                 hud_bitmap_index = [name for _, name, _ in tags].index("test\\in map bitmap")
-            address_of["test\\weapon hud"] = add_weapon_hud(tag_data, self.weapon_hud, hud_bitmap_index)
+            address_of["test\\weapon hud"] = add_weapon_hud(tag_data, self.weapon_hud, hud_bitmap_index,
+                                                            self.weapon_hud_misaligned)
         for tag_index, (group_name, name, external) in enumerate(tags):
             if name in address_of:
                 tag_data.u32(instances + tag_index * 0x20 + 0x14, address_of[name])
@@ -572,7 +634,7 @@ class Map:
         file_length = len(data)
         data += self.trailing
         header = data
-        struct.pack_into("<IiIIII", header, 0, code("head"), 609, file_length, 0,
+        struct.pack_into("<IiIIII", header, 0, code("head"), 7 if self.halo_pc else 609, file_length, 0,
                          tag_data_offset, len(tag_data.bytes))
         header[0x20:0x20 + len(self.name) + 1] = self.name + b"\0"
         header[0x40:0x40 + 14] = b"01.00.00.0609\0"
@@ -1157,8 +1219,8 @@ def test_compressed_xbox_caches_are_recognized(report_tool, tmp_path):
 
 
 def test_other_cache_versions_are_named_not_loaded(report_tool, tmp_path):
-    path = tmp_path / "pc.map"
-    path.write_bytes(xbox_header(build=b"01.00.00.0564", version=7))
+    path = tmp_path / "other.map"
+    path.write_bytes(xbox_header(build=b"01.00.00.0564", version=8))
     returncode, report = report_one(report_tool, path)
     assert returncode == 1
     assert report["format"] == "cache of an unknown version"
@@ -1227,8 +1289,6 @@ MALFORMED_CACHES = {
                              "the model vertex and index data do not fit in the file"),
     "handle": (instance_case(3, 0x0C, "<I", 0xE1770009), "load",
                "a tag handle does not match its position in the index"),
-    "tag address outside": (instance_case(8, 0x14, "<I", BASE + 0x1000000), "load",
-                            "a tag's address lies outside the tag data"),
     "external weapon": (instance_case(8, 0x18, "<I", 1), "load",
                         "a tag of a group that resource maps never hold is marked as held by one"),
     "external sound header outside": (instance_case(4, 0x14, "<I", BASE - 0x100), "load",
@@ -1572,3 +1632,119 @@ def test_ce_pause_buttons_and_event_functions_survive_conversion(report_tool, tm
     assert u16_at(tags, cache.handler_address + 6) == 137
     assert report["widget_functions_cleared"] == "0"
     assert report["pause_menu_trimmed"] == "0"
+# ---------- Halo PC maps (version 7: HaloMD's)
+
+
+def halo_pc_bitmap(tags, cache):
+    element = cache.addresses["halo pc bitmap data"]
+    return (u32_at(tags, element + 0x18), u32_at(tags, element + 0x1C), u16_at(tags, element + 0x0E),
+            u16_at(tags, cache.addresses[cache.halo_pc_bitmap_name] + 0x06))
+
+
+def test_a_halo_pc_maps_stock_bitmap_and_sound_are_found_in_custom_editions_resource_maps(report_tool, tmp_path):
+    cache = Map(halo_pc=True)
+    returncode, report, tags = converted(report_tool, cache, tmp_path)
+    assert returncode == 0, report
+    assert report["milestone.load"] == "yes"
+    assert report["resource_maps_needed"] == "bitmaps, sounds"
+    assert report["halo_pc_bitmaps"] == "1 by name, 0 by offset, 0 resized, 0 stood in"
+    assert report["halo_pc_sounds"] == "1 found, 0 silenced"
+    # (the pixels and samples now those of Custom Edition's files, right after their headers)
+    offset, size, flags, group_flags = halo_pc_bitmap(tags, cache)
+    assert (offset, size) == (16, 16) and flags & (1 << 8) and not group_flags & (1 << 15)
+    assert u32_at(tags, cache.addresses["halo pc permutations"][0] + 0x40 + 8) == 16
+
+
+def test_a_halo_pc_tag_named_with_a_plus_is_the_stock_one(report_tool, tmp_path):
+    cache = Map(halo_pc=True, halo_pc_bitmap_name="test\\external bitmap++")
+    returncode, report, tags = converted(report_tool, cache, tmp_path)
+    assert returncode == 0, report
+    assert report["halo_pc_bitmaps"] == "1 by name, 0 by offset, 0 resized, 0 stood in"
+
+
+def test_a_halo_pc_bitmap_custom_edition_lacks_is_stood_in_for(report_tool, tmp_path):
+    cache = Map(halo_pc=True, halo_pc_bitmap_name="levels\\a10\\bitmaps\\campaign only")
+    returncode, report, tags = converted(report_tool, cache, tmp_path)
+    assert returncode == 0, report
+    assert report["halo_pc_bitmaps"] == "0 by name, 0 by offset, 0 resized, 1 stood in"
+    offset, size, flags, group_flags = halo_pc_bitmap(tags, cache)
+    assert (offset, size) == (16, 16) and group_flags & (1 << 15)
+
+
+def test_a_halo_pc_sound_unlike_custom_editions_is_silenced(report_tool, tmp_path):
+    cache = Map(halo_pc=True)
+    cache.build()
+    resource_maps = cache.resource_maps()
+    cache.sound_samples_size = 48  # the map's samples another size than sounds.map's
+    path = tmp_path / "test.map"
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(cache.build())
+    for type_name, data in resource_maps.items():
+        (tmp_path / f"{type_name}.map").write_bytes(data)
+    returncode, report = report_one(report_tool, path)
+    assert returncode == 0, report
+    assert report["halo_pc_sounds"] == "0 found, 1 silenced"
+
+
+def test_a_halo_pc_string_list_with_a_string_outside_the_tags_is_emptied(report_tool, tmp_path):
+    cache = Map(halo_pc=True, halo_pc_bad_string=True)
+    returncode, report, tags = converted(report_tool, cache, tmp_path)
+    assert returncode == 0, report
+    # (the list is junk: emptied whole, both its strings)
+    assert report["halo_pc_strings_emptied"] == "2"
+    strings = cache.addresses[cache.strings_name]
+    assert u32_at(tags, strings) == 0 and u32_at(tags, strings + 4) == 0
+
+
+def test_a_halo_pc_map_without_custom_editions_bitmaps_is_refused(report_tool, tmp_path):
+    cache = Map(halo_pc=True)
+    path = cache.write(tmp_path)
+    (tmp_path / "bitmaps.map").unlink()
+    returncode, report = report_one(report_tool, path)
+    assert returncode == 1
+
+
+def test_script_syntax_data_with_other_data_in_its_free_slots_is_put_after_the_tags(report_tool, tmp_path):
+    cache = Map(script_strings_inside_syntax=True)
+    returncode, report, tags = converted(report_tool, cache, tmp_path)
+    assert returncode == 0, report
+    assert report["script_syntax_moved"] == "1"
+    syntax = cache.addresses["script syntax"]
+    scenario = cache.addresses["test\\scenario"]
+    moved = u32_at(tags, scenario + 0x474 + 12)
+    assert moved != syntax and moved % 4 == 0
+    # (its header kept, its free slots zeroed: its count says it used none)
+    assert tags[moved - BASE:moved - BASE + 0x38] == (bytes(range(256)) * 4)[:0x38]
+    assert tags[moved - BASE + 0x38:moved - BASE + 1024] == bytes(1024 - 0x38)
+    # (the strings packed into it stay where they were)
+    assert u32_at(tags, scenario + 0x488 + 12) == syntax + 512
+
+
+def test_script_syntax_data_with_free_slots_free_stays(report_tool, tmp_path):
+    cache = Map()
+    returncode, report, tags = converted(report_tool, cache, tmp_path)
+    assert returncode == 0, report
+    assert report["script_syntax_moved"] == "0"
+
+
+def test_a_tag_whose_data_lies_past_the_tag_data_is_given_none(report_tool, tmp_path):
+    cache = Map()
+    path = cache.write(tmp_path)
+    # (the weapon's address past the map's tag data, as HaloMD's vast_1 leaves its last tag)
+    patched(path, cache.where["instances"] + 8 * 0x20 + 0x14, "<I", BASE + 0x1000000)
+    dump = tmp_path / "converted_tags.bin"
+    returncode, report = report_one(report_tool, path, "--dump-tags", dump)
+    assert returncode == 0, report
+    assert report["tags_without_data"] == "1"
+    assert u32_at(dump.read_bytes(), cache.addresses["instances"] + 8 * 0x20 + 0x14) == 0
+
+
+def test_hud_elements_in_a_misaligned_block_are_halved_too(report_tool, tmp_path):
+    """HaloMD's sunset_7 has every tag and block 3 bytes past a multiple of 4:
+    its weapon HUDs' statics were skipped and drawn twice too large."""
+    cache = Map(weapon_hud=[((1.0, 0.5), 4 | 1), ((1.0, 1.0), 1), ((2.0, 2.0), 4)], weapon_hud_misaligned=True)
+    returncode, report, tags = converted(report_tool, cache, tmp_path)
+    assert returncode == 0 and report["hud_placements_rescaled"] == "1"
+    statics = u32_at(tags, cache.addresses["test\\weapon hud"] + 0x64)
+    assert statics % 4 == 3
+    assert (f32_at(tags, statics + 0x28), f32_at(tags, statics + 0x2C)) == (0.5, 0.25)

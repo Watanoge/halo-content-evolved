@@ -1284,6 +1284,18 @@ int host_guest_posix_stat(const char *path, struct posix_file_information *infor
 			memory_file_information(&in, information);
 		return memory_file_result(result);
 	}
+	{
+		/* (a packed map's size is its map's: host_memory_files.c) */
+		struct stat in;
+		int packed;
+
+		host_memory_file_stat_packed(path, &in, &packed);
+		if (packed)
+		{
+			memory_file_information(&in, information);
+			return 0;
+		}
+	}
 	host_sd_lock();
 	result = posix_stat(path, information);
 	host_sd_unlock();
@@ -1923,6 +1935,26 @@ static long long host_syscall_inner(long long number, long long a, long long b, 
 			}
 			return guest_fd;
 		}
+		/* a map packed with zstd, read through the memory files' descriptors
+		(host_memory_files.c): its reads unpack it */
+		{
+			int packed;
+
+			host_fd = host_memory_file_open_packed(GUEST(const char *, b),
+				!((int)c & 3) && !((int)c & (0x40 | 0x200)), &packed);
+			if (packed)
+			{
+				if (host_fd < 0)
+					return host_fd;
+				guest_fd = guest_descriptor(host_fd);
+				if (guest_fd < 0)
+				{
+					host_memory_file_close(host_fd);
+					return result_of(-EMFILE);
+				}
+				return guest_fd;
+			}
+		}
 		host_fd = openat((int)a, GUEST(const char *, b), (int)c, (int)d, (int)e);
 		sd_note_path(GUEST(const char *, b), host_fd >= 0 ? host_fd : -1);
 
@@ -2075,8 +2107,14 @@ static long long host_syscall_inner(long long number, long long a, long long b, 
 	{
 		struct stat information;
 		int slot = host_memory_file_path(GUEST(const char *, b));
-		int result = slot >= 0 ? host_memory_file_stat(slot, GUEST(const char *, b), &information) :
-			result_of(fstatat((int)a, GUEST(const char *, b), &information, (int)d));
+		int packed = 0;
+		int result;
+
+		/* (a packed map's size is its map's: host_memory_files.c) */
+		if (slot < 0)
+			host_memory_file_stat_packed(GUEST(const char *, b), &information, &packed);
+		result = slot >= 0 ? host_memory_file_stat(slot, GUEST(const char *, b), &information) :
+			packed ? 0 : result_of(fstatat((int)a, GUEST(const char *, b), &information, (int)d));
 
 		if (slot < 0)
 			sd_note_path(GUEST(const char *, b), result == 0 ? -2 : -3);

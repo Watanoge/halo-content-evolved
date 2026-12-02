@@ -72,8 +72,9 @@ def check(command, tmp_path, expect_kind=None):
 
 def build(tmp_path, compiler, *flags, threads=("-lpthread",)):
     exe = tmp_path / "driver"
-    subprocess.run([*compiler, "-O2", "-std=gnu11", "-Wall", "-Werror", *flags, str(DRIVER),
-                    "-o", str(exe), *threads], check=True)
+    # (host_memory_files.c's map reader as plain files: tools/tests/host_map_file_stdio.c)
+    subprocess.run([*compiler, "-O2", "-std=gnu11", "-Wall", "-Werror", *flags, f"-I{ROOT / 'port/android/host'}",
+                    str(DRIVER), str(ROOT / "tools/tests/host_map_file_stdio.c"), "-o", str(exe), *threads], check=True)
     return exe
 
 
@@ -111,3 +112,19 @@ def test_cache_not_fooled_by_kept_times(tmp_path):
     lines = {line.split()[0]: line.split()[1:] for line in output if line}
     digest, crc = fingerprint(data, changed, sounds, init)
     assert lines["job"] == [digest, f"{crc:08x}"]
+
+
+def test_fingerprints_moved_to_a_packed_file(tmp_path):
+    """A file packed in another's place (host_packed_maps.c) keeps its fingerprints: the entries' keys take its
+    part (host_mcc_hash_file_replaced), and are saved."""
+    compiler = shutil.which("cc") or shutil.which("clang")
+    if not compiler:
+        pytest.skip("no C compiler")
+    exe = tmp_path / "replaced"
+    subprocess.run([compiler, "-O1", "-std=gnu11", "-Wall", "-Werror", "-DHOST_MCC_HASH_TEST",
+                    f"-I{ROOT / 'port/android/host'}", str(ROOT / "tools/tests/host_mcc_hash_replaced.c"),
+                    str(ROOT / "tools/tests/host_map_file_stdio.c"), "-o", str(exe), "-lpthread"], check=True)
+    folder = tmp_path / "data"
+    folder.mkdir()
+    result = subprocess.run([str(exe), str(folder)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

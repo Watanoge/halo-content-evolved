@@ -1364,6 +1364,9 @@ enum
 static void visible_set(struct widget_instance *widget, boolean visible);
 static struct widget_instance *screen_of(struct widget_instance *widget);
 short ui_widget_port_multiplayer_maps(char const *const **names, short *last_used);
+/* (the Xbox's 13 alone, not the whole list rebuilt with every Custom Edition
+map: what the game lists name their games' maps from, each frame) */
+short ui_widget_port_xbox_multiplayer_maps(char const *const **names);
 extern int g_forge_session_enabled;
 int forge_custom_map_is_forge_made(short index);
 
@@ -18964,9 +18967,25 @@ static void focus_off_hidden(struct widget_instance *bar)
 
 /* whether the browser's list's child can take focus (once visible): the
 server browser's tab (its source) and column titles (its order) too */
+/* whether the browser's button bar has a button shown: the consoles' has
+none (their buttons are presses, said by the hints), and one that kept the
+focus would take A from the rows */
+static boolean browser_bar_usable(struct widget_instance *bar)
+{
+	struct widget_instance *button;
+
+	for (button = bar->child; button; button = button->next)
+	{
+		if (button->visible && !button->disabled)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static boolean browser_item_usable(struct widget_instance *child)
 {
-	return browser_row_index(child) != NONE || !strcmp(child->name, "join_game_button_bar") ||
+	return browser_row_index(child) != NONE ||
+		(!strcmp(child->name, "join_game_button_bar") && browser_bar_usable(child)) ||
 		(multiplayer.mode == _multiplayer_mode_server_browser &&
 			(!strcmp(child->name, "op_browser_mode") || !strcmp(child->name, "join_game_header")));
 }
@@ -18993,8 +19012,13 @@ static void browser_focus(struct widget_instance *list, short chosen_row)
 			row->animation.current_frame_index = row_index == chosen_row ? 2 : row == focused ? 1 : 0;
 	}
 	focus_off_hidden(named(list, "join_game_button_bar", 0));
-	if (focused && focused->visible && !focused->disabled)
+	/* (a bar with no button shown gives the focus up: to the first row once
+	there is a game, or A would go to the bar and join nothing) */
+	if (focused && focused->visible && !focused->disabled &&
+		(strcmp(focused->name, "join_game_button_bar") || browser_bar_usable(focused)))
+	{
 		return;
+	}
 	for (index = 0; index < NUMBEROF(choices); index++)
 	{
 		struct widget_instance *child;
@@ -19002,7 +19026,8 @@ static void browser_focus(struct widget_instance *list, short chosen_row)
 
 		for (child = list->child; child; child = child->next, child_index++)
 		{
-			if (!strcmp(child->name, choices[index]) && child->visible)
+			if (!strcmp(child->name, choices[index]) && child->visible &&
+				(strcmp(child->name, "join_game_button_bar") || browser_bar_usable(child)))
 			{
 				list->focused_child = child;
 				list->parameters.list.selected_index = child_index;
@@ -19134,7 +19159,7 @@ static void map_display_name(char const *map_name, wchar_t *text)
 {
 	char const *const *names;
 	short index;
-	short count = xbox_multiplayer_map_count(ui_widget_port_multiplayer_maps(&names, NULL));
+	short count = ui_widget_port_xbox_multiplayer_maps(&names);
 
 	if (mcc_level_name(map_name))
 	{
@@ -19666,7 +19691,7 @@ static int lobby_browser_map_state(char const *map)
 			return P2P_LOBBY_MAP_INSTALLED;
 		return config_boolean("network.map_download") ? P2P_LOBBY_MAP_DOWNLOADABLE : P2P_LOBBY_MAP_MISSING;
 	}
-	count = xbox_multiplayer_map_count(ui_widget_port_multiplayer_maps(&names, NULL));
+	count = ui_widget_port_xbox_multiplayer_maps(&names);
 	for (index = 0; index < count; index++)
 	{
 		if (!_stricmp(scenario_name(names[index]), scenario_name(map)))
@@ -19800,7 +19825,7 @@ static int lobby_browser_map_source(struct p2p_listing const *game)
 		return game->map_source;
 	if (campaign_level_of(game->map) != NONE)
 		return P2P_LISTING_MAP_SOURCE_VANILLA;
-	count = xbox_multiplayer_map_count(ui_widget_port_multiplayer_maps(&names, NULL));
+	count = ui_widget_port_xbox_multiplayer_maps(&names);
 	for (index = 0; index < count; index++)
 	{
 		if (!_stricmp(scenario_name(names[index]), scenario_name(game->map)))
@@ -22158,7 +22183,7 @@ static void lobby_row_text(short row, wchar_t *text)
 static void lobby_map_show(struct widget_instance *description, char const *map_name)
 {
 	char const *const *names;
-	short count = xbox_multiplayer_map_count(ui_widget_port_multiplayer_maps(&names, NULL)), map = 19, index;
+	short count = ui_widget_port_xbox_multiplayer_maps(&names), map = 19, index;
 	short level = campaign_level_of(map_name);
 	struct widget_instance *widget;
 	short mcc_index = mcc_maps_find(map_name);

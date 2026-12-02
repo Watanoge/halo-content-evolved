@@ -2281,14 +2281,23 @@ static void download_offered(
 		file->hashes_connection = NONE;
 		csmemcpy(file->hash, files[index].hash, MAP_SHARE_HASH_BYTES);
 		file->piece_count = map_share_piece_count(file->size);
-		map_share_hash_digits(file->hash, digits);
+		/* (a map's second version named for its version, which is its hash's
+		but for an Xbox map's sent unpacked, below) */
+		if (file->kind == _map_share_file_map)
+			snprintf(digits, sizeof(digits), "%08lx", download->version & 0xFFFFFFFFUL);
+		else
+			map_share_hash_digits(file->hash, digits);
 		/* (a file this machine did not ask for, or offered twice, or a map
-		not of the game's version) */
+		not of the game's version: but for an Xbox map of custom_maps, which a
+		host that packed it with zstd sends unpacked, its version that of its
+		zlib file, port/android/host/host_packed_maps.c; only machines that
+		play those maps are in such a game) */
 		if (file->kind >= MAXIMUM_FILES || !TEST_FLAG(download->wanted, file->kind) ||
 			TEST_FLAG(offered, file->kind) || !file->size ||
 			file->size > (unsigned long)(file->kind == _map_share_file_map ? MAXIMUM_MAP_BYTES :
 			file->kind == _map_share_file_tags ? MAXIMUM_TAGS_BYTES : MAXIMUM_RESOURCE_MAP_BYTES) ||
-			(file->kind == _map_share_file_map && map_share_hash_version(file->hash) != download->version) ||
+			(file->kind == _map_share_file_map && map_share_hash_version(file->hash) != download->version &&
+				!network_extension_host_requires(NETWORK_CAPABILITY_CUSTOM_XBOX_MULTIPLAYER_MAPS)) ||
 			(file->kind == _map_share_file_tags && csmemcmp(file->hash, download->tags_hash, MAP_SHARE_HASH_BYTES)))
 		{
 			download->file_count = index;
@@ -2713,6 +2722,10 @@ static void download_finish(
 			map_share_globals.kept_part[0] = 0;
 		/* (its hash known: its version is not read again) */
 		map_share_map_hash_remember(file->final_path, file->hash);
+		/* (an Xbox map sent unpacked: its version, its zlib file's, beside
+		it, as the host that packed it keeps it) */
+		if (file->kind == _map_share_file_map && map_share_hash_version(file->hash) != download->version)
+			map_share_version_beside_write(file->final_path, file->hash, download->version);
 	}
 	/* (the shared weapons alone: made the share's folder, else deleted) */
 	if (download->wanted == FLAG(_map_share_file_tags))
@@ -4343,6 +4356,21 @@ boolean custom_xbox_multiplayer_maps_required(
 	return game && custom_xbox_map_level(game->map.name);
 }
 
+/* Whether this machine hosts a game on a Halo PC map of custom_maps
+(custom_halo_pc_map_level), which only machines with the halo_pc_maps
+capability can play (network_extensions.c's table) */
+boolean halo_pc_maps_required(
+	void)
+{
+	struct network_game *game;
+
+	if (!global_network_game_server_get())
+		return FALSE;
+	game = network_game_get_game();
+
+	return game && custom_halo_pc_map_level(game->map.name);
+}
+
 static boolean host_in_game(
 	void)
 {
@@ -4507,6 +4535,13 @@ static void host_request(
 		host_offer(machine_index, _offer_unavailable);
 		return;
 	}
+	/* (a Halo PC map, HaloMD's, likewise: halo_pc_maps) */
+	if (custom_halo_pc_map_level(request->level_name) &&
+		!network_extension_agreed(machine_index, NETWORK_CAPABILITY_HALO_PC_MAPS, 1))
+	{
+		host_offer(machine_index, _offer_unavailable);
+		return;
+	}
 	needed = custom_edition_shared_level_name(request->level_name) ?
 		custom_edition_map_resource_maps_needed(request->level_name) | FLAG(_map_share_file_map) : 0;
 	/* (a client's delta of the share, while it waits for one: tag_share2.c) */
@@ -4621,7 +4656,7 @@ static void host_update(
 				struct map_share_file *file = map_share_file_get(machine->catalog_files[file_index]);
 
 				if (machine->file_kinds[file_index] == _map_share_file_map &&
-					(!game || map_share_hash_version(file->hash) != (unsigned long)game->map.version))
+					(!game || map_share_file_version(file->path, file->hash) != (unsigned long)game->map.version))
 				{
 					error(_error_silent, "map sharing: %s is not the game's version of its map (%08lx): not shared",
 						file->path, game ? (unsigned long)game->map.version : 0UL);

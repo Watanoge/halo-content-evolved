@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "port/android/host"
 SRC = ROOT / "port/linux/src"
 MONOCYPHER = ROOT / "port/third_party/monocypher"
-COMMON = [HOST / "host_file_share_crypto.c", HOST / "host_mcc_hash.c", MONOCYPHER / "monocypher.c"]
+COMMON = [HOST / "host_file_share_crypto.c", HOST / "host_mcc_hash.c", MONOCYPHER / "monocypher.c",
+          # (host_memory_files.c's map reader as plain files)
+          ROOT / "tools/tests/host_map_file_stdio.c"]
 
 
 def build(work, name, sources, *defines):
