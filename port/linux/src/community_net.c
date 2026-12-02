@@ -220,7 +220,7 @@ int community_net_address(char *server, int size)
 	return size > 0 && community_net_server(server, (size_t)size);
 }
 
-int community_net_send(const char *path, const char *body, const char *player)
+int community_net_send_text(const char *path, const char *body, const char *content_type, const char *player)
 {
 	char server[COMMUNITY_NET_URL_MAXIMUM];
 	char url[COMMUNITY_NET_URL_MAXIMUM];
@@ -235,9 +235,15 @@ int community_net_send(const char *path, const char *body, const char *player)
 	snprintf(url, sizeof(url), "%s%s", server, path);
 	/* (a profile's own: the install's key and the profile's, as the server
 	tells players apart) */
-	snprintf(headers, sizeof(headers), "%sX-Halo-Key: %s%s%.16s\r\n",
-		body ? "Content-Type: application/json\r\n" : "", key, player && player[0] ? "-" : "", player ? player : "");
+	snprintf(headers, sizeof(headers), "%s%s%sX-Halo-Key: %s%s%.16s\r\n",
+		body ? "Content-Type: " : "", body ? content_type : "", body ? "\r\n" : "", key,
+		player && player[0] ? "-" : "", player ? player : "");
 	return community_net_start(url, headers, body, COMMUNITY_NET_ANSWER_MAXIMUM);
+}
+
+int community_net_send(const char *path, const char *body, const char *player)
+{
+	return community_net_send_text(path, body, "application/json", player);
 }
 
 #if defined(HALO_WEB)

@@ -181,7 +181,11 @@ struct forge_ai_spawn_entry
 	uint8_t respawn_mode; /* RESPAWN: FORGE_AI_RESPAWN_*; respawn_alive is KEEP ALIVE's count, or ON EVENT's SPAWN PER EVENT */
 	uint8_t initial_event; /* INITIAL SPAWN: 0 as the game starts, else the event whose first firing places unit_count */
 	uint16_t respawn_begin_seconds; /* KEEP ALIVE's RESPAWNS BEGIN: seconds after the initial spawn, 0 at once */
-	uint8_t vehicle; /* VEHICLE: forge_ai.c's s_ai_vehicles, each unit placed driving one of its own; 0 on foot */
+	uint8_t vehicle; /* VEHICLE: forge_ai.c's vehicle table's, each unit placed driving one of its own; 0 on foot */
+	/* a Tag Injector profile's VEHICLE (past Forge's own, the Ghost and the
+	Wraith): its tag's name in the level, which finds it again however the
+	table is ordered (saved as |vp=); "" for Forge's own */
+	char vehicle_path[FORGE_TAG_PATH_MAX];
 };
 
 /* an AI spawn's RESPAWN (forge_ai_spawn_entry.respawn_mode) */

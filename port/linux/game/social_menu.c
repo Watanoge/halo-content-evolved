@@ -68,6 +68,7 @@ long halo_screen_ui_offset_current(void);
 #include "../src/port_config.h"
 #include "../src/server_json.h"
 #include "../src/steam_downloads.h"
+#include "debug_report.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -189,6 +190,8 @@ enum
 	sync code, rather than make a profile it would replace) */
 	_row_setup_sync,
 	_row_clear_rank,
+	/* (debug.txt sent with what went wrong: debug_report.c) */
+	_row_report_problem,
 };
 
 /* a note row's words */
@@ -218,6 +221,8 @@ enum
 	_typing_sync_code,
 	_typing_name,
 	_typing_setup_name,
+	/* (a problem report's words: debug_report.c) */
+	_typing_report,
 };
 
 /* a new install waits this long for the server's word before asking the
@@ -511,6 +516,8 @@ static struct
 	/* the keyboard */
 	short typing;
 	wchar_t typed[SOCIAL_MENU_TYPED_LENGTH + 1];
+	/* (a problem report's words: the free text keyboard's 63 characters) */
+	wchar_t report_typed[64];
 	/* the screen's request, what it is, and the action's */
 	int fetch_ticket;
 	short fetching;
@@ -2191,6 +2198,8 @@ static void rows_build(
 		social_extensions_add_home_rows(row_add);
 		if (social_enabled())
 			row_add(_row_sync, 0);
+		if (social_enabled())
+			row_add(_row_report_problem, 0);
 		row_add(_row_clear_rank, 0);
 		break;
 	case _list_friendlist:
@@ -2432,10 +2441,33 @@ static void keyboard_open(
 	social_menu.typing = typing;
 }
 
+/* the keyboard for a problem report's words (a free text's, longer than a
+name's) */
+static void report_keyboard_open(
+	void)
+{
+	csmemset(social_menu.report_typed, 0, sizeof(social_menu.report_typed));
+	if (!virtual_keyboard_launch_text(social_menu.report_typed, (word)sizeof(social_menu.report_typed),
+		"WHAT WENT WRONG?", FALSE))
+	{
+		message_set("The keyboard did not open.");
+		return;
+	}
+	social_menu.typing = _typing_report;
+}
+
 void social_menu_poll(
 	void)
 {
 	unsigned long now = system_milliseconds();
+
+	/* (a problem report's answer: said once it comes) */
+	{
+		char said[160];
+
+		if (debug_report_poll(said, sizeof(said)) != _debug_report_sending && said[0])
+			message_set("%s", said);
+	}
 
 	/* (a friend's code typed, once the keyboard has closed) */
 	if (social_menu.typing != _typing_none && !virtual_keyboard_active())
@@ -2443,7 +2475,22 @@ void social_menu_poll(
 		short wanted = social_menu.typing;
 
 		social_menu.typing = _typing_none;
-		if (virtual_keyboard_last_exit_saved_text())
+		/* (a problem report's words typed: debug.txt sent with them) */
+		if (wanted == _typing_report)
+		{
+			char reason[sizeof(social_menu.report_typed) / sizeof(wchar_t) * 3 + 1];
+			char why[160];
+
+			utf8_from_wide(social_menu.report_typed, reason, sizeof(reason));
+			if (virtual_keyboard_last_exit_saved_text())
+			{
+				if (debug_report_send(reason, why, sizeof(why)))
+					message_set("Sending your report and debug.txt...");
+				else
+					message_set("%s", why);
+			}
+		}
+		else if (virtual_keyboard_last_exit_saved_text())
 		{
 			char code[SOCIAL_MENU_TYPED_LENGTH * 3 + 1];
 
@@ -5138,6 +5185,10 @@ void social_menu_row(
 		snprintf(name, (size_t)name_size, "CLEAR RANK");
 		snprintf(state, (size_t)state_size, "TESTING");
 		break;
+	case _row_report_problem:
+		snprintf(name, (size_t)name_size, "REPORT A PROBLEM");
+		snprintf(state, (size_t)state_size, "SEND DEBUG.TXT");
+		break;
 	case _row_code:
 		snprintf(name, (size_t)name_size, "YOUR CODE");
 		snprintf(state, (size_t)state_size, "%s", own_code());
@@ -5439,6 +5490,12 @@ void social_menu_details(
 		text_add(text, text_size, social_menu_has_profile() ? "Saves these on your account." :
 			"Saves these on your account and\nmakes your profile, ready to\nplay.");
 		break;
+	case _row_report_problem:
+		snprintf(title, (size_t)title_size, "REPORT A PROBLEM");
+		text_add(text, text_size, "A types what went wrong, then\nsends it with this device's\ndebug.txt to the OpenCE team.\n"
+			"Your last debug.txt replaces the\none sent before; what you say of\neach is kept, with its date.\n\n"
+			"No debug.txt? Turn on Write\ndebug.txt in the overlay first.");
+		break;
 	case _row_clear_rank:
 		snprintf(title, (size_t)title_size, "CLEAR RANK");
 		text_add(text, text_size, "For testing: A twice takes your\nrank back to nothing, here and on\nthe server. "
@@ -5689,6 +5746,14 @@ short social_menu_choose(
 		if (confirmed(_row_clear_rank, "clear your rank"))
 			rank_clear();
 		break;
+	case _row_report_problem:
+		if (!social_menu_online())
+		{
+			message_set("The community server is not reached.");
+			break;
+		}
+		report_keyboard_open();
+		return social_menu.typing != _typing_none ? _social_menu_typing : _social_menu_stays;
 	case _row_code:
 		if (!config_boolean("social.friend_requests"))
 			social_menu.code_shown = TRUE;

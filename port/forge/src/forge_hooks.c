@@ -24,6 +24,8 @@
 #include "text/font_group.h"
 #include "text/unicode.h"
 #include "network_chat.h"
+#include "networking/network_game_manager.h"
+#include "networking/network_game_globals.h"
 #include "custom_edition_maps.h"
 #include <xtl.h>
 
@@ -1397,6 +1399,31 @@ static int forge_variant_is_forge(void)
 	extern boolean firing_range_requested(void);
 
 	return !firing_range_requested() && forge_variant_named_forge(game_engine_get_variant());
+}
+
+/* forge_network.c's: the network game this machine hosts or joined is a
+Forge game (its settings' variant, known before the map loads, or the one
+playing). A Forge packet (!F...) from a machine of any other game turns
+nothing on: a client left in a Forge session made a Slayer match Forge */
+extern struct network_game *network_game_server_get_game(struct network_game_server *server);
+extern struct network_game *network_game_client_get_game(struct network_game_client *client);
+
+int forge_network_game_is_forge(void)
+{
+	extern boolean firing_range_requested(void);
+	struct network_game_server *server = global_network_game_server_get();
+	struct network_game_client *client = global_network_game_client_get();
+	struct network_game *game = NULL;
+
+	if (firing_range_requested())
+		return 0;
+	if (server)
+		game = network_game_server_get_game(server);
+	else if (client)
+		game = network_game_client_get_game(client);
+	if (game)
+		return forge_variant_named_forge(&game->variant);
+	return forge_variant_named_forge(game_engine_get_variant());
 }
 
 /* the gametype the menus had before a Forge game put its own in their place

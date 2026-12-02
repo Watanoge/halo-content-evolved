@@ -83,6 +83,7 @@ machine's, and a network game's machines must have the same tag table.
 #include "models/model_animation_definitions.h"
 #include "models/model_definitions.h"
 #include "objects/object_definitions.h"
+#include "units/unit_definitions.h"
 #include "rasterizer/rasterizer_swizzle.h"
 #include "sound/sound_definitions.h"
 #include "tag_files/tag_files.h"
@@ -1339,29 +1340,25 @@ static long bundle_entry(
 	return entry != NONE ? entry : port_tag_profiles_tag_find(bundle->profile, group_tag, name);
 }
 
-/* the stock HUD a bundle's weapon is drawn with, as the "hud" setting of
-the profile's tag of that weapon says (whichever bundle has it: an actor
-variant's carries its weapons), or NONE for its own (a weapon the profile
-has no tag of keeps it). AUTO's is by the words of its path, else a weapon
-that zooms far the sniper rifle's, one that zooms the pistol's, one without
-a magazine (a plasma weapon's battery or heat) the plasma rifle's, and one
-with the assault rifle's */
-static short weapon_stock_hud(
-	struct injected_bundle const *bundle,
-	long bundle_index)
+/* the stock HUD a "hud" setting chooses for a weapon of that path, or NONE
+for none: UNIVERSAL ("" or "universal": its own crosshairs, the rest drawn as
+words, universal_hud.c) and OWN ("own") draw its own. AUTO's is by the words
+of its path, else a weapon that zooms far the sniper rifle's, one that zooms
+the pistol's, one without a magazine (a plasma weapon's battery or heat) the
+plasma rifle's, and one with the assault rifle's */
+static short weapon_stock_hud_choose(
+	char const *setting,
+	char const *weapon_path,
+	struct weapon_definition const *weapon)
 {
-	long profile = bundle->profile;
-	long weapon_tag = bundle_entry(bundle, bundle_index);
-	char const *setting = weapon_tag == NONE ? "" : port_tag_profiles_tag_option(profile, weapon_tag, "hud");
-	struct weapon_definition const *weapon;
 	char path[256];
 	long index;
 
-	if (!setting[0])
+	if (!setting || !setting[0] || !strcmp(setting, "universal") || !strcmp(setting, "own"))
 		return NONE;
 	if (strcmp(setting, "auto"))
 		return stock_hud_find(setting);
-	snprintf(path, sizeof(path), "%s", bundle_tag_name(&bundle->loaded, bundle_index));
+	snprintf(path, sizeof(path), "%s", weapon_path ? weapon_path : "");
 	for (index = 0; path[index]; index++)
 	{
 		path[index] = path[index] == '_' ? ' ' :
@@ -1372,7 +1369,6 @@ static short weapon_stock_hud(
 		if (strstr(path, stock_hud_words[index].word))
 			return stock_hud_find(stock_hud_words[index].value);
 	}
-	weapon = (struct weapon_definition const *)bundle_tag_root(&bundle->loaded, bundle_index);
 	if (weapon->weapon.zoom_level_count > 0)
 	{
 		return stock_hud_find(weapon->weapon.zoom_magnification_maximum >= STOCK_HUD_SNIPER_ZOOM ?
@@ -1380,6 +1376,60 @@ static short weapon_stock_hud(
 	}
 
 	return stock_hud_find(weapon->weapon.magazines.count ? "assault_rifle" : "plasma_rifle");
+}
+
+/* the stock HUD a bundle's weapon is drawn with, as the "hud" setting of
+the profile's tag of that weapon says (whichever bundle has it: an actor
+variant's carries its weapons), or NONE for its own (a weapon the profile
+has no tag of keeps it) */
+static short weapon_stock_hud(
+	struct injected_bundle const *bundle,
+	long bundle_index)
+{
+	long profile = bundle->profile;
+	long weapon_tag = bundle_entry(bundle, bundle_index);
+	char const *setting = weapon_tag == NONE ? "" : port_tag_profiles_tag_option(profile, weapon_tag, "hud");
+
+	return weapon_stock_hud_choose(setting, bundle_tag_name(&bundle->loaded, bundle_index),
+		(struct weapon_definition const *)bundle_tag_root(&bundle->loaded, bundle_index));
+}
+
+/* ---------- each weapon added's own HUD
+
+The HUD each weapon added was made with, noted as the level loads (before a
+stock one is given it): the Tag Editor's HUD row switches a weapon between
+UNIVERSAL, OWN and a stock HUD as it is played (tag_injector_weapon_hud_apply) */
+#define MAXIMUM_WEAPON_HUDS 256
+
+static struct
+{
+	long weapon;
+	long hud;
+} weapon_huds[MAXIMUM_WEAPON_HUDS];
+static long weapon_hud_count;
+
+static long weapon_hud_original(
+	long weapon)
+{
+	long index;
+
+	for (index = 0; index < weapon_hud_count; index++)
+	{
+		if (weapon_huds[index].weapon == weapon)
+			return index;
+	}
+	return NONE;
+}
+
+static void weapon_hud_original_note(
+	long weapon,
+	long hud)
+{
+	if (weapon == NONE || weapon_hud_original(weapon) != NONE || weapon_hud_count >= MAXIMUM_WEAPON_HUDS)
+		return;
+	weapon_huds[weapon_hud_count].weapon = weapon;
+	weapon_huds[weapon_hud_count].hud = hud;
+	weapon_hud_count++;
 }
 
 /* the largest an added bitmap with mipmaps is drawn at (game.tag_injection_textures),
@@ -1442,6 +1492,8 @@ static void weapon_hud_swap(
 	char const *name = bundle_tag_name(&bundle->loaded, bundle_index);
 	long datum;
 
+	/* (its own, kept for the Tag Editor's switching) */
+	weapon_hud_original_note(bundle->datums[bundle_index], reference->index);
 	if (hud == NONE)
 		return;
 	datum = tag_loaded(WEAPON_HUD_INTERFACE_GROUP_TAG, stock_huds[hud].tag);
@@ -2775,6 +2827,137 @@ long tag_injector_tag_in_profile(
 	return found;
 }
 
+/* ---------- a vehicle's drivers
+
+A vehicle taken out of a map brings the map's actors that can drive it, as
+an actor brings the weapons it carries: Forge's BOARDED VEHICLES then has a
+pilot for it (forge_ai.c's forge_ai_actor_drives, which goes by the same
+test). An actor drives a vehicle when its unit's animations have the
+vehicle's driver's seat's label (a Ghost's "G-driver") with something to hold;
+a vehicle whose driver rides out of sight (a Wraith) takes any with driving
+animations */
+#define TAG_INJECTOR_MAXIMUM_DRIVERS 8
+
+static char const *const tag_injector_driver_labels[] = { "G-driver", "W-driver", "B-driver", "S-driver" };
+
+/* the root of the map open's tag a reference names, of the group wanted;
+NULL for none */
+static byte const *menu_tag_root_of(
+	long index,
+	unsigned long group_tag)
+{
+	struct injector_map_header const *header = tag_injector_menu.header;
+	long absolute = (long)(unsigned short)index;
+
+	if (!header || index == NONE || absolute >= header->tag_count || header->instances[absolute].tag_index != index ||
+		(unsigned long)header->instances[absolute].group_tag != group_tag)
+	{
+		return NULL;
+	}
+	return header->instances[absolute].base_address;
+}
+
+/* whether a graph of the map open has a seat of that label, with something to
+hold */
+static boolean menu_graph_has_seat(
+	long graph_index,
+	char const *label)
+{
+	struct animation_graph const *graph =
+		(struct animation_graph const *)menu_tag_root_of(graph_index, ANIMATION_GRAPH_TAG);
+	struct animation_graph_unit_seat const *seats;
+	long index;
+
+	if (!graph || !label || !label[0] || graph->unit_seats.count <= 0 || !graph->unit_seats.address)
+		return FALSE;
+	seats = graph->unit_seats.address;
+	for (index = 0; index < graph->unit_seats.count; index++)
+	{
+		if (!_strnicmp(seats[index].label, label, TAG_STRING_LENGTH) && seats[index].weapon_classes.count > 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* the map open's actors that can drive the vehicle `absolute` (absolute
+indices, at most `maximum`), not those of vehicles' own (a dropship's
+gunner: Forge places none of them). How many */
+static long menu_vehicle_drivers(
+	long absolute,
+	long *drivers,
+	long maximum)
+{
+	struct injector_map_header const *header = tag_injector_menu.header;
+	struct unit_definition const *vehicle;
+	struct unit_seat const *seat;
+	char label[TAG_STRING_LENGTH + 1];
+	boolean hidden;
+	long count = 0;
+	long index;
+
+	if (!header || absolute < 0 || absolute >= header->tag_count ||
+		(unsigned long)header->instances[absolute].group_tag != VEHICLE_GROUP_TAG)
+	{
+		return 0;
+	}
+	vehicle = (struct unit_definition const *)header->instances[absolute].base_address;
+	if (!vehicle || vehicle->unit.seats.count <= 0 || !vehicle->unit.seats.address)
+		return 0;
+	seat = (struct unit_seat const *)vehicle->unit.seats.address;
+	snprintf(label, sizeof(label), "%.*s", TAG_STRING_LENGTH, seat->label);
+	hidden = TEST_FLAG(seat->flags, _unit_seat_invisible_bit) != 0;
+	for (index = 0; index < header->tag_count && count < maximum; index++)
+	{
+		struct actor_variant_definition const *variant;
+		struct object_definition const *unit;
+		long graph;
+		short driver;
+		boolean drives;
+
+		if ((unsigned long)header->instances[index].group_tag != ACTOR_VARIANT_DEFINITION_TAG ||
+			!_strnicmp(menu_tag_name(index), "vehicles\\", 9))
+		{
+			continue;
+		}
+		variant = (struct actor_variant_definition const *)header->instances[index].base_address;
+		unit = variant ? (struct object_definition const *)menu_tag_root_of(variant->unit_reference.index,
+			'bipd') : NULL;
+		if (!unit)
+			continue;
+		graph = unit->object.animation_graph.index;
+		drives = menu_graph_has_seat(graph, label);
+		for (driver = 0; !drives && hidden && driver < (short)NUMBEROF(tag_injector_driver_labels); driver++)
+			drives = menu_graph_has_seat(graph, tag_injector_driver_labels[driver]);
+		if (drives)
+			drivers[count++] = index;
+	}
+	return count;
+}
+
+/* the AI list's row of the map open's actor `absolute`, NONE for none */
+static long menu_ai_row(
+	long absolute)
+{
+	long row;
+
+	for (row = 0; row < tag_injector_menu.tag_counts[_tag_injector_ai]; row++)
+	{
+		if (tag_injector_menu.tags[_tag_injector_ai][row] == absolute)
+			return row;
+	}
+	return NONE;
+}
+
+long tag_injector_vehicle_driver_count(
+	short category,
+	long index)
+{
+	long drivers[TAG_INJECTOR_MAXIMUM_DRIVERS];
+	long absolute = category == _tag_injector_vehicles ? menu_tag(category, index) : NONE;
+
+	return absolute == NONE ? 0 : menu_vehicle_drivers(absolute, drivers, NUMBEROF(drivers));
+}
+
 boolean tag_injector_tag_add(
 	long profile,
 	short category,
@@ -2953,6 +3136,40 @@ boolean tag_injector_tag_add(
 		}
 		if (carried_buffer.bytes)
 			free(carried_buffer.bytes);
+	}
+	/* a vehicle's drivers (menu_vehicle_drivers), each an AI of the profile of
+	its own (with what it carries), unless it has one of that path. Only as
+	the menu adds it (`carried` given): a rebuild from maps adds each tag its
+	instructions name, drivers too */
+	if (added && carried && category == _tag_injector_vehicles)
+	{
+		long drivers[TAG_INJECTOR_MAXIMUM_DRIVERS];
+		long driver_count = menu_vehicle_drivers(absolute, drivers, NUMBEROF(drivers));
+		long driver;
+
+		for (driver = 0; driver < driver_count; driver++)
+		{
+			long row = menu_ai_row(drivers[driver]);
+			char driver_reason[128];
+
+			if (row == NONE || tag_injector_tag_in_profile(profile, _tag_injector_ai, row) != NONE)
+				continue;
+			if (tag_injector_tag_add(profile, _tag_injector_ai, row, NULL, driver_reason, sizeof(driver_reason)))
+			{
+				error(_error_silent, "tag injector: took %s out of %s, which drives %s", menu_tag_name(drivers[driver]),
+					tag_injector_menu.map_name, name);
+				(*carried)++;
+			}
+			else
+			{
+				error(_error_silent, "tag injector: %s, which drives %s, cannot be taken out: %s",
+					menu_tag_name(drivers[driver]), name, driver_reason);
+			}
+			/* (the map read again for each: closed when it could not be) */
+			if (tag_injector_menu.opened == NONE)
+				break;
+		}
+		header = tag_injector_menu.header;
 	}
 	/* a biped's first-person hands, its map's (its globals'): a tag of the
 	profile of its own, as a player's arms (Forge's map settings choose them
@@ -4953,6 +5170,99 @@ long tag_injector_profile_tag_of(
 	return tag;
 }
 
+/* the profile's tag (in *profile_found) a weapon of the level is, the
+level's profile's or its saved map's bake's; NONE for none */
+static long weapon_profile_tag(
+	long datum,
+	long *profile_found)
+{
+	long profile = tag_injector_level_profile();
+	long tag = profile == NONE ? NONE : tag_injector_profile_tag_of(profile, datum);
+
+	if (tag == NONE && tag_injector_level_baked_profile() != NONE)
+	{
+		profile = tag_injector_level_baked_profile();
+		tag = tag_injector_profile_tag_of(profile, datum);
+	}
+	*profile_found = profile;
+	return tag;
+}
+
+/* (each weapon's HUD mode, looked up again each half second, or as the Tag
+Editor changes it) */
+static struct
+{
+	long weapon;
+	short mode;
+	unsigned long when;
+} weapon_hud_modes[8];
+static long weapon_hud_modes_next;
+
+short tag_injector_weapon_hud_mode(
+	long datum)
+{
+	unsigned long now = system_milliseconds();
+	long profile;
+	long tag;
+	long index;
+	char const *setting;
+	short mode;
+
+	if (datum == NONE)
+		return _tag_injector_hud_level;
+	for (index = 0; index < (long)NUMBEROF(weapon_hud_modes); index++)
+	{
+		if (weapon_hud_modes[index].weapon == datum && now - weapon_hud_modes[index].when < 500)
+			return weapon_hud_modes[index].mode;
+	}
+	tag = weapon_profile_tag(datum, &profile);
+	setting = tag == NONE ? "" : port_tag_profiles_tag_option(profile, tag, "hud");
+	if (tag == NONE || port_tag_profiles_tag_is_stock(profile, tag))
+		mode = _tag_injector_hud_level;
+	else if (!setting[0] || !strcmp(setting, "universal"))
+		mode = _tag_injector_hud_universal;
+	else if (!strcmp(setting, "own"))
+		mode = _tag_injector_hud_own;
+	else
+		mode = _tag_injector_hud_stock;
+	index = weapon_hud_modes_next++ % (long)NUMBEROF(weapon_hud_modes);
+	weapon_hud_modes[index].weapon = datum;
+	weapon_hud_modes[index].mode = mode;
+	weapon_hud_modes[index].when = now;
+	return mode;
+}
+
+boolean tag_injector_weapon_hud_apply(
+	long datum)
+{
+	long profile;
+	long tag = weapon_profile_tag(datum, &profile);
+	struct weapon_definition *weapon = datum == NONE ? NULL :
+		(struct weapon_definition *)tag_get(WEAPON_DEFINITION_TAG, datum);
+	struct tag_reference *reference;
+	long original = weapon_hud_original(datum);
+	long hud_datum = NONE;
+	short hud;
+
+	if (!weapon || tag == NONE || original == NONE)
+		return TRUE;
+	reference = &weapon->weapon.interface_definition.hud_interface;
+	hud = weapon_stock_hud_choose(port_tag_profiles_tag_option(profile, tag, "hud"), tag_get_name(datum), weapon);
+	if (hud != NONE)
+		hud_datum = tag_loaded(WEAPON_HUD_INTERFACE_GROUP_TAG, stock_huds[hud].tag);
+	/* (a stock HUD the level has not got: its own till the level loads
+	again, which reads it from its map) */
+	if (hud_datum == NONE)
+		hud_datum = weapon_huds[original].hud;
+	reference->group_tag = WEAPON_HUD_INTERFACE_GROUP_TAG;
+	reference->index = hud_datum;
+	reference->name = hud_datum == NONE ? reference->name : tag_get_name(hud_datum);
+	reference->name_length = reference->name ? (long)strlen(reference->name) : 0;
+	/* (the mode looked up again now) */
+	memset(weapon_hud_modes, 0, sizeof(weapon_hud_modes));
+	return hud == NONE || hud_datum != weapon_huds[original].hud;
+}
+
 /* the campaign's weapons a profile can name as stock tags (the
 randomizer's weapons, and the actors' fuel rod and energy sword) */
 static struct
@@ -5819,6 +6129,8 @@ void tag_injector_tags_unloaded(
 	tag_injector_level.injected_count = 0;
 	tag_injector_level.sources[0] = tag_injector_level.sources[1] = tag_injector_level.sources[2] = NONE;
 	stock_wanted_count = 0;
+	weapon_hud_count = 0;
+	memset(weapon_hud_modes, 0, sizeof(weapon_hud_modes));
 	tag_injector_level.bitmaps_added = FALSE;
 	tag_injector_level.bundles_read = FALSE;
 	tag_injector_level.read_profile = NONE;

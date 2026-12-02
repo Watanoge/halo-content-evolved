@@ -326,14 +326,28 @@ void social_account_name_take(
 /* the Tag Injector's profiles made here: this account's, by its public id
 (the answer's account.publicId: none from a server before it, the profiles
 then of no owner yet) */
+/* (the account's publish power, account.publishPower: "file" lets its Tag
+Injector profiles' files be sent, UPLOAD FILES; any other, recipes alone) */
+static boolean social_publish_power_files;
+
 static void social_tag_profiles_owner(
 	char const *answer)
 {
 	char public_id[SOCIAL_CODE_SIZE + 8];
+	char power[16];
 
 	social_answer_text(answer, "account.publicId", public_id, sizeof(public_id));
 	if (public_id[0])
 		port_tag_profiles_owner_set(public_id, social.code);
+	social_answer_text(answer, "account.publishPower", power, sizeof(power));
+	if (power[0])
+		social_publish_power_files = !strcmp(power, "file");
+}
+
+boolean social_publish_power_file(
+	void)
+{
+	return social_publish_power_files;
 }
 
 boolean social_account_code_take(

@@ -8,6 +8,7 @@
 #include "social_chat.h"
 #include "tag_rebuild.h"
 #include "tag_publish.h"
+#include "tag_files_upload.h"
 #include "profile_pictures.h"
 #include "../src/community_net.h"
 #include "../src/server_json.h"
@@ -998,6 +999,9 @@ void tag_publish_tick(
 	void)
 {
 	unsigned long now = system_milliseconds();
+
+	/* (UPLOAD FILES' parts: tag_files_upload.c) */
+	tag_files_upload_tick();
 
 	if (!publish_online())
 		return;

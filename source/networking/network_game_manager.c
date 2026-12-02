@@ -828,6 +828,14 @@ boolean network_game_create_game_objects(
 		/* port: and its PC options */
 		game_set_game_variant_options(&game->variant_options);
 	}
+	else
+	{
+		/* port: a game with no engine (co-op) plays none. The variant of the
+		game before (a Slayer match's) was left set, its engine ran on the
+		campaign level, and co-op (network_coop_active: no engine running)
+		was off: no cutscene skip, kills counted, Slayer's postgame */
+		game_set_game_variant(NULL);
+	}
 
 	if (game_load(&options))
 	{

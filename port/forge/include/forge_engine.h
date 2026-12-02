@@ -331,6 +331,10 @@ struct forge_live_instance
 	collides with it (forge_3d_no_collision_*); saved as OBJECT_NO_COLLISION,
 	sent as !FK: */
 	uint8_t no_collision;
+	/* FINE TUNE's LOCK IN PLACE: Forge mode never picks it up (only FINE
+	TUNE's POSITION and ROTATION move it) till it is unlocked
+	(forge_3d_lock_apply); saved as a FORGE_LOCK| line, sent as !FL: */
+	uint8_t locked;
 	/* a placed door's Object Settings OPENS (FORGE_DOOR_*: AUTOMATIC, ALWAYS
 	CLOSED, the CLOSED ONLY of before, ALWAYS OPEN, ON EVENT), and ON EVENT's
 	states before and after its event (door_states: FORGE_DOOR_STATE_* in two
@@ -622,6 +626,9 @@ spawn of a vehicle, its PILOT any actor that can drive it */
 #define FORGE_AI_VEHICLE_PATH "forge_vehicle\\"
 int forge_ai_vehicle_count(void);
 char const *forge_ai_vehicle_name(int vehicle);
+/* whether a BOARDED VEHICLE is a Tag Injector profile's (after Forge's own
+Ghost and Wraith, the level's profiles' vehicles, sorted by name) */
+int forge_ai_vehicle_from_profile(int vehicle);
 /* a BOARDED VEHICLES row's vehicle tag (its path FORGE_AI_VEHICLE_PATH's), NONE when not read */
 long forge_ai_vehicle_row_tag(char const *path);
 #define FORGE_AI_RANDOM_RANK 0x8000u

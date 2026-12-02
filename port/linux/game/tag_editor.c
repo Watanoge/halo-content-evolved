@@ -284,6 +284,9 @@ enum editor_option
 	/* the stock weapon type's animations a player holds it with (3rd
 	person's) */
 	_option_third_person,
+	/* how its HUD is drawn: UNIVERSAL, its OWN or a stock weapon's (the HUD
+	list's first row; tag_injector_weapon_hud_mode) */
+	_option_hud,
 	NUMBER_OF_EDITOR_OPTIONS
 };
 
@@ -604,6 +607,14 @@ static struct option_choice const class_choices[] =
 	{ "none", "NONE" },
 };
 static struct option_choice const pickup_choices[] = { { "", "ICON" }, { "text", "TEXT" } };
+/* (the Tag Injector's "hud" setting's: tag_injector.c's stock_huds) */
+static struct option_choice const hud_choices[] =
+{
+	{ "", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
+	{ "pistol", "PISTOL" }, { "sniper_rifle", "SNIPER RIFLE" }, { "rocket_launcher", "ROCKET LAUNCHER" },
+	{ "shotgun", "SHOTGUN" }, { "flamethrower", "FLAMETHROWER" }, { "plasma_rifle", "PLASMA RIFLE" },
+	{ "plasma_pistol", "PLASMA PISTOL" }, { "needler", "NEEDLER" },
+};
 /* (the stock weapons' labels, which the game's player bipeds are animated
 holding) */
 static struct option_choice const third_person_choices[] =
@@ -632,6 +643,8 @@ static struct
 		pickup_choices, (short)NUMBEROF(pickup_choices) },
 	{ "third_person", "Animations", "The stock weapon a player is seen holding it as. AUTO: its own, else the "
 		"nearest the player has. A: AUTO.", third_person_choices, (short)NUMBEROF(third_person_choices) },
+	{ "hud", "HUD", "UNIVERSAL: ammo and heat as words, its crosshairs its own. OWN: its map's HUD, its parts "
+		"moved below. A stock weapon's. A: UNIVERSAL.", hud_choices, (short)NUMBEROF(hud_choices) },
 };
 
 /* each typing's key in the profile, and its words over the game */
@@ -719,6 +732,13 @@ static void option_set(
 	snprintf(status, status_size, "%s: %s", editor_options[option].label, editor_options[option].choices[choice].shown);
 	if (option == _option_third_person)
 		third_person_changed();
+	/* (the HUD drawn as it says now: a stock one the level has not got is
+	read as it loads again) */
+	if (option == _option_hud && !tag_injector_weapon_hud_apply(context->weapon))
+	{
+		snprintf(status, status_size, "HUD: %s from the next level (this one has not got it); its own till then",
+			editor_options[option].choices[choice].shown);
+	}
 }
 
 /* a setting typed over the game (as a HUD element is moved), from what it
@@ -2228,6 +2248,11 @@ static short page_rows(
 	{
 		short trigger_index;
 
+		/* (how it is drawn first; its own HUD's parts only when it is) */
+		row_add(rows, &count, _tag_editor_row_value, _action_option, _option_hud, 0, 0, NULL,
+			editor_options[_option_hud].label);
+		if (strcmp(editor_options[_option_hud].choices[option_value(context, _option_hud)].value, "own"))
+			return count;
 		/* (its HUD, and each parent HUD it draws too) */
 		for (trigger_index = 0; trigger_index < weapon_hud_levels(context->weapon); trigger_index++)
 		{

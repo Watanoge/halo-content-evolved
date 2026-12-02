@@ -2718,6 +2718,8 @@ void forge_3d_saved_markers_clear(void)
 {
 	s_saved_sp_scen = NULL;
 	s_saved_nf_scen = NULL;
+	/* (and its locks: forge_3d_saved_locks_parse) */
+	forge_3d_saved_locks_parse(NULL);
 }
 
 /* a saved map's spawns and flags in the level loading's scenario, as it is
@@ -6334,6 +6336,192 @@ static void forge_3d_no_collision_update(void)
 	}
 }
 
+/* ---------- LOCK IN PLACE
+
+FINE TUNE's LOCK IN PLACE: a locked object is not picked up by Forge mode's
+grab (FINE TUNE's POSITION and ROTATION still move it) till it is unlocked
+there. Any object Forge tracks can be locked: one placed, the map's own, a
+spawn, a flag, a marker. A save writes a FORGE_LOCK|group|x|y|z|path line for
+each (forge_3d_lock_lines); a level of the map keeps them (forge_3d_saved_locks_parse)
+till the object at that place is tracked (placed as the save is read, or a
+map's own object adopted as it is first pointed at), which is then locked */
+#define FORGE_MAX_SAVED_LOCKS 512
+/* (how far from the saved place an object may have settled: a vehicle drops
+onto the ground as the level begins) */
+#define FORGE_SAVED_LOCK_RADIUS 0.5f
+
+struct forge_saved_lock
+{
+	uint32_t group_tag;
+	float x, y, z;
+	char tag_path[FORGE_TAG_PATH_MAX];
+};
+
+static struct forge_saved_lock s_saved_locks[FORGE_MAX_SAVED_LOCKS];
+static int s_saved_lock_count;
+
+/* a lock set (FINE TUNE's row, a peer's !FL:, a saved map's FORGE_LOCK|) */
+void forge_3d_lock_apply(int32_t live_idx, int locked)
+{
+	if (live_idx < 0 || live_idx >= g_forge.live_instance_count || !g_forge.live_instances[live_idx].active)
+		return;
+	g_forge.live_instances[live_idx].locked = (uint8_t)(locked != 0);
+}
+
+/* the saved lock for `inst`, its index in s_saved_locks, -1 for none */
+static int forge_saved_lock_find(uint32_t group_tag, char const *tag_path, float x, float y, float z)
+{
+	int i;
+
+	for (i = 0; i < s_saved_lock_count; i++)
+	{
+		struct forge_saved_lock const *l = &s_saved_locks[i];
+		float dx = l->x - x, dy = l->y - y, dz = l->z - z;
+
+		if (l->group_tag != group_tag)
+			continue;
+		if (l->tag_path[0] && tag_path && tag_path[0] && _stricmp(l->tag_path, tag_path) != 0)
+			continue;
+		if (dx * dx + dy * dy + dz * dz <= FORGE_SAVED_LOCK_RADIUS * FORGE_SAVED_LOCK_RADIUS)
+			return i;
+	}
+	return -1;
+}
+
+/* a tracked object a saved lock names: locked, and the lock taken */
+static void forge_saved_lock_match(int32_t live_idx)
+{
+	struct forge_live_instance *inst;
+	int found;
+
+	if (s_saved_lock_count <= 0 || live_idx < 0 || live_idx >= g_forge.live_instance_count)
+		return;
+	inst = &g_forge.live_instances[live_idx];
+	if (!inst->active || inst->locked)
+		return;
+	found = forge_saved_lock_find(inst->group_tag, inst->tag_path, inst->x, inst->y, inst->z);
+	if (found < 0)
+		return;
+	inst->locked = 1;
+	s_saved_locks[found] = s_saved_locks[--s_saved_lock_count];
+}
+
+/* each frame: what was tracked since, matched against the saved locks left */
+static void forge_saved_locks_update(void)
+{
+	static int32_t s_matched_count;
+	int32_t i;
+
+	if (s_saved_lock_count <= 0)
+	{
+		s_matched_count = g_forge.live_instance_count;
+		return;
+	}
+	/* (all again when the list shrank: a new level's) */
+	if (s_matched_count > g_forge.live_instance_count)
+		s_matched_count = 0;
+	for (i = s_matched_count; i < g_forge.live_instance_count; i++)
+		forge_saved_lock_match(i);
+	s_matched_count = g_forge.live_instance_count;
+}
+
+/* whether the object `object_index` (pointed at) is locked: its live
+instance's, or, a map's own not tracked yet, a saved lock at its place */
+static int forge_object_locked(int32_t live_idx, long object_index)
+{
+	int32_t i;
+	struct object_datum *obj;
+
+	if (live_idx >= 0 && live_idx < g_forge.live_instance_count)
+		return g_forge.live_instances[live_idx].active && g_forge.live_instances[live_idx].locked;
+	if (object_index == NONE)
+		return 0;
+	for (i = 0; i < g_forge.live_instance_count; i++)
+	{
+		if (g_forge.live_instances[i].active && g_forge.live_instances[i].object_index == object_index)
+			return g_forge.live_instances[i].locked;
+	}
+	obj = forge_valid_object_get(object_index);
+	if (!obj || obj->definition_index == NONE || s_saved_lock_count <= 0)
+		return 0;
+	return forge_saved_lock_find((uint32_t)tag_get_group_tag(obj->definition_index), tag_get_name(obj->definition_index),
+		obj->object.position.x, obj->object.position.y, obj->object.position.z) >= 0;
+}
+
+/* the FORGE_LOCK| lines of a save: each locked object's, and each saved lock
+of the level not matched yet (its object not pointed at this time). Their
+length */
+int forge_3d_lock_lines(char *text, unsigned long text_size)
+{
+	unsigned long length = 0;
+	int32_t i;
+
+	if (!text || text_size < 2)
+		return 0;
+	text[0] = 0;
+	for (i = 0; i < g_forge.live_instance_count + s_saved_lock_count; i++)
+	{
+		uint32_t group_tag;
+		float x, y, z;
+		char const *path;
+		int n;
+
+		if (i < g_forge.live_instance_count)
+		{
+			struct forge_live_instance const *inst = &g_forge.live_instances[i];
+
+			if (!inst->active || !inst->locked)
+				continue;
+			group_tag = inst->group_tag;
+			x = inst->x;
+			y = inst->y;
+			z = inst->z;
+			path = inst->tag_path;
+		}
+		else
+		{
+			struct forge_saved_lock const *l = &s_saved_locks[i - g_forge.live_instance_count];
+
+			group_tag = l->group_tag;
+			x = l->x;
+			y = l->y;
+			z = l->z;
+			path = l->tag_path;
+		}
+		n = snprintf(text + length, text_size - length, "FORGE_LOCK|%08X|%.4f|%.4f|%.4f|%s\r\n", (unsigned)group_tag,
+			(double)x, (double)y, (double)z, path ? path : "");
+		if (n < 0 || (unsigned long)n >= text_size - length)
+		{
+			text[length] = 0;
+			break;
+		}
+		length += (unsigned long)n;
+	}
+	return (int)length;
+}
+
+/* a saved map's FORGE_LOCK| lines, kept till their objects are tracked (a
+level that is no saved map's: forge_3d_saved_markers_clear, none) */
+void forge_3d_saved_locks_parse(char const *text)
+{
+	char const *cur = text;
+
+	s_saved_lock_count = 0;
+	while (cur && (cur = strstr(cur, "FORGE_LOCK|")) != NULL && s_saved_lock_count < FORGE_MAX_SAVED_LOCKS)
+	{
+		struct forge_saved_lock *l = &s_saved_locks[s_saved_lock_count];
+		unsigned int group = 0;
+
+		l->tag_path[0] = 0;
+		if (sscanf(cur + 11, "%x|%f|%f|%f|%255[^\r\n]", &group, &l->x, &l->y, &l->z, l->tag_path) >= 4)
+		{
+			l->group_tag = group;
+			s_saved_lock_count++;
+		}
+		cur += 11;
+	}
+}
+
 /* a live instance's door: its machine, when its tag is a door's (type 0,
 which opens as players come near), else NULL */
 static struct machine_datum *forge_door_machine(struct forge_live_instance const *inst)
@@ -8763,14 +8951,17 @@ static void forge_props_restore(int32_t live_idx, struct forge_props_snapshot co
 
 /* ---------- FINE TUNE
 
-An object's Object Settings' FINE TUNE button opens a page of X, Y, Z, YAW,
-PITCH and ROLL, each stepped left and right (held, again and again) by MAP
-SETTINGS' FINE MOVE STEP (world units, on the world's axes) and FINE ROTATE
-STEP (degrees, the object's own turns), then BACK. A mouse clicks a value's
-left or right half. An object held is let go where it is first, and stays
-picked, so the Monitor's aim no longer moves it. Each step goes to the others
-as any move does; the last, as the settings close (forge_settings_selection_end,
-one step of the undo history) */
+An object's Object Settings' FINE TUNE button opens FINE TUNE's first page:
+POSITION and ROTATION (each a page of its own) and LOCK IN PLACE (ON: Forge
+mode's grab never picks the object up, forge_3d_lock_apply), then BACK.
+POSITION's page has X, Y and Z, ROTATION's YAW, PITCH and ROLL, each stepped
+left and right (held, again and again) by MAP SETTINGS' FINE MOVE STEP (world
+units, on the world's axes) and FINE ROTATE STEP (degrees, the object's own
+turns), then BACK to the first page. A mouse clicks a value's left or right
+half. An object held is let go where it is first, and stays picked, so the
+Monitor's aim no longer moves it. Each step goes to the others as any move
+does; the last, as the settings close (forge_settings_selection_end, one step
+of the undo history) */
 enum
 {
 	_forge_fine_x = 0,
@@ -8781,6 +8972,27 @@ enum
 	_forge_fine_roll,
 	NUMBER_OF_FORGE_FINE_ROWS
 };
+
+/* (s_props_fine_open: its pages) */
+enum
+{
+	_forge_fine_page_closed = 0,
+	_forge_fine_page_menu,
+	_forge_fine_page_position,
+	_forge_fine_page_rotation
+};
+
+/* (the first page's rows) */
+enum
+{
+	_forge_fine_menu_position = 0,
+	_forge_fine_menu_rotation,
+	_forge_fine_menu_lock,
+	NUMBER_OF_FORGE_FINE_MENU_ROWS
+};
+
+/* (each page has three rows, then BACK) */
+#define FORGE_FINE_PAGE_ROWS 3
 
 /* (a step left or right held: again after FORGE_FINE_REPEAT_DELAY_MS, then
 each FORGE_FINE_REPEAT_MS) */
@@ -8804,7 +9016,16 @@ static float forge_fine_angle_wrap(float angle)
 	return angle;
 }
 
-/* FINE TUNE's page opened on the object whose settings are open */
+/* whether the object whose settings are open is locked in place */
+static int forge_props_locked(void)
+{
+	int32_t live_idx = g_forge.grabbed_live_index;
+
+	return live_idx >= 0 && live_idx < g_forge.live_instance_count && g_forge.live_instances[live_idx].active &&
+		g_forge.live_instances[live_idx].locked;
+}
+
+/* FINE TUNE's first page opened on the object whose settings are open */
 static int forge_fine_tune_open(void)
 {
 	int32_t live_idx = g_forge.grabbed_live_index;
@@ -8823,23 +9044,60 @@ static int forge_fine_tune_open(void)
 		forge_select_instance(live_idx);
 		g_forge.grabbed_for_settings = 1;
 	}
-	s_props_fine_open = 1;
+	s_props_fine_open = _forge_fine_page_menu;
 	s_fine_hold_dir = 0;
 	g_forge.props_cursor = 0;
 	return 1;
 }
 
+/* FINE TUNE's page's title */
+static char const *forge_fine_tune_title(void)
+{
+	return s_props_fine_open == _forge_fine_page_position ? "FINE TUNE: POSITION" :
+		s_props_fine_open == _forge_fine_page_rotation ? "FINE TUNE: ROTATION" : "FINE TUNE";
+}
+
+/* whether a row of FINE TUNE's page is a page's button (POSITION, ROTATION) */
+static int forge_fine_tune_row_is_page(int row)
+{
+	return s_props_fine_open == _forge_fine_page_menu &&
+		(row == _forge_fine_menu_position || row == _forge_fine_menu_rotation);
+}
+
+/* a row of FINE TUNE's page on show: its label and value */
 static void forge_fine_tune_row_text(int row, char *label, size_t label_size, char *value, size_t value_size)
 {
 	struct forge_live_instance const *inst = &g_forge.live_instances[g_forge.grabbed_live_index];
 	static char const *const names[NUMBER_OF_FORGE_FINE_ROWS] = { "X:", "Y:", "Z:", "YAW:", "PITCH:", "ROLL:" };
+	int fine_row;
 
 	label[0] = 0;
 	value[0] = 0;
-	if (row < 0 || row >= NUMBER_OF_FORGE_FINE_ROWS)
+	if (row < 0 || row >= FORGE_FINE_PAGE_ROWS)
 		return;
-	snprintf(label, label_size, "%s", names[row]);
-	switch (row)
+	if (s_props_fine_open == _forge_fine_page_menu)
+	{
+		switch (row)
+		{
+		case _forge_fine_menu_position:
+			snprintf(label, label_size, "POSITION");
+			snprintf(value, value_size, "%.1f %.1f %.1f", (double)inst->x, (double)inst->y, (double)inst->z);
+			break;
+		case _forge_fine_menu_rotation:
+			snprintf(label, label_size, "ROTATION");
+			snprintf(value, value_size, "%.0f %.0f %.0f", (double)(inst->yaw / FORGE_FINE_DEGREES),
+				(double)(inst->pitch / FORGE_FINE_DEGREES), (double)(inst->roll / FORGE_FINE_DEGREES));
+			break;
+		case _forge_fine_menu_lock:
+			snprintf(label, label_size, "LOCK IN PLACE:");
+			snprintf(value, value_size, "%s", inst->locked ? "ON" : "OFF");
+			break;
+		}
+		return;
+	}
+	fine_row = row + (s_props_fine_open == _forge_fine_page_rotation ? _forge_fine_yaw : _forge_fine_x);
+	snprintf(label, label_size, "%s", names[fine_row]);
+	switch (fine_row)
 	{
 	case _forge_fine_x: snprintf(value, value_size, "%.3f", (double)inst->x); break;
 	case _forge_fine_y: snprintf(value, value_size, "%.3f", (double)inst->y); break;
@@ -8850,8 +9108,8 @@ static void forge_fine_tune_row_text(int row, char *label, size_t label_size, ch
 	}
 }
 
-/* one step of a row of FINE TUNE's, `dir` -1 or 1 */
-static void forge_fine_tune_step(int row, int dir)
+/* one step of a value of FINE TUNE's (_forge_fine_x...), `dir` -1 or 1 */
+static void forge_fine_tune_step(int fine_row, int dir)
 {
 	int32_t live_idx = g_forge.grabbed_live_index;
 	struct forge_live_instance *inst;
@@ -8869,7 +9127,7 @@ static void forge_fine_tune_step(int row, int dir)
 	yaw = inst->yaw;
 	pitch = inst->pitch;
 	roll = inst->roll;
-	switch (row)
+	switch (fine_row)
 	{
 	case _forge_fine_x: x += move; break;
 	case _forge_fine_y: y += move; break;
@@ -8884,14 +9142,44 @@ static void forge_fine_tune_step(int row, int dir)
 	g_forge.grab_yaw = inst->yaw;
 	g_forge.grab_pitch = inst->pitch;
 	g_forge.grab_roll = inst->roll;
-	forge_fine_tune_row_text(row, label, sizeof(label), value, sizeof(value));
+	forge_fine_tune_row_text(fine_row % FORGE_FINE_PAGE_ROWS, label, sizeof(label), value, sizeof(value));
 	forge_set_status("%s %s", label, value);
 }
 
-/* FINE TUNE's page's input: the arrows, a step held, BACK */
+/* LOCK IN PLACE switched on the object whose settings are open */
+static void forge_fine_tune_lock_toggle(void)
+{
+	int32_t live_idx = g_forge.grabbed_live_index;
+	int locked;
+
+	if (live_idx < 0 || live_idx >= g_forge.live_instance_count || !g_forge.live_instances[live_idx].active)
+		return;
+	locked = !g_forge.live_instances[live_idx].locked;
+	forge_3d_lock_apply(live_idx, locked);
+	if (forge_is_multiplayer_session())
+		forge_network_send_lock(live_idx, locked);
+	forge_set_status(locked ? "Locked in place: only FINE TUNE moves it" : "Unlocked: it can be picked up again");
+}
+
+/* FINE TUNE back a page: a value page to the first, on its row; the first
+closes (the caller puts the cursor on the FINE TUNE button) */
+static void forge_fine_tune_back(void)
+{
+	s_fine_hold_dir = 0;
+	if (s_props_fine_open == _forge_fine_page_position || s_props_fine_open == _forge_fine_page_rotation)
+	{
+		g_forge.props_cursor = s_props_fine_open == _forge_fine_page_rotation ? _forge_fine_menu_rotation :
+			_forge_fine_menu_position;
+		s_props_fine_open = _forge_fine_page_menu;
+		return;
+	}
+	s_props_fine_open = _forge_fine_page_closed;
+}
+
+/* FINE TUNE's page's input: the arrows, a step held, a page opened, BACK */
 static void forge_fine_tune_input(int up, int down, int left_held, int right_held, int dir, int enter)
 {
-	int back_row = NUMBER_OF_FORGE_FINE_ROWS;
+	int back_row = FORGE_FINE_PAGE_ROWS;
 	uint32_t now = (uint32_t)system_milliseconds();
 	int held = left_held ? -1 : right_held ? 1 : 0;
 
@@ -8905,7 +9193,27 @@ static void forge_fine_tune_input(int up, int down, int left_held, int right_hel
 	{
 		s_fine_hold_dir = 0;
 		if (enter)
-			s_props_fine_open = 0;
+			forge_fine_tune_back();
+		return;
+	}
+	/* (the first page: a page opened, the lock switched) */
+	if (s_props_fine_open == _forge_fine_page_menu)
+	{
+		s_fine_hold_dir = 0;
+		if (enter && g_forge.props_cursor == _forge_fine_menu_position)
+		{
+			s_props_fine_open = _forge_fine_page_position;
+			g_forge.props_cursor = 0;
+		}
+		else if (enter && g_forge.props_cursor == _forge_fine_menu_rotation)
+		{
+			s_props_fine_open = _forge_fine_page_rotation;
+			g_forge.props_cursor = 0;
+		}
+		else if (dir && g_forge.props_cursor == _forge_fine_menu_lock)
+		{
+			forge_fine_tune_lock_toggle();
+		}
 		return;
 	}
 	/* (held past the delay: again, at the repeat's pace) */
@@ -8924,7 +9232,10 @@ static void forge_fine_tune_input(int up, int down, int left_held, int right_hel
 		s_fine_repeat_ms = now;
 	}
 	if (dir)
-		forge_fine_tune_step(g_forge.props_cursor, dir);
+	{
+		forge_fine_tune_step(g_forge.props_cursor +
+			(s_props_fine_open == _forge_fine_page_rotation ? _forge_fine_yaw : _forge_fine_x), dir);
+	}
 }
 
 /* the properties back as forge_props_open found them, which stay open */
@@ -9405,6 +9716,8 @@ void forge_3d_update(float dt)
 	forge_sections_update();
 	/* (the scenery with COLLISION off, the same) */
 	forge_3d_no_collision_update();
+	/* (a saved map's locks, on what was tracked since) */
+	forge_saved_locks_update();
 	/* (the doors that open CLOSED ONLY, the same) */
 	forge_3d_closed_door_update();
 	/* (the AI spawns' CLOAKED and HEIGHT, in a match of the map too: forge_ai.c) */
@@ -9921,8 +10234,10 @@ void forge_3d_update(float dt)
 			any page of the panel's own under it) */
 			if (modal_before_hotkeys == _forge_modal_object_properties && s_props_fine_open)
 			{
-				s_props_fine_open = 0;
-				g_forge.props_cursor = 0x7FFF;
+				/* (a value page back to FINE TUNE's first; that one closes) */
+				forge_fine_tune_back();
+				if (!s_props_fine_open)
+					g_forge.props_cursor = 0x7FFF;
 			}
 			/* (out of an AI spawn's UNIT/SPAWN/GOAL page, to its first page,
 			on the row it was opened from) */
@@ -10486,7 +10801,8 @@ void forge_3d_update(float dt)
 		int props_fine = max_props_row + 3;
 		int dir = (cur_left && !prev_left) ? -1 : ((cur_right && !prev_right) || (cur_enter && !prev_enter) ? 1 : 0);
 
-		/* FINE TUNE: its page of X, Y, Z, YAW, PITCH and ROLL, then BACK */
+		/* FINE TUNE: its first page (POSITION, ROTATION, LOCK IN PLACE) and
+		its pages of X, Y, Z and of YAW, PITCH, ROLL, each then BACK */
 		if (s_props_fine_open)
 		{
 			forge_fine_tune_input(cur_up && !prev_up, cur_down && !prev_down, cur_left, cur_right, dir,
@@ -11996,6 +12312,7 @@ void forge_3d_update(float dt)
 			}
 			if (look_idx >= 0)
 			{
+				forge_saved_lock_match(look_idx);
 				forge_select_instance(look_idx);
 				g_forge.grabbed_for_settings = 1;
 				forge_props_open();
@@ -12028,7 +12345,16 @@ void forge_3d_update(float dt)
 					best = adopt_default_scenario_object(g_forge.hovered_object_index);
 				}
 
+				/* (a map's own just adopted: its saved lock, if any, now) */
 				if (best >= 0)
+					forge_saved_lock_match(best);
+				/* (LOCK IN PLACE: not picked up, its settings say how to undo it) */
+				if (best >= 0 && g_forge.live_instances[best].locked)
+				{
+					forge_set_status("'%s' is locked in place: Object Settings > FINE TUNE unlocks it",
+						g_forge.live_instances[best].tag_path[0] ? g_forge.live_instances[best].tag_path : "This object");
+				}
+				else if (best >= 0)
 				{
 					struct forge_live_instance *inst = &g_forge.live_instances[best];
 					struct object_datum *obj = forge_valid_object_get(inst->object_index);
@@ -12997,9 +13323,16 @@ void forge_3d_draw_hud(
 				s_map_settings_hold_fraction <= 0.0f)
 			{
 				char upper_lbl[96];
+				/* (locked in place: no grab offered, and said so) */
+				int hover_locked = forge_object_locked(g_forge.hovered_live_index, g_forge.hovered_object_index);
+
 				format_clean_uppercase_item_name(g_forge.hovered_object_label, upper_lbl, sizeof(upper_lbl));
-				snprintf(buf, sizeof(buf), "%s %s   %s SETTINGS   %s COPY", p_click, upper_lbl, p_look_settings, p_copy);
-				draw_ce_menu_str_box(0, font_index, (short)(cx - 180), (short)(cy + 16), (short)(cx + 180), (short)(cy + 42), 2, buf, 0xFFFFFFFFu);
+				if (hover_locked)
+					snprintf(buf, sizeof(buf), "%s (LOCKED)   %s SETTINGS   %s COPY", upper_lbl, p_look_settings, p_copy);
+				else
+					snprintf(buf, sizeof(buf), "%s %s   %s SETTINGS   %s COPY", p_click, upper_lbl, p_look_settings, p_copy);
+				draw_ce_menu_str_box(0, font_index, (short)(cx - 180), (short)(cy + 16), (short)(cx + 180), (short)(cy + 42), 2, buf,
+					hover_locked ? 0xFFFFC72Cu : 0xFFFFFFFFu);
 			}
 
 			/* Top-Right Forge Mode Status & Budget Box (positioned right below the health/shield HUD,
@@ -13212,7 +13545,7 @@ void forge_3d_draw_hud(
 			int event_row_count = is_event ? forge_event_rows(g_forge.grabbed_live_index, event_rows) : 0;
 			/* (a drop point's FACTIONS TO SPAWN page: its three, then BACK alone) */
 			int factions_page = is_zone && s_props_factions_open;
-			/* (FINE TUNE's page: its six, then BACK alone) */
+			/* (FINE TUNE's pages: three rows, then BACK alone) */
 			int fine_page = s_props_fine_open;
 			int row_count_base = factions_page ? 3 : is_event ? event_row_count : is_volume ? volume_row_count :
 				is_ai_route ? route_row_count :
@@ -13226,7 +13559,7 @@ void forge_3d_draw_hud(
 			int event_bind_row = factions_page || is_event || is_volume || is_ai_route || is_ai_spawn || is_tele ||
 				is_zone || is_route_point || is_ff_spawn ? -1 : forge_props_event_row(inst, row_count_base - 1);
 			int respawn_row = forge_props_respawn_row(inst, event_bind_row);
-			int row_count = fine_page ? NUMBER_OF_FORGE_FINE_ROWS :
+			int row_count = fine_page ? FORGE_FINE_PAGE_ROWS :
 				respawn_row >= 0 ? respawn_row + 1 : event_bind_row >= 0 ? event_bind_row + 1 : row_count_base;
 			/* (FINE TUNE's button, over DONE and UNDO, but on a page) */
 			int fine_button = !fine_page && !factions_page;
@@ -13245,7 +13578,7 @@ void forge_3d_draw_hud(
 			draw_ce_pause_box(px0, py0, box_w, box_h, 1);
 
 			draw_ce_menu_str(1, font_index, (short)(px0 + 14), (short)(py0 + 4),
-				fine_page ? "FINE TUNE" : factions_page ? "FACTIONS TO SPAWN" : is_event ? "EVENT" :
+				fine_page ? forge_fine_tune_title() : factions_page ? "FACTIONS TO SPAWN" : is_event ? "EVENT" :
 					is_volume ? forge_volume_panel_title(g_forge.grabbed_live_index) :
 					is_ai_route ? forge_ai_route_panel_title(g_forge.grabbed_live_index) :
 					is_ai_spawn ? forge_ai_spawn_panel_title(g_forge.grabbed_live_index) :
@@ -13253,6 +13586,12 @@ void forge_3d_draw_hud(
 					(is_route_point ? "DROPSHIP ROUTE" : (is_zone ? "ENEMY DROP POINT" :
 					(is_ff_spawn ? forge_ff_spawn_kind_title(FORGE_FF_UNPACK_TYPE(inst->team_designator)) :
 						"OBJECT PROPERTIES")))), 0xFFFFFFFFu);
+			/* (LOCK IN PLACE on: said in the header, whichever page) */
+			if (forge_props_locked())
+			{
+				draw_ce_menu_str_box(0, font_index, (short)(px1 - 120), (short)(py0 + 6), (short)(px1 - 14), (short)(py0 + 28),
+					1 /* right */, "LOCKED", 0xFFFFC72Cu);
+			}
 
 			if (is_event)
 			{
@@ -13554,7 +13893,7 @@ void forge_3d_draw_hud(
 			}
 			if (fine_page)
 			{
-				for (r = 0; r < NUMBER_OF_FORGE_FINE_ROWS; r++)
+				for (r = 0; r < FORGE_FINE_PAGE_ROWS; r++)
 					forge_fine_tune_row_text(r, labels[r], sizeof(labels[0]), values[r], sizeof(values[0]));
 			}
 
@@ -13589,7 +13928,7 @@ void forge_3d_draw_hud(
 				{
 					/* (a page's button: its summary on the right, a press opens it;
 					the arrows are for the rows stepped left and right) */
-					int page_button = !fine_page &&
+					int page_button = fine_page ? forge_fine_tune_row_is_page(r) :
 						((is_ai_spawn && r < ai_row_count && FORGE_AI_ROW_IS_PAGE_BUTTON(ai_rows[r])) ||
 						(is_ai_route && r < route_row_count && route_rows[r] == _forge_ai_route_row_settings) ||
 						(is_volume && !factions_page && r < volume_row_count &&
@@ -13650,7 +13989,7 @@ void forge_3d_draw_hud(
 				s_props_row_has_value[(row_count + 2) & 15] = 0;
 				s_props_row_split[(row_count + 2) & 15] = 0;
 				draw_ce_text_button(font_index, (short)(px0 + 14), (short)(py1 - 62), (short)(box_w - 28), 24,
-					g_forge.props_cursor == row_count + 2, "FINE TUNE");
+					g_forge.props_cursor == row_count + 2, forge_props_locked() ? "FINE TUNE  (LOCKED)" : "FINE TUNE");
 			}
 			if (!factions_page && !fine_page)
 			{

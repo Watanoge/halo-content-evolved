@@ -24,6 +24,10 @@ boolean social_enabled(void);
 
 /* the account's code ("XXXX-XXXX"), "" until the server says it */
 char const *social_account_code(void);
+/* whether the account may send its Tag Injector profiles' files, not only
+their instructions (its publish power FILE, given on the server's management
+page; tag_files_upload.c) */
+boolean social_publish_power_file(void);
 /* (social_menu.c's NEW CODE) the account's code from an answer of the
 server's ({data: {account: {code}}}): FALSE for none in it */
 boolean social_account_code_take(char const *answer);

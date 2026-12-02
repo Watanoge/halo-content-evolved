@@ -1708,8 +1708,9 @@ void forge_runtime_reload_catalogs(void)
 			add_catalog_entry(FORGE_GROUP_AI_SPAWN, _forge_cat_ai_squads, 1, path, NULL);
 			if (g_forge.catalog_count > before)
 			{
-				snprintf(g_forge.catalog[before].display_name, sizeof(g_forge.catalog[before].display_name), "%s",
-					forge_ai_vehicle_name(vehicle));
+				/* (a Tag Injector profile's: [C], as its other tags) */
+				snprintf(g_forge.catalog[before].display_name, sizeof(g_forge.catalog[before].display_name), "%s%s",
+					forge_ai_vehicle_from_profile(vehicle) ? "[C] " : "", forge_ai_vehicle_name(vehicle));
 			}
 		}
 	}
@@ -6830,7 +6831,7 @@ int forge_baked_local_lines(struct forge_scenario_edit_state const *edits, char 
 	uint32_t settings_groups[8];
 	char const *settings_paths[8];
 	int settings_count = forge_map_settings_tags(settings_groups, settings_paths, 8);
-	int object_capacity = edits ? edits->placed_object_count + edits->ai_spawn_count * 2 : 0;
+	int object_capacity = edits ? edits->placed_object_count + edits->ai_spawn_count * 3 : 0;
 	int capacity = edits ? object_capacity + settings_count : 0;
 	unsigned long length = 0;
 	int i;
@@ -6842,11 +6843,14 @@ int forge_baked_local_lines(struct forge_scenario_edit_state const *edits, char 
 	{
 		int is_setting = i >= object_capacity;
 		int is_ai = !is_setting && i >= edits->placed_object_count;
-		int ai_index = (i - edits->placed_object_count) / 2;
-		int is_ai_weapon = is_ai && ((i - edits->placed_object_count) & 1);
+		int ai_index = (i - edits->placed_object_count) / 3;
+		int is_ai_weapon = is_ai && (i - edits->placed_object_count) % 3 == 1;
+		/* (and its VEHICLE, a profile's: forge_ai.c) */
+		int is_ai_vehicle = is_ai && (i - edits->placed_object_count) % 3 == 2;
 		uint32_t group = is_setting ? settings_groups[i - object_capacity] :
-			is_ai_weapon ? 'weap' : is_ai ? 'actv' : edits->placed_objects[i].group_tag;
+			is_ai_vehicle ? 'vehi' : is_ai_weapon ? 'weap' : is_ai ? 'actv' : edits->placed_objects[i].group_tag;
 		char const *name = is_setting ? settings_paths[i - object_capacity] :
+			is_ai_vehicle ? edits->ai_spawns[ai_index].vehicle_path :
 			is_ai_weapon ? edits->ai_spawns[ai_index].weapon_path :
 			is_ai ? edits->ai_spawns[ai_index].actor_variant_path :
 			edits->placed_objects[i].tag_path;
@@ -6916,7 +6920,7 @@ int forge_baked_archive_make(
 	uint32_t settings_groups[8];
 	char const *settings_paths[8];
 	int settings_count = forge_map_settings_tags(settings_groups, settings_paths, 8);
-	int object_capacity = edits ? edits->placed_object_count + edits->ai_spawn_count * 2 : 0;
+	int object_capacity = edits ? edits->placed_object_count + edits->ai_spawn_count * 3 : 0;
 	int capacity = object_capacity + settings_count;
 	long *profiles;
 	long *tags;
@@ -6939,12 +6943,15 @@ int forge_baked_archive_make(
 	{
 		int is_setting = i >= object_capacity;
 		int is_ai = !is_setting && i >= edits->placed_object_count;
-		/* (an AI spawn's actor, then its weapon) */
-		int ai_index = (i - edits->placed_object_count) / 2;
-		int is_ai_weapon = is_ai && ((i - edits->placed_object_count) & 1);
+		/* (an AI spawn's actor, then its weapon, then its vehicle) */
+		int ai_index = (i - edits->placed_object_count) / 3;
+		int is_ai_weapon = is_ai && (i - edits->placed_object_count) % 3 == 1;
+		/* (and its VEHICLE, a profile's: forge_ai.c) */
+		int is_ai_vehicle = is_ai && (i - edits->placed_object_count) % 3 == 2;
 		uint32_t group = is_setting ? settings_groups[i - object_capacity] :
-			is_ai_weapon ? 'weap' : is_ai ? 'actv' : edits->placed_objects[i].group_tag;
+			is_ai_vehicle ? 'vehi' : is_ai_weapon ? 'weap' : is_ai ? 'actv' : edits->placed_objects[i].group_tag;
 		char const *name = is_setting ? settings_paths[i - object_capacity] :
+			is_ai_vehicle ? edits->ai_spawns[ai_index].vehicle_path :
 			is_ai_weapon ? edits->ai_spawns[ai_index].weapon_path :
 			is_ai ? edits->ai_spawns[ai_index].actor_variant_path :
 			edits->placed_objects[i].tag_path;
@@ -7190,6 +7197,8 @@ static void forge_saved_markers_apply(char const *text)
 
 		forge_3d_saved_markers_clear();
 	}
+	/* (its objects locked in place: forge_3d_mode.c) */
+	forge_3d_saved_locks_parse(text);
 	/* (its seals its own volumes: forge_sections.c) */
 	forge_sections_seals_saved(strstr(text, "SEALS_SAVED\r\n") != NULL);
 	/* (its moves and deletes of the level's own objects) */

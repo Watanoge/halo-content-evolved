@@ -3,7 +3,8 @@
  * Collaborative P2P Forge Network Synchronization:
  * - Bidirectional Spawn (!FS: / !FH:), Transform (!FM:), Delete (!FD:) and Firefight marker usage (!FU:) replication
  * - AI spawn settings (!FA:) and GOAL (!FJ:), a placed scenery's SCALE (!FZ:), a volume's settings (!FW:),
- *   an emitter's DEAL DAMAGE (!FN:), a scenery's COLLISION (!FK:)
+ *   an emitter's DEAL DAMAGE (!FN:), a scenery's COLLISION (!FK:), FINE TUNE's
+ *   LOCK IN PLACE (!FL:)
  * - an event's settings (!FX:) and name (!FXN:), and what waits on one (!FB:)
  * - Per-Player Monitor vs. Spartan mode & 3D Monitor flight state synchronization (!FT:)
  * - Late-join / full-session state synchronization (!FQ)
@@ -633,6 +634,13 @@ void forge_network_sync_tick(void)
 					forge_send_packet_to_machine(m, msg);
 					packets_sent++;
 				}
+				/* (FINE TUNE's LOCK IN PLACE) */
+				if (inst->active && inst->locked)
+				{
+					snprintf(msg, sizeof(msg), "!FL:%d:1", (int)idx);
+					forge_send_packet_to_machine(m, msg);
+					packets_sent++;
+				}
 				/* (an event's settings and name; what waits on one) */
 				if (inst->active && forge_event_packet(idx, msg, sizeof(msg)))
 				{
@@ -935,6 +943,14 @@ void forge_network_send_no_collision(int32_t live_idx, int no_collision)
 	char msg[64];
 
 	snprintf(msg, sizeof(msg), "!FK:%d:%d", (int)live_idx, no_collision ? 1 : 0);
+	forge_network_send_text_both_ways(msg);
+}
+
+void forge_network_send_lock(int32_t live_idx, int locked)
+{
+	char msg[64];
+
+	snprintf(msg, sizeof(msg), "!FL:%d:%d", (int)live_idx, locked ? 1 : 0);
 	forge_network_send_text_both_ways(msg);
 }
 
@@ -1702,6 +1718,11 @@ int forge_network_intercept_chat_packet(long machine_index, char const *text, in
 
 	if (!g_forge_session_enabled)
 	{
+		extern int forge_network_game_is_forge(void);
+
+		/* (only in a Forge game: else dropped, neither chat nor Forge) */
+		if (!forge_network_game_is_forge())
+			return 1;
 		g_forge_session_enabled = 1;
 		forge_runtime_init();
 	}
@@ -1961,6 +1982,22 @@ int forge_network_intercept_chat_packet(long machine_index, char const *text, in
 					char relay[64];
 					forge_3d_no_collision_apply(target_idx, on);
 					snprintf(relay, sizeof(relay), "!FK:%d:%d", (int)target_idx, on ? 1 : 0);
+					forge_broadcast_packet_to_clients(relay, machine_index);
+				}
+			}
+			return 1;
+		}
+		else if (strncmp(text, "!FL:", 4) == 0)
+		{
+			int live_idx = -1, on = 0;
+			if (sscanf(text + 4, "%d:%d", &live_idx, &on) == 2)
+			{
+				int32_t target_idx = forge_resolve_target_live_idx(live_idx, -1);
+				if (target_idx >= 0)
+				{
+					char relay[64];
+					forge_3d_lock_apply(target_idx, on);
+					snprintf(relay, sizeof(relay), "!FL:%d:%d", (int)target_idx, on ? 1 : 0);
 					forge_broadcast_packet_to_clients(relay, machine_index);
 				}
 			}
@@ -2234,6 +2271,17 @@ int forge_network_intercept_chat_packet(long machine_index, char const *text, in
 				int32_t target_idx = forge_resolve_target_live_idx(live_idx, -1);
 				if (target_idx >= 0)
 					forge_3d_no_collision_apply(target_idx, on);
+			}
+			return 1;
+		}
+		else if (strncmp(text, "!FL:", 4) == 0)
+		{
+			int live_idx = -1, on = 0;
+			if (sscanf(text + 4, "%d:%d", &live_idx, &on) == 2)
+			{
+				int32_t target_idx = forge_resolve_target_live_idx(live_idx, -1);
+				if (target_idx >= 0)
+					forge_3d_lock_apply(target_idx, on);
 			}
 			return 1;
 		}

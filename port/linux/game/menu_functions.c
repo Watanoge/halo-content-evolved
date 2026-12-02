@@ -145,6 +145,7 @@ their handlers open opens.
 #include "custom_edition_maps.h"
 #include "tag_injector.h"
 #include "tag_publish.h"
+#include "tag_files_upload.h"
 #include "tag_rebuild.h"
 #include "tag_pack.h"
 #include "map_manager.h"
@@ -8043,6 +8044,9 @@ enum
 	_tags_publish_take_down,
 	_tags_publish_boost,
 	_tags_publish_rebuild,
+	/* (an account of FILE publish power's: its tags' files sent too,
+	tag_files_upload.c) */
+	_tags_publish_files,
 	NUMBER_OF_TAGS_PUBLISH_ROWS
 };
 
@@ -8188,7 +8192,8 @@ static struct tags_choice const tags_weapon_classes[] =
 /* (the stock ones' values are tag_injector.c's stock HUDs') */
 static struct tags_choice const tags_weapon_huds[] =
 {
-	{ "", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" }, { "pistol", "PISTOL" },
+	{ "", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
+	{ "pistol", "PISTOL" },
 	{ "sniper_rifle", "SNIPER RIFLE" }, { "rocket_launcher", "ROCKET LAUNCHER" }, { "shotgun", "SHOTGUN" },
 	{ "flamethrower", "FLAMETHROWER" }, { "plasma_rifle", "PLASMA RIFLE" }, { "plasma_pistol", "PLASMA PISTOL" },
 	{ "needler", "NEEDLER" },
@@ -8313,6 +8318,8 @@ static short tags_publish_rows(short rows[NUMBER_OF_TAGS_PUBLISH_ROWS])
 	}
 	if (tag_publish_changes(profile))
 		rows[count++] = _tags_publish_update;
+	if (social_publish_power_file())
+		rows[count++] = _tags_publish_files;
 	rows[count++] = _tags_publish_pictures;
 	rows[count++] = _tags_publish_listing;
 	rows[count++] = _tags_publish_take_down;
@@ -10070,6 +10077,17 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 			snprintf(name, name_size, "BOOST");
 			tag_publish_boost_text(tags_screen.profile, state, (short)state_size);
 			break;
+		case _tags_publish_files:
+		{
+			short percent = 0;
+
+			snprintf(name, name_size, "UPLOAD FILES");
+			if (tag_files_upload_busy(tags_screen.profile, &percent))
+				snprintf(state, state_size, "SENDING %d%%", percent);
+			else
+				snprintf(state, state_size, "REV %ld", port_tag_profiles_revision(tags_screen.profile));
+			break;
+		}
 		case _tags_publish_rebuild:
 			snprintf(name, name_size, "REBUILD FROM MAPS");
 			if (port_tag_profiles_update_revision(tags_screen.profile))
@@ -10711,6 +10729,11 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 				"named as its maker. It stays theirs: you take no credit for it.\n \nA, left or right turns it on or "
 				"off.");
 			break;
+		case _tags_publish_files:
+			snprintf(text, text_size, "Your account may publish files: this sends the tags' files of the revision "
+				"published, beside its instructions, only those the server has not got (a stopped upload goes on "
+				"from where it was). Sent only when you press it. MCC's own content is never sent.\n \nA sends them.");
+			break;
 		case _tags_publish_rebuild:
 			snprintf(text, text_size, "Makes this profile again from its owner's published instructions: each tag "
 				"taken out of its map (downloaded from the map archive when it is not here), checked against the "
@@ -10816,8 +10839,9 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 			break;
 		case _tags_setting_hud:
 			snprintf(text, text_size, "The HUD it is drawn with, whoever carries it (an AI of the profile too). "
-				"OWN: its map's. STOCK: the campaign's HUD of the weapon chosen (its zoom and ammo art; the weapon "
-				"zooms and fires as it did). AUTO: by its name, else by its zoom and magazine.\n \nLeft and right "
+				"UNIVERSAL: its ammo, battery and heat as words where the game's own HUD has them; its crosshairs "
+				"its own. OWN: its map's. STOCK: the campaign's HUD of the weapon chosen. AUTO: by its name, else by "
+				"its zoom and magazine. The in-game overlay's Tag Editor > HUD switches it too.\n \nLeft and right "
 				"choose another.");
 			break;
 		case _tags_setting_snap_points:
@@ -11197,6 +11221,23 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 			snprintf(text, text_size, "%ld tags required. Make a profile to add it to.", tag_size);
 		else
 			snprintf(text, text_size, "%ld tags required.%s", tag_size, added ? " In the profile." : "");
+		/* (a vehicle: the map's AI that can drive it, added with it; counted
+		once a row, the map's tags looked through) */
+		if (tag_size != NONE && tags_screen.category == _tag_injector_vehicles)
+		{
+			static long counted_map = NONE, counted_place = NONE, drivers;
+
+			if (counted_map != tags_screen.map || counted_place != place)
+			{
+				counted_map = tags_screen.map;
+				counted_place = place;
+				drivers = tag_injector_vehicle_driver_count(tags_screen.category, place);
+			}
+			length = strlen(text);
+			if (drivers)
+				snprintf(text + length, text_size - length, "\n%ld AI of the map can drive it: added with it, Forge's "
+					"BOARDED VEHICLES has it.", drivers);
+		}
 		/* (a protected map's: its path is one made for it) */
 		length = strlen(text);
 		if (tag_injector_tag_name_made(tags_screen.category, place))
@@ -11665,6 +11706,20 @@ static boolean tags_choose(struct widget_instance *widget)
 		case _tags_publish_boost:
 			ui_play_audio_feedback_sound(tag_publish_boost_toggle(profile) ? SOUND_CURSOR : SOUND_ERROR);
 			break;
+		case _tags_publish_files:
+		{
+			char why[160];
+
+			if (!tag_files_upload_start(profile, why, sizeof(why)))
+			{
+				tags_message(why);
+				ui_play_audio_feedback_sound(SOUND_ERROR);
+				break;
+			}
+			tags_message("Sending its files: this row shows how far.");
+			ui_play_audio_feedback_sound(SOUND_FORWARD);
+			break;
+		}
 		case _tags_publish_rebuild:
 			if (!tag_rebuild_start(port_tag_profiles_id(profile), profile))
 			{
@@ -12043,6 +12098,9 @@ static boolean tags_choose(struct widget_instance *widget)
 				if (carried && tags_screen.category == _tag_injector_bipeds)
 					snprintf(text, sizeof(text), "Added to %s, with its map's first-person hands.",
 						port_tag_profiles_name(tags_screen.profile));
+				else if (carried && tags_screen.category == _tag_injector_vehicles)
+					snprintf(text, sizeof(text), "Added to %s, with %ld AI of its map that can drive it.",
+						port_tag_profiles_name(tags_screen.profile), carried);
 				else if (carried)
 					snprintf(text, sizeof(text), "Added to %s, with %ld weapon%s and equipment it carries.",
 						port_tag_profiles_name(tags_screen.profile), carried, carried == 1 ? "" : "s");
@@ -13100,6 +13158,13 @@ static void tags_update(struct widget_instance *list)
 			text_set(named(row, "tag_state", 0), wide);
 			snprintf(tags_screen.row_shown[row_index], sizeof(tags_screen.row_shown[0]), "%s", shown);
 		}
+	}
+	/* (UPLOAD FILES ended: said once) */
+	{
+		char const *uploaded = tag_files_upload_message();
+
+		if (uploaded)
+			tags_message(uploaded);
 	}
 	if (tags_screen.message[0] && system_milliseconds() - tags_screen.message_time > TAG_MESSAGE_MILLISECONDS)
 		tags_screen.message[0] = 0;

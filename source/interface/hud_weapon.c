@@ -81,6 +81,7 @@ symbols in this file:
 #include "mcc_hud_draw.h" /* port: port/linux/game/mcc_hud_draw.c */
 #include "custom_edition_hud.h" /* port: CE warning placement and reticle classification */
 #include "hud_hires_crosshairs.h" /* port: port/linux/game/hud_hires_tags.c */
+#include "universal_hud.h" /* port: port/linux/game/universal_hud.c */
 
 #include <math.h>
 #include <string.h>
@@ -2080,6 +2081,44 @@ void hud_update_weapon(
 	return;
 }
 
+/* port: the universal HUD's of a weapon's interface state (universal_hud.h) */
+static void universal_hud_draw_weapon_state(
+	short local_player_index,
+	struct weapon_definition const *definition,
+	struct weapon_interface_state const *weapon_state)
+{
+	struct universal_hud_weapon shown;
+	short index;
+
+	csmemset(&shown, 0, sizeof(shown));
+	shown.heat = weapon_state->heat;
+	shown.age = weapon_state->age;
+	shown.overheated = weapon_state->overheated;
+	shown.magazine_count = (short)MIN(weapon_state->magazine_count, 2);
+	for (index = 0; index < shown.magazine_count; index++)
+	{
+		shown.magazines[index].reloading = weapon_state->magazines[index].reloading;
+		shown.magazines[index].rounds_loaded = weapon_state->magazines[index].rounds_loaded;
+		shown.magazines[index].rounds_loaded_maximum = weapon_state->magazines[index].rounds_loaded_maximum;
+		shown.magazines[index].rounds_remaining = weapon_state->magazines[index].rounds_remaining;
+		shown.magazines[index].rounds_remaining_maximum = weapon_state->magazines[index].rounds_remaining_maximum;
+	}
+	/* (whether it heats, and wears a battery: any trigger's rounds do) */
+	for (index = 0; index < definition->weapon.triggers.count; index++)
+	{
+		struct weapon_trigger_definition const *trigger = TAG_BLOCK_GET_ELEMENT(
+			&definition->weapon.triggers,
+			index,
+			struct weapon_trigger_definition);
+
+		if (trigger->heat_generated_per_round > 0.0f)
+			shown.heats = TRUE;
+		if (trigger->age_generated_per_round > 0.0f)
+			shown.has_battery = TRUE;
+	}
+	universal_hud_draw(local_player_index, &shown);
+}
+
 void hud_render_weapon_interface(
 	struct player_datum *player)
 {
@@ -2142,7 +2181,15 @@ void hud_render_weapon_interface(
 					hud_index,
 					&weapon_state);
 			}
-			if (!skulls_hud_broken(player->local_player_index, player->unit_index, _skull_malfunction_weapon))
+			/* port: a Tag Injector weapon of the UNIVERSAL HUD: its ammunition,
+			battery and heat as words, not its own HUD's elements
+			(port/linux/game/universal_hud.c) */
+			if (universal_hud_weapon_uses(weapon->definition_index))
+			{
+				if (!skulls_hud_broken(player->local_player_index, player->unit_index, _skull_malfunction_weapon))
+					universal_hud_draw_weapon_state(player->local_player_index, definition, &weapon_state);
+			}
+			else if (!skulls_hud_broken(player->local_player_index, player->unit_index, _skull_malfunction_weapon))
 			{
 				/* port: keep MCC child and inherited HUD components in one safe frame. */
 				mcc_hud_weapon_frame_begin(hud_index);

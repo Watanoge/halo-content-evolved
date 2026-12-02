@@ -347,6 +347,13 @@ frame by forge_3d_no_collision_update; Forge's own pointing still finds it).
 Saved as OBJECT_NO_COLLISION, sent as !FK: */
 void forge_3d_no_collision_apply(int32_t live_idx, int no_collision);
 void forge_network_send_no_collision(int32_t live_idx, int no_collision);
+/* FINE TUNE's LOCK IN PLACE (locked on its live instance): Forge mode does
+not pick it up till it is unlocked. Saved as FORGE_LOCK| lines
+(forge_3d_lock_lines, read back by forge_3d_saved_locks_parse), sent as !FL: */
+void forge_3d_lock_apply(int32_t live_idx, int locked);
+void forge_network_send_lock(int32_t live_idx, int locked);
+int forge_3d_lock_lines(char *text, unsigned long text_size);
+void forge_3d_saved_locks_parse(char const *text);
 void forge_network_send_volume(int32_t live_idx);
 
 #endif

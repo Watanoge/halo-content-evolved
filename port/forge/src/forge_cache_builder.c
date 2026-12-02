@@ -5677,7 +5677,7 @@ static int append_forge_map_metadata_and_preview_trailer(
 		(forge_ai_saved_parse), its encounters left as the map has them */
 		if (edits->ai_spawns_edited)
 		{
-			char ai_line[1024];
+			char ai_line[1400];
 
 			line_len = snprintf(ai_line, sizeof(ai_line), "AI_SPAWNS_SAVED|%d\r\n", edits->replace_ai_spawns);
 			if (line_len > 0 && state_buf.data)
@@ -5692,7 +5692,7 @@ static int append_forge_map_metadata_and_preview_trailer(
 				if (!ai->active || !ai->actor_variant_path[0])
 					continue;
 				line_len = snprintf(ai_line, sizeof(ai_line),
-					"AI_SPAWN|%.4f|%.4f|%.4f|%.4f|%d|%d|%d|%d|%d|%u|%d|%d|%d|%d|%s|%s|fx=%d|ck=%d|ht=%d|gl=%d|gn=%d|gw=%d|gs=%d|gf=%d|ga=%d|ev=%d|im=%d|rm=%d|rb=%d|vh=%d\r\n",
+					"AI_SPAWN|%.4f|%.4f|%.4f|%.4f|%d|%d|%d|%d|%d|%u|%d|%d|%d|%d|%s|%s|fx=%d|ck=%d|ht=%d|gl=%d|gn=%d|gw=%d|gs=%d|gf=%d|ga=%d|ev=%d|im=%d|rm=%d|rb=%d|vh=%d%s%s\r\n",
 					ai->x, ai->y, ai->z, ai->yaw,
 					(int)ai->team, (int)ai->unit_count,
 					(int)ai->respawn_alive, (int)ai->respawn_delay_seconds, (int)ai->respawn_total,
@@ -5702,7 +5702,9 @@ static int append_forge_map_metadata_and_preview_trailer(
 					(int)ai->hover_height, (int)ai->goal, (int)ai->goal_link, (int)ai->goal_who, (int)ai->goal_start,
 					(int)ai->goal_follow, (int)ai->goal_alert, (int)ai->respawn_event,
 					(int)ai->initial_event, (int)ai->respawn_mode, (int)ai->respawn_begin_seconds,
-					(int)ai->vehicle);
+					(int)ai->vehicle,
+					/* (a profile's VEHICLE by its name, last: forge_ai.c) */
+					ai->vehicle_path[0] ? "|vp=" : "", ai->vehicle_path);
 				if (line_len > 0 && state_buf.data)
 				{
 					uint32_t o = buf_alloc(&state_buf, (uint32_t)line_len, 1);
@@ -5842,6 +5844,20 @@ static int append_forge_map_metadata_and_preview_trailer(
 			if (state_buf.data) memcpy(state_buf.data + o, route_lines, (size_t)route_length);
 		}
 		free(route_lines);
+	}
+
+	/* its objects locked in place (forge_3d_mode.c); read as its level loads */
+	if (edits && state_buf.data)
+	{
+		char *lock_lines = (char *)malloc(0x40000u);
+		int lock_length = lock_lines ? forge_3d_lock_lines(lock_lines, 0x40000u) : 0;
+
+		if (lock_length > 0)
+		{
+			uint32_t o = buf_alloc(&state_buf, (uint32_t)lock_length, 1);
+			if (state_buf.data) memcpy(state_buf.data + o, lock_lines, (size_t)lock_length);
+		}
+		free(lock_lines);
 	}
 
 	/* (the tags of before the bake held MCC's own content too: named, each

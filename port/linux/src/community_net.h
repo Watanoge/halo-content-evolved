@@ -47,6 +47,11 @@ told apart by; NULL for the install's). A ticket (1 or more), or 0 when
 offline, with no server's address, or when too many are being asked already */
 int community_net_send(const char *path, const char *body, const char *player);
 
+/* as community_net_send, a POST of a text body of another kind than JSON
+(content_type: "text/plain"; a file's base64, a debug.txt): the platforms'
+HTTPS layers take text bodies alone (NUL ended), never bytes */
+int community_net_send_text(const char *path, const char *body, const char *content_type, const char *player);
+
 /* a GET of url, a whole https:// address of another server (the main
 menu's news: GitHub's releases), with headers ("Name: value\r\n" lines, NULL
 for none) and none of the community server's: whether community.enabled is on

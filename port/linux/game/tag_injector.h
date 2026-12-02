@@ -173,6 +173,24 @@ boolean tag_injector_tag_key_matches(
 	long profile,
 	long tag,
 	char const *key);
+/* how a weapon of the level has its HUD drawn, by the "hud" setting of the
+profile's tag it is: _level for a weapon of none (the level's own, or a stock
+tag's edits); UNIVERSAL ("", the setting's first) its own crosshairs and the
+rest as words (universal_hud.c); OWN its own HUD; a stock weapon's */
+enum
+{
+	_tag_injector_hud_level,
+	_tag_injector_hud_universal,
+	_tag_injector_hud_own,
+	_tag_injector_hud_stock
+};
+short tag_injector_weapon_hud_mode(
+	long datum);
+/* the weapon given the HUD its "hud" setting says now (the Tag Editor's
+row): a stock one the level has, else its own. FALSE when the stock HUD it
+names is not in the level (its own is drawn till the level loads again) */
+boolean tag_injector_weapon_hud_apply(
+	long datum);
 /* the name the level loaded has a profile's tag by: "path#map" when it is
 added beside the level's of its path (or is a stock one), else its path */
 void tag_injector_tag_level_name(
@@ -206,10 +224,17 @@ long tag_injector_tag_in_profile(
 	long profile,
 	short category,
 	long index);
+/* How many of the open map's actors can drive its vehicle `index` of the
+category (0 for none, or a tag not a vehicle's) */
+long tag_injector_vehicle_driver_count(
+	short category,
+	long index);
 /* Takes the open map's tag out, with every tag it names, into the profile;
 FALSE after logging why, and `reason` saying it for the menu. An actor
 variant's weapons and equipment are added too, each a tag of its own (unless
-the profile has one of its path): how many, in `carried`. */
+the profile has one of its path): how many, in `carried`. A vehicle brings
+the map's actors that can drive it (Forge's BOARDED VEHICLES' pilots), each
+an AI of its own with what it carries, counted in `carried` too. */
 boolean tag_injector_tag_add(
 	long profile,
 	short category,
