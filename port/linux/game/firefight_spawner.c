@@ -3974,7 +3974,36 @@ void firefight_vehicle_driver_watch(long vehicle_index)
 		_object_mask_vehicle);
 	struct unit_datum *driver;
 
-	if (!vehicle || !TEST_FLAG(vehicle->unit.flags, _unit_actively_controlled_bit) ||
+	if (!vehicle)
+		return;
+	/* (whoever drives it: a gunner of its own, a Warthog turret's, killed: its body out of the
+	seat, or the engine made it the gunner again each tick, which held the
+	gun where the gunner last aimed; and the gun back at rest, along the
+	vehicle, until someone else mans it) */
+	if (vehicle->unit.gunner_object_index != NONE && vehicle->unit.gunner_object_index != vehicle->unit.driver_object_index)
+	{
+		long gunner_index = vehicle->unit.gunner_object_index;
+		struct unit_datum *gunner = (struct unit_datum *)object_try_and_get_and_verify_type(gunner_index,
+			_object_mask_unit);
+
+		if (!gunner || gunner->object.parent_object_index != vehicle_index ||
+			TEST_FLAG(gunner->object.damage_flags, _object_dead_bit))
+		{
+			if (gunner && gunner->object.parent_object_index == vehicle_index)
+			{
+				if (gunner->unit.parent_seat_index != NONE)
+					unit_exit_seat_end(gunner_index);
+				if (gunner->object.parent_object_index != NONE)
+					unit_detach_from_parent(gunner_index);
+			}
+			vehicle->unit.gunner_object_index = NONE;
+			vehicle->unit.desired_aiming_vector = vehicle->object.forward;
+			vehicle->unit.aiming_vector = vehicle->object.forward;
+			vehicle->unit.desired_looking_vector = vehicle->object.forward;
+			vehicle->unit.looking_vector = vehicle->object.forward;
+		}
+	}
+	if (!TEST_FLAG(vehicle->unit.flags, _unit_actively_controlled_bit) ||
 		vehicle->unit.player_index != NONE || vehicle->unit.actor_index != NONE)
 	{
 		return;
@@ -4377,6 +4406,23 @@ boolean firefight_vehicle_seat_model(
 		vehicle_closed_at_once(vehicle_index);
 	}
 	object_set_visibility(pilot_unit, TRUE);
+	/* (a model steers nothing: the vehicle driven by no one, which the engine
+	leaves be while it is actively controlled, and the model's aim along
+	the vehicle's own, as a gunner seat's is still taken by its model. Left
+	the engine's, a Ghost or Wraith turned its body to its model's aim) */
+	SET_FLAG(v_unit->unit.flags, _unit_actively_controlled_bit, TRUE);
+	v_unit->unit.driver_object_index = NONE;
+	v_unit->unit.control_flags = 0;
+	v_unit->unit.throttle = *global_zero_vector3d;
+	d_unit->unit.desired_facing_vector = v_unit->object.forward;
+	d_unit->unit.desired_aiming_vector = v_unit->object.forward;
+	d_unit->unit.aiming_vector = v_unit->object.forward;
+	d_unit->unit.desired_looking_vector = v_unit->object.forward;
+	d_unit->unit.looking_vector = v_unit->object.forward;
+	v_unit->unit.desired_aiming_vector = v_unit->object.forward;
+	v_unit->unit.aiming_vector = v_unit->object.forward;
+	v_unit->unit.desired_looking_vector = v_unit->object.forward;
+	v_unit->unit.looking_vector = v_unit->object.forward;
 	return d_unit->object.parent_object_index == vehicle_index;
 }
 
@@ -4432,6 +4478,48 @@ short firefight_vehicle_gunners_fill(
 		filled++;
 	}
 	return filled;
+}
+
+/* port: (debug.txt) a vehicle as Forge's AI drives it: its tag, its own
+animation state and animation, frame, driver and gunner, seat 0's label,
+its seats' power and whether it is actively controlled (a Wraith that stayed
+half open, its guns in: which state it stopped in) */
+void firefight_vehicle_describe(long vehicle_index, char const *when)
+{
+	struct unit_datum *v_unit = unit_try_and_get(vehicle_index);
+	struct unit_definition *v_def = v_unit ? unit_definition_get(v_unit->definition_index) : NULL;
+	struct unit_seat *seat0 = v_def && v_def->unit.seats.count > 0 ?
+		TAG_BLOCK_GET_ELEMENT(&v_def->unit.seats, 0, struct unit_seat) : NULL;
+	char const *animation_name = "-";
+	short frame_count = 0;
+	struct unit_datum *driver;
+
+	if (!v_unit)
+		return;
+	if (v_unit->object.animation.animation_graph_index != NONE && v_unit->object.animation.state.index != NONE)
+	{
+		struct animation_graph *graph = animation_graph_definition_get(v_unit->object.animation.animation_graph_index);
+
+		if (graph && v_unit->object.animation.state.index >= 0 &&
+			v_unit->object.animation.state.index < graph->animations.count)
+		{
+			struct animation *animation = TAG_BLOCK_GET_ELEMENT(&graph->animations, v_unit->object.animation.state.index,
+				struct animation);
+
+			animation_name = animation->name;
+			frame_count = animation->frame_count;
+		}
+	}
+	driver = v_unit->unit.driver_object_index != NONE ? unit_try_and_get(v_unit->unit.driver_object_index) : NULL;
+	error(_error_silent, "forge ai vehicle %s: %s state %d anim '%s' frame %d/%d, seat0 '%s' flags %08lx, driver %s "
+		"(state %d), gunner %s, power %.2f %.2f, controlled %d, seats %ld", when, tag_get_name(v_unit->definition_index),
+		(int)v_unit->unit.animation.state, animation_name, (int)v_unit->object.animation.state.frame_index,
+		(int)frame_count, seat0 ? seat0->label : "-", seat0 ? (unsigned long)seat0->flags : 0UL,
+		driver ? tag_get_name(driver->definition_index) : "none", driver ? (int)driver->unit.animation.state : -1,
+		v_unit->unit.gunner_object_index == NONE ? "none" :
+			v_unit->unit.gunner_object_index == v_unit->unit.driver_object_index ? "driver" : "own",
+		v_unit->unit.seat_power[0], v_unit->unit.seat_power[1],
+		TEST_FLAG(v_unit->unit.flags, _unit_actively_controlled_bit) ? 1 : 0, v_def ? (long)v_def->unit.seats.count : 0L);
 }
 
 /* port: the gunner seats (not the driver's) of a vehicle tag, from seat

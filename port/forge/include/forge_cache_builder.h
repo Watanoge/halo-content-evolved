@@ -186,7 +186,12 @@ struct forge_ai_spawn_entry
 	Wraith): its tag's name in the level, which finds it again however the
 	table is ordered (saved as |vp=); "" for Forge's own */
 	char vehicle_path[FORGE_TAG_PATH_MAX];
+	/* GUNNER: who sits in its vehicle's gunner seats (a Warthog's turret):
+	"" the PILOT's actor, FORGE_AI_GUNNER_NONE none (unmanned), else an
+	'actv' tag path (saved as |gu=) */
+	char gunner_path[FORGE_TAG_PATH_MAX];
 };
+#define FORGE_AI_GUNNER_NONE "-"
 
 /* an AI spawn's RESPAWN (forge_ai_spawn_entry.respawn_mode) */
 enum

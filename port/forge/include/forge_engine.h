@@ -706,6 +706,8 @@ enum forge_ai_spawn_row
 	_forge_ai_row_respawn_count,
 	/* (UNIT's VEHICLE: ON FOOT, GHOST or WRAITH, each unit placed driving it) */
 	_forge_ai_row_vehicle,
+	/* (UNIT's GUNNER, a vehicle with a gunner seat's: SAME AS PILOT, NONE or an actor) */
+	_forge_ai_row_gunner,
 	NUMBER_OF_FORGE_AI_ROWS
 };
 
@@ -759,7 +761,10 @@ are */
 how many */
 int forge_ai_spawn_rows(int32_t live_idx, int *rows);
 /* a spawn's goal, as the network has it (!FJ:) */
-void forge_ai_spawn_goal_apply(int32_t live_idx, int goal, int link, int who, int start, int follow, int alert);
+void forge_ai_spawn_goal_apply(int32_t live_idx, int goal, int link, int who, int start, int follow, int alert,
+	int has_gunner, uint32_t gunner);
+/* an AI spawn's GUNNER for !FJ: (0 the pilot's actor, 1 none, else its path's hash) */
+uint32_t forge_ai_spawn_gunner_code(int32_t live_idx);
 /* the spawns' lines to their goals, in Forge mode: those of a spawn held or
 pointed at, and those of all the spawns linked to a route or AI PATROL volume
 held or pointed at */

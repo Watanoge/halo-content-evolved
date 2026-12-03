@@ -66,6 +66,7 @@ extern void firefight_vehicle_fresh(long vehicle_tag_index);
 extern boolean firefight_vehicle_seat_model(long vehicle_index, long pilot_unit, short seat_index);
 extern short firefight_vehicle_gunners_fill(long vehicle_index, long variant, short team);
 extern short firefight_vehicle_gunner_seat(long vehicle_tag_index, short from);
+extern void firefight_vehicle_describe(long vehicle_index, char const *when);
 
 static short map_forge_team_to_engine_team(int16_t forge_team_designator)
 {
@@ -3476,7 +3477,7 @@ static struct
 	float yaw;
 	/* (ticks it waited for room) */
 	int tries;
-	/* (its actor variant: its vehicle's gunners are of it) */
+	/* (its GUNNER's actor variant, NONE for none) */
 	long variant;
 } s_ai_vehicle_pending[FORGE_AI_VEHICLE_PENDING];
 static int s_ai_vehicle_pending_count;
@@ -3485,9 +3486,12 @@ static struct
 {
 	long vehicle_index;
 	long empty_since; /* game time it was last seen empty from, -1 ridden */
+	long made_at; /* game time it was made (its first seconds told, debug.txt) */
 } s_ai_vehicle_tracked[FORGE_AI_VEHICLE_TRACKED];
 static int s_ai_vehicle_tracked_count;
 static int s_ai_vehicle_refused_logged;
+/* (vehicles' first seconds told in debug.txt, a few a run) */
+static int s_ai_vehicle_described;
 
 static int forge_ai_vehicle_valid(int vehicle)
 {
@@ -3669,6 +3673,44 @@ static int forge_ai_actor_drives(long variant_tag, int vehicle)
 	return 0;
 }
 
+/* a VEHICLE's first gunner seat (not its driver's: a Warthog's turret), or
+NONE; and its label */
+static short forge_ai_vehicle_gunner_seat(int vehicle, char const **label)
+{
+	long vehicle_tag = vehicle ? forge_ai_vehicle_tag(vehicle) : NONE;
+	short seat_index = vehicle_tag != NONE ? firefight_vehicle_gunner_seat(vehicle_tag, 1) : NONE;
+
+	if (label)
+	{
+		*label = seat_index != NONE ? TAG_BLOCK_GET_ELEMENT(&unit_definition_get(vehicle_tag)->unit.seats, seat_index,
+			struct unit_seat)->label : "";
+	}
+	return seat_index;
+}
+
+/* whether an actor's unit has animations for a VEHICLE's gunner seat */
+static int forge_ai_actor_guns(long variant_tag, int vehicle)
+{
+	struct actor_variant_definition *variant;
+	char const *label = "";
+
+	if (variant_tag == NONE || forge_ai_vehicle_gunner_seat(vehicle, &label) == NONE)
+		return 0;
+	variant = (struct actor_variant_definition *)tag_get('actv', variant_tag);
+	if (!variant || variant->unit_reference.index == NONE)
+		return 0;
+	return forge_ai_graph_has_seat(unit_definition_get(variant->unit_reference.index)->object.animation_graph.index,
+		label);
+}
+
+/* a spawn's GUNNER's actor variant: the PILOT's, NONE for none (unmanned) */
+static long forge_ai_entry_gunner_variant(struct forge_ai_spawn_entry const *entry)
+{
+	if (!strcmp(entry->gunner_path, FORGE_AI_GUNNER_NONE))
+		return NONE;
+	return forge_ai_tag_need('actv', entry->gunner_path[0] ? entry->gunner_path : entry->actor_variant_path);
+}
+
 /* whether a palette row is an actor's own (not RANDOM, nor a vehicle's) */
 static int forge_ai_row_is_actor(struct forge_catalog_entry const *row)
 {
@@ -3731,6 +3773,42 @@ static int forge_ai_pilot_pick(struct forge_ai_spawn_entry *entry, int dir)
 	return 1;
 }
 
+/* a vehicle spawn's GUNNER stepped `dir` on: SAME AS PILOT, NONE, then the
+palette's actors with animations for its gunner seat */
+static void forge_ai_gunner_step(struct forge_ai_spawn_entry *entry, int dir)
+{
+	short rows[128];
+	int count = 2, place = 0, i;
+
+	for (i = 0; i < g_forge.catalog_count && count < (int)NUMBEROF(rows); i++)
+	{
+		struct forge_catalog_entry const *row = &g_forge.catalog[i];
+
+		if (!forge_ai_row_is_actor(row) || !forge_ai_actor_guns(forge_ai_tag_need('actv', row->tag_path),
+			forge_ai_entry_vehicle(entry)))
+		{
+			continue;
+		}
+		if (entry->gunner_path[0] && !_stricmp(row->tag_path, entry->gunner_path))
+			place = count;
+		rows[count++] = (short)i;
+	}
+	if (!strcmp(entry->gunner_path, FORGE_AI_GUNNER_NONE))
+		place = 1;
+	place = ((place + dir) % count + count) % count;
+	if (place == 0)
+		entry->gunner_path[0] = 0;
+	else if (place == 1)
+		snprintf(entry->gunner_path, sizeof(entry->gunner_path), "%s", FORGE_AI_GUNNER_NONE);
+	else
+		snprintf(entry->gunner_path, sizeof(entry->gunner_path), "%s", g_forge.catalog[rows[place]].tag_path);
+	if (place == 0 && !forge_ai_actor_guns(forge_ai_tag_need('actv', entry->actor_variant_path),
+		forge_ai_entry_vehicle(entry)))
+	{
+		forge_set_status("The pilot's actor has no animations for the gunner seat: it stays empty");
+	}
+}
+
 /* (randomizer.c's online Forge game: a vehicle tag to copy into the level, one
 a VEHICLE may want that the map has not got its own of) */
 int forge_ai_vehicle_wanted(char const *name)
@@ -3767,8 +3845,7 @@ static void forge_ai_vehicle_queue(long unit_index, int entry_index)
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].vehicle = vehicle;
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].yaw = entries[entry_index].yaw;
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].tries = 0;
-	s_ai_vehicle_pending[s_ai_vehicle_pending_count].variant =
-		forge_ai_tag_find('actv', entries[entry_index].actor_variant_path);
+	s_ai_vehicle_pending[s_ai_vehicle_pending_count].variant = forge_ai_entry_gunner_variant(&entries[entry_index]);
 	s_ai_vehicle_pending_count++;
 }
 
@@ -3867,6 +3944,7 @@ static void forge_ai_vehicle_track(long vehicle_index)
 	}
 	s_ai_vehicle_tracked[s_ai_vehicle_tracked_count].vehicle_index = vehicle_index;
 	s_ai_vehicle_tracked[s_ai_vehicle_tracked_count].empty_since = -1;
+	s_ai_vehicle_tracked[s_ai_vehicle_tracked_count].made_at = game_time_get();
 	s_ai_vehicle_tracked_count++;
 }
 
@@ -3968,10 +4046,11 @@ static void forge_ai_vehicles_update(long now)
 		if (vehicle_index != NONE)
 		{
 			forge_ai_vehicle_track(vehicle_index);
-			/* (a gunner seat its own AI's, of the spawn's variant: the driver
-			drives) */
-			firefight_vehicle_gunners_fill(vehicle_index, s_ai_vehicle_pending[i].variant,
-				unit->object.owner_team_index);
+			/* (a gunner seat its own AI's, of the spawn's GUNNER: the driver
+			drives; NONE leaves it unmanned) */
+			if (s_ai_vehicle_pending[i].variant != NONE)
+				firefight_vehicle_gunners_fill(vehicle_index, s_ai_vehicle_pending[i].variant,
+					unit->object.owner_team_index);
 		}
 		else if (s_ai_vehicle_refused_logged++ < 4)
 		{
@@ -3984,7 +4063,18 @@ static void forge_ai_vehicles_update(long now)
 	/* (one its driver left, turned over or killed: no longer firing on its
 	own, and driven by whoever gets in) */
 	for (i = 0; i < s_ai_vehicle_tracked_count; i++)
+	{
+		long age = now - s_ai_vehicle_tracked[i].made_at;
+
 		firefight_vehicle_driver_watch(s_ai_vehicle_tracked[i].vehicle_index);
+		/* (how its first seconds went, the first few made a level) */
+		if (s_ai_vehicle_described < 24 && (age == 1 || age == TICKS_PER_SECOND || age == 4 * TICKS_PER_SECOND))
+		{
+			s_ai_vehicle_described++;
+			firefight_vehicle_describe(s_ai_vehicle_tracked[i].vehicle_index,
+				age == 1 ? "boarded" : age == TICKS_PER_SECOND ? "after 1 s" : "after 4 s");
+		}
+	}
 
 	if (now % TICKS_PER_SECOND)
 		return;
@@ -4402,7 +4492,18 @@ void forge_ai_saved_parse(char const *text)
 			|vp=, last on the line: the table may not be made yet as a level
 			loads, forge_ai_entry_vehicle finds it later) */
 			char const *vehicle_path = strstr(cur, "|vp=");
+			/* (GUNNER, when not the pilot's: up to the next field) */
+			char const *gunner = strstr(cur, "|gu=");
 
+			if (gunner && gunner < end)
+			{
+				size_t length = strcspn(gunner + 4, "|\r\n");
+
+				if (length >= sizeof(entry->gunner_path))
+					length = sizeof(entry->gunner_path) - 1;
+				memcpy(entry->gunner_path, gunner + 4, length);
+				entry->gunner_path[length] = 0;
+			}
 			if (cloaked && cloaked < end)
 				entry->cloaked = atoi(cloaked + 4) ? 1 : 0;
 			if (height && height < end)
@@ -4814,6 +4915,7 @@ void forge_ai_spawn_copy_settings(int source_entry, int32_t live_idx)
 	entry->hover_height = source->hover_height;
 	entry->vehicle = source->vehicle;
 	snprintf(entry->vehicle_path, sizeof(entry->vehicle_path), "%s", source->vehicle_path);
+	snprintf(entry->gunner_path, sizeof(entry->gunner_path), "%s", source->gunner_path);
 	entry->goal = source->goal;
 	entry->goal_link = source->goal_link;
 	entry->goal_who = source->goal_who;
@@ -5161,6 +5263,24 @@ void forge_ai_spawn_row_text(int32_t live_idx, int row, char *label, size_t labe
 		snprintf(label, label_size, "VEHICLE:");
 		snprintf(value, value_size, "%s", forge_ai_vehicle_name(forge_ai_entry_vehicle(entry)));
 		break;
+	case _forge_ai_row_gunner:
+		snprintf(label, label_size, "GUNNER:");
+		if (!entry->gunner_path[0])
+			snprintf(value, value_size, "SAME AS PILOT");
+		else if (!strcmp(entry->gunner_path, FORGE_AI_GUNNER_NONE))
+			snprintf(value, value_size, "NONE");
+		else
+		{
+			struct forge_ai_spawn_entry gunner = *entry;
+
+			gunner.vehicle = 0;
+			gunner.vehicle_path[0] = 0;
+			gunner.weapon_path[0] = 0;
+			gunner.gametype_flags &= ~FORGE_AI_RANDOM_RANK;
+			snprintf(gunner.actor_variant_path, sizeof(gunner.actor_variant_path), "%s", entry->gunner_path);
+			forge_ai_entry_name(&gunner, value, value_size);
+		}
+		break;
 	case _forge_ai_row_cloaked:
 		snprintf(label, label_size, "CLOAKED:");
 		snprintf(value, value_size, "%s", entry->cloaked ? "ON" : "OFF");
@@ -5466,6 +5586,9 @@ int forge_ai_spawn_row_step(int32_t live_idx, int row, int dir)
 		snprintf(inst->tag_path, sizeof(inst->tag_path), "%s", entry->actor_variant_path);
 		break;
 	}
+	case _forge_ai_row_gunner:
+		forge_ai_gunner_step(entry, dir);
+		break;
 	case _forge_ai_row_hover_height:
 		index = forge_ai_table_index(s_ai_hover_heights, NUMBEROF(s_ai_hover_heights), entry->hover_height);
 		entry->hover_height = (uint8_t)s_ai_hover_heights[(index + (int)NUMBEROF(s_ai_hover_heights) + dir) %
@@ -5554,6 +5677,9 @@ int forge_ai_spawn_rows(int32_t live_idx, int *rows)
 		if (forge_ai_entry_vehicle(entry))
 			rows[count++] = _forge_ai_row_vehicle;
 		rows[count++] = _forge_ai_row_variant;
+		/* (a vehicle with a gunner seat's: who mans it) */
+		if (forge_ai_entry_vehicle(entry) && forge_ai_vehicle_gunner_seat(forge_ai_entry_vehicle(entry), NULL) != NONE)
+			rows[count++] = _forge_ai_row_gunner;
 		rows[count++] = _forge_ai_row_team;
 		rows[count++] = _forge_ai_row_weapon;
 		rows[count++] = _forge_ai_row_cloaked;
@@ -5626,9 +5752,35 @@ char const *forge_ai_spawn_panel_title(int32_t live_idx)
 		s_page == FORGE_AI_PAGE_GOAL ? "AI GOAL SETTINGS" : "AI SPAWN";
 }
 
-void forge_ai_spawn_goal_apply(int32_t live_idx, int goal, int link, int who, int start, int follow, int alert)
+static int forge_ai_tag_from_hash(uint32_t group_tag, uint32_t hash, char *path, size_t path_size);
+uint32_t forge_ai_spawn_tag_hash(uint32_t group_tag, char const *path);
+
+uint32_t forge_ai_spawn_gunner_code(int32_t live_idx)
+{
+	struct forge_ai_spawn_entry const *entry = forge_ai_entry_live(live_idx);
+
+	if (!entry || !entry->gunner_path[0])
+		return 0;
+	if (!strcmp(entry->gunner_path, FORGE_AI_GUNNER_NONE))
+		return 1;
+	return forge_ai_spawn_tag_hash('actv', entry->gunner_path);
+}
+
+void forge_ai_spawn_goal_apply(int32_t live_idx, int goal, int link, int who, int start, int follow, int alert,
+	int has_gunner, uint32_t gunner)
 {
 	struct forge_ai_spawn_entry *entry = forge_ai_entry_live(live_idx);
+
+	/* (GUNNER, from a peer that sends it) */
+	if (entry && has_gunner)
+	{
+		if (!gunner)
+			entry->gunner_path[0] = 0;
+		else if (gunner == 1)
+			snprintf(entry->gunner_path, sizeof(entry->gunner_path), "%s", FORGE_AI_GUNNER_NONE);
+		else
+			forge_ai_tag_from_hash('actv', gunner, entry->gunner_path, sizeof(entry->gunner_path));
+	}
 
 	if (goal == FORGE_AI_GOAL_LEGACY_FOLLOW)
 		goal = _forge_ai_goal_hunt;
@@ -6012,6 +6164,26 @@ static void forge_ai_preview_riders_sweep(int all)
 			object_delete(unit_index);
 			continue;
 		}
+		/* (the model's aim, and its vehicle's, along the vehicle as it is
+		turned now: a Ghost, a Wraith or a turret turns to a rider's aim) */
+		{
+			struct unit_datum *rider = (struct unit_datum *)unit;
+			struct unit_datum *vehicle = (struct unit_datum *)object_get(s_ai_preview_riders[i].vehicle_index);
+			real_vector3d forward = vehicle->object.forward;
+
+			rider->unit.desired_facing_vector = forward;
+			rider->unit.desired_aiming_vector = forward;
+			rider->unit.aiming_vector = forward;
+			rider->unit.desired_looking_vector = forward;
+			rider->unit.looking_vector = forward;
+			vehicle->unit.driver_object_index = NONE;
+			vehicle->unit.control_flags = 0;
+			SET_FLAG(vehicle->unit.flags, _unit_actively_controlled_bit, TRUE);
+			vehicle->unit.desired_aiming_vector = forward;
+			vehicle->unit.aiming_vector = forward;
+			vehicle->unit.desired_looking_vector = forward;
+			vehicle->unit.looking_vector = forward;
+		}
 		s_ai_preview_riders[kept++] = s_ai_preview_riders[i];
 	}
 	s_ai_preview_rider_count = kept;
@@ -6076,11 +6248,18 @@ static long forge_ai_preview_new(struct forge_ai_spawn_entry const *entry)
 			{
 				short seat_index;
 
+				struct forge_ai_spawn_entry gunner = *entry;
+
 				forge_ai_preview_rider_seat(entry, unit_index, 0);
-				for (seat_index = firefight_vehicle_gunner_seat(vehicle_tag, 1); seat_index != NONE;
+				/* (its GUNNER's: none for NONE) */
+				gunner.weapon_path[0] = 0;
+				if (entry->gunner_path[0] && strcmp(entry->gunner_path, FORGE_AI_GUNNER_NONE))
+					snprintf(gunner.actor_variant_path, sizeof(gunner.actor_variant_path), "%s", entry->gunner_path);
+				for (seat_index = firefight_vehicle_gunner_seat(vehicle_tag, 1);
+					seat_index != NONE && strcmp(entry->gunner_path, FORGE_AI_GUNNER_NONE);
 					seat_index = firefight_vehicle_gunner_seat(vehicle_tag, (short)(seat_index + 1)))
 				{
-					forge_ai_preview_rider_seat(entry, unit_index, seat_index);
+					forge_ai_preview_rider_seat(&gunner, unit_index, seat_index);
 				}
 			}
 			return unit_index;
