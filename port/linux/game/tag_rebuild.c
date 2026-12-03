@@ -232,8 +232,15 @@ struct rebuild_job
 	short edit_count;
 	struct rebuild_rules rules[REBUILD_RULES];
 	short rules_count;
-	/* its owner sent its files, whole, of this revision (the server's
-	profile.files): they are downloaded as they are, not its maps */
+	/* its owner's uploaded files (the server's profile.files): sent at all,
+	of which revision, whether that is its revision now (current) and all of
+	them stored (complete); offered beside its maps (DOWNLOAD THE TAG
+	PROFILE) when both. from_files: that answer taken, they are downloaded
+	as they are, not its maps */
+	boolean files_sent;
+	boolean files_current;
+	boolean files_complete;
+	long files_revision;
 	boolean from_files;
 	short files_count;
 	double files_bytes;
@@ -251,6 +258,8 @@ static struct
 	char folder[64];
 	boolean into_downloaded;
 	boolean keep;
+	/* (DOWNLOAD THE TAG PROFILE answered: its uploaded files, not its maps) */
+	boolean use_files;
 	short cursor;
 	unsigned long planning_since;
 	char message[200];
@@ -276,7 +285,7 @@ static struct
 	short tag_total;
 	/* (its multiplayer and campaign rules made profiles of) */
 	short rules_made;
-} rebuild = { _tag_rebuild_idle, NULL, 0, "", FALSE, TRUE, 0, 0, "", NONE };
+} rebuild = { _tag_rebuild_idle, NULL, 0, "", FALSE, TRUE, FALSE, 0, 0, "", NONE };
 
 /* whose multiplayer and campaign rules come with the next one asked for, besides
 its owner's (a creator profile's player: tag_rebuild_rules_by) */
@@ -425,6 +434,7 @@ static boolean instructions_read(
 			int complete = 0;
 			int current = 0;
 			double count = 0.0;
+			double files_revision = -1.0;
 
 			token = files >= 0 ? server_json_member(&document, files, "complete") : -1;
 			if (token >= 0)
@@ -438,8 +448,16 @@ static boolean instructions_read(
 			token = files >= 0 ? server_json_member(&document, files, "count") : -1;
 			if (token >= 0)
 				server_json_get_number(&document, token, &count);
+			token = files >= 0 ? server_json_member(&document, files, "revision") : -1;
+			if (token >= 0)
+				server_json_get_number(&document, token, &files_revision);
 			job->files_count = (short)count;
-			job->from_files = complete && current;
+			job->files_sent = files >= 0 && files_revision >= 0.0;
+			job->files_revision = (long)files_revision;
+			job->files_current = current != 0;
+			job->files_complete = complete != 0;
+			/* (chosen at the question: DOWNLOAD THE TAG PROFILE) */
+			job->from_files = FALSE;
 		}
 		authors = server_json_member(&document, profile, "pictures");
 		for (index = 0; authors >= 0 && index < PROFILE_PICTURES_CHOSEN; index++)
@@ -1748,6 +1766,7 @@ boolean tag_rebuild_start(
 		return FALSE;
 	}
 	rebuild.into_downloaded = into != NONE;
+	rebuild.use_files = FALSE;
 	snprintf(rebuild.folder, sizeof(rebuild.folder), "%s", into != NONE ? port_tag_profiles_folder(into) : "");
 	rebuild.cursor = 0;
 	rebuild.made = NONE;
@@ -1902,8 +1921,15 @@ boolean tag_rebuild_confirm(
 {
 	if (rebuild.state != _tag_rebuild_planned || !rebuild.job)
 		return FALSE;
-	/* (its files, from the community server: no maps, no checklist; the
-	popup says how it goes, social_menu_upload_draw) */
+	/* (its files, from the community server, when that answer was taken and
+	they are whole and of its revision: no maps, no checklist; the popup
+	says how it goes, social_menu_upload_draw) */
+	rebuild.job->from_files = rebuild.use_files && tag_rebuild_files_ready();
+	if (rebuild.use_files && !rebuild.job->from_files)
+	{
+		snprintf(rebuild.message, sizeof(rebuild.message), "Its uploaded files are out of date: recreate it from its maps.");
+		return FALSE;
+	}
 	if (rebuild.job->from_files)
 	{
 		if (!files_fetch_begin(rebuild.job))
@@ -2002,6 +2028,13 @@ void tag_rebuild_details(
 	}
 	length += (size_t)snprintf(text + length, size - length, "%s by %s, revision %ld: %d tags from %d maps.\n \n",
 		job->name, tag_publish_name_of(job->owner), job->revision, job->tag_count, job->map_count);
+	/* (its uploaded files out of date: said; made from its maps here) */
+	if (job->files_sent && tag_rebuild_files_offer(NULL, NULL) == _tag_rebuild_files_offer_outdated &&
+		length < (size_t)size)
+	{
+		length += (size_t)snprintf(text + length, size - length, "Its uploaded files are of revision %ld: out of "
+			"date.\n \n", job->files_revision);
+	}
 	for (index = 0; index < job->map_count && length < (size_t)size; index++)
 	{
 		struct rebuild_map const *map = &job->maps[index];
@@ -2054,16 +2087,9 @@ void tag_rebuild_tick(
 			rebuild_fail("The profile's instructions could not be read.");
 			return;
 		}
-		/* (its owner sent its files: downloaded whole, none of its maps
-		needed) */
-		if (job->from_files)
-		{
-			job->map_count = 0;
-			snprintf(rebuild.message, sizeof(rebuild.message), "Its files are on the community server (%.0f MB): "
-				"downloaded as its owner has them, no maps needed.", job->files_bytes / 1048576.0 + 0.5);
-			rebuild.state = _tag_rebuild_planned;
-			return;
-		}
+		/* (its maps planned even when its owner uploaded its files: the
+		question offers both, recreated from its maps or its files
+		downloaded) */
 		rebuild.planning_since = now;
 		snprintf(rebuild.message, sizeof(rebuild.message), "Looking for its maps...");
 		rebuild.state = _tag_rebuild_planning;
@@ -2451,6 +2477,67 @@ boolean tag_rebuild_answer_size(
 	return fits;
 }
 
+/* ---------- its uploaded files (its owner's UPLOAD FILES) */
+
+short tag_rebuild_files_offer(
+	long *revision,
+	double *bytes)
+{
+	struct rebuild_job const *job = rebuild.job;
+
+	if (revision)
+		*revision = job ? job->files_revision : 0;
+	if (bytes)
+		*bytes = job ? job->files_bytes : 0.0;
+	if (!job || rebuild.state < _tag_rebuild_planning || !job->files_sent)
+		return _tag_rebuild_files_offer_none;
+	/* (of an older revision than the one published: the owner has not sent
+	its newest; or sent but not all of them stored yet) */
+	if (!job->files_current || job->files_revision != job->revision)
+		return _tag_rebuild_files_offer_outdated;
+	if (!job->files_complete)
+		return _tag_rebuild_files_offer_incomplete;
+	return _tag_rebuild_files_offer_ready;
+}
+
+boolean tag_rebuild_files_ready(
+	void)
+{
+	return tag_rebuild_files_offer(NULL, NULL) == _tag_rebuild_files_offer_ready;
+}
+
+void tag_rebuild_use_files_set(
+	boolean use)
+{
+	rebuild.use_files = use;
+}
+
+/* the question's paragraph about its uploaded files ("" when it has none) */
+static size_t question_files_text(
+	char *text,
+	size_t size)
+{
+	long revision = 0;
+	double bytes = 0.0;
+	char amount[24];
+
+	switch (tag_rebuild_files_offer(&revision, &bytes))
+	{
+	case _tag_rebuild_files_offer_ready:
+		size_text(amount, sizeof(amount), (unsigned long long)bytes);
+		return (size_t)snprintf(text, size, "\rIts owner uploaded its files (%s): DOWNLOAD THE TAG PROFILE takes them "
+			"as they are, no maps needed.\r", amount);
+	case _tag_rebuild_files_offer_outdated:
+		return (size_t)snprintf(text, size, "\rIts uploaded files are of revision %ld, out of date (it is at revision "
+			"%ld): it can only be recreated from its maps.\r", revision, rebuild.job->revision);
+	case _tag_rebuild_files_offer_incomplete:
+		return (size_t)snprintf(text, size, "\rIts uploaded files are not all on the server yet: it can only be "
+			"recreated from its maps.\r");
+	}
+	text[0] = 0;
+	return 0;
+}
+
 /* ---------- the question DOWNLOAD asks (social_menu.c's modal) */
 
 short tag_rebuild_question(
@@ -2494,9 +2581,11 @@ short tag_rebuild_question(
 		job->name, job->revision, tag_publish_name_of(job->owner), job->tag_count, job->map_count);
 	if (items && !steam_downloads_signed_in())
 	{
-		snprintf(text + length, size - length, "%d Steam Workshop item%s needed: sign in to Steam to download "
-			"%s.\r\rWithout a Steam sign-in this tag profile can't be downloaded.", items, items == 1 ? " is" : "s are",
-			items == 1 ? "it" : "them");
+		length += (size_t)snprintf(text + length, size - length, "%d Steam Workshop item%s needed: sign in to Steam to "
+			"download %s.\r\rWithout a Steam sign-in this tag profile can't be recreated from its maps.\r", items,
+			items == 1 ? " is" : "s are", items == 1 ? "it" : "them");
+		if (length < (size_t)size)
+			question_files_text(text + length, size - length);
 		return _tag_rebuild_ask_sign_in;
 	}
 	if (!archive && !items)
@@ -2527,6 +2616,8 @@ short tag_rebuild_question(
 	if (makeable < job->tag_count && length < (size_t)size)
 		length += (size_t)snprintf(text + length, size - length, "%d of its %d tags can be made: it will be incomplete.\r",
 			makeable, job->tag_count);
+	if (length < (size_t)size)
+		length += question_files_text(text + length, size - length);
 	if (!archive && !items)
 		return _tag_rebuild_ask_start;
 	keep_fits = tag_rebuild_answer_size(TRUE, &keep_bytes, &sizes_known, &free_bytes);
@@ -2538,7 +2629,9 @@ short tag_rebuild_question(
 			"all.\r" : "Only %s free: not enough room for its biggest map. Free some space first.\r", amount);
 	}
 	if (length < (size_t)size)
-		snprintf(text + length, size - length, "\rKeep the source maps, or delete them after tag extraction is complete?");
+		snprintf(text + length, size - length, tag_rebuild_files_ready() ? "\rRecreate it from its maps (keep them, or "
+			"delete them after tag extraction is complete), or download its files?" :
+			"\rKeep the source maps, or delete them after tag extraction is complete?");
 	return _tag_rebuild_ask_keep;
 }
 

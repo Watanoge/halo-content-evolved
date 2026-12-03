@@ -10299,11 +10299,33 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 		{
 			short percent = 0;
 
+			long files_revision = NONE;
+
 			snprintf(name, name_size, "UPLOAD FILES");
 			if (tag_files_upload_busy(tags_screen.profile, &percent))
 				snprintf(state, state_size, "SENDING %d%%", percent);
 			else
-				snprintf(state, state_size, "REV %ld", port_tag_profiles_revision(tags_screen.profile));
+			{
+				/* (what the server has: whether they are of the revision published) */
+				switch (tag_files_upload_server_state(tags_screen.profile, &files_revision))
+				{
+				case _tag_files_server_none:
+					snprintf(state, state_size, "NOT SENT");
+					break;
+				case _tag_files_server_current:
+					snprintf(state, state_size, "UP TO DATE");
+					break;
+				case _tag_files_server_incomplete:
+					snprintf(state, state_size, "UNFINISHED");
+					break;
+				case _tag_files_server_outdated:
+					snprintf(state, state_size, "OUTDATED (REV %ld)", files_revision);
+					break;
+				default:
+					snprintf(state, state_size, "...");
+					break;
+				}
+			}
 			break;
 		}
 		case _tags_publish_rebuild:
@@ -10948,10 +10970,31 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 				"off.");
 			break;
 		case _tags_publish_files:
-			snprintf(text, text_size, "Your account may publish files: this sends the tags' files of the revision "
-				"published, beside its instructions, only those the server has not got (a stopped upload goes on "
-				"from where it was). Sent only when you press it. MCC's own content is never sent.\n \nA sends them.");
+		{
+			long files_revision = NONE;
+			short server = tag_files_upload_server_state(tags_screen.profile, &files_revision);
+			int length = snprintf(text, text_size, "Your account may publish files: this sends the tags' files of the "
+				"revision published, beside its instructions, only those the server has not got (a stopped upload "
+				"goes on from where it was). Sent only when you press it. MCC's own content is never sent.\n \n");
+
+			/* (whether players can download them: only of the revision published) */
+			if (length > 0 && length < (int)text_size)
+			{
+				if (server == _tag_files_server_outdated)
+					length += snprintf(text + length, text_size - length, "The files on the server are of revision %ld, "
+						"out of date: players can only recreate it from its maps until you send them again.\n \n",
+						files_revision);
+				else if (server == _tag_files_server_current)
+					length += snprintf(text + length, text_size - length, "The files on the server are this revision's: "
+						"players may download them in place of its maps.\n \n");
+				else if (server == _tag_files_server_incomplete)
+					length += snprintf(text + length, text_size - length, "Not all of its files reached the server: "
+						"send them again to finish.\n \n");
+			}
+			if (length > 0 && length < (int)text_size)
+				snprintf(text + length, text_size - length, "A sends them.");
 			break;
+		}
 		case _tags_publish_rebuild:
 			snprintf(text, text_size, "Makes this profile again from its owner's published instructions: each tag "
 				"taken out of its map (downloaded from the map archive when it is not here), checked against the "
@@ -21685,15 +21728,29 @@ void social_menu_steam_screen_poll(void)
 		ui_play_audio_feedback_sound(SOUND_FORWARD);
 }
 
+/* a row's label, its own text (ASCII) */
+static void social_download_label(struct widget_instance *row, char const *label)
+{
+	wchar_t wide[96];
+	short at;
+
+	for (at = 0; label[at] && at < (short)NUMBEROF(wide) - 1; at++)
+		wide[at] = (wchar_t)(unsigned char)label[at];
+	wide[at] = 0;
+	text_set(row, wide);
+}
+
 /* "port rebuild ask update": the question DOWNLOAD asks of a tag profile
 (tag_rebuild.c's): what is missing and where from, and its rows: KEEP THE
 MAPS and DELETE THE MAPS AFTER (maps to download), START (every map here),
-or SIGN IN TO STEAM (its Workshop items need it) */
+or SIGN IN TO STEAM (its Workshop items need it); and DOWNLOAD THE TAG
+PROFILE below them when its owner uploaded its files of its revision */
 static void social_download_update(struct widget_instance *list)
 {
-	static char text[1200];
-	wchar_t wide[1200];
+	static char text[1600];
+	wchar_t wide[1600];
 	short ask = tag_rebuild_question(text, (short)sizeof(text));
+	boolean files = ask != _tag_rebuild_ask_none && tag_rebuild_files_ready();
 	short index;
 	struct
 	{
@@ -21704,6 +21761,8 @@ static void social_download_update(struct widget_instance *list)
 		{ "download_delete", ask == _tag_rebuild_ask_keep },
 		{ "download_start", ask == _tag_rebuild_ask_start },
 		{ "download_steam", ask == _tag_rebuild_ask_sign_in },
+		{ "download_files", files && ask == _tag_rebuild_ask_keep },
+		{ "download_files_next", files && ask != _tag_rebuild_ask_keep },
 	};
 
 	if (ask == _tag_rebuild_ask_none)
@@ -21738,21 +21797,65 @@ static void social_download_update(struct widget_instance *list)
 				snprintf(amount, sizeof(amount), "%.1f GB", (double)bytes / (1024.0 * 1024.0 * 1024.0));
 			else
 				snprintf(amount, sizeof(amount), "%.1f MB", (double)bytes / (1024.0 * 1024.0));
-			if (!fits)
-				snprintf(label, sizeof(label), "%s: NOT ENOUGH SPACE", index == 0 ? "KEEP THE MAPS" : "DELETE THE MAPS AFTER");
-			else
-				snprintf(label, sizeof(label), "%s (%s%s)", index == 0 ? "KEEP THE MAPS" : "DELETE THE MAPS AFTER", amount,
-					known ? "" : "+");
-			{
-				short at;
+			/* (RECREATE: named so beside DOWNLOAD THE TAG PROFILE) */
+			char const *what = files ? (index == 0 ? "RECREATE, KEEP MAPS" : "RECREATE, DELETE MAPS") :
+				(index == 0 ? "KEEP THE MAPS" : "DELETE THE MAPS AFTER");
 
-				for (at = 0; label[at] && at < (short)NUMBEROF(wide) - 1; at++)
-					wide[at] = (wchar_t)(unsigned char)label[at];
-				wide[at] = 0;
-			}
-			text_set(row, wide);
+			if (!fits)
+				snprintf(label, sizeof(label), "%s: NOT ENOUGH SPACE", what);
+			else
+				snprintf(label, sizeof(label), "%s (%s%s)", what, amount, known ? "" : "+");
+			social_download_label(row, label);
 			enabled_set(row, fits);
 		}
+	}
+	/* (START: RECREATE FROM ITS MAPS beside DOWNLOAD THE TAG PROFILE) */
+	{
+		struct widget_instance *row = named(list, "download_start", 0);
+
+		if (row)
+			social_download_label(row, files ? "RECREATE FROM THE MAPS HERE" : "START");
+	}
+	/* (none of its maps to be had, only its stock tags made: recreating it
+	refused, its files alone offered; the card lets DOWNLOAD through only
+	for them, social_menu.c's card_details_blocked) */
+	if (files)
+	{
+		short stock = 0;
+		short tag;
+
+		for (tag = 0; tag < tag_rebuild_tag_count(); tag++)
+			stock += tag_rebuild_tag_stock(tag);
+		if (tag_rebuild_makeable() <= stock && tag_rebuild_tag_count() > stock)
+		{
+			for (index = 0; index < 3; index++)
+			{
+				struct widget_instance *row = named(list, rows[index].row, 0);
+
+				if (row)
+				{
+					if (index == 2)
+						social_download_label(row, "RECREATE: NO MAPS TO BE HAD");
+					enabled_set(row, FALSE);
+				}
+			}
+		}
+	}
+	/* (DOWNLOAD THE TAG PROFILE with its files' size) */
+	for (index = 4; index < 6; index++)
+	{
+		struct widget_instance *row = named(list, rows[index].row, 0);
+		double bytes = 0.0;
+		char label[64];
+
+		if (!row || !rows[index].shown)
+			continue;
+		tag_rebuild_files_offer(NULL, &bytes);
+		if (bytes >= 1024.0 * 1024.0 * 1024.0)
+			snprintf(label, sizeof(label), "DOWNLOAD THE TAG PROFILE (%.1f GB)", bytes / (1024.0 * 1024.0 * 1024.0));
+		else
+			snprintf(label, sizeof(label), "DOWNLOAD THE TAG PROFILE (%.1f MB)", bytes / (1024.0 * 1024.0));
+		social_download_label(row, label);
 	}
 	/* (the focus on a row shown, and pressable) */
 	if (list->focused_child && (!list->focused_child->visible || list->focused_child->disabled))
@@ -29669,6 +29772,10 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port rebuild steam"))
 		{
 			return social_download_answer(widget, _social_download_steam, widget_deleted);
+		}
+		else if (!strcmp(name, "port rebuild files"))
+		{
+			return social_download_answer(widget, _social_download_files, widget_deleted);
 		}
 		else if (!strcmp(name, "port social open") || !strcmp(name, "port social moderation") ||
 			!strcmp(name, "port social profile") || !strcmp(name, "port social identity"))

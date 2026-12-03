@@ -7251,10 +7251,15 @@ def _play() -> list:
 # then makes it), START (every map here), or a Steam sign-in first
 # (KEEP and DELETE AFTER have no text of their own: the code's names their
 # sizes, "KEEP THE MAPS (5.9 GB)", and dims one there is no room for)
+# DOWNLOAD THE TAG PROFILE (its owner's uploaded files, of its revision,
+# taken whole: no maps) comes after them, a row below KEEP and DELETE AFTER
+# (download_files) or below START or SIGN IN TO STEAM (download_files_next)
 SOCIAL_DOWNLOAD_ROWS = [("download_keep", None, "port rebuild keep"),
                         ("download_delete", None, "port rebuild delete"),
-                        ("download_start", "START", "port rebuild start"),
-                        ("download_steam", "SIGN IN TO STEAM", "port rebuild steam")]
+                        ("download_start", None, "port rebuild start"),
+                        ("download_steam", "SIGN IN TO STEAM", "port rebuild steam"),
+                        ("download_files", None, "port rebuild files"),
+                        ("download_files_next", None, "port rebuild files")]
 
 
 def _social_download() -> list:
@@ -7274,8 +7279,10 @@ def _social_download() -> list:
     lines += _widget(f"{base}/download_text",
                      [("type", "text"), ("controller", 1), ("left", 40), ("top", 84), ("width", 560), ("height", 196),
                       ("font", "ui\\small_ui"), ("color", "#FFFFFFFF")], [])
-    # (KEEP and DELETE AFTER, or START, or SIGN IN TO STEAM: two places at most)
-    places = {"download_keep": 0, "download_delete": 1, "download_start": 0, "download_steam": 0}
+    # (KEEP and DELETE AFTER, or START, or SIGN IN TO STEAM; then DOWNLOAD
+    # THE TAG PROFILE: three places at most)
+    places = {"download_keep": 0, "download_delete": 1, "download_start": 0, "download_steam": 0,
+              "download_files": 2, "download_files_next": 1}
     children = ['<data input="port rebuild ask update"/>']
     for row, _, _ in SOCIAL_DOWNLOAD_ROWS:
         children.append(f'<child{attributes([("widget", f"{base}/{row}"), ("x", 64), ("y", 290 + places[row] * 32)])}/>')

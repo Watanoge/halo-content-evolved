@@ -20,6 +20,10 @@ fingerprint checked against the owner's, and its settings and edits theirs.
   made without them (incomplete). A checklist (tag_rebuild_draw) shows it,
   over everything, nothing taken until it is done. Each map downloaded for it is kept, or deleted
   once its tags are out (tag_rebuild_keep_maps_toggle).
+- When its owner uploaded its files (UPLOAD FILES) of the revision
+  published, the question offers them too: DOWNLOAD THE TAG PROFILE takes
+  them whole from the community server, no maps; files of an older revision
+  are said out of date and only the maps are offered.
 - Its download (START) is told to the server (tag_publish_downloaded),
   counted on its owner's creator profile.
 - Made into: a downloaded profile of the id (in place: an update), or a new
@@ -126,6 +130,24 @@ enum
 };
 short tag_rebuild_question(char *text, short size);
 void tag_rebuild_keep_maps_set(boolean keep);
+
+/* its owner's uploaded files (UPLOAD FILES), as its instructions say them:
+none sent, ready (of its revision, all on the server: DOWNLOAD THE TAG
+PROFILE offered beside recreating it from its maps), outdated (of an older
+revision: only recreated) or incomplete (not all stored yet); their
+revision and size */
+enum
+{
+	_tag_rebuild_files_offer_none,
+	_tag_rebuild_files_offer_ready,
+	_tag_rebuild_files_offer_outdated,
+	_tag_rebuild_files_offer_incomplete,
+};
+short tag_rebuild_files_offer(long *revision, double *bytes);
+boolean tag_rebuild_files_ready(void);
+/* the question's answer: its files downloaded (TRUE), or recreated from its
+maps (FALSE: the default each tag_rebuild_start) */
+void tag_rebuild_use_files_set(boolean use);
 /* what DOWNLOAD's answer needs downloaded at once (keep: every map, all
 here at the end; else the biggest, each deleted before the next comes),
 whether every size is known yet and the space free (may be NULL; all ones

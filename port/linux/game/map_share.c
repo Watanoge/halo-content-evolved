@@ -1053,6 +1053,30 @@ static short current_file_with_hash(
 		if (file && file->ready && !csmemcmp(file->hash, hash, MAP_SHARE_HASH_BYTES))
 			return globals->current_files[kind];
 	}
+	/* (the host: a file offered to one machine alone, a client's delta of
+	the Tag Injector share, tag_share2.c, which is no current file: without
+	it the host told that client it had none of the file it was offered) */
+	if (map_share_host())
+	{
+		long machine_index;
+
+		for (machine_index = 0; machine_index < MAP_SHARE_MACHINES; machine_index++)
+		{
+			struct host_machine const *machine = &globals->machines[machine_index];
+			short index;
+
+			for (index = 0; index < machine->file_count; index++)
+			{
+				struct map_share_file *file;
+
+				if (machine->file_kinds[index] != _map_share_file_tags)
+					continue;
+				file = map_share_file_get(machine->catalog_files[index]);
+				if (file && file->ready && !csmemcmp(file->hash, hash, MAP_SHARE_HASH_BYTES))
+					return machine->catalog_files[index];
+			}
+		}
+	}
 	return NONE;
 }
 

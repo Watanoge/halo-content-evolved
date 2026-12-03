@@ -63,6 +63,7 @@ extern long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, rea
 	short team);
 extern void firefight_vehicle_driver_watch(long vehicle_index);
 extern void firefight_vehicle_fresh(long vehicle_tag_index);
+extern boolean firefight_vehicle_seat_model(long vehicle_index, long pilot_unit);
 
 static short map_forge_team_to_engine_team(int16_t forge_team_designator)
 {
@@ -3320,6 +3321,8 @@ player is near */
 /* (how far apart vehicles start, and the rings tried round a unit) */
 #define FORGE_AI_VEHICLE_CLEARANCE 3.5f
 #define FORGE_AI_VEHICLE_RING 4.5f
+/* (ticks a unit waits for room for its vehicle before it walks) */
+#define FORGE_AI_VEHICLE_TRIES (TICKS_PER_SECOND * 3)
 
 static int forge_ai_object_is_placed(long object_index);
 
@@ -3469,6 +3472,8 @@ static struct
 	long unit_index;
 	int vehicle;
 	float yaw;
+	/* (ticks it waited for room) */
+	int tries;
 } s_ai_vehicle_pending[FORGE_AI_VEHICLE_PENDING];
 static int s_ai_vehicle_pending_count;
 
@@ -3757,20 +3762,34 @@ static void forge_ai_vehicle_queue(long unit_index, int entry_index)
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].unit_index = unit_index;
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].vehicle = vehicle;
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].yaw = entries[entry_index].yaw;
+	s_ai_vehicle_pending[s_ai_vehicle_pending_count].tries = 0;
 	s_ai_vehicle_pending_count++;
 }
 
-/* whether a vehicle stands within `distance` of `point` */
-static int forge_ai_vehicle_near(real_point3d const *point, float distance)
+/* whether a vehicle of `radius` made at `point` would meet another vehicle
+(each by its own size) or a unit on foot other than its pilot: a Wraith's
+hull dropped on the next spawn's pilot, a few units off, crushed it, which
+then never got its own vehicle (a dead unit, no vehicle) */
+static int forge_ai_vehicle_near(real_point3d const *point, float radius, long pilot_index)
 {
 	struct object_iterator iterator;
 	struct object_datum *object;
 
-	object_iterator_new(&iterator, _object_mask_vehicle, 0);
+	object_iterator_new(&iterator, _object_mask_vehicle | _object_mask_biped, 0);
 	while ((object = (struct object_datum *)object_iterator_next(&iterator)) != NULL)
 	{
 		union real_point3d origin;
+		float distance;
 
+		if (iterator.index == pilot_index)
+			continue;
+		if (object->object.type == _object_type_vehicle)
+			distance = radius + MAX(object->object.bounding_sphere_radius * 0.75f, 1.0f);
+		else if (object->object.parent_object_index == NONE &&
+			!TEST_FLAG(object->object.damage_flags, _object_dead_bit))
+			distance = radius + 0.75f;
+		else
+			continue;
 		object_get_origin(iterator.index, &origin);
 		if (distance_squared3d(point, (real_point3d const *)&origin) < distance * distance)
 			return 1;
@@ -3778,16 +3797,29 @@ static int forge_ai_vehicle_near(real_point3d const *point, float distance)
 	return 0;
 }
 
-/* a spot near `unit_point` with no vehicle in the way and the level's ground
-under it: the unit's own, else round it in two rings */
-static void forge_ai_vehicle_spot(real_point3d const *unit_point, float yaw, real_point3d *spot)
+/* (how far round a vehicle of that tag reaches: its tag's bounding radius,
+three quarters of it, at least FORGE_AI_VEHICLE_CLEARANCE's half) */
+static float forge_ai_vehicle_radius(long vehicle_tag)
+{
+	struct object_definition const *definition = vehicle_tag != NONE ? object_definition_get(vehicle_tag) : NULL;
+	float radius = definition ? definition->object.bounding_radius * 0.75f : 0.0f;
+
+	return MAX(radius, FORGE_AI_VEHICLE_CLEARANCE * 0.5f);
+}
+
+/* a spot near `unit_point` with no vehicle or other unit on foot in the way
+of one of `radius`, and the level's ground under it: the unit's own, else
+round it in rings (as far apart as the vehicle is big); FALSE when none */
+static boolean forge_ai_vehicle_spot(real_point3d const *unit_point, float yaw, float radius, long pilot_index,
+	real_point3d *spot)
 {
 	int ring, step;
+	float ring_step = MAX(FORGE_AI_VEHICLE_RING, radius * 1.5f);
 
 	*spot = *unit_point;
-	if (!forge_ai_vehicle_near(unit_point, FORGE_AI_VEHICLE_CLEARANCE))
-		return;
-	for (ring = 1; ring <= 2; ring++)
+	if (!forge_ai_vehicle_near(unit_point, radius, pilot_index))
+		return TRUE;
+	for (ring = 1; ring <= 3; ring++)
 	{
 		for (step = 0; step < 8; step++)
 		{
@@ -3796,19 +3828,20 @@ static void forge_ai_vehicle_spot(real_point3d const *unit_point, float yaw, rea
 			real_vector3d down = { 0.0f, 0.0f, -6.0f };
 			struct collision_result collision;
 
-			candidate.x += cosf(angle) * FORGE_AI_VEHICLE_RING * (float)ring;
-			candidate.y += sinf(angle) * FORGE_AI_VEHICLE_RING * (float)ring;
+			candidate.x += cosf(angle) * ring_step * (float)ring;
+			candidate.y += sinf(angle) * ring_step * (float)ring;
 			candidate.z += 2.0f;
 			if (!collision_test_vector(FLAG(_collision_test_structure_bit), &candidate, &down, NONE, &collision))
 				continue;
 			candidate.z = collision.point.z;
-			if (!forge_ai_vehicle_near(&candidate, FORGE_AI_VEHICLE_CLEARANCE))
+			if (!forge_ai_vehicle_near(&candidate, radius, pilot_index))
 			{
 				*spot = candidate;
-				return;
+				return TRUE;
 			}
 		}
 	}
+	return FALSE;
 }
 
 static void forge_ai_vehicle_track(long vehicle_index)
@@ -3886,7 +3919,7 @@ static int forge_ai_vehicle_player_near(long vehicle_index)
 the empty vehicles past FORGE_AI_VEHICLE_EMPTY_KEPT gone, oldest first */
 static void forge_ai_vehicles_update(long now)
 {
-	int i, kept = 0, empty = 0;
+	int i, kept = 0, empty = 0, kept_pending = 0;
 
 	for (i = 0; i < s_ai_vehicle_pending_count; i++)
 	{
@@ -3911,7 +3944,19 @@ static void forge_ai_vehicles_update(long now)
 			continue;
 		}
 		object_get_origin(unit_index, &origin);
-		forge_ai_vehicle_spot((real_point3d const *)&origin, s_ai_vehicle_pending[i].yaw, &spot);
+		if (!forge_ai_vehicle_spot((real_point3d const *)&origin, s_ai_vehicle_pending[i].yaw,
+			forge_ai_vehicle_radius(tag), unit_index, &spot))
+		{
+			/* (no room yet: tried again next tick, a few seconds at most) */
+			if (s_ai_vehicle_pending[i].tries++ < FORGE_AI_VEHICLE_TRIES)
+			{
+				s_ai_vehicle_pending[kept_pending++] = s_ai_vehicle_pending[i];
+				continue;
+			}
+			error(_error_silent, "forge ai: no room near (%.1f %.1f %.1f) for a %s: its unit walks",
+				origin.x, origin.y, origin.z, forge_ai_vehicle_name(s_ai_vehicle_pending[i].vehicle));
+			continue;
+		}
 		vehicle_index = firefight_vehicle_new_driven(tag, unit_index, &spot, s_ai_vehicle_pending[i].yaw,
 			unit->object.owner_team_index);
 		if (vehicle_index != NONE)
@@ -3922,7 +3967,7 @@ static void forge_ai_vehicles_update(long now)
 				tag_get_name(unit->definition_index), forge_ai_vehicle_name(s_ai_vehicle_pending[i].vehicle));
 		}
 	}
-	s_ai_vehicle_pending_count = 0;
+	s_ai_vehicle_pending_count = kept_pending;
 
 	/* (one its driver left, turned over or killed: no longer firing on its
 	own, and driven by whoever gets in) */
@@ -5906,15 +5951,14 @@ void forge_ai_preview_protect(long unit_index)
 	}
 }
 
+static long forge_ai_preview_unit_new(struct forge_ai_spawn_entry const *entry, real_point3d const *at);
+
 static long forge_ai_preview_new(struct forge_ai_spawn_entry const *entry)
 {
-	long unit_definition = forge_ai_actor_unit_definition(entry->actor_variant_path);
-	long variant = forge_ai_tag_find('actv', entry->actor_variant_path);
-	long weapon = forge_ai_tag_need('weap', entry->weapon_path);
 	struct object_placement_data placement;
 	struct object_datum *object;
 	long unit_index;
-	/* (a BOARDED VEHICLE shows as its vehicle) */
+	/* (a BOARDED VEHICLE shows as its vehicle, its pilot in it) */
 	long vehicle_tag = forge_ai_entry_vehicle(entry) ? forge_ai_vehicle_tag(forge_ai_entry_vehicle(entry)) : NONE;
 
 	if (vehicle_tag != NONE)
@@ -5942,15 +5986,51 @@ static long forge_ai_preview_new(struct forge_ai_spawn_entry const *entry)
 			SET_FLAG(object->object.flags, _object_deleted_when_deactivated_bit, FALSE);
 			SET_FLAG(((struct unit_datum *)object)->unit.flags, _unit_impervious_bit, TRUE);
 			object_set_automatic_deactivation(unit_index, FALSE);
+			/* (and its pilot in the driver's seat, so the spawn's unit is
+			seen: deleted with the vehicle, its child) */
+			{
+				real_point3d at;
+				long pilot;
+
+				at.x = entry->x;
+				at.y = entry->y;
+				at.z = entry->z + 0.1f;
+				pilot = forge_ai_preview_unit_new(entry, &at);
+				if (pilot != NONE && !firefight_vehicle_seat_model(unit_index, pilot))
+				{
+					error(_error_silent, "forge ai: the preview's %s cannot sit in %s", entry->actor_variant_path,
+						tag_get_name(vehicle_tag));
+					object_delete(pilot);
+				}
+			}
 			return unit_index;
 		}
 	}
+	{
+		real_point3d at;
+
+		at.x = entry->x;
+		at.y = entry->y;
+		at.z = entry->z + 0.1f;
+		return forge_ai_preview_unit_new(entry, &at);
+	}
+}
+
+/* a spawn's unit as Forge mode shows it: its variant, its weapon, unhurt and
+met by nothing */
+static long forge_ai_preview_unit_new(struct forge_ai_spawn_entry const *entry, real_point3d const *at)
+{
+	long unit_definition = forge_ai_actor_unit_definition(entry->actor_variant_path);
+	long variant = forge_ai_tag_find('actv', entry->actor_variant_path);
+	long weapon = forge_ai_tag_need('weap', entry->weapon_path);
+	struct object_placement_data placement;
+	struct object_datum *object;
+	long unit_index;
+
 	if (unit_definition == NONE)
 		return NONE;
 	object_placement_data_new(&placement, unit_definition, NONE);
-	placement.position.x = entry->x;
-	placement.position.y = entry->y;
-	placement.position.z = entry->z + 0.1f;
+	placement.position = *at;
 	placement.forward.i = (real)cos((double)entry->yaw);
 	placement.forward.j = (real)sin((double)entry->yaw);
 	placement.forward.k = 0.0f;

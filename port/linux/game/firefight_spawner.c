@@ -54,6 +54,7 @@ Friendly AI Reinforcements, and Round-Scheduled Player Vehicles.
 #include "tag_files/tag_groups.h"
 #include "units/biped_definitions.h"
 #include "units/bipeds.h"
+#include "models/model_animation_definitions.h"
 #include "units/unit_definitions.h"
 #include "units/units.h"
 #include "units/vehicle_definitions.h"
@@ -4211,6 +4212,28 @@ static void vehicle_seat_fit_driver(long driver_unit, long vehicle_index, struct
 	}
 }
 
+/* a vehicle's closing (its hatch shut on its driver: an AA Wraith's guns
+out) at its end at once, as a driver's whole entry leaves it. Started at its
+first frame, the AI's driving cut it short, half shut with the guns in,
+until the driver died and the vehicle went back to idle */
+static void vehicle_closed_at_once(long vehicle_index)
+{
+	struct unit_datum *v_unit = unit_get(vehicle_index);
+	long graph_index = v_unit->object.animation.animation_graph_index;
+	short animation_index = v_unit->object.animation.state.index;
+	struct animation_graph *graph;
+	struct animation *animation;
+
+	if (v_unit->unit.animation.state != _unit_state_closing || graph_index == NONE || animation_index == NONE)
+		return;
+	graph = animation_graph_definition_get(graph_index);
+	if (!graph || animation_index < 0 || animation_index >= graph->animations.count)
+		return;
+	animation = TAG_BLOCK_GET_ELEMENT(&graph->animations, animation_index, struct animation);
+	if (animation->frame_count > 1)
+		v_unit->object.animation.state.frame_index = (short)(animation->frame_count - 1);
+}
+
 /* seats a vehicle's driver. Entering is cut short here, and it's the animation's
 end that hides a driver in an invisible seat, so that's done here too */
 static void vehicle_seat_driver(long driver_unit, long vehicle_index, struct unit_seat *seat)
@@ -4222,6 +4245,7 @@ static void vehicle_seat_driver(long driver_unit, long vehicle_index, struct uni
 	{
 		unit_abort_animation(driver_unit);
 		unit_close(vehicle_index);
+		vehicle_closed_at_once(vehicle_index);
 		v_unit->unit.driver_object_index = driver_unit;
 		v_unit->unit.gunner_object_index = driver_unit;
 		v_unit->unit.player_index = NONE;
@@ -4285,6 +4309,34 @@ static boolean vehicle_driver_board(
 		}
 	}
 	return TRUE;
+}
+
+/* port: Forge mode's model of a spawn's BOARDED VEHICLE: its pilot (a unit
+with no actor) sat in seat 0 as a driver sits, the vehicle in the pose a
+driver leaves it in. Shown even in a seat the driver rides hidden in (a
+Wraith's), so the spawn's unit can be seen; given no control of it */
+boolean firefight_vehicle_seat_model(
+	long vehicle_index,
+	long pilot_unit)
+{
+	struct unit_datum *v_unit = unit_try_and_get(vehicle_index);
+	struct unit_datum *d_unit = unit_try_and_get(pilot_unit);
+	struct unit_definition *v_def = v_unit ? unit_definition_get(v_unit->definition_index) : NULL;
+	struct unit_seat *seat0;
+
+	if (!v_unit || !d_unit || !v_def || v_def->unit.seats.count <= 0)
+		return FALSE;
+	seat0 = TAG_BLOCK_GET_ELEMENT(&v_def->unit.seats, 0, struct unit_seat);
+	if (!seat0)
+		return FALSE;
+	vehicle_seat_fit_driver(pilot_unit, vehicle_index, seat0);
+	if (!unit_has_animation_to_enter_seat(pilot_unit, vehicle_index, 0) || !unit_enter_seat(pilot_unit, vehicle_index, 0))
+		return FALSE;
+	unit_abort_animation(pilot_unit);
+	unit_close(vehicle_index);
+	vehicle_closed_at_once(vehicle_index);
+	object_set_visibility(pilot_unit, TRUE);
+	return d_unit->object.parent_object_index == vehicle_index;
 }
 
 /* port: a new vehicle of `vehicle_tag` at `at` facing `facing`, of `team`,

@@ -473,7 +473,7 @@ static char const *const port_function_names[] =
 	"port daily try default", "port daily connection edit", "port daily go offline", "port daily retry",
 	/* (a tag profile's DOWNLOAD's question, over the Social screen:
 	social_menu.c) */
-	"port rebuild keep", "port rebuild delete", "port rebuild start", "port rebuild steam",
+	"port rebuild keep", "port rebuild delete", "port rebuild start", "port rebuild steam", "port rebuild files",
 	"port daily settings init", "port daily server edit", "port field back",
 	/* (the challenge's screen's BACK, to Campaign's menu, and RANDOM RUN) */
 	"port daily back", "port daily random",

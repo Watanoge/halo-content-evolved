@@ -865,6 +865,9 @@ is: NONE when it cannot be made or the driver cannot get in (Forge's AI spawns
 with a VEHICLE, port/forge/src/forge_ai.c; firefight_spawner.c) */
 long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, real_point3d const *at, real facing,
 	short team);
+/* Forge mode's model of a BOARDED VEHICLE spawn: `pilot_unit` (no actor)
+sat in its seat 0, shown, the vehicle as driven; FALSE when it cannot sit */
+boolean firefight_vehicle_seat_model(long vehicle_index, long pilot_unit);
 /* a vehicle an AI drove let go once its driver is out of it, so it stops
 acting on the driver's last input and whoever gets in drives it */
 void firefight_vehicle_driver_watch(long vehicle_index);

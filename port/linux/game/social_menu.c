@@ -477,6 +477,10 @@ struct social_card_details
 	short stock;
 	/* (its maps of each where, all: _tag_rebuild_map_*) */
 	short where_counts[NUMBER_OF_TAG_REBUILD_MAP_WHERES];
+	/* (its owner's uploaded files: _tag_rebuild_files_offer_*, their
+	revision) */
+	short files;
+	long files_revision;
 	char status[200];
 };
 
@@ -3468,6 +3472,7 @@ static void card_details_update(
 		details->categories[category]++;
 	}
 	tag_rebuild_missing(&details->archive, &details->archive_bytes, &details->steam, &details->missing);
+	details->files = tag_rebuild_files_offer(&details->files_revision, NULL);
 	/* (back from the Steam screen: signed in, its question again; else it
 	cannot be downloaded, and said) */
 	if (details->steam_returned && tag_rebuild_state() == _tag_rebuild_planned)
@@ -3491,6 +3496,9 @@ static boolean card_details_blocked(
 	struct social_card_details const *details = &social_menu.card_details;
 
 	if (!details->had)
+		return FALSE;
+	/* (its owner's files, of its revision: downloaded whatever its maps) */
+	if (details->files == _tag_rebuild_files_offer_ready)
 		return FALSE;
 	if (details->where_counts[_tag_rebuild_map_workshop] && !steam_downloads_supported())
 		return TRUE;
@@ -3812,10 +3820,21 @@ static real card_details_layout(
 		campaign_score_panel_text(panel, text, NULL, left, right, y + (fonts->title.line_height - line) / 2.0f, 1.0f,
 			_campaign_score_text_right, &color);
 		card_text_cut(cut, sizeof(cut), details->owner, 24);
-		if (boosted)
-			snprintf(text, sizeof(text), "REVISION %ld, BY %s", details->revision, cut);
-		else
-			snprintf(text, sizeof(text), "REVISION %ld", details->revision);
+		{
+			int length = boosted ? snprintf(text, sizeof(text), "REVISION %ld, BY %s", details->revision, cut) :
+				snprintf(text, sizeof(text), "REVISION %ld", details->revision);
+
+			/* (its owner's uploaded files: whether they are of this revision) */
+			if (details->had && length > 0 && length < (int)sizeof(text))
+			{
+				if (details->files == _tag_rebuild_files_offer_ready)
+					snprintf(text + length, sizeof(text) - length, " - FILES UPLOADED");
+				else if (details->files == _tag_rebuild_files_offer_outdated)
+					snprintf(text + length, sizeof(text) - length, " - FILES OUTDATED (REV %ld)", details->files_revision);
+				else if (details->files == _tag_rebuild_files_offer_incomplete)
+					snprintf(text + length, sizeof(text) - length, " - FILES INCOMPLETE");
+			}
+		}
 		card_color(&color, 0.6f, 0.66f, 0.75f);
 		campaign_score_panel_text(panel, text, NULL, left, right, y + fonts->title.line_height + 2.0f, 1.0f,
 			_campaign_score_text_left, &color);
@@ -4648,9 +4667,14 @@ boolean social_menu_download_answer(
 	{
 	case _social_download_keep:
 	case _social_download_delete:
+		tag_rebuild_use_files_set(FALSE);
 		tag_rebuild_keep_maps_set(answer == _social_download_keep);
 		return tag_rebuild_confirm();
 	case _social_download_start:
+		tag_rebuild_use_files_set(FALSE);
+		return tag_rebuild_confirm();
+	case _social_download_files:
+		tag_rebuild_use_files_set(TRUE);
 		return tag_rebuild_confirm();
 	case _social_download_steam:
 		return card_details_steam_sign_in();

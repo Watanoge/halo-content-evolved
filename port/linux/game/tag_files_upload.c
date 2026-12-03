@@ -122,6 +122,37 @@ static struct
 	char answer[TAG_FILES_ANSWER_SIZE];
 } upload;
 
+/* what the server has of a profile's files (GET /tag-profiles/<id>/files?
+summary=1), for its owner's UPLOAD FILES row: the profile asked about, the
+revision they are of (NONE: none sent), its published revision there,
+whether all are stored; asked once a while, and again after an upload */
+#define TAG_FILES_STATE_AGAIN 60000UL
+#define TAG_FILES_STATE_ANSWER 16384
+static struct
+{
+	char id[40];
+	int ticket;
+	boolean known;
+	unsigned long asked_at;
+	long revision;
+	long profile_revision;
+	boolean complete;
+	char answer[TAG_FILES_STATE_ANSWER];
+} server_files;
+
+/* (what the server has of them asked again: they changed, or may have) */
+static void server_files_forget(
+	char const *id)
+{
+	if (strcmp(server_files.id, id))
+		return;
+	if (server_files.ticket)
+		community_net_forget(server_files.ticket);
+	server_files.ticket = 0;
+	server_files.known = FALSE;
+	server_files.asked_at = 0;
+}
+
 static void upload_release(
 	void)
 {
@@ -155,6 +186,7 @@ static void upload_end(
 	vsnprintf(upload.message, sizeof(upload.message), format, arguments);
 	va_end(arguments);
 	upload_release();
+	server_files_forget(upload.id);
 	upload.message_new = TRUE;
 	upload.state = _upload_idle;
 	upload.ended_at = system_milliseconds() | 1;
@@ -568,6 +600,129 @@ static void upload_lane_answered(
 	upload_finish();
 }
 
+/* the server's summary of the files asked about, read */
+static void server_files_answered(
+	int result,
+	int status)
+{
+	struct server_json_document document;
+	int data;
+	int token;
+	double number;
+	int complete = 0;
+
+	server_files.revision = NONE;
+	server_files.profile_revision = NONE;
+	server_files.complete = FALSE;
+	if (result != _community_net_answered || status != 200 ||
+		!server_json_parse_tokens(&document, server_files.answer, (int)strlen(server_files.answer), 8, 4096))
+	{
+		/* (not known: asked again a while later) */
+		return;
+	}
+	data = server_json_member(&document, 0, "data");
+	token = data >= 0 ? server_json_member(&document, data, "revision") : -1;
+	number = -1.0;
+	if (token >= 0 && server_json_get_number(&document, token, &number) && number >= 0.0)
+		server_files.revision = (long)number;
+	token = data >= 0 ? server_json_member(&document, data, "profileRevision") : -1;
+	number = -1.0;
+	if (token >= 0 && server_json_get_number(&document, token, &number) && number >= 0.0)
+		server_files.profile_revision = (long)number;
+	token = data >= 0 ? server_json_member(&document, data, "complete") : -1;
+	if (token >= 0)
+		server_json_get_boolean(&document, token, &complete);
+	else
+	{
+		/* (a server without ?summary=1 answers its whole list: complete when
+		each is stored; its own revision unknown) */
+		int list = data >= 0 ? server_json_member(&document, data, "files") : -1;
+		int index;
+
+		complete = list >= 0 && server_json_element(&document, list, 0) >= 0;
+		for (index = 0; complete; index++)
+		{
+			int element = server_json_element(&document, list, index);
+			int stored = 0;
+
+			if (element < 0)
+				break;
+			token = server_json_member(&document, element, "stored");
+			if (token >= 0)
+				server_json_get_boolean(&document, token, &stored);
+			complete = stored != 0;
+		}
+		if (list < 0)
+		{
+			server_json_document_free(&document);
+			return;
+		}
+	}
+	server_files.complete = complete != 0;
+	server_files.known = data >= 0;
+	server_json_document_free(&document);
+}
+
+short tag_files_upload_server_state(
+	long profile,
+	long *revision)
+{
+	char const *id = port_tag_profiles_id(profile);
+	unsigned long now = system_milliseconds();
+	long published = 0;
+
+	if (revision)
+		*revision = NONE;
+	if (!id || !id[0] || port_tag_profiles_downloaded(profile) || !port_tag_profiles_published(profile, &published)[0])
+		return _tag_files_server_unknown;
+	/* (another profile: asked about instead) */
+	if (strcmp(server_files.id, id))
+	{
+		if (server_files.ticket)
+			community_net_forget(server_files.ticket);
+		memset(&server_files, 0, sizeof(server_files));
+		snprintf(server_files.id, sizeof(server_files.id), "%s", id);
+	}
+	if (server_files.ticket)
+	{
+		int status = 0;
+		int result = community_net_poll(server_files.ticket, &status, server_files.answer, sizeof(server_files.answer));
+
+		if (result == _community_net_waiting)
+			return _tag_files_server_unknown;
+		server_files.ticket = 0;
+		server_files_answered(result, status);
+	}
+	/* (asked when not known, at most each 5 s; known, again each minute) */
+	if ((!server_files.asked_at || now - server_files.asked_at > (server_files.known ? TAG_FILES_STATE_AGAIN : 5000UL)) &&
+		upload.state == _upload_idle && social_enabled() && community_net_enabled())
+	{
+		char server[256];
+		char url[384];
+
+		if (community_net_address(server, sizeof(server)))
+		{
+			snprintf(url, sizeof(url), "%s/tag-profiles/%s/files?summary=1", server, id);
+			server_files.ticket = community_net_get(url, NULL, TAG_FILES_STATE_ANSWER);
+			server_files.asked_at = now | 1;
+		}
+	}
+	if (!server_files.known)
+		return _tag_files_server_unknown;
+	if (revision)
+		*revision = server_files.revision;
+	if (server_files.revision == NONE)
+		return _tag_files_server_none;
+	/* (of an older revision than the one published, there or here) */
+	if (server_files.revision != published ||
+		(server_files.profile_revision != NONE && server_files.revision != server_files.profile_revision))
+	{
+		return _tag_files_server_outdated;
+	}
+	return server_files.complete ? _tag_files_server_current : _tag_files_server_incomplete;
+}
+
+/* the files hashed a step a frame; then named to the server */
 void tag_files_upload_tick(
 	void)
 {

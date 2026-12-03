@@ -197,6 +197,8 @@ enum
 	_social_download_delete,
 	_social_download_start,
 	_social_download_steam,
+	/* (its owner's uploaded files downloaded, not its maps) */
+	_social_download_files,
 };
 boolean social_menu_download_answer(short answer);
 boolean social_menu_card_has_options(void);

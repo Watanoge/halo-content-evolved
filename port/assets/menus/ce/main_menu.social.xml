@@ -156,6 +156,8 @@
 		<child widget="main_menu/social/download_delete" x="64" y="322"/>
 		<child widget="main_menu/social/download_start" x="64" y="290"/>
 		<child widget="main_menu/social/download_steam" x="64" y="290"/>
+		<child widget="main_menu/social/download_files" x="64" y="354"/>
+		<child widget="main_menu/social/download_files_next" x="64" y="322"/>
 		<child widget="common_button_cancel" x="510" y="415"/>
 	</widget>
 	<widget name="main_menu/social/download_keep" type="text" width="512" height="28" bitmap="bitmaps/option_bkds" font="ui\large_ui" color="#FF2896FF" text_x="13" text_y="4">
@@ -168,7 +170,7 @@
 		<on event="start" run="port rebuild delete"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
-	<widget name="main_menu/social/download_start" type="text" width="512" height="28" bitmap="bitmaps/option_bkds" text="START" font="ui\large_ui" color="#FF2896FF" text_x="13" text_y="4">
+	<widget name="main_menu/social/download_start" type="text" width="512" height="28" bitmap="bitmaps/option_bkds" font="ui\large_ui" color="#FF2896FF" text_x="13" text_y="4">
 		<on event="a" run="port rebuild start"/>
 		<on event="start" run="port rebuild start"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
@@ -176,6 +178,16 @@
 	<widget name="main_menu/social/download_steam" type="text" width="512" height="28" bitmap="bitmaps/option_bkds" text="SIGN IN TO STEAM" font="ui\large_ui" color="#FF2896FF" text_x="13" text_y="4">
 		<on event="a" run="port rebuild steam"/>
 		<on event="start" run="port rebuild steam"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/social/download_files" type="text" width="512" height="28" bitmap="bitmaps/option_bkds" font="ui\large_ui" color="#FF2896FF" text_x="13" text_y="4">
+		<on event="a" run="port rebuild files"/>
+		<on event="start" run="port rebuild files"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/social/download_files_next" type="text" width="512" height="28" bitmap="bitmaps/option_bkds" font="ui\large_ui" color="#FF2896FF" text_x="13" text_y="4">
+		<on event="a" run="port rebuild files"/>
+		<on event="start" run="port rebuild files"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
 	<widget name="main_menu/social/social_home" type="text" controller="1" left="316" top="160" width="304" height="110" font="ui\small_ui" color="#FFFFFFFF" text_flags="no_focus_test">

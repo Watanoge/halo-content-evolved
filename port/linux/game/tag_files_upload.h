@@ -56,6 +56,24 @@ short tag_files_upload_status(
 char const *tag_files_upload_message(
 	void);
 
+/* what the community server has of a published profile's files (its
+owner's UPLOAD FILES row): not known yet (asked, the answer to come; asked
+again now and then, and after each upload), none sent, of the revision
+published and all stored (current), of it but not all stored (a stopped
+upload), or of an older revision (outdated: UPLOAD FILES again); the
+revision they are of in `revision` (NONE: not known or none) */
+enum
+{
+	_tag_files_server_unknown,
+	_tag_files_server_none,
+	_tag_files_server_current,
+	_tag_files_server_incomplete,
+	_tag_files_server_outdated,
+};
+short tag_files_upload_server_state(
+	long profile,
+	long *revision);
+
 /* each frame (tag_publish_tick's) */
 void tag_files_upload_tick(
 	void);
