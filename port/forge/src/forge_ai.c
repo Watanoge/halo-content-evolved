@@ -63,7 +63,9 @@ extern long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, rea
 	short team);
 extern void firefight_vehicle_driver_watch(long vehicle_index);
 extern void firefight_vehicle_fresh(long vehicle_tag_index);
-extern boolean firefight_vehicle_seat_model(long vehicle_index, long pilot_unit);
+extern boolean firefight_vehicle_seat_model(long vehicle_index, long pilot_unit, short seat_index);
+extern short firefight_vehicle_gunners_fill(long vehicle_index, long variant, short team);
+extern short firefight_vehicle_gunner_seat(long vehicle_tag_index, short from);
 
 static short map_forge_team_to_engine_team(int16_t forge_team_designator)
 {
@@ -3474,6 +3476,8 @@ static struct
 	float yaw;
 	/* (ticks it waited for room) */
 	int tries;
+	/* (its actor variant: its vehicle's gunners are of it) */
+	long variant;
 } s_ai_vehicle_pending[FORGE_AI_VEHICLE_PENDING];
 static int s_ai_vehicle_pending_count;
 
@@ -3763,6 +3767,8 @@ static void forge_ai_vehicle_queue(long unit_index, int entry_index)
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].vehicle = vehicle;
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].yaw = entries[entry_index].yaw;
 	s_ai_vehicle_pending[s_ai_vehicle_pending_count].tries = 0;
+	s_ai_vehicle_pending[s_ai_vehicle_pending_count].variant =
+		forge_ai_tag_find('actv', entries[entry_index].actor_variant_path);
 	s_ai_vehicle_pending_count++;
 }
 
@@ -3960,7 +3966,13 @@ static void forge_ai_vehicles_update(long now)
 		vehicle_index = firefight_vehicle_new_driven(tag, unit_index, &spot, s_ai_vehicle_pending[i].yaw,
 			unit->object.owner_team_index);
 		if (vehicle_index != NONE)
+		{
 			forge_ai_vehicle_track(vehicle_index);
+			/* (a gunner seat its own AI's, of the spawn's variant: the driver
+			drives) */
+			firefight_vehicle_gunners_fill(vehicle_index, s_ai_vehicle_pending[i].variant,
+				unit->object.owner_team_index);
+		}
 		else if (s_ai_vehicle_refused_logged++ < 4)
 		{
 			error(_error_silent, "forge ai: %s cannot drive a %s (no animations for its seat): it walks",
@@ -4153,6 +4165,10 @@ static int forge_ai_unit_altitude(long unit_index, float *altitude)
 	return 1;
 }
 
+/* (Forge mode's vehicle models' riders: below) */
+static int s_ai_preview_rider_count;
+static void forge_ai_preview_riders_sweep(int all);
+
 void forge_ai_units_update(void)
 {
 	long now = game_time_get();
@@ -4164,10 +4180,13 @@ void forge_ai_units_update(void)
 		s_ai_kept_count = 0;
 		s_ai_vehicle_tracked_count = 0;
 		s_ai_vehicle_pending_count = 0;
+		s_ai_preview_rider_count = 0;
 	}
 	if (now == s_ai_kept_tick)
 		return;
 	s_ai_kept_tick = now;
+	/* (Forge mode's vehicle models' riders whose vehicle went) */
+	forge_ai_preview_riders_sweep(0);
 	/* (the squads waiting on an event or their RESPAWNS BEGIN) */
 	forge_ai_event_squads_update();
 	if (game_connection() == _game_connection_network_client)
@@ -5953,6 +5972,72 @@ void forge_ai_preview_protect(long unit_index)
 
 static long forge_ai_preview_unit_new(struct forge_ai_spawn_entry const *entry, real_point3d const *at);
 
+/* the units sat in Forge mode's vehicle models (a BOARDED VEHICLE's pilot
+and gunners), each with its vehicle: one whose vehicle is gone, or that is
+no longer in it, deleted (forge_ai_preview_riders_sweep). Left alone, a
+model's pilot stayed behind as a biped no one could pick, edit or delete
+once its vehicle was picked up or made again */
+#define FORGE_AI_PREVIEW_RIDERS 128
+static struct
+{
+	long unit_index;
+	long vehicle_index;
+} s_ai_preview_riders[FORGE_AI_PREVIEW_RIDERS];
+static int s_ai_preview_rider_count;
+
+static void forge_ai_preview_rider_add(long unit_index, long vehicle_index)
+{
+	if (s_ai_preview_rider_count < FORGE_AI_PREVIEW_RIDERS)
+	{
+		s_ai_preview_riders[s_ai_preview_rider_count].unit_index = unit_index;
+		s_ai_preview_riders[s_ai_preview_rider_count].vehicle_index = vehicle_index;
+		s_ai_preview_rider_count++;
+	}
+}
+
+static void forge_ai_preview_riders_sweep(int all)
+{
+	int i, kept = 0;
+
+	for (i = 0; i < s_ai_preview_rider_count; i++)
+	{
+		long unit_index = s_ai_preview_riders[i].unit_index;
+		struct object_datum *unit = object_try_and_get_and_verify_type(unit_index, _object_mask_unit);
+
+		if (!unit)
+			continue;
+		if (all || unit->object.parent_object_index != s_ai_preview_riders[i].vehicle_index ||
+			!object_try_and_get_and_verify_type(s_ai_preview_riders[i].vehicle_index, _object_mask_vehicle))
+		{
+			object_delete(unit_index);
+			continue;
+		}
+		s_ai_preview_riders[kept++] = s_ai_preview_riders[i];
+	}
+	s_ai_preview_rider_count = kept;
+}
+
+/* a vehicle model's seat taken by a model of the spawn's unit */
+static int forge_ai_preview_rider_seat(struct forge_ai_spawn_entry const *entry, long vehicle_index, short seat_index)
+{
+	union real_point3d origin;
+	long rider;
+
+	object_get_origin(vehicle_index, &origin);
+	rider = forge_ai_preview_unit_new(entry, (real_point3d const *)&origin);
+	if (rider == NONE)
+		return 0;
+	if (!firefight_vehicle_seat_model(vehicle_index, rider, seat_index))
+	{
+		error(_error_silent, "forge ai: the preview's %s cannot sit in %s's seat %d", entry->actor_variant_path,
+			tag_get_name(object_get(vehicle_index)->definition_index), (int)seat_index);
+		object_delete(rider);
+		return 0;
+	}
+	forge_ai_preview_rider_add(rider, vehicle_index);
+	return 1;
+}
+
 static long forge_ai_preview_new(struct forge_ai_spawn_entry const *entry)
 {
 	struct object_placement_data placement;
@@ -5986,21 +6071,16 @@ static long forge_ai_preview_new(struct forge_ai_spawn_entry const *entry)
 			SET_FLAG(object->object.flags, _object_deleted_when_deactivated_bit, FALSE);
 			SET_FLAG(((struct unit_datum *)object)->unit.flags, _unit_impervious_bit, TRUE);
 			object_set_automatic_deactivation(unit_index, FALSE);
-			/* (and its pilot in the driver's seat, so the spawn's unit is
-			seen: deleted with the vehicle, its child) */
+			/* (and its pilot in the driver's seat, and a gunner in each gunner
+			seat, so the spawn's units are seen) */
 			{
-				real_point3d at;
-				long pilot;
+				short seat_index;
 
-				at.x = entry->x;
-				at.y = entry->y;
-				at.z = entry->z + 0.1f;
-				pilot = forge_ai_preview_unit_new(entry, &at);
-				if (pilot != NONE && !firefight_vehicle_seat_model(unit_index, pilot))
+				forge_ai_preview_rider_seat(entry, unit_index, 0);
+				for (seat_index = firefight_vehicle_gunner_seat(vehicle_tag, 1); seat_index != NONE;
+					seat_index = firefight_vehicle_gunner_seat(vehicle_tag, (short)(seat_index + 1)))
 				{
-					error(_error_silent, "forge ai: the preview's %s cannot sit in %s", entry->actor_variant_path,
-						tag_get_name(vehicle_tag));
-					object_delete(pilot);
+					forge_ai_preview_rider_seat(entry, unit_index, seat_index);
 				}
 			}
 			return unit_index;
@@ -6068,6 +6148,7 @@ void forge_ai_preview_update(int32_t live_idx)
 	inst = &g_forge.live_instances[live_idx];
 	if (inst->object_index != NONE)
 		object_delete(inst->object_index);
+	forge_ai_preview_riders_sweep(0);
 	inst->object_index = forge_ai_preview_new(entry);
 	if (live_idx == g_forge.grabbed_live_index)
 		g_forge.grabbed_object_index = inst->object_index;
@@ -6093,6 +6174,9 @@ static void forge_ai_previews_set(int shown)
 			inst->object_index = NONE;
 		}
 	}
+	/* (the AI's turn: no model's rider stays) */
+	if (!shown)
+		forge_ai_preview_riders_sweep(1);
 }
 
 static int forge_ai_object_is_placed(long object_index)

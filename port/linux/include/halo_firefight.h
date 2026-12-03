@@ -867,7 +867,12 @@ long firefight_vehicle_new_driven(long vehicle_tag, long driver_unit, real_point
 	short team);
 /* Forge mode's model of a BOARDED VEHICLE spawn: `pilot_unit` (no actor)
 sat in its seat 0, shown, the vehicle as driven; FALSE when it cannot sit */
-boolean firefight_vehicle_seat_model(long vehicle_index, long pilot_unit);
+boolean firefight_vehicle_seat_model(long vehicle_index, long pilot_unit, short seat_index);
+/* a Forge spawn's vehicle's gunner seats (seats past 0 whose flags make them
+the gunner's: a Warthog's turret) each given an AI of `variant`, of `team`:
+how many; and a vehicle tag's next such seat from `from` on, or NONE */
+short firefight_vehicle_gunners_fill(long vehicle_index, long variant, short team);
+short firefight_vehicle_gunner_seat(long vehicle_tag_index, short from);
 /* a vehicle an AI drove let go once its driver is out of it, so it stops
 acting on the driver's last input and whoever gets in drives it */
 void firefight_vehicle_driver_watch(long vehicle_index);

@@ -4135,6 +4135,8 @@ void firefight_vehicle_fresh(long vehicle_tag_index)
 		definition->object.creation_effect.index = NONE;
 }
 
+static short vehicle_gunner_seat(long vehicle_tag_index, short from);
+
 static void patch_vehicle_for_ai_driver(long vehicle_tag_index, boolean is_banshee, boolean is_hover)
 {
 	struct ff_vehicle_ai_tag_layout *vdef;
@@ -4182,13 +4184,33 @@ static void patch_vehicle_for_ai_driver(long vehicle_tag_index, boolean is_bansh
 		{
 			SET_FLAG(seat0->flags, _ff_unit_seat_ai_enterable_bit, TRUE);
 			SET_FLAG(seat0->flags, _unit_seat_driver_bit, TRUE);
-			SET_FLAG(seat0->flags, _unit_seat_gunner_bit, TRUE);
+			/* (the driver fires the vehicle's weapon, unless a seat of its own
+			is the gunner's: a Warthog's turret has its own AI) */
+			if (vehicle_gunner_seat(vehicle_tag_index, 1) == NONE)
+				SET_FLAG(seat0->flags, _unit_seat_gunner_bit, TRUE);
 			/* A wraith's driver rides out of sight inside the hull, as its tag has it:
 			 * Forge shows every vehicle's driver, and this one has no pose that fits */
 			if (tag_get_name(vehicle_tag_index) && strstr(tag_get_name(vehicle_tag_index), "wraith") != NULL)
 				SET_FLAG(seat0->flags, _unit_seat_invisible_bit, TRUE);
 		}
 	}
+}
+
+/* port: the first seat from `from` on that the vehicle tag's own flags make
+its gunner's (NONE for none) */
+static short vehicle_gunner_seat(long vehicle_tag_index, short from)
+{
+	struct unit_definition *definition = unit_definition_get(vehicle_tag_index);
+	short seat_index;
+
+	for (seat_index = from; definition && seat_index < (short)definition->unit.seats.count; seat_index++)
+	{
+		struct unit_seat *seat = TAG_BLOCK_GET_ELEMENT(&definition->unit.seats, seat_index, struct unit_seat);
+
+		if (seat && TEST_FLAG(seat->flags, _unit_seat_gunner_bit))
+			return seat_index;
+	}
+	return NONE;
 }
 
 /* a driver with the animations for seat 0, the tag's label changed if not: and
@@ -4236,22 +4258,28 @@ static void vehicle_closed_at_once(long vehicle_index)
 
 /* seats a vehicle's driver. Entering is cut short here, and it's the animation's
 end that hides a driver in an invisible seat, so that's done here too */
-static void vehicle_seat_driver(long driver_unit, long vehicle_index, struct unit_seat *seat)
+static void vehicle_seat_driver(long driver_unit, long vehicle_index, struct unit_seat *seat, boolean full_entry)
 {
 	struct unit_datum *v_unit = unit_get(vehicle_index);
 
 	if (unit_has_animation_to_enter_seat(driver_unit, vehicle_index, 0) &&
 		unit_enter_seat(driver_unit, vehicle_index, 0))
 	{
-		unit_abort_animation(driver_unit);
-		unit_close(vehicle_index);
-		vehicle_closed_at_once(vehicle_index);
+		/* (Forge's: the entry played whole, as a player's, its end closing
+		the vehicle and hiding a driver in an invisible seat: cut short, a
+		TSCE AA Wraith stayed half open, its guns in) */
+		if (!full_entry)
+		{
+			unit_abort_animation(driver_unit);
+			unit_close(vehicle_index);
+			vehicle_closed_at_once(vehicle_index);
+			if (TEST_FLAG(seat->flags, _unit_seat_invisible_bit))
+				object_set_visibility(driver_unit, FALSE);
+		}
 		v_unit->unit.driver_object_index = driver_unit;
-		v_unit->unit.gunner_object_index = driver_unit;
+		v_unit->unit.gunner_object_index = TEST_FLAG(seat->flags, _unit_seat_gunner_bit) ? driver_unit : NONE;
 		v_unit->unit.player_index = NONE;
 		SET_FLAG(v_unit->unit.flags, _unit_actively_controlled_bit, TRUE);
-		if (TEST_FLAG(seat->flags, _unit_seat_invisible_bit))
-			object_set_visibility(driver_unit, FALSE);
 	}
 }
 
@@ -4264,8 +4292,11 @@ static boolean vehicle_driver_board(
 	long driver_unit,
 	short team,
 	boolean is_banshee,
-	boolean is_hover)
+	boolean is_hover,
+	boolean full_entry)
 {
+	boolean gunner = TRUE;
+
 	struct unit_datum *v_unit = unit_get(vehicle_index);
 	struct unit_datum *d_unit = unit_try_and_get(driver_unit);
 	struct unit_definition *v_def = v_unit ? unit_definition_get(v_unit->definition_index) : NULL;
@@ -4281,7 +4312,8 @@ static boolean vehicle_driver_board(
 		if (seat0)
 		{
 			vehicle_seat_fit_driver(driver_unit, vehicle_index, seat0);
-			vehicle_seat_driver(driver_unit, vehicle_index, seat0);
+			vehicle_seat_driver(driver_unit, vehicle_index, seat0, full_entry);
+			gunner = TEST_FLAG(seat0->flags, _unit_seat_gunner_bit);
 		}
 	}
 	if (!d_unit || d_unit->object.parent_object_index != vehicle_index)
@@ -4294,7 +4326,7 @@ static boolean vehicle_driver_board(
 			return TRUE;
 		d_actor->input.vehicle_index = vehicle_index;
 		d_actor->input.vehicle_passenger = FALSE;
-		d_actor->input.vehicle_gunner = TRUE;
+		d_actor->input.vehicle_gunner = gunner;
 		if (is_banshee)
 		{
 			d_actor->state.flying = TRUE;
@@ -4317,26 +4349,96 @@ driver leaves it in. Shown even in a seat the driver rides hidden in (a
 Wraith's), so the spawn's unit can be seen; given no control of it */
 boolean firefight_vehicle_seat_model(
 	long vehicle_index,
-	long pilot_unit)
+	long pilot_unit,
+	short seat_index)
 {
 	struct unit_datum *v_unit = unit_try_and_get(vehicle_index);
 	struct unit_datum *d_unit = unit_try_and_get(pilot_unit);
 	struct unit_definition *v_def = v_unit ? unit_definition_get(v_unit->definition_index) : NULL;
-	struct unit_seat *seat0;
+	struct unit_seat *seat;
 
-	if (!v_unit || !d_unit || !v_def || v_def->unit.seats.count <= 0)
+	if (!v_unit || !d_unit || !v_def || seat_index < 0 || seat_index >= (short)v_def->unit.seats.count)
 		return FALSE;
-	seat0 = TAG_BLOCK_GET_ELEMENT(&v_def->unit.seats, 0, struct unit_seat);
-	if (!seat0)
+	seat = TAG_BLOCK_GET_ELEMENT(&v_def->unit.seats, seat_index, struct unit_seat);
+	if (!seat)
 		return FALSE;
-	vehicle_seat_fit_driver(pilot_unit, vehicle_index, seat0);
-	if (!unit_has_animation_to_enter_seat(pilot_unit, vehicle_index, 0) || !unit_enter_seat(pilot_unit, vehicle_index, 0))
+	/* (the driver's seat label fitted, as a spawn's driver's is) */
+	if (seat_index == 0)
+		vehicle_seat_fit_driver(pilot_unit, vehicle_index, seat);
+	if (!unit_has_animation_to_enter_seat(pilot_unit, vehicle_index, seat_index) ||
+		!unit_enter_seat(pilot_unit, vehicle_index, seat_index))
+	{
 		return FALSE;
+	}
 	unit_abort_animation(pilot_unit);
-	unit_close(vehicle_index);
-	vehicle_closed_at_once(vehicle_index);
+	if (seat_index == 0)
+	{
+		unit_close(vehicle_index);
+		vehicle_closed_at_once(vehicle_index);
+	}
 	object_set_visibility(pilot_unit, TRUE);
 	return d_unit->object.parent_object_index == vehicle_index;
+}
+
+/* port: a Forge spawn's vehicle's gunner seats (a Warthog's turret) each
+given an AI of `variant` of its own, of `team`, sat in it whole: how many.
+A variant with no animations for a seat leaves it empty */
+short firefight_vehicle_gunners_fill(
+	long vehicle_index,
+	long variant,
+	short team)
+{
+	struct unit_datum *v_unit = unit_try_and_get(vehicle_index);
+	union real_point3d origin;
+	real_vector3d forward;
+	short seat_index;
+	short filled = 0;
+
+	if (!v_unit || variant == NONE)
+		return 0;
+	object_get_origin(vehicle_index, &origin);
+	forward = v_unit->object.forward;
+	for (seat_index = vehicle_gunner_seat(v_unit->definition_index, 1); seat_index != NONE;
+		seat_index = vehicle_gunner_seat(v_unit->definition_index, (short)(seat_index + 1)))
+	{
+		long gunner = actor_port_place_free(variant, (real_point3d const *)&origin, &forward);
+		struct unit_datum *g_unit = gunner != NONE ? unit_try_and_get(gunner) : NULL;
+
+		if (!g_unit)
+			continue;
+		g_unit->object.owner_team_index = team;
+		if (g_unit->unit.actor_index != NONE)
+			actor_set_team(g_unit->unit.actor_index, team);
+		if (!unit_has_animation_to_enter_seat(gunner, vehicle_index, seat_index) ||
+			!unit_enter_seat(gunner, vehicle_index, seat_index))
+		{
+			error(_error_silent, "forge ai: %s has no animations for %s's seat %d: left empty",
+				tag_get_name(g_unit->definition_index), tag_get_name(v_unit->definition_index), (int)seat_index);
+			object_delete(gunner);
+			continue;
+		}
+		if (g_unit->unit.actor_index != NONE)
+		{
+			struct actor_datum *g_actor = actor_get(g_unit->unit.actor_index);
+
+			if (g_actor)
+			{
+				g_actor->input.vehicle_index = vehicle_index;
+				g_actor->input.vehicle_passenger = FALSE;
+				g_actor->input.vehicle_gunner = TRUE;
+			}
+		}
+		v_unit->unit.gunner_object_index = gunner;
+		filled++;
+	}
+	return filled;
+}
+
+/* port: the gunner seats (not the driver's) of a vehicle tag, from seat
+`from` on: the next one, or NONE (forge_ai.c's preview) */
+short firefight_vehicle_gunner_seat(long vehicle_tag_index, short from)
+{
+	return vehicle_gunner_seat(vehicle_tag_index, from);
 }
 
 /* port: a new vehicle of `vehicle_tag` at `at` facing `facing`, of `team`,
@@ -4377,7 +4479,7 @@ long firefight_vehicle_new_driven(
 		return NONE;
 	object_set_automatic_deactivation(vehicle_index, FALSE);
 	object_activate(vehicle_index);
-	if (!vehicle_driver_board(vehicle_index, driver_unit, team, is_banshee, is_hover))
+	if (!vehicle_driver_board(vehicle_index, driver_unit, team, is_banshee, is_hover, TRUE))
 	{
 		object_delete(vehicle_index);
 		return NONE;
@@ -5118,7 +5220,7 @@ static long spawn_boss_vehicle_at(
 	{
 		struct unit_datum *d_unit = unit_try_and_get(driver_unit);
 
-		vehicle_driver_board(vehicle_index, driver_unit, enemy_team, is_banshee, is_hover);
+		vehicle_driver_board(vehicle_index, driver_unit, enemy_team, is_banshee, is_hover, FALSE);
 		if (d_unit && d_unit->unit.actor_index != NONE)
 		{
 			long player_units[16];
@@ -5223,7 +5325,7 @@ static long spawn_specific_enemy_vehicle_at(
 		{
 			struct unit_datum *d_unit = unit_try_and_get(driver_unit);
 
-			vehicle_driver_board(vehicle_index, driver_unit, enemy_team, is_banshee, is_hover);
+			vehicle_driver_board(vehicle_index, driver_unit, enemy_team, is_banshee, is_hover, FALSE);
 			if (d_unit && d_unit->unit.actor_index != NONE)
 			{
 				long player_units[16];
