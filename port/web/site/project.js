@@ -596,10 +596,13 @@
       const answer = await fetch('https://oceapi.watanoge.com/status', { cache: 'no-store' });
       const community = (await answer.json())?.data?.community;
       if (!community) return;
-      const format = (value) => Number(value || 0).toLocaleString();
+      const format = (value) => value == null ? '–' : Number(value).toLocaleString();
       document.getElementById('community-registered').textContent = format(community.registered);
       document.getElementById('community-online').textContent = format(community.online);
-      document.getElementById('community-hours').textContent = format(community.playedHours);
+      document.getElementById('community-hours').textContent = `${Number(Math.round(community.playedHours || 0)).toLocaleString()} h`;
+      document.getElementById('community-matches').textContent = format(community.matches);
+      document.getElementById('community-forge-maps').textContent = format(community.forgeMaps);
+      document.getElementById('community-tag-profiles').textContent = format(community.tagProfiles);
       document.getElementById('community-stats').hidden = false;
     } catch (error) {
       // offline or blocked: nothing to show

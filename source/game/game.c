@@ -567,6 +567,16 @@ struct game_variant_options const *game_variant_options_get(
 	return &game_variant_options_global;
 }
 
+/* port: the variant of the game set up to play (game_set_game_variant), the
+one the engine starts from in game_initialize_for_new_map. game_engine_get_variant
+is the engine's own copy, the last game's until then: as a map's tags load
+(menu_tags_loaded) it is still the game before's */
+struct game_variant const *game_variant_get_next(
+	void)
+{
+	return &game_variant_global;
+}
+
 void game_set_game_engine_index(
 	short index)
 {

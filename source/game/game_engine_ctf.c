@@ -597,7 +597,10 @@ static boolean ctf_engine_initialize_for_new_map(
 				starting_location_index,
 				starting_location->team_index);
 		}
-		else if (match_game_type(game_engine_ctf, 4, starting_location->game_types))
+		/* port: and both flags made: a map without CTF flags ("failed to find
+		one of the ctf flags" above) has none to measure from */
+		else if (match_game_type(game_engine_ctf, 4, starting_location->game_types) &&
+			ctf_globals.flags[0] && ctf_globals.flags[1])
 		{
 			boolean assault = game_engine_get_variant()->game_engine_variant.ctf.assault > 0;
 			long location_team_index = starting_location->team_index;
@@ -1175,7 +1178,9 @@ static real ctf_engine_starting_location_rating(
 {
 	real rating = 1.0f;
 
-	if (game_engine_get_variant()->game_engine_variant.ctf.assault)
+	/* port: (a map without the flag: no place to rate by) */
+	if (game_engine_get_variant()->game_engine_variant.ctf.assault &&
+		ctf_globals.flags[(player_get(player_index)->team_index + 1) % 2])
 	{
 		struct player_datum *player = player_get(player_index);
 		struct scenario_netgame_flag *flag = ctf_globals.flags[(player->team_index + 1) % 2];

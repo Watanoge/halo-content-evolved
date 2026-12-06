@@ -1321,6 +1321,9 @@ typedef char verify_widget_instance_text_box_string_list_index_offset[
 
 /* ---------- prototypes */
 
+/* port: ui_widgets_close_all is closing every widget */
+static boolean ui_widgets_closing_all = FALSE;
+
 static boolean transition_to_game_in_progress(
 	void);
 static __inline real compute_offset_coordinate(
@@ -2383,7 +2386,27 @@ void ui_widget_delete(
 		column_remembered_list = NULL;
 		column_remembered_row = NULL;
 	}
+	/* port: once. A widget deleted again while its own deletion runs (from
+	its 'deleted' handlers) was freed twice */
+	if (widget->delete_recursion_lock)
+		return;
 	widget->delete_recursion_lock = TRUE;
+	/* port: a root widget is no longer its player's active screen once it
+	starts going. The campaign's SAVE AND QUIT screen
+	(warning_saving_file_screen_ingame) opens the 'fakery' saving screen from
+	its 'deleted' handler, and opening a screen deletes the active one: this
+	one again, whose handler opened another, and so on, till widget memory
+	was corrupted and the main menu had none */
+	if (!widget->parent)
+	{
+		for (widget_index = 0;
+			widget_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS;
+			widget_index++)
+		{
+			if (widget_globals.active_widgets[widget_index] == widget)
+				widget_globals.active_widgets[widget_index] = NULL;
+		}
+	}
 	if (widget->local_player_index != NONE && !widget->parent)
 	{
 		player_control_inhibit_buttons(
@@ -2433,8 +2456,14 @@ void ui_widget_delete(
 				520,
 				!widget_deleted,
 				"a 'widget deleted' event handler tried to delete the widget being deleted!");
+			/* port: not while every widget closes (ui_widgets_close_all): a
+			screen opened then was closed by it too, whose own 'deleted'
+			handler opened another, and so on. The campaign's SAVE AND QUIT
+			went round so, reverting and writing the saved game each time,
+			till widget memory ran out and the main menu had none */
 			if (handled == TRUE &&
-				TEST_FLAG(handler->flags, _event_handler_open_widget_bit))
+				TEST_FLAG(handler->flags, _event_handler_open_widget_bit) &&
+				!ui_widgets_closing_all)
 			{
 				long new_widget_tag_index = handler->widget_tag.index;
 
@@ -3123,6 +3152,11 @@ void ui_widgets_close_all(
 {
 	long local_player_index;
 
+	/* (nested: the outer call's to clear) */
+	boolean was_closing_all = ui_widgets_closing_all;
+
+	ui_widgets_closing_all = TRUE;
+
 	/* port: closing the UI discards an unconfirmed CE map selection. */
 	custom_edition_menu_cancel_draft();
 	/* port: the virtual keyboard goes with the widgets (while the widget
@@ -3145,6 +3179,7 @@ void ui_widgets_close_all(
 
 		mcc_ui_settings_close(NONE);
 	}
+	ui_widgets_closing_all = was_closing_all;
 
 	return;
 }
@@ -3778,7 +3813,10 @@ static void event_handler_dispatch(
 		if (close_all)
 		{
 			long widget_index;
+			/* port: (as ui_widgets_close_all: the screens closed open none) */
+			boolean was_closing_all = ui_widgets_closing_all;
 
+			ui_widgets_closing_all = TRUE;
 			for (widget_index = 0;
 				widget_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS;
 				widget_index++)
@@ -3792,6 +3830,7 @@ static void event_handler_dispatch(
 					pop_widget(&widget_globals.widget_stack[widget_index], &data);
 				}
 			}
+			ui_widgets_closing_all = was_closing_all;
 			widget_deleted = TRUE;
 		}
 		else if (close_widget_after)

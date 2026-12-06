@@ -2490,6 +2490,25 @@ static enum cache_file_status script_syntax_separate(
 	{
 		return _cache_file_status_ok;
 	}
+	/* (the slots it does not use are free nodes, whatever bytes they keep:
+	Invader fills them with 0xCA, and leaves the nodes the compiler let go,
+	with no identifier. datum_new sets a node up when it takes one, so
+	they are nothing to move. TSC:E's maps have 380 KB of them, which the
+	room below their structure BSPs has not.) */
+	if (!(offset & 3) && element_size > 0)
+	{
+		uint32_t slot;
+
+		for (slot = used; slot + 2 <= (uint32_t)size; slot += (uint32_t)element_size)
+		{
+			if (read_s16(state->tag_cache + offset + slot))
+				break;
+		}
+		if (slot + 2 > (uint32_t)size)
+		{
+			return _cache_file_status_ok;
+		}
+	}
 	status = tag_cache_allocate(state, (uint32_t)size, &copy_offset);
 	if (status != _cache_file_status_ok)
 	{

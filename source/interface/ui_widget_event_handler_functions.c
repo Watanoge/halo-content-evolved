@@ -2059,8 +2059,34 @@ static boolean pause_game_quit_to_main_menu(
 	/* port: a multiplayer map played alone (New Game's MULTIPLAYER maps) or a
 	Firefight match is not saved, so it never takes the place of the campaign's
 	saved game */
-	if (main_get_current_solo_level() != NONE && !firefight_active())
-		game_state_save_to_persistent_storage();
+	/* port: once: pressed again before the menus load (a freeze ran it
+	hundreds of times, reverting and writing the saved game each time), it
+	only asks for the menus again, said once in debug.txt with what called it */
+	{
+		extern unsigned long main_port_frame_number;
+		extern boolean main_port_quit_pending;
+		static unsigned long repeats_said = 0;
+
+		if (main_port_quit_pending)
+		{
+			if (repeats_said++ < 3)
+				error(_error_silent, "save and quit: asked again before the menus loaded (frame %lu, from %p, event %d/%d, widget '%s')",
+					main_port_frame_number, __builtin_return_address(0), event ? (int)event->type : -1,
+					event ? (int)event->controller_index : -1,
+					widget && widget->definition_tag_index != NONE ? tag_get_name(widget->definition_tag_index) : "none");
+			main_goto_main_menu();
+			return TRUE;
+		}
+		repeats_said = 0;
+		main_port_quit_pending = TRUE;
+		/* port: (debug.txt: each step, for a quit that stops on one) */
+		error(_error_silent, "save and quit: level %d, firefight %d, connection %d, frame %lu, from %p: saving",
+			(int)main_get_current_solo_level(), (int)firefight_active(), (int)game_connection(),
+			main_port_frame_number, __builtin_return_address(0));
+		if (main_get_current_solo_level() != NONE && !firefight_active())
+			game_state_save_to_persistent_storage();
+		error(_error_silent, "save and quit: saved; to the main menu (frame %lu)", main_port_frame_number);
+	}
 	main_goto_main_menu();
 	return TRUE;
 }

@@ -472,7 +472,11 @@ void game_state_save_to_persistent_storage(
 	if (player_spawn_count==1)
 	{
 		game_state_note_event("save and quit");
+		/* port: (debug.txt: save and quit's steps) */
+		error(_error_silent, "save and quit: reverting to the checkpoint (saved game %s)",
+			game_state_globals.saved_game_valid ? "valid" : "none: the level resets");
 		game_state_revert();
+		error(_error_silent, "save and quit: writing the saved game");
 		game_state_write_to_persistent_storage(
 			game_state_globals.base_address,
 			&game_state_globals.header->checksum,

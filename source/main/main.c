@@ -1065,6 +1065,11 @@ void main_start_time(
 	return;
 }
 
+/* port: the main loop's frames, counted (debug.txt's save and quit lines) */
+unsigned long main_port_frame_number = 0;
+/* port: a SAVE AND QUIT pressed and the menus not loaded yet (ui_widget_event_handler_functions.c) */
+boolean main_port_quit_pending = FALSE;
+
 void main_reset_map(
 	void)
 {
@@ -1241,8 +1246,13 @@ void main_menu_unload(
 void main_menu_load(
 	void)
 {
+	/* port: (debug.txt: the way back to the menus, for one that stops) */
+	error(_error_silent, "main menu: loading (from a game: %d), frame %lu", (int)!main_globals.main_menu_scenario_loaded,
+		main_port_frame_number);
+	main_port_quit_pending = FALSE;
 	if (!main_globals.main_menu_scenario_loaded)
 		main_load_ui_scenario(FALSE);
+	error(_error_silent, "main menu: loaded");
 	main_screen_shell_load();
 	main_menu_precache_resources();
 	update_server_delete();
@@ -2786,6 +2796,10 @@ void main_script_set_map_name(
 void main_set_map_name(
 	char const *map_name)
 {
+	/* port: (debug.txt: a SAVE AND QUIT's way to the menus taken away) */
+	if (main_globals.want_to_be_at_main_menu && main_port_quit_pending)
+		error(_error_silent, "save and quit: the menus put off for map '%s' (frame %lu, from %p)",
+			map_name ? map_name : "?", main_port_frame_number, __builtin_return_address(0));
 	main_globals.want_to_be_at_main_menu = FALSE;
 	csstrncpy(main_globals.soloplayer_map_name, map_name, NUMBEROF(main_globals.soloplayer_map_name) - 1);
 	main_globals.soloplayer_map_name[NUMBEROF(main_globals.soloplayer_map_name) - 1] = 0;
@@ -3904,6 +3918,7 @@ static boolean main_loop_iteration(
 	while (TRUE)
 #endif
 	{
+		main_port_frame_number++;
 		if (!game_in_editor())
 		{
 			if (main_globals.switch_to_structure_bsp_index!=NONE)

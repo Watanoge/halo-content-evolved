@@ -7327,6 +7327,30 @@ void forge_3d_respawns_update(void)
 	}
 }
 
+/* whether an item is a placed weapon's or powerup's, still at its place
+(game_engine_update_purge: the game clears away items no one has held for
+30 seconds, and a match's Forge items were held by no one: they went 30
+seconds after the match began, and with a RESPAWN time came back, to go
+again) */
+int forge_item_kept_placed(long object_index)
+{
+	int32_t i;
+
+	if (object_index == NONE)
+		return 0;
+	for (i = 0; i < g_forge.live_instance_count; i++)
+	{
+		struct forge_live_instance const *inst = &g_forge.live_instances[i];
+
+		if (inst->active && inst->object_index == object_index &&
+			(inst->group_tag == 'weap' || inst->group_tag == 'eqip'))
+		{
+			return !forge_respawn_gone(inst);
+		}
+	}
+	return 0;
+}
+
 int forge_respawn_managed_at(float x, float y, float z, int vehicle)
 {
 	int32_t i;
@@ -10197,8 +10221,9 @@ void forge_3d_update(float dt)
 			g_forge.third_person_view = !g_forge.third_person_view;
 			forge_set_status("3rd-Person View: %s", g_forge.third_person_view ? "ON" : "OFF");
 		}
-		/* F5 in-game is strictly for Quick Save only (available after initial save via Esc -> SAVE MAP..) */
-		if (cur_f5 && !prev_f5 && allow_f5)
+		/* F5: Quick Save; before the map's first save, the SAVE MAP.. box to name it, as
+		the pause menu's SAVE MAP.. opens (a Custom Edition map's own pause menu may have none) */
+		if (cur_f5 && !prev_f5 && allow_f5 && modal_before_hotkeys != _forge_modal_save_copy_as)
 		{
 			if (g_forge.has_saved_map_once && g_forge.save_map_name[0])
 			{
@@ -10206,7 +10231,7 @@ void forge_3d_update(float dt)
 			}
 			else
 			{
-				forge_set_status("Save the Map From the Menu First");
+				forge_trigger_save_map_action();
 			}
 		}
 		if (cur_x && !prev_x && g_forge.mode == _forge_mode_3d_monitor && g_forge.grabbed_live_index >= 0)

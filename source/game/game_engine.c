@@ -4337,8 +4337,14 @@ static void game_engine_update_purge(
 			if (item->item.last_owned_time < cutoff_time &&
 				!TEST_FLAG(item->item.flags, _item_attached_to_unit_bit))
 			{
+				extern int forge_item_kept_placed(long object_index);
 				long item_index = item_iterator.index;
-				if (can_delete_item(item_index))
+
+				/* port: a Forge map's weapon or powerup at its place stays (its
+				RESPAWN makes it again once taken); asked again in 30 seconds */
+				if (forge_item_kept_placed(item_index))
+					item->item.last_owned_time = game_time_get();
+				else if (can_delete_item(item_index))
 					object_delete(item_iterator.index);
 			}
 		}
@@ -8378,6 +8384,14 @@ void game_engine_initialize(
 		game_engine = game_engines[global_variant.game_engine_index];
 		/* port: an OpenCE gametype's mode's (port/linux/game/game_modes.c) */
 		game_engine = game_modes_engine(game_engine);
+	}
+	/* port: a game of no engine (campaign, co-op) plays no variant: the last
+	match's stayed here, and what asks game_engine_get_variant outside the
+	engine (Forge's forge_level_is_session) took a campaign level after a
+	Forge game for a Forge one. As at startup, then */
+	else
+	{
+		csmemset(&global_variant, 0, sizeof(global_variant));
 	}
 
 	return;

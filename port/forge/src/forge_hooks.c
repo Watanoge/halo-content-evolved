@@ -1394,11 +1394,18 @@ static int forge_variant_named_forge(struct game_variant const *v)
 		 v->universal_variant.score_to_win == 0x3FFFFFFF);
 }
 
+/* (the variant of the game being set up or played: game_variant_get_next, not
+game_engine_get_variant, which until the engine starts is the game before's.
+menu_tags_loaded asks as the map's tags load, before then: a player's own
+Forge game made the next one's level, a Slayer match joined or a campaign
+level, load as Forge. A game of no engine (campaign, co-op) never replaced
+the engine's copy at all) */
 static int forge_variant_is_forge(void)
 {
 	extern boolean firing_range_requested(void);
+	extern struct game_variant const *game_variant_get_next(void);
 
-	return !firing_range_requested() && forge_variant_named_forge(game_engine_get_variant());
+	return !firing_range_requested() && forge_variant_named_forge(game_variant_get_next());
 }
 
 /* forge_network.c's: the network game this machine hosts or joined is a
@@ -1426,7 +1433,11 @@ int forge_network_game_is_forge(void)
 		game = network_game_client_get_game(client);
 	if (game)
 		return forge_variant_named_forge(&game->variant);
-	return forge_variant_named_forge(game_engine_get_variant());
+	{
+		extern struct game_variant const *game_variant_get_next(void);
+
+		return forge_variant_named_forge(game_variant_get_next());
+	}
 }
 
 /* the gametype the menus had before a Forge game put its own in their place
@@ -2863,7 +2874,8 @@ void menu_tags_loaded(char const *map_name)
 		/* (debug.txt: why a level loads as Forge, for one that should not) */
 		if (g_forge_session_enabled)
 		{
-			struct game_variant const *variant = game_engine_get_variant();
+			extern struct game_variant const *game_variant_get_next(void);
+			struct game_variant const *variant = game_variant_get_next();
 			char name[48];
 			int i;
 

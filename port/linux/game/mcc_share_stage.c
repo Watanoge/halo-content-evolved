@@ -151,6 +151,18 @@ static int stage_path(char *path, unsigned size, char const *directory, char con
     return length>0 && (unsigned)length<size;
 }
 
+/* a new file, never one already there. Not fopen's "x": the Windows C
+ * runtime the game links has no such mode, and took "wbx" for an invalid
+ * parameter (crash_invalid_parameter: every Windows joiner died on a host's
+ * first chunk of an MCC map). The directory is this machine's staging one,
+ * which nothing else writes in. */
+static FILE *stage_create(char const *path)
+{
+    FILE *existing=fopen(path,"rb");
+    if (existing) { fclose(existing); return NULL; }
+    return fopen(path,"wb");
+}
+
 static void stage_remove_parents(struct mcc_share_stage *stage, char const *leaf)
 {
     char path[512],*last;
@@ -300,7 +312,7 @@ enum mcc_share_stage_result mcc_share_stage_write(struct mcc_share_stage *stage,
     if (bytes>file->size-stage->written || (bytes && !data)) return stage_fail(stage,MCC_SHARE_STAGE_TOO_MUCH);
     if (!stage->stream) {
         if (!stage_parents(stage,file->leaf) || !stage_path(path,sizeof(path),stage->stage_dir,file->leaf,stage->io.direct ? "" : ".part") ||
-            !stage->io.path_safe(path) || !(stage->stream=fopen(path,"wbx"))) return stage_fail(stage,MCC_SHARE_STAGE_WRITE_FAILED);
+            !stage->io.path_safe(path) || !(stage->stream=stage_create(path))) return stage_fail(stage,MCC_SHARE_STAGE_WRITE_FAILED);
         /* A host's chunks are 3 KB: written through the C library's default
          * buffer (1 KB in the guest's), each was several writes, and on the
          * Switch each write is a request to the console's file service: a
@@ -410,7 +422,7 @@ int mcc_share_stage_companion(struct mcc_share_stage *stage, char const *leaf,
     if (i==MCC_SHARE_STAGE_COMPANIONS || stage->companion_owned[i] ||
         bytes>(i==MCC_SHARE_STAGE_WORKSHOP ? 128u : MCC_SHARE_STAGE_COMPANION_BYTES) ||
         !stage_path(path,sizeof(path),stage->stage_dir,leaf,"") || !stage->io.path_safe(path)) return 0;
-    file=fopen(path,"wbx");
+    file=stage_create(path);
     if (!file) return 0;
     stage->companion_owned[i]=1;
     ok=fwrite(data,1,bytes,file)==bytes;

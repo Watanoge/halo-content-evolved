@@ -727,6 +727,12 @@ int forge_ai_team_enmity(short our_team_index, short other_team_index)
 	on one team there, and a campaign's team 6 is its own) */
 	if (!g_forge.initialized || !game_engine_running() || firefight_active())
 		return NONE;
+	/* (free for all gives each player a team of their own, the seventh
+	player's team 6: a player's then, whom this made every player's ally, a
+	kill of them or by them a betrayal. Such a match's ALL PLAYERS spawns are
+	team 6's alone) */
+	if (forge_ai_players_team(FORGE_AI_TEAM_ALL_PLAYERS))
+		return NONE;
 	other = our_team_index == FORGE_AI_TEAM_ALL_PLAYERS ? other_team_index : our_team_index;
 	return forge_ai_players_team(other) ? FALSE : NONE;
 }

@@ -97,7 +97,11 @@ texts (SETTINGS, and END GAME or FRIENDLY FIRE), and a campaign level's
 played as a multiplayer map its SAVE MAP.. and LEAVE GAME and their texts
 (pause_campaign_stripped_rows) */
 #define PAUSE_PATCH_TAGS 44
-#define PAUSE_MAXIMUM_ADDED 3
+#define PAUSE_MAXIMUM_ADDED 4
+/* Forge's SAVE MAP.. (forge_hooks.c's pc_menu_event_function_invoke runs
+function 0x7777; its own patch leaves a list that has the button alone) */
+#define FORGE_SAVE_MAP_FUNCTION 0x7777
+#define FORGE_SAVE_MAP_BUTTON "pause/save_forge_button"
 /* what a frame of ui.map's is drawn as in a game map, which has not got it */
 #define BLANK_PNG "ce/port/blank__0.png"
 #define UI_WIDGET_DEFINITION_TAG 'DeLa'
@@ -1931,6 +1935,8 @@ static void pause_restrict(struct ui_widget_definition const *list, boolean host
 	}
 }
 
+extern int g_forge_session_enabled;
+
 static long pause_list_patch(struct cache_file_tag_instance *instances, struct ui_widget_definition *list, long quit,
 	boolean host, boolean authored_settings, short *growth)
 {
@@ -1948,6 +1954,16 @@ static long pause_list_patch(struct cache_file_tag_instance *instances, struct u
 
 	if (settings_widget == NONE || spacing <= 0)
 		return 0;
+	/* in a Forge session SAVE MAP.., first: a Custom Edition map's own pause
+	menu too (authored_settings), which has no SETTINGS of the port's for
+	Forge's patch to copy */
+	if (g_forge_session_enabled && !build.campaign)
+	{
+		names[added] = FORGE_SAVE_MAP_BUTTON;
+		tags[added] = next_tag();
+		buttons[added++] = pause_button(instances, model, FORGE_SAVE_MAP_BUTTON, "SAVE MAP..",
+			FORGE_SAVE_MAP_FUNCTION, NONE, NULL, NONE);
+	}
 	if (!authored_settings)
 	{
 		names[added] = "pause/settings_button";
@@ -2844,8 +2860,6 @@ takes REVERT's place, running Forge's save as the multiplayer pause menu's
 does (forge_hooks.c's pc_menu_event_function_invoke, function 0x7777; its
 own patch leaves a list that has it alone). Returns the row SETTINGS goes
 before (SAVE MAP.., else LEAVE GAME), else NONE */
-#define FORGE_SAVE_MAP_FUNCTION 0x7777
-#define FORGE_SAVE_MAP_BUTTON "pause/save_forge_button"
 static long pause_campaign_stripped_rows(struct cache_file_tag_instance *instances, struct ui_widget_definition *list,
 	long revert, boolean forge)
 {
