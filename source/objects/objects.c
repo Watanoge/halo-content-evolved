@@ -435,6 +435,14 @@ void object_set_object_index_for_name_index(
 	if (VALID_INDEX(name_index, MIN(global_scenario_get()->object_names.count, MAXIMUM_OBJECT_NAMES_PER_SCENARIO)))
 	{
 		object_name_list[name_index] = object_index;
+		/* port: keep object->object.name_index populated so object_name_list_delete
+		clears aliased names when the object is later deleted. */
+		if (object_index != NONE)
+		{
+			struct object_datum *object = object_try_and_get(object_index);
+			if (object && object->object.name_index == NONE)
+				object->object.name_index = name_index;
+		}
 	}
 
 	return;
@@ -4163,7 +4171,10 @@ long object_new_from_scenario(
 					/* port: only authored placements receive extra pickups and vehicles. */
 					coop_pickups_register(result, scenario_object, palette);
 					coop_vehicles_register(result, scenario_object);
-					if (scenario_object->name_index!=NONE)
+					/* port: object_type_place or object_new may already have queued this object
+					for deletion; do not register a dying handle in object_name_list. */
+					if (scenario_object->name_index!=NONE &&
+						!TEST_FLAG(object_header_get(result)->flags, _object_header_being_deleted_bit))
 					{
 						object_name_list_new(result, scenario_object->name_index);
 					}
@@ -4684,7 +4695,9 @@ void objects_update(
 					{
 						if (TEST_FLAG(object_header->datum->object.flags, _object_deleted_when_deactivated_bit))
 						{
-							object_delete_initial_recursive(i, FALSE);
+							/* port: pass the salted datum index so object_name_list_delete matches
+							object_name_list entries instead of comparing against identifier 0. */
+							object_delete_initial_recursive(DATUM_INDEX_NEW(i, object_header->identifier), FALSE);
 						}
 						else
 						{

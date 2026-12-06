@@ -12,6 +12,7 @@ for OpenCE (port/linux/game).
 
 void launchpad_mode_initialize(void);
 boolean launchpad_is_at_screen(void);
+boolean launchpad_spv3_full_ui_active(void);
 enum launchpad_title launchpad_active_title(void);
 void launchpad_select_title(enum launchpad_title title);
 void launchpad_return_to_screen(void);

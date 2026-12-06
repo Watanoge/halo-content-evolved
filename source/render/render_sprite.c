@@ -643,12 +643,19 @@ void build_sprite_rotational(
 
 		if (TEST_FLAG(flags, _build_sprite_rotational_sideways_rotation_animates_bit))
 		{
-			edge_sprite_index = (short)(fmod(
+			edge_sprite_index = sprite_count > 0 ? (short)(fmod(
 				sprite_count*one_over_full_circle*rotation + 0.5f,
-				(real)sprite_count) + sprite_index);
+				(real)sprite_count) + sprite_index) : 0;
 			sprite_rotation = 0.f;
 			if (angle<0.f)
 				edge_sprite_index = sprite_count-sprite_index;
+			/* port: wrap negative fmod results into [0, sprite_count) when rotation < 0. */
+			if (sprite_count > 0 && edge_sprite_index < 0)
+			{
+				edge_sprite_index %= sprite_count;
+				if (edge_sprite_index < 0)
+					edge_sprite_index += sprite_count;
+			}
 		}
 		else
 		{
@@ -680,14 +687,19 @@ void build_sprite_rotational(
 			first_sequence_index,
 			struct bitmap_group_sequence);
 		short sprite_count = (short)sequence->sprites.count;
+		/* port: guard sprite_count > 0 and wrap negative fmod results into [0, sprite_count). */
+		short face_sprite_index = sprite_count > 0 ? (short)fmod(
+			sprite_count*one_over_full_circle*rotation + 0.5f,
+			(real)sprite_count) : 0;
+
+		if (sprite_count > 0 && face_sprite_index < 0)
+			face_sprite_index += sprite_count;
 
 		build_sprite(
 			data,
 			_build_sprite_normal,
 			first_sequence_index,
-			(short)fmod(
-				sprite_count*one_over_full_circle*rotation + 0.5f,
-				(real)sprite_count),
+			face_sprite_index,
 			&origin,
 			NULL,
 			arctangent(
@@ -790,6 +802,20 @@ static short build_sprite_get_group(
 	if (group_index == data->group_count && data->group_count == MAXIMUM_BUILD_SPRITE_GROUPS &&
 		mcc_sprites_continue(data))
 		group_index = 0;
+
+	/* port: Custom Edition / OpenSauce particle effects (fire, energy explosions,
+	fluid bursts) may span more than 8 bitmap pages (up to 56). Flush the
+	current bounded batch and continue instead of dropping sprites past page 8. */
+	if (group_index == data->group_count && data->group_count == MAXIMUM_BUILD_SPRITE_GROUPS &&
+		custom_edition_cache_tags_loaded() && data->maximum_sprite_count > data->sprite_count)
+	{
+		short remaining = data->maximum_sprite_count - data->sprite_count;
+		unsigned long flags = data->flags & ((1u << NUMBER_OF_BUILD_SPRITES_FLAGS) - 1u);
+
+		build_sprites_end(data);
+		build_sprites_begin(data, remaining, data->bitmap_group_index, data->shader, flags);
+		group_index = 0;
+	}
 
 	/* port: a Halo PC map's particle may be drawn from more bitmaps than a
 	call takes (beavercreek_rev_beta's fluid bursts have a bitmap a frame, up

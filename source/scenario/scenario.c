@@ -197,6 +197,7 @@ symbols in this file:
 #include "units/units.h"
 #include "structure_culling.h" /* port: port/linux/game/structure_culling.c */
 #include "rasterizer/rasterizer.h" /* port: rasterizer_lights_reset_for_new_structure_bsp */
+#include "opensauce_bsp_sets.h"
 
 /* ---------- constants */
 
@@ -514,6 +515,10 @@ long scenario_get_sky_definition_index(
 {
 	struct scenario *scenario = global_scenario_get();
 	long definition_index = NONE;
+
+	definition_index = opensauce_bsp_sets_sky_override(global_structure_bsp_index, sky_index);
+	if (definition_index != NONE)
+		return definition_index;
 
 	if (sky_index >= 0 && sky_index < scenario->sky_references.count)
 	{
@@ -1336,6 +1341,7 @@ boolean scenario_switch_structure_bsp(
 			structure_culling_structure_bsp_loaded();
 			/* port: its lens flare markers seen anew (rasterizer_lights.c) */
 			rasterizer_lights_reset_for_new_structure_bsp();
+			opensauce_bsp_sets_apply_bsp(structure_bsp_index);
 
 			/* port: recovery can reinstall the old BSP. Its scripted camera
 			cluster is still valid, but another BSP owns different clusters. */

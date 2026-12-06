@@ -48,6 +48,7 @@ data and which the game takes as models (tag_schema_custom_edition_groups).
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* NULL for Xbox/Custom Edition and in the asset-free standalone validator. */
@@ -216,9 +217,13 @@ static struct
 	long corrections;
 } tag_validate_globals;
 
-/* a bit for each byte of the tag cache that a tag's root, block or data
-holds */
-static unsigned long tag_validate_claims[CLAIM_WORDS];
+/* a bit for each byte of the active tag cache (allocated dynamically so
+larger tag caches do not bloat static .bss) */
+static unsigned long *tag_validate_claims = NULL;
+static unsigned long tag_validate_claims_words = 0;
+
+static tag_validate_room_proc tag_validate_room_fn = NULL;
+static void *tag_validate_room_context = NULL;
 
 static char const tag_validate_empty_name[] = "";
 
@@ -228,7 +233,7 @@ static void validate_element(struct tag_validation *validation, byte *base,
 	struct tag_schema_definition const *definition, char const *field_name, long element_index);
 static void validate_fields(struct tag_validation *validation, byte *base,
 	struct tag_schema_definition const *definition);
-static void validation_begin(struct tag_validation *validation, void *tag_header, long tag_data_size,
+static boolean validation_begin(struct tag_validation *validation, void *tag_header, long tag_data_size,
 	unsigned long tag_cache_size, boolean custom_edition, char const *map_name);
 
 /* ---------- private code */
@@ -585,39 +590,97 @@ static struct tag_block const *block_index_target(
 	return (struct tag_block const *)(base + field->target_offset);
 }
 
+static boolean try_relocate_overlapping_range(
+	struct tag_validation *validation,
+	void **address_field,
+	unsigned long bytes,
+	char const *kind)
+{
+	byte *tag_cache = (byte *)tag_validate_globals.header;
+	void *copy;
+	unsigned long copy_off;
+
+	if (!tag_validate_globals.custom_edition || !tag_validate_room_fn || !tag_cache || bytes == 0)
+		return FALSE;
+	copy = tag_validate_room_fn(bytes, tag_validate_room_context);
+	if (!copy || (byte *)copy < tag_cache)
+		return FALSE;
+	copy_off = (unsigned long)((byte *)copy - tag_cache);
+	if (copy_off > tag_validate_globals.tag_cache_size ||
+		bytes > tag_validate_globals.tag_cache_size - copy_off ||
+		tag_validate_any_claimed(copy, bytes))
+	{
+		return FALSE;
+	}
+	memcpy(copy, *address_field, bytes);
+	*address_field = copy;
+	claim(copy, bytes);
+	if (copy_off + bytes > validation->region_size)
+		validation->region_size = copy_off + bytes;
+	if ((long)(copy_off + bytes) > tag_validate_globals.tag_data_size)
+		tag_validate_globals.tag_data_size = (long)(copy_off + bytes);
+	tag_validate_correct(validation, "had overlapping %s of %lu bytes relocated to %08lx",
+		kind, bytes, (unsigned long)copy);
+	return TRUE;
+}
+
 static void validate_block_extent(
 	struct tag_validation *validation,
 	struct tag_block *block,
 	struct tag_schema_field const *field)
 {
 	struct tag_schema_definition const *definition = field->definition;
+	long maximum = field->maximum;
+	unsigned long bytes;
 
 	block->definition = NULL;
+	/* port: Halo PC tolerates blocks with negative count or elements at NULL address
+	by treating them as empty rather than refusing the map. */
+	if (block->count < 0 && tag_validate_globals.custom_edition)
+	{
+		tag_validate_correct(validation, "has %ld elements: none", block->count);
+		block->count = 0;
+	}
 	if (block->count < 0)
 	{
 		tag_validate_refuse(validation, "has %ld elements", block->count);
 		return;
 	}
-	if (field->maximum > 0 && block->count > field->maximum &&
+	if (block->count && !block->address && tag_validate_globals.custom_edition)
+	{
+		tag_validate_correct(validation, "has %ld elements at 00000000: none", block->count);
+		block->count = 0;
+	}
+	if (tag_validate_globals.custom_edition &&
+		TEST_FLAG(field->flags, _tag_schema_opensauce_grenades_bit) &&
+		maximum < 4)
+	{
+		maximum = 4;
+	}
+	if (maximum > 0 && block->count > maximum &&
 		!(tag_validate_globals.custom_edition && TEST_FLAG(field->flags, _tag_schema_tool_maximum_bit)))
 	{
 		tag_validate_correct(validation, "has %ld elements, more than the game's %ld: cut to %ld",
-			block->count, field->maximum, field->maximum);
-		block->count = field->maximum;
+			block->count, maximum, maximum);
+		block->count = maximum;
 	}
+	bytes = (unsigned long)block->count * (unsigned long)definition->size;
 	if (block->count &&
 		((unsigned long)block->count > validation->region_size / (unsigned long)definition->size ||
-			!region_contains(validation, block->address, (unsigned long)block->count * definition->size)))
+			!region_contains(validation, block->address, bytes)))
 	{
 		tag_validate_refuse(validation, "has %ld elements of %ld bytes at %08lx, outside the tags",
 			block->count, definition->size, (unsigned long)block->address);
 		return;
 	}
-	if (!claim(block->address, (unsigned long)block->count * definition->size))
+	if (bytes && (tag_validate_any_claimed(block->address, bytes) || !claim(block->address, bytes)))
 	{
-		tag_validate_refuse(validation, "has %ld elements of %ld bytes at %08lx, which overlap another's",
-			block->count, definition->size, (unsigned long)block->address);
-		return;
+		if (!try_relocate_overlapping_range(validation, &block->address, bytes, "block"))
+		{
+			tag_validate_refuse(validation, "has %ld elements of %ld bytes at %08lx, which overlap another's",
+				block->count, definition->size, (unsigned long)block->address);
+			return;
+		}
 	}
 	if (!block->count)
 		block->address = NULL;
@@ -651,12 +714,30 @@ static void validate_data_extent(
 		}
 		return;
 	}
-	if (data->size &&
-		(!region_contains(validation, data->address, data->size) || !claim(data->address, data->size)))
+	if (data->size && !region_contains(validation, data->address, data->size))
 	{
 		tag_validate_refuse(validation, "has %ld bytes at %08lx, outside the tags or overlapping another's",
 			data->size, (unsigned long)data->address);
 		return;
+	}
+	if (data->size && (tag_validate_any_claimed(data->address, (unsigned long)data->size) ||
+		!claim(data->address, (unsigned long)data->size)))
+	{
+		if (!try_relocate_overlapping_range(validation, &data->address, (unsigned long)data->size, "data"))
+		{
+			if (tag_validate_globals.custom_edition)
+			{
+				tag_validate_correct(validation, "has %ld bytes at %08lx, overlapping another's: none",
+					data->size, (unsigned long)data->address);
+				data->size = 0;
+			}
+			else
+			{
+				tag_validate_refuse(validation, "has %ld bytes at %08lx, outside the tags or overlapping another's",
+					data->size, (unsigned long)data->address);
+				return;
+			}
+		}
 	}
 	if (!data->size)
 		data->address = NULL;
@@ -683,6 +764,16 @@ static void validate_tag_index(
 	instance = instance_get(*tag_index);
 	if (header && absolute_index >= 0 && absolute_index < header->tag_count)
 		raw = &header->instances[absolute_index];
+	if (tag_validate_globals.custom_edition && !instance && raw &&
+		instance_in_groups(raw, groups) &&
+		(raw->base_address || raw->group_tag == STRUCTURE_BSP_GROUP_TAG))
+	{
+		long old_index = *tag_index;
+
+		*tag_index = raw->tag_index;
+		instance = raw;
+		tag_validate_correct(validation, "had stale tag salt %08lx -> %08lx", old_index, raw->tag_index);
+	}
 	if (!instance || !instance_in_groups(instance, groups) ||
 		(!instance->base_address && instance->group_tag != STRUCTURE_BSP_GROUP_TAG))
 	{
@@ -767,8 +858,15 @@ static void validate_value(
 	{
 		long value = integer_get(address, field->size, is_unsigned);
 		long none = integer_none(field->size, is_unsigned);
+		long maximum = field->maximum;
 
-		if ((value >= 0 && value < field->maximum && value != none) || (none_allowed && value == none))
+		if (tag_validate_globals.custom_edition &&
+			TEST_FLAG(field->flags, _tag_schema_opensauce_grenades_bit) &&
+			maximum < 4)
+		{
+			maximum = 4;
+		}
+		if ((value >= 0 && value < maximum && value != none) || (none_allowed && value == none))
 			break;
 		/* (a Custom Edition map's tools left some shorts big-endian, as tag
 		files store them: Hornet's Nest's assault rifle muzzle flash light
@@ -778,16 +876,16 @@ static void validate_value(
 		{
 			long swapped = ((value & 0xFF) << 8) | ((value >> 8) & 0xFF);
 
-			if (swapped < field->maximum)
+			if (swapped < maximum)
 			{
 				tag_validate_correct(validation, "is %ld, past its %ld values: %ld, its bytes swapped",
-					value, field->maximum, swapped);
+					value, maximum, swapped);
 				integer_set(address, field->size, swapped);
 				break;
 			}
 		}
 		tag_validate_correct(validation, "is %ld, past its %ld values: %s",
-			value, field->maximum, none_allowed ? "none" : "0");
+			value, maximum, none_allowed ? "none" : "0");
 		integer_set(address, field->size, none_allowed ? NONE : 0);
 		break;
 	}
@@ -1304,7 +1402,8 @@ long tag_validate_custom_edition_infer_groups(
 	long absolute_index;
 	boolean walked_any;
 
-	validation_begin(&validation, tag_header, loaded_size, tag_cache_size, TRUE, map_name);
+	if (!validation_begin(&validation, tag_header, loaded_size, tag_cache_size, TRUE, map_name))
+		return 0;
 	if (!schemas_fit() || tag_cache_size > TAG_VALIDATE_MAXIMUM_TAG_CACHE_SIZE ||
 		loaded_size < (long)sizeof(*header) || (unsigned long)loaded_size > tag_cache_size ||
 		header->signature != TAG_HEADER_SIGNATURE ||
@@ -1423,6 +1522,50 @@ void tag_validate_custom_edition_note_structure_bsp(
 /* the tags at tag_header (tag_data_size bytes of a tag cache), whose header
 the caller has checked and claimed: each tag's table entry, then every tag
 through its schema, then every tag's checks */
+/* port: an earlier tag of another group whose data is at the same address
+(when a map tool aliased two tags onto one address), or NULL */
+static struct tag_validate_instance *instance_sharing_data(
+	struct tag_validate_instance *instances,
+	long absolute_index)
+{
+	long other;
+
+	for (other = 0; other < absolute_index; other++)
+	{
+		if (instances[other].base_address == instances[absolute_index].base_address &&
+			instances[other].group_tag != instances[absolute_index].group_tag &&
+			instances[other].group_tag != STRUCTURE_BSP_GROUP_TAG)
+		{
+			return &instances[other];
+		}
+	}
+
+	return NULL;
+}
+
+/* port: bytes from address to the next tag's data, or 0 when none follows */
+static unsigned long instance_room(
+	struct tag_validate_instance const *instances,
+	long tag_count,
+	void const *address)
+{
+	unsigned long nearest = 0;
+	long index;
+
+	for (index = 0; index < tag_count; index++)
+	{
+		void const *next = instances[index].base_address;
+
+		if ((unsigned long)next > (unsigned long)address &&
+			(!nearest || (unsigned long)next - (unsigned long)address < nearest))
+		{
+			nearest = (unsigned long)next - (unsigned long)address;
+		}
+	}
+
+	return nearest;
+}
+
 static boolean validate_tag_table(
 	struct tag_validation *validation,
 	struct tag_validate_instance *instances,
@@ -1453,6 +1596,11 @@ static boolean validate_tag_table(
 		(tag_get): they are the group's, not the map's) */
 		parent_group_tags[0] = group ? group->parent_group_tags[0] : NONE;
 		parent_group_tags[1] = group ? group->parent_group_tags[1] : NONE;
+		if (!group && (instance->group_tag == 'efpg' || instance->group_tag == 'shpg'))
+		{
+			parent_group_tags[0] = instance->parent_group_tags[0];
+			parent_group_tags[1] = instance->parent_group_tags[1];
+		}
 		if (instance->parent_group_tags[0] != parent_group_tags[0] ||
 			instance->parent_group_tags[1] != parent_group_tags[1])
 		{
@@ -1480,6 +1628,44 @@ static boolean validate_tag_table(
 			(!region_contains(validation, instance->base_address, group->definition->size) ||
 				!claim(instance->base_address, group->definition->size)))
 		{
+			struct tag_validate_instance *shared = tag_validate_globals.custom_edition &&
+				region_contains(validation, instance->base_address, group->definition->size) ?
+				instance_sharing_data(instances, absolute_index) : NULL;
+			struct tag_schema_group const *shared_group = shared ? schema_group_get(shared->group_tag) : NULL;
+
+			if (shared_group && shared_group->definition)
+			{
+				unsigned long size = (unsigned long)group->definition->size;
+				unsigned long shared_size = (unsigned long)shared_group->definition->size;
+				unsigned long room = instance_room(instances, tag_count, instance->base_address);
+				boolean fits = room && size <= room;
+				boolean shared_fits = room && shared_size <= room;
+				boolean keep_this = fits != shared_fits ? fits : size < shared_size;
+				char text[5];
+
+				if (!keep_this)
+				{
+					tag_validate_correct(validation, "has its data where tag %08lx ('%s') has its own: none",
+						shared->tag_index, tag_to_text(shared->group_tag, text));
+					instance->base_address = NULL;
+					continue;
+				}
+				if (shared_size > size)
+				{
+					unclaim((unsigned long)((byte *)instance->base_address + size - (byte *)tag_validate_globals.header),
+						shared_size - size);
+				}
+				if (size > shared_size && !claim((byte *)instance->base_address + shared_size, size - shared_size))
+				{
+					tag_validate_refuse(validation, "has its data at %08lx, outside the tags or overlapping another's",
+						(unsigned long)instance->base_address);
+					break;
+				}
+				tag_validate_correct(validation, "has the data of tag %08lx ('%s'), which has none now",
+					shared->tag_index, tag_to_text(shared->group_tag, text));
+				shared->base_address = NULL;
+				continue;
+			}
 			tag_validate_refuse(validation, "has its data at %08lx, outside the tags or overlapping another's",
 				(unsigned long)instance->base_address);
 			break;
@@ -1520,7 +1706,7 @@ static boolean validate_tag_table(
 
 /* the globals for checking tags in a tag cache of tag_cache_size bytes, and
 the validation of the tag_data_size bytes at tag_header */
-static void validation_begin(
+static boolean validation_begin(
 	struct tag_validation *validation,
 	void *tag_header,
 	long tag_data_size,
@@ -1528,16 +1714,30 @@ static void validation_begin(
 	boolean custom_edition,
 	char const *map_name)
 {
+	unsigned long needed_words = (tag_cache_size + CLAIM_BITS - 1UL) / CLAIM_BITS;
+
+	if (!needed_words)
+		needed_words = 1UL;
+	if (needed_words > tag_validate_claims_words)
+	{
+		unsigned long *grown = (unsigned long *)realloc(
+			tag_validate_claims, needed_words * sizeof(unsigned long));
+		if (!grown)
+			return FALSE;
+		tag_validate_claims = grown;
+		tag_validate_claims_words = needed_words;
+	}
+
 	memset(&tag_validate_globals, 0, sizeof(tag_validate_globals));
 	tag_validate_globals.header = tag_header;
 	tag_validate_globals.tag_data_size = tag_data_size;
 	tag_validate_globals.tag_cache_size = tag_cache_size;
 	tag_validate_globals.custom_edition = custom_edition;
 	snprintf(tag_validate_globals.map_name, sizeof(tag_validate_globals.map_name), "%s", map_name);
-	memset(tag_validate_claims, 0, sizeof(tag_validate_claims));
+	memset(tag_validate_claims, 0, needed_words * sizeof(unsigned long));
 	validation_new(validation, tag_header, (unsigned long)tag_data_size);
 
-	return;
+	return TRUE;
 }
 
 boolean tag_validate_tags(
@@ -1549,7 +1749,11 @@ boolean tag_validate_tags(
 	struct tag_validate_header *header = tag_header;
 	struct tag_validation validation;
 
-	validation_begin(&validation, tag_header, tag_data_size, TAG_CACHE_SIZE, FALSE, map_name);
+	if (!validation_begin(&validation, tag_header, tag_data_size, TAG_CACHE_SIZE, FALSE, map_name))
+	{
+		tag_validate_refuse(&validation, "out of memory allocating validation claims");
+		return FALSE;
+	}
 	tag_validate_globals.file_ranges[0].offset = 0;
 	tag_validate_globals.file_ranges[0].size = file_length < 0 ? 0 : (unsigned long)file_length;
 	tag_validate_globals.file_range_count = 1;
@@ -1580,6 +1784,14 @@ boolean tag_validate_tags(
 	return validate_tag_table(&validation, header->instances, header->tag_count);
 }
 
+void tag_validate_set_room_proc(
+	tag_validate_room_proc proc,
+	void *context)
+{
+	tag_validate_room_fn = proc;
+	tag_validate_room_context = context;
+}
+
 boolean tag_validate_custom_edition_tags(
 	void *tag_header,
 	long loaded_size,
@@ -1591,8 +1803,13 @@ boolean tag_validate_custom_edition_tags(
 	struct tag_validate_custom_edition_header *header = tag_header;
 	struct tag_validation validation;
 	short range_index;
+	boolean ok;
 
-	validation_begin(&validation, tag_header, loaded_size, tag_cache_size, TRUE, map_name);
+	if (!validation_begin(&validation, tag_header, loaded_size, tag_cache_size, TRUE, map_name))
+	{
+		tag_validate_refuse(&validation, "out of memory allocating validation claims");
+		return FALSE;
+	}
 	for (range_index = 0; range_index < file_range_count && range_index < MAXIMUM_TAG_VALIDATE_FILE_RANGES; range_index++)
 		tag_validate_globals.file_ranges[range_index] = file_ranges[range_index];
 	tag_validate_globals.file_range_count = range_index;
@@ -1617,7 +1834,10 @@ boolean tag_validate_custom_edition_tags(
 	this build's, custom_edition_geometry.c) */
 	validate_buffers(&validation, NULL, 0, NULL, 0);
 
-	return validate_tag_table(&validation, header->instances, header->tag_count);
+	ok = validate_tag_table(&validation, header->instances, header->tag_count);
+	tag_validate_room_fn = NULL;
+	tag_validate_room_context = NULL;
+	return ok;
 }
 
 boolean tag_validate_structure_bsp(

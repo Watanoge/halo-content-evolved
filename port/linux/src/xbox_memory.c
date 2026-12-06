@@ -50,6 +50,7 @@ static unsigned long block_page_count[CONTIGUOUS_PAGE_COUNT];
 static BOOL arena_reserved = FALSE;
 static pthread_mutex_t arena_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *custom_edition_tag_cache = NULL;
+static unsigned long custom_edition_tag_cache_size = 0;
 
 static int protection_to_host(DWORD protect)
 {
@@ -116,13 +117,26 @@ static void custom_edition_tag_cache_reserve(void)
 	if (result == wanted)
 	{
 		custom_edition_tag_cache = result;
+		custom_edition_tag_cache_size = CUSTOM_EDITION_TAG_CACHE_BYTES;
 	}
 	else
 	{
 		if (result != MAP_FAILED)
 			munmap(result, CUSTOM_EDITION_TAG_CACHE_BYTES);
-		platform_log("cannot reserve the Custom Edition tag cache at %p (%s): Custom Edition maps cannot run",
-			wanted, strerror(errno));
+		result = mmap(wanted, STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES, PROT_READ | PROT_WRITE,
+			MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+		if (result == wanted)
+		{
+			custom_edition_tag_cache = result;
+			custom_edition_tag_cache_size = STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES;
+		}
+		else
+		{
+			if (result != MAP_FAILED)
+				munmap(result, STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES);
+			platform_log("cannot reserve the Custom Edition tag cache at %p (%s): Custom Edition maps cannot run",
+				wanted, strerror(errno));
+		}
 	}
 }
 
@@ -132,6 +146,15 @@ void *halo_custom_edition_tag_cache(void)
 	return web_custom_edition_tag_cache();
 #else
 	return custom_edition_tag_cache;
+#endif
+}
+
+unsigned long halo_custom_edition_tag_cache_capacity(void)
+{
+#ifdef HALO_WEB
+	return web_custom_edition_tag_cache() ? STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES : 0;
+#else
+	return custom_edition_tag_cache_size;
 #endif
 }
 

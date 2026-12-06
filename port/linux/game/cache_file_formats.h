@@ -41,7 +41,8 @@ does at 0x803A6000: 0x40440000, above a 0x440000-byte game state at
 0x40000000, with 23 MB of room (OpenSauce cache_constants.hpp). Every map
 examined puts its structure BSPs at the top of that room. */
 #define CUSTOM_EDITION_TAG_CACHE_ADDRESS 0x40440000UL
-#define CUSTOM_EDITION_TAG_CACHE_BYTES 0x01700000UL
+#define STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES 0x01700000UL
+#define CUSTOM_EDITION_TAG_CACHE_BYTES 0x04000000UL
 
 /* Computed on the loaded CE weapon HUD number element (runtime_flags). */
 #define CUSTOM_EDITION_HUD_HALF_DIGIT_ADVANCE 0x0002
@@ -152,7 +153,7 @@ enum cache_file_status
 every byte was read. */
 typedef int (*cache_file_read_proc)(
 	void *context,
-	uint32_t offset,
+	uint64_t offset,
 	uint32_t size,
 	void *buffer);
 
@@ -160,13 +161,13 @@ struct cache_file_source
 {
 	void *context;
 	cache_file_read_proc read;
-	uint32_t size;
+	uint64_t size;
 };
 
 struct cache_file_identity
 {
 	enum cache_file_format format;
-	uint32_t file_size;
+	uint64_t file_size;
 
 	/* cache files */
 	int32_t version;
@@ -175,9 +176,11 @@ struct cache_file_identity
 	uint32_t tag_data_offset;
 	uint32_t tag_data_size;
 	int16_t scenario_type;
+	uint16_t opensauce_flags;
 	uint32_t checksum;
 	char name[CACHE_FILE_STRING_BYTES];
 	char build[CACHE_FILE_STRING_BYTES];
+	char mod_name[CACHE_FILE_STRING_BYTES];
 
 	/* resource maps */
 	enum resource_map_type resource_map_type;
@@ -236,6 +239,11 @@ struct custom_edition_load_report
 	/* 1 when the scenario tag had another group (map protection renames it)
 	and was given the scenario's */
 	int32_t scenario_regrouped;
+	/* tags whose data lay past the map's tag data, given none */
+	int32_t tags_without_data;
+	/* whether the scenario's script syntax data held other data in its free
+	slots (or was not aligned), and was copied after the tags */
+	int32_t script_syntax_moved;
 };
 
 /* Where Halo PC keeps what a texture holds in other channels than this
@@ -386,6 +394,13 @@ checked. `resource_maps` is indexed by resource_map_type; entries may be NULL
 when the map needs none of that type. The structure BSPs themselves are not
 loaded: the game loads one at a time when it switches to it. Returns the
 first fatal problem; the report describes the map either way. */
+enum cache_file_status custom_edition_cache_load_ex(
+	struct cache_file_source *map,
+	struct resource_map *const resource_maps[NUMBER_OF_RESOURCE_MAP_TYPES],
+	struct resource_map *const fallback_resource_maps[NUMBER_OF_RESOURCE_MAP_TYPES],
+	uint8_t *tag_cache,
+	uint32_t tag_cache_bytes,
+	struct custom_edition_load_report *report);
 enum cache_file_status custom_edition_cache_load(
 	struct cache_file_source *map,
 	struct resource_map *const resource_maps[NUMBER_OF_RESOURCE_MAP_TYPES],
@@ -516,6 +531,33 @@ void custom_edition_cache_combine_resource_offsets(
 	uint32_t loaded_bytes,
 	uint32_t bitmaps_offset,
 	uint32_t sounds_offset);
+
+typedef int (*custom_edition_resource_extent_proc)(
+	void *context,
+	enum resource_map_type type,
+	uint64_t file_offset,
+	uint32_t size,
+	uint32_t *out_virtual_offset);
+
+typedef int (*custom_edition_resource_extent_ex_proc)(
+	void *context,
+	enum resource_map_type type,
+	int is_fallback,
+	uint64_t file_offset,
+	uint32_t size,
+	uint32_t *out_virtual_offset);
+
+int custom_edition_cache_remap_resource_offsets(
+	uint8_t *tag_cache,
+	uint32_t loaded_bytes,
+	custom_edition_resource_extent_proc map_extent,
+	void *context);
+
+int custom_edition_cache_remap_resource_offsets_ex(
+	uint8_t *tag_cache,
+	uint32_t loaded_bytes,
+	custom_edition_resource_extent_ex_proc map_extent,
+	void *context);
 
 /* A procedure the loader calls with each structure BSP of a Custom Edition
 map as it reads it (tag_validate_custom_edition_note_structure_bsp, set by

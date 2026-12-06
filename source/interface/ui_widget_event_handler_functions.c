@@ -3420,6 +3420,7 @@ static boolean ui_widget_function_denied(
 	word function_index)
 {
 	extern boolean pc_menu_tag(long tag_index);
+	extern boolean launchpad_spv3_full_ui_active(void);
 	static short const main_menu_functions[] =
 	{
 		41, /* mp profile change name */
@@ -3438,6 +3439,8 @@ static boolean ui_widget_function_denied(
 	if (mcc_ui_trusted_action(widget, function_index))
 		return FALSE;
 	if (pc_menu_tag(widget->definition_tag_index))
+		return FALSE;
+	if (launchpad_spv3_full_ui_active() && main_menu_is_active())
 		return FALSE;
 	if (function_index >= PC_MENU_FUNCTION_BASE && function_index < 0x8000)
 	{

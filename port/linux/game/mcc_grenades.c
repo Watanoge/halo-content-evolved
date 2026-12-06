@@ -4,6 +4,7 @@
 #include "errors.h"
 #include "mcc_cache.h"
 #include "mcc_grenades.h"
+#include "opensauce_hs.h"
 #include "ai/actors.h"
 #include "game/cheats.h"
 #include "game/game.h"
@@ -29,7 +30,10 @@ static long mcc_grenade_flash_time[MAXIMUM_NUMBER_OF_LOCAL_PLAYERS];
 boolean network_game_distributed_client(void);
 void network_damage_note_grenade(long unit,short type);
 
-boolean mcc_grenades_active(void) {return mcc_cache_tags_loaded();}
+boolean mcc_grenades_active(void)
+{
+	return mcc_cache_tags_loaded() || opensauce_four_grenades_active();
+}
 
 short mcc_grenades_type_count(void)
 {

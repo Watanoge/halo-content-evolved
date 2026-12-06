@@ -328,7 +328,7 @@ static void custom_edition_map_add(
 	boolean campaign;
 	short map_index;
 
-	if (csstrcasecmp(extension, "map"))
+	if (csstrcasecmp(extension, "map") && csstrcasecmp(extension, "yelo"))
 	{
 		return;
 	}

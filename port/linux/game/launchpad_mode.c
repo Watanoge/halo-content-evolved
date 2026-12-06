@@ -69,6 +69,12 @@ boolean launchpad_is_at_screen(void)
 	return lp_at_screen;
 }
 
+boolean launchpad_spv3_full_ui_active(void)
+{
+	launchpad_mode_initialize();
+	return !lp_at_screen && lp_active == _launchpad_title_spv3;
+}
+
 enum launchpad_title launchpad_active_title(void)
 {
 	launchpad_mode_initialize();

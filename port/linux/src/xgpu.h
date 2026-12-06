@@ -273,6 +273,18 @@ void xgpu_texture_lookups_changed(void);
 /* (debug.gpu_stats) a texture of this many bytes uploaded to GL (d3d8_gl.c) */
 void xgpu_statistics_texture_upload(unsigned long bytes);
 
+/* OpenSauce/.yelo GPU-resident direct-upload texture cache (xbox_textures.c) */
+void *xgpu_spv3_texture_find(void const *bitmap);
+void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD size_word,
+	unsigned char channel_order, void const *raw_pixels, unsigned long raw_bytes,
+	unsigned char const *cpu_sample_pixels, unsigned long cpu_sample_bytes,
+	short cpu_w, short cpu_h, int cpu_is_rgba16);
+void xgpu_spv3_texture_idle(void);
+void xgpu_spv3_texture_delete(void const *bitmap);
+void xgpu_spv3_texture_reset(void);
+int xgpu_spv3_texture_cpu_sample_info(void const *bitmap, void const **out_pixels,
+	unsigned long *out_bytes, short *out_w, short *out_h, int *out_rgba16);
+
 /* MCC-owned immutable resources never enter the guest physical texture cache. */
 BOOL xgpu_mcc_texture_get(DWORD const *resource, D3DCOLOR const *palette,
 	GLuint *texture, GLenum *target, struct xgpu_texture_description *description);
@@ -413,6 +425,11 @@ nits), or only the ring ring[0], ring[1] (its centre in the window), from
 radius ring[3] to ring[2]; ring[2] 0 for the whole rectangle. FALSE if its
 program does not build. */
 BOOL xgpu_post_fill(const GLint corners[4], const float color[3], const float ring[4]);
+
+/* OpenSauce/SPV3 visor, thermal, reflex, and sprint post-process pass */
+BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GLenum format,
+	unsigned long width, unsigned long height, const GLint corners[4],
+	const float params[4], float sprint, float time_sec);
 #ifndef HALO_GLES
 /* blurs a shadow map scale (2 to 8) times the Xbox's 128 texels each way,
 width by height pixels, from source_texture into destination_texture's

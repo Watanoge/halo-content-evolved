@@ -8897,6 +8897,43 @@ void halo_screen_tone_map(short x0, short y0, short x1, short y1)
 	xgpu_gl_state_invalidate();
 }
 
+void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
+	float visr, float visr_flare, float thermal, float reflex, float sprint)
+{
+	struct render_target_entry *target;
+	GLuint source, destination;
+	GLint corners[4];
+	float params[4];
+
+	if (!device.gl_ready)
+		return;
+	if (visr <= 0.001f && visr_flare <= 0.001f && thermal <= 0.001f &&
+		reflex <= 0.001f && sprint <= 0.001f)
+		return;
+	target = render_target_get(&device.back_buffer);
+	if (!target)
+		return;
+	corners[0] = scaled_pixel(x0, target->target.scale[0]);
+	corners[1] = scaled_pixel(y0, target->target.scale[1]);
+	corners[2] = scaled_pixel(x1, target->target.scale[0]);
+	corners[3] = scaled_pixel(y1, target->target.scale[1]);
+	render_target_resolve(&target->target);
+	source = framebuffer_get(target->target.texture, 0);
+	destination = target->target.samples ? multisample_framebuffer(target->target.multisample, NULL) : source;
+	params[0] = visr;
+	params[1] = visr_flare;
+	params[2] = thermal;
+	params[3] = reflex;
+	if (xgpu_post_spv3(source, target->target.texture, destination, target->target.format,
+		target->target.gl_width, target->target.gl_height, corners, params, sprint,
+		(float)(SDL_GetTicks() % 60000UL) * 0.001f) && target->target.samples)
+	{
+		target->target.unresolved = TRUE;
+	}
+	glBindVertexArray(device.vertex_array);
+	xgpu_gl_state_invalidate();
+}
+
 /* the blur of a shadow map larger than the Xbox's (rasterizer_shadow_convolve):
 source's map blurred into destination's, at the shadow being drawn's scale,
 in two passes of the port's (xgpu_post_shadow_blur) for the game's three

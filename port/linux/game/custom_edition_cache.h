@@ -31,7 +31,9 @@ loc.map) are kept apart from the game's own maps: in the data root's
 custom_maps folder, then a Halo Custom Edition install's maps folder (the
 platform's h:\ drive, when paths.custom_edition names one). */
 #define CUSTOM_EDITION_MAP_DIRECTORY "d:\\custom_maps\\"
+#define YELO_MAP_DIRECTORY "d:\\yelo_maps\\"
 #define CUSTOM_EDITION_INSTALL_MAP_DIRECTORY "h:\\maps\\"
+#define SPV3_MAP_DIRECTORY "d:\\spv3_maps\\"
 
 /* A Custom Edition map's level name is this and its file's name
 (custom_maps\a30 for custom_maps\a30.map), which the game's own levels'
@@ -39,11 +41,14 @@ never are: a map named as one of them (a30, bloodgulch) stays apart from it,
 in the menus, the loader and network games. The game engine keeps 63
 characters of a level name (game_engine.c, struct game_engine_stage). */
 #define CUSTOM_EDITION_LEVEL_NAME_PREFIX "custom_maps\\"
+#define YELO_LEVEL_NAME_PREFIX "yelo_maps\\"
+#define SPV3_LEVEL_NAME_PREFIX "spv3_maps\\"
 #define CUSTOM_EDITION_MAXIMUM_LEVEL_NAME_LENGTH 63
 
 /* ---------- structures */
 
 struct bitmap_data;
+struct cache_file_identity;
 struct cache_file_tag_header;
 struct custom_edition_load_report;
 struct scenario_object_datum;
@@ -129,6 +134,19 @@ unsigned long custom_edition_map_resource_maps_needed(
 /* the file of the Custom Edition map loaded, or NULL */
 char const *custom_edition_cache_loaded_path(
 	void);
+boolean custom_edition_cache_identify_info(
+	char const *level_name,
+	struct cache_file_identity *identity,
+	unsigned long *out_file_bytes);
+boolean custom_edition_folder_has_resource(
+	char const *folder,
+	short resource_type);
+boolean custom_edition_spv3_ui_present(
+	void);
+boolean custom_edition_spv3_map_present(
+	char const *map_name);
+long custom_edition_spv3_map_count(
+	void);
 /* Whether this machine can play the level `level_name` (custom_maps\<name>),
 as a network game's client must: a file of it of the host's version
 (`version`, custom_edition_map_version's on the host; 0 for any), a Custom
@@ -184,6 +202,15 @@ struct custom_edition_string_list *custom_edition_locale_strings(
 	char const *name);
 boolean custom_edition_cache_tags_loaded(
 	void);
+/* TRUE when the currently loaded map is an OpenSauce / SPV3 (.yelo) cache. */
+boolean custom_edition_cache_spv3_loaded(
+	void);
+/* Reads `size` raw bytes at combined `offset` directly into `buffer` without
+64 KB staging chunking or Xbox pixel conversion. */
+boolean custom_edition_cache_read_raw(
+	long offset,
+	long size,
+	void *buffer);
 /* Whether the structure bsp reference (of the loaded map's scenario) names
 bytes of the map that load to the top of its tag cache, above its tags:
 logged when not. */

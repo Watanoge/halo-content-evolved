@@ -2851,6 +2851,8 @@ symbols in this file:
 #include "mcc_script_parameters.h" /* port: port/linux/game/mcc_script_parameters.h */
 #include "mcc_syntax.h" /* port: port/linux/game/mcc_syntax.h */
 #include "mcc_scripts.h" /* port: port/linux/game/mcc_scripts.c */
+#include "opensauce_hs.h"
+#include "launchpad_mode.h"
 
 /* ---------- constants */
 
@@ -3389,7 +3391,7 @@ typedef void (*hs_token_enumerator)(
 
 struct hs_function_table_storage
 {
-	struct hs_function_definition const *functions[418 + 8]; /* port: append the map's riding call */
+	struct hs_function_definition const *functions[418 + 8 + 38]; /* port: append riding + OpenSauce calls */
 	struct profile_section profile;
 	hs_token_enumerator token_enumerators[18];
 };
@@ -3648,12 +3650,12 @@ boolean hs_scenario_postprocess(
 
 /* ---------- constants */
 
-#define MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO 19001
+#define MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO 32767
 /* port: the size of the "hs globals" array (hs_runtime_initialize), which
 holds the external globals and the map's */
 #define MAXIMUM_HS_GLOBALS 0x400
 /* port: the scripts block's maximum (hs_scripts_block) */
-#define MAXIMUM_HS_SCRIPTS_PER_SCENARIO 512
+#define MAXIMUM_HS_SCRIPTS_PER_SCENARIO 1024
 
 /* port: a script node's flags (as hs_compile.c and hs_runtime.c have them) */
 enum
@@ -3696,7 +3698,17 @@ struct data_array *hs_syntax_data;
 extern long global_scenario_index;
 extern struct hs_function_table_storage hs_function_table;
 extern short const hs_external_global_count;
+extern short const hs_external_global_opensauce_count;
 extern struct hs_external_global_definition *hs_external_globals[];
+extern boolean opensauce_map_active(void);
+
+static short hs_external_global_active_count(
+	void)
+{
+	return opensauce_map_active()
+		? (short)(hs_external_global_count + hs_external_global_opensauce_count)
+		: hs_external_global_count;
+}
 extern char const *hs_script_type_names[];
 extern char const *hs_type_names[];
 
@@ -3736,6 +3748,12 @@ struct hs_function_definition_with_6_parameters
 {
 	struct hs_function_definition definition;
 	short parameter_types[6];
+};
+
+struct hs_function_definition_with_7_parameters
+{
+	struct hs_function_definition definition;
+	short parameter_types[7];
 };
 
 /* ---------- prototypes */
@@ -11817,7 +11835,188 @@ static struct hs_function_definition_with_1_parameter const vehicle_riding_defin
 	},
 };
 
-long const hs_function_table_count= 418 + 8; /* port: append the map's riding call */
+static struct hs_function_definition_with_1_parameter const os_abs_real_definition=
+{
+	{ _hs_type_real, 0, "abs_real", hs_macro_function_parse, opensauce_hs_abs_real_evaluate, "absolute value of a real", NULL, 1, { _hs_type_real } },
+};
+static struct hs_function_definition_with_1_parameter const os_display_scripted_ui_widget_definition=
+{
+	{ _hs_type_void, 0, "display_scripted_ui_widget", hs_macro_function_parse, opensauce_hs_display_scripted_ui_widget_evaluate, "displays a yelo scripted ui widget by name", NULL, 1, { _hs_type_string } },
+};
+static struct hs_function_definition_with_3_parameters const os_object_data_get_real_definition=
+{
+	{ _hs_type_real, 0, "object_data_get_real", hs_macro_function_parse, opensauce_hs_object_data_get_real_evaluate, "gets real object data field", NULL, 3, { _hs_type_object } },
+	{ _hs_type_string, _hs_type_string },
+};
+static struct hs_function_definition_with_4_parameters const os_object_data_set_real_definition=
+{
+	{ _hs_type_void, 0, "object_data_set_real", hs_macro_function_parse, opensauce_hs_object_data_set_real_evaluate, "sets real object data field", NULL, 4, { _hs_type_object } },
+	{ _hs_type_string, _hs_type_string, _hs_type_real },
+};
+static struct hs_function_definition_with_2_parameters const os_objects_distance_to_object_definition=
+{
+	{ _hs_type_real, 0, "objects_distance_to_object", hs_macro_function_parse, opensauce_hs_objects_distance_to_object_evaluate, "minimum distance from objects in list to target object", NULL, 2, { _hs_type_object_list } },
+	{ _hs_type_object },
+};
+static struct hs_function_definition_with_1_parameter const os_physics_set_gravity_definition=
+{
+	{ _hs_type_void, 0, "physics_set_gravity", hs_macro_function_parse, opensauce_hs_physics_set_gravity_evaluate, "sets global gravity scale", NULL, 1, { _hs_type_real } },
+};
+static struct hs_function_definition_with_1_parameter const os_play_bink_movie_definition=
+{
+	{ _hs_type_void, 0, "play_bink_movie", hs_macro_function_parse, opensauce_hs_play_bink_movie_evaluate, "plays a bink movie file", NULL, 1, { _hs_type_string } },
+};
+static struct hs_function_definition_with_2_parameters const os_player_data_get_object_definition=
+{
+	{ _hs_type_object, 0, "player_data_get_object", hs_macro_function_parse, opensauce_hs_player_data_get_object_evaluate, "gets object field from player datum", NULL, 2, { _hs_type_short_integer } },
+	{ _hs_type_string },
+};
+static struct hs_function_definition_with_3_parameters const os_player_data_set_real_definition=
+{
+	{ _hs_type_void, 0, "player_data_set_real", hs_macro_function_parse, opensauce_hs_player_data_set_real_evaluate, "sets real field on player datum", NULL, 3, { _hs_type_short_integer } },
+	{ _hs_type_string, _hs_type_real },
+};
+static struct hs_function_definition_with_4_parameters const os_pp_bloom_set_maximum_color_definition=
+{
+	{ _hs_type_void, 0, "pp_bloom_set_maximum_color", hs_macro_function_parse, opensauce_hs_pp_bloom_set_maximum_color_evaluate, "sets postprocess bloom max color", NULL, 4, { _hs_type_real } },
+	{ _hs_type_real, _hs_type_real, _hs_type_real },
+};
+static struct hs_function_definition_with_1_parameter const os_pp_get_effect_instance_current_fade_definition=
+{
+	{ _hs_type_real, 0, "pp_get_effect_instance_current_fade", hs_macro_function_parse, opensauce_hs_pp_get_effect_instance_current_fade_evaluate, "gets postprocess effect instance fade", NULL, 1, { _hs_type_short_integer } },
+};
+static struct hs_function_definition_with_2_parameters const os_pp_set_effect_instance_active_definition=
+{
+	{ _hs_type_void, 0, "pp_set_effect_instance_active", hs_macro_function_parse, opensauce_hs_pp_set_effect_instance_active_evaluate, "enables or disables postprocess effect instance", NULL, 2, { _hs_type_short_integer } },
+	{ _hs_type_boolean },
+};
+static struct hs_function_definition_with_4_parameters const os_pp_set_effect_instance_fade_definition=
+{
+	{ _hs_type_void, 0, "pp_set_effect_instance_fade", hs_macro_function_parse, opensauce_hs_pp_set_effect_instance_fade_evaluate, "fades postprocess effect instance", NULL, 4, { _hs_type_short_integer } },
+	{ _hs_type_real, _hs_type_real, _hs_type_real },
+};
+static struct hs_function_definition_with_4_parameters const os_pp_set_effect_shader_variable_integer_definition=
+{
+	{ _hs_type_void, 0, "pp_set_effect_shader_variable_integer", hs_macro_function_parse, opensauce_hs_pp_set_effect_shader_variable_integer_evaluate, "sets postprocess shader integer variable", NULL, 4, { _hs_type_short_integer } },
+	{ _hs_type_short_integer, _hs_type_long_integer, _hs_type_real },
+};
+static struct hs_function_definition_with_7_parameters const os_pp_set_effect_shader_variable_real_definition=
+{
+	{ _hs_type_void, 0, "pp_set_effect_shader_variable_real", hs_macro_function_parse, opensauce_hs_pp_set_effect_shader_variable_real_evaluate, "sets postprocess shader real variable", NULL, 7, { _hs_type_short_integer } },
+	{ _hs_type_short_integer, _hs_type_real, _hs_type_real, _hs_type_real, _hs_type_real, _hs_type_real },
+};
+static struct hs_function_definition_with_1_parameter const os_scenario_faux_zone_switch_sky_definition=
+{
+	{ _hs_type_void, 0, "scenario_faux_zone_switch_sky", hs_macro_function_parse, opensauce_hs_scenario_faux_zone_switch_sky_evaluate, "switches faux zone sky", NULL, 1, { _hs_type_string } },
+};
+static struct hs_function_definition_with_1_parameter const os_sound_set_music_gain_definition=
+{
+	{ _hs_type_void, 0, "sound_set_music_gain", hs_macro_function_parse, opensauce_hs_sound_set_music_gain_evaluate, "sets music sound class gain", NULL, 1, { _hs_type_real } },
+};
+static struct hs_function_definition_with_2_parameters const os_structure_bsp_set_sky_set_definition=
+{
+	{ _hs_type_boolean, 0, "structure_bsp_set_sky_set", hs_macro_function_parse, opensauce_hs_structure_bsp_set_sky_set_evaluate, "sets bsp sky set", NULL, 2, { _hs_type_short_integer } },
+	{ _hs_type_string },
+};
+static struct hs_function_definition_with_2_parameters const os_unit_data_get_integer_definition=
+{
+	{ _hs_type_long_integer, 0, "unit_data_get_integer", hs_macro_function_parse, opensauce_hs_unit_data_get_integer_evaluate, "gets integer field from unit datum", NULL, 2, { _hs_type_unit } },
+	{ _hs_type_string },
+};
+static struct hs_function_definition_with_2_parameters const os_unit_data_get_object_definition=
+{
+	{ _hs_type_object, 0, "unit_data_get_object", hs_macro_function_parse, opensauce_hs_unit_data_get_object_evaluate, "gets object field from unit datum", NULL, 2, { _hs_type_unit } },
+	{ _hs_type_string },
+};
+static struct hs_function_definition_with_2_parameters const os_unit_data_get_real_definition=
+{
+	{ _hs_type_real, 0, "unit_data_get_real", hs_macro_function_parse, opensauce_hs_unit_data_get_real_evaluate, "gets real field from unit datum", NULL, 2, { _hs_type_unit } },
+	{ _hs_type_string },
+};
+static struct hs_function_definition_with_3_parameters const os_unit_data_set_integer_definition=
+{
+	{ _hs_type_void, 0, "unit_data_set_integer", hs_macro_function_parse, opensauce_hs_unit_data_set_integer_evaluate, "sets integer field on unit datum", NULL, 3, { _hs_type_unit } },
+	{ _hs_type_string, _hs_type_long_integer },
+};
+static struct hs_function_definition_with_3_parameters const os_unit_data_set_real_definition=
+{
+	{ _hs_type_void, 0, "unit_data_set_real", hs_macro_function_parse, opensauce_hs_unit_data_set_real_evaluate, "sets real field on unit datum", NULL, 3, { _hs_type_unit } },
+	{ _hs_type_string, _hs_type_real },
+};
+static struct hs_function_definition_with_2_parameters const os_weapon_data_get_real_definition=
+{
+	{ _hs_type_real, 0, "weapon_data_get_real", hs_macro_function_parse, opensauce_hs_weapon_data_get_real_evaluate, "gets real field from weapon datum", NULL, 2, { _hs_type_object } },
+	{ _hs_type_string },
+};
+static struct hs_function_definition_with_3_parameters const os_weapon_data_set_real_definition=
+{
+	{ _hs_type_void, 0, "weapon_data_set_real", hs_macro_function_parse, opensauce_hs_weapon_data_set_real_evaluate, "sets real field on weapon datum", NULL, 3, { _hs_type_object } },
+	{ _hs_type_string, _hs_type_real },
+};
+static struct hs_function_definition_with_5_parameters const os_weapon_data_trigger_set_real_definition=
+{
+	{ _hs_type_void, 0, "weapon_data_trigger_set_real", hs_macro_function_parse, opensauce_hs_weapon_data_trigger_set_real_evaluate, "sets weapon trigger real field", NULL, 5, { _hs_type_object } },
+	{ _hs_type_long_integer, _hs_type_string, _hs_type_string, _hs_type_real },
+};
+static struct hs_function_definition_with_2_parameters const os_bit_test_definition=
+{
+	{ _hs_type_boolean, 0, "bit_test", hs_macro_function_parse, opensauce_hs_bit_test_evaluate, "tests a bit in a 32-bit integer flag mask", NULL, 2, { _hs_type_long_integer } },
+	{ _hs_type_short_integer },
+};
+static struct hs_function_definition_with_2_parameters const os_bit_toggle_definition=
+{
+	{ _hs_type_long_integer, 0, "bit_toggle", hs_macro_function_parse, opensauce_hs_bit_toggle_evaluate, "toggles a bit in a 32-bit integer flag mask", NULL, 2, { _hs_type_long_integer } },
+	{ _hs_type_short_integer },
+};
+static struct hs_function_definition_with_3_parameters const os_object_data_set_vector_definition=
+{
+	{ _hs_type_boolean, 0, "object_data_set_vector", hs_macro_function_parse, opensauce_hs_object_data_set_vector_evaluate, "sets an object vector field from a runtime vector", NULL, 3, { _hs_type_object } },
+	{ _hs_type_string, _hs_type_short_integer },
+};
+static struct hs_function_definition_with_2_parameters const os_pp_bloom_set_exposure_definition=
+{
+	{ _hs_type_void, 0, "pp_bloom_set_exposure", hs_macro_function_parse, opensauce_hs_pp_bloom_set_exposure_evaluate, "sets postprocess bloom exposure", NULL, 2, { _hs_type_real } },
+	{ _hs_type_real },
+};
+static struct hs_function_definition_with_1_parameter const os_sound_set_effects_gain_definition=
+{
+	{ _hs_type_void, 0, "sound_set_effects_gain", hs_macro_function_parse, opensauce_hs_sound_set_effects_gain_evaluate, "sets effects sound class gain", NULL, 1, { _hs_type_real } },
+};
+static struct hs_function_definition_with_2_parameters const os_structure_bsp_set_lightmap_set_definition=
+{
+	{ _hs_type_boolean, 0, "structure_bsp_set_lightmap_set", hs_macro_function_parse, opensauce_hs_structure_bsp_set_lightmap_set_evaluate, "sets bsp lightmap set", NULL, 2, { _hs_type_short_integer } },
+	{ _hs_type_string },
+};
+static struct hs_function_definition_with_3_parameters const os_ai_transform_actor_definition=
+{
+	{ _hs_type_boolean, 0, "ai_transform_actor", hs_macro_function_parse, opensauce_hs_ai_transform_actor_evaluate, "transforms an actor unit to another variant", NULL, 3, { _hs_type_unit } },
+	{ _hs_type_string, _hs_type_string },
+};
+static struct hs_function_definition_with_3_parameters const os_ai_transform_actors_definition=
+{
+	{ _hs_type_boolean, 0, "ai_transform_actors", hs_macro_function_parse, opensauce_hs_ai_transform_actors_evaluate, "transforms actors matching an ai reference", NULL, 3, { _hs_type_ai } },
+	{ _hs_type_string, _hs_type_string },
+};
+static struct hs_function_definition_with_4_parameters const os_ai_transform_actors_by_type_definition=
+{
+	{ _hs_type_boolean, 0, "ai_transform_actors_by_type", hs_macro_function_parse, opensauce_hs_ai_transform_actors_by_type_evaluate, "transforms actors matching an ai reference and variant", NULL, 4, { _hs_type_ai } },
+	{ _hs_type_actor_variant, _hs_type_string, _hs_type_string },
+};
+static struct hs_function_definition_with_1_parameter const os_ai_actor_is_transforming_definition=
+{
+	{ _hs_type_boolean, 0, "ai_actor_is_transforming", hs_macro_function_parse, opensauce_hs_ai_actor_is_transforming_evaluate, "returns whether an actor unit is transforming", NULL, 1, { _hs_type_unit } },
+};
+static struct hs_function_definition_with_5_parameters const os_runtime_vector_set_definition=
+{
+	{ _hs_type_boolean, 0, "runtime_vector_set", hs_macro_function_parse, opensauce_hs_runtime_vector_set_evaluate, "sets or modifies a runtime vector", NULL, 5, { _hs_type_short_integer } },
+	{ _hs_type_short_integer, _hs_type_real, _hs_type_real, _hs_type_real },
+};
+static struct hs_function_definition const os_opence_ui_definition=
+{
+	_hs_type_void, 0, "opence_ui", hs_macro_function_parse, opensauce_hs_opence_ui_evaluate, "returns to the OpenCE main menu UI", NULL, 0,
+};
+
+long const hs_function_table_count= 418 + 8 + 38; /* port: append riding + OpenSauce calls */
 
 struct hs_enum_definition const hs_enum_table[]=
 {
@@ -12258,6 +12457,44 @@ struct hs_function_table_storage hs_function_table=
 		&debug_structure_culling_definition.definition, /* port: local culling debug view */
 		/* port: the map's riding call follows all existing indices */
 		&vehicle_riding_definition.definition,
+		&os_abs_real_definition.definition,
+		&os_display_scripted_ui_widget_definition.definition,
+		&os_object_data_get_real_definition.definition,
+		&os_object_data_set_real_definition.definition,
+		&os_objects_distance_to_object_definition.definition,
+		&os_physics_set_gravity_definition.definition,
+		&os_play_bink_movie_definition.definition,
+		&os_player_data_get_object_definition.definition,
+		&os_player_data_set_real_definition.definition,
+		&os_pp_bloom_set_maximum_color_definition.definition,
+		&os_pp_get_effect_instance_current_fade_definition.definition,
+		&os_pp_set_effect_instance_active_definition.definition,
+		&os_pp_set_effect_instance_fade_definition.definition,
+		&os_pp_set_effect_shader_variable_integer_definition.definition,
+		&os_pp_set_effect_shader_variable_real_definition.definition,
+		&os_scenario_faux_zone_switch_sky_definition.definition,
+		&os_sound_set_music_gain_definition.definition,
+		&os_structure_bsp_set_sky_set_definition.definition,
+		&os_unit_data_get_integer_definition.definition,
+		&os_unit_data_get_object_definition.definition,
+		&os_unit_data_get_real_definition.definition,
+		&os_unit_data_set_integer_definition.definition,
+		&os_unit_data_set_real_definition.definition,
+		&os_weapon_data_get_real_definition.definition,
+		&os_weapon_data_set_real_definition.definition,
+		&os_weapon_data_trigger_set_real_definition.definition,
+		&os_bit_test_definition.definition,
+		&os_bit_toggle_definition.definition,
+		&os_object_data_set_vector_definition.definition,
+		&os_pp_bloom_set_exposure_definition.definition,
+		&os_sound_set_effects_gain_definition.definition,
+		&os_structure_bsp_set_lightmap_set_definition.definition,
+		&os_ai_transform_actor_definition.definition,
+		&os_ai_transform_actors_definition.definition,
+		&os_ai_transform_actors_by_type_definition.definition,
+		&os_ai_actor_is_transforming_definition.definition,
+		&os_runtime_vector_set_definition.definition,
+		&os_opence_ui_definition,
 	},
 	{
 		"hs_update",
@@ -12771,6 +13008,44 @@ static boolean const hs_function_allowed_in_maps[]=
 
 	/* port: the map's vehicle riding */
 	TRUE, /* vehicle_riding */
+	TRUE, /* abs_real */
+	TRUE, /* display_scripted_ui_widget */
+	TRUE, /* object_data_get_real */
+	TRUE, /* object_data_set_real */
+	TRUE, /* objects_distance_to_object */
+	TRUE, /* physics_set_gravity */
+	TRUE, /* play_bink_movie */
+	TRUE, /* player_data_get_object */
+	TRUE, /* player_data_set_real */
+	TRUE, /* pp_bloom_set_maximum_color */
+	TRUE, /* pp_get_effect_instance_current_fade */
+	TRUE, /* pp_set_effect_instance_active */
+	TRUE, /* pp_set_effect_instance_fade */
+	TRUE, /* pp_set_effect_shader_variable_integer */
+	TRUE, /* pp_set_effect_shader_variable_real */
+	TRUE, /* scenario_faux_zone_switch_sky */
+	TRUE, /* sound_set_music_gain */
+	TRUE, /* structure_bsp_set_sky_set */
+	TRUE, /* unit_data_get_integer */
+	TRUE, /* unit_data_get_object */
+	TRUE, /* unit_data_get_real */
+	TRUE, /* unit_data_set_integer */
+	TRUE, /* unit_data_set_real */
+	TRUE, /* weapon_data_get_real */
+	TRUE, /* weapon_data_set_real */
+	TRUE, /* weapon_data_trigger_set_real */
+	TRUE, /* bit_test */
+	TRUE, /* bit_toggle */
+	TRUE, /* object_data_set_vector */
+	TRUE, /* pp_bloom_set_exposure */
+	TRUE, /* sound_set_effects_gain */
+	TRUE, /* structure_bsp_set_lightmap_set */
+	TRUE, /* ai_transform_actor */
+	TRUE, /* ai_transform_actors */
+	TRUE, /* ai_transform_actors_by_type */
+	TRUE, /* ai_actor_is_transforming */
+	TRUE, /* runtime_vector_set */
+	TRUE, /* opence_ui */
 };
 typedef char verify_hs_function_allowed_in_maps_size[
 	NUMBEROF(hs_function_allowed_in_maps) == NUMBEROF(hs_function_table.functions) ? 1 : -1];
@@ -12883,9 +13158,8 @@ script nodes it has room for. The shipped maps' all are, of 19001 nodes
 static boolean hs_scenario_syntax_data_valid(
 	struct scenario const *scenario)
 {
-	long const syntax_data_size =
-		sizeof(struct data_array)+MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO*sizeof(struct hs_syntax_node);
 	byte const *address = (byte const *)scenario->hs_syntax_data.address;
+	long size = scenario->hs_syntax_data.size;
 	struct data_array const *data = (struct data_array const *)address;
 
 	/* port: an MCC map's syntax has its own layout and limits (mcc_syntax.c) */
@@ -12898,15 +13172,17 @@ static boolean hs_scenario_syntax_data_valid(
 
 	/* (in the loaded map's tag cache: this build's, or a Custom Edition
 	map's, cache_file_tag_cache_contains) */
-	if (scenario->hs_syntax_data.size != syntax_data_size ||
-		!cache_file_tag_cache_contains(address, syntax_data_size) ||
+	if (size < (long)sizeof(struct data_array) ||
+		!cache_file_tag_cache_contains(address, size) ||
 		((unsigned long)address & 3))
 	{
 		return FALSE;
 	}
 
 	return data->signature == 'd@t@' &&
-		data->maximum_count == MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO &&
+		data->maximum_count >= 1 &&
+		data->maximum_count <= MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO &&
+		size == (long)(sizeof(struct data_array) + (size_t)data->maximum_count * sizeof(struct hs_syntax_node)) &&
 		data->size == sizeof(struct hs_syntax_node) &&
 		data->valid &&
 		data->count >= 0 &&
@@ -13008,6 +13284,9 @@ static boolean hs_scenario_downloaded = FALSE;
 campaign's next level (main_script_map_name: H1A and Custom Edition campaigns
 move on so), though no other map's may (hs_function_allowed_in_maps) */
 static boolean hs_scenario_campaign = FALSE;
+/* port: SPV3's main menu ui.yelo scripts call map_name and game_difficulty_set */
+static boolean hs_scenario_spv3_mainmenu = FALSE;
+static boolean hs_scenario_opensauce = FALSE;
 
 static boolean hs_name_listed(
 	char const *name,
@@ -13081,8 +13360,25 @@ static short hs_syntax_node_check(
 		return _hs_node_refusal_damaged;
 	function = hs_function_get(function_index);
 	*name = function->name;
+	if (from_map && function_index >= (418 + 8) && function_index < (418 + 8 + 38) &&
+		!hs_scenario_opensauce && csstrcmp(function->name, "opence_ui") != 0)
+	{
+		return _hs_node_refusal_function;
+	}
 	if (from_map && !hs_function_allowed_in_maps[function_index] &&
-		!(hs_scenario_campaign && !csstrcmp(function->name, "map_name")))
+		!(hs_scenario_campaign && !csstrcmp(function->name, "map_name")) &&
+		!(hs_scenario_spv3_mainmenu &&
+			(!csstrcmp(function->name, "map_name") || !csstrcmp(function->name, "game_difficulty_set"))) &&
+		!(hs_scenario_opensauce &&
+			(!csstrcmp(function->name, "map_name") ||
+			!csstrcmp(function->name, "game_difficulty_set") ||
+			!csstrcmp(function->name, "map_reset") ||
+			!csstrcmp(function->name, "sound_cache_flush") ||
+			!csstrcmp(function->name, "texture_cache_flush") ||
+			!csstrcmp(function->name, "core_save") ||
+			!csstrcmp(function->name, "core_save_name") ||
+			!csstrcmp(function->name, "core_load") ||
+			!csstrcmp(function->name, "quit"))))
 	{
 		return _hs_node_refusal_function;
 	}
@@ -13160,7 +13456,7 @@ static short hs_syntax_node_check(
 			if (!value || value->type != hs_global_get_type(designator))
 				return _hs_node_refusal_damaged;
 		}
-		if (from_map && (designator & 0x8000) && !hs_external_global_settable_by_maps(designator & 0x7FFF))
+		if (from_map && (designator & 0x8000) && !hs_scenario_spv3_mainmenu && !hs_external_global_settable_by_maps(designator & 0x7FFF))
 		{
 			*name = hs_global_external_get(designator & 0x7FFF)->name;
 			return _hs_node_refusal_global;
@@ -13341,6 +13637,8 @@ static void hs_scenario_functions_check(
 	/* port: a campaign level's scripts may name its next level
 	(hs_scenario_campaign), an MCC map's too */
 	hs_scenario_campaign = scenario->type == _scenario_type_solo;
+	hs_scenario_spv3_mainmenu = launchpad_spv3_full_ui_active() &&
+		scenario->type == _scenario_type_main_menu;
 	/* port: an MCC map's functions are checked by mcc_syntax.c */
 	if (mcc_syntax_functions_check(scenario, hs_syntax_data, hs_syntax_node_refusal,
 		hs_scenario_disabled_scripts, hs_scenario_disabled_globals))
@@ -13348,6 +13646,7 @@ static void hs_scenario_functions_check(
 	/* port: a downloaded map's are held to tighter rules (map_share.c's
 	map_share_map_downloaded) */
 	hs_scenario_downloaded = map_share_map_downloaded(cache_file_loaded_map_name());
+	hs_scenario_opensauce = opensauce_map_active() && !hs_scenario_downloaded;
 	if (hs_scenario_downloaded)
 		error(_error_silent, "%s is a downloaded map: its scripts may call and set less", cache_file_loaded_map_name());
 	csmemset(hs_syntax_nodes_marked, 0, sizeof(hs_syntax_nodes_marked));
@@ -13510,10 +13809,7 @@ static void hs_allocate(
 			return;
 	}
 	/* port: as the map holds it only when it is sound */
-	if (scenario &&
-		scenario->hs_syntax_data.size ==
-			sizeof(struct data_array)+MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO*sizeof(struct hs_syntax_node) &&
-		hs_scenario_syntax_data_valid(scenario))
+	if (scenario && hs_scenario_syntax_data_valid(scenario))
 	{
 		return;
 	}
@@ -13917,8 +14213,9 @@ short hs_find_global_by_name(
 	char const *name)
 {
 	short global_index;
+	short active_count = hs_external_global_active_count();
 
-	for (global_index = 0; global_index<hs_external_global_count; global_index++)
+	for (global_index = 0; global_index<active_count; global_index++)
 	{
 		if (_stricmp(name, hs_global_external_get(global_index)->name) == 0)
 			return global_index | 0x8000;
@@ -13974,7 +14271,7 @@ struct hs_external_global_definition *hs_global_external_get(
 	match_assert(
 		"c:\\halo\\SOURCE\\hs\\hs.c",
 		576,
-		global_index>=0 && global_index<hs_external_global_count);
+		global_index>=0 && global_index<hs_external_global_active_count());
 
 	return hs_external_globals[global_index];
 }
@@ -13986,7 +14283,7 @@ short hs_global_get_type(
 	no type */
 	if (global_index & 0x8000)
 	{
-		if ((global_index & 0x7FFF) >= hs_external_global_count)
+		if ((global_index & 0x7FFF) >= hs_external_global_active_count())
 			return _hs_unparsed;
 
 		return hs_global_external_get(global_index & 0x7FFF)->type;
@@ -14029,6 +14326,13 @@ short hs_find_function_by_name(
 	{
 		if (_stricmp(hs_function_table.functions[function_index]->name, name) == 0)
 			return function_index;
+	}
+
+	if (_stricmp(name, "players_current") == 0 ||
+		_stricmp(name, "players_origin") == 0 ||
+		_stricmp(name, "players_nonorigin") == 0)
+	{
+		return hs_find_function_by_name("players");
 	}
 
 	return NONE;
@@ -14280,8 +14584,9 @@ static void hs_enumerate_variable_names(
 	void)
 {
 	short global_index;
+	short active_count = hs_external_global_active_count();
 
-	for (global_index = 0; global_index<hs_external_global_count; global_index++)
+	for (global_index = 0; global_index<active_count; global_index++)
 		hs_tokens_enumerate_add_string(hs_global_external_get(global_index)->name);
 
 	if (global_scenario_index != NONE)

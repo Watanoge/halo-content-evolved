@@ -319,6 +319,7 @@ symbols in this file:
 #include "units/vehicle_definitions.h"
 #include "units/vehicles.h"
 #include "networking/network_game_globals.h"
+#include "opensauce_transforms.h"
 
 /* ---------- constants */
 
@@ -4296,6 +4297,8 @@ void actors_update(
 			actor_update(iterator.index);
 		}
 	}
+
+	opensauce_transforms_update();
 
 	return;
 }

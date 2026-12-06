@@ -479,7 +479,8 @@ void hs_object_create(
 void hs_object_destroy(
 	long object_index)
 {
-	if (object_index != NONE)
+	/* port: guard against stale handles (matching hs_runtime.c's hs_value_still_exists). */
+	if (object_index != NONE && object_try_and_get(object_index))
 	{
 		if (!object_is_or_contains_player(object_index))
 		{

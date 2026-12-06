@@ -141,6 +141,7 @@ symbols in this file:
 #include "cache_file_formats.h" /* port: CUSTOM_EDITION_TAG_CACHE_BYTES */
 #include "map_share.h" /* port: port/linux/game/map_share.c */
 #include "mcc_share.h" /* port: port/linux/game/mcc_share.c */
+#include "launchpad_mode.h" /* port: port/linux/game/launchpad_mode.c */
 #ifdef HALO_ANDROID
 /* port: geometry the map holds and does not write, drawn on Android from
 GL buffers of its own (port/linux/src/d3d8_gl.c) */
@@ -1307,6 +1308,41 @@ long scenario_tags_load(
 		}
 		return result;
 	}
+	/* port: when the user selected SPV3 from Launchpad, load ui.yelo and route
+	native campaign/map names into d:\spv3_maps\. */
+	if (!custom_edition_level_name(scenario_name) && launchpad_spv3_full_ui_active())
+	{
+		char spv3_level[128];
+
+		if (!csstrcasecmp(stripped_scenario_name, "ui") && custom_edition_spv3_ui_present())
+		{
+			custom_edition_structure_bsp_proc_set(tag_validate_custom_edition_note_structure_bsp);
+			cache_file_globals.tag_header = custom_edition_cache_tags_load(
+				"spv3_maps\\ui",
+				&cache_file_globals.header);
+			if (cache_file_globals.tag_header)
+			{
+				extern void menu_tags_loaded(char const *map_name);
+				extern void hud_hires_tags_loaded(long scenario_index);
+				extern void mods_tags_loaded(char const *map_name);
+
+				global_tag_instances = cache_file_globals.tag_header->tag_instances;
+				global_tag_count = cache_file_globals.tag_header->tag_count;
+				cache_file_globals.tags_loaded = TRUE;
+				menu_tags_loaded(cache_file_globals.header.name);
+				hud_hires_tags_loaded(cache_file_globals.tag_header->scenario_tag_index);
+				mods_tags_loaded("ui");
+				return cache_file_globals.tag_header->scenario_tag_index;
+			}
+			error(_error_silent, "spv3 ui: failed to load spv3_maps\\ui; returning to Launchpad");
+			launchpad_return_to_screen();
+		}
+		else if (custom_edition_spv3_map_present(stripped_scenario_name))
+		{
+			csprintf(spv3_level, "%s%s", SPV3_LEVEL_NAME_PREFIX, stripped_scenario_name);
+			scenario_name = spv3_level;
+		}
+	}
 	/* port: a Halo Custom Edition map (custom_maps\<name>) is read in place
 	into a tag cache of its own, converted for this build and checked as its
 	own maps are (port/linux/game/custom_edition_cache.c). It has no Xbox
@@ -1318,7 +1354,7 @@ long scenario_tags_load(
 		whose own are scrambled (port/linux/game/tag_validate.c) */
 		custom_edition_structure_bsp_proc_set(tag_validate_custom_edition_note_structure_bsp);
 		cache_file_globals.tag_header = custom_edition_cache_tags_load(
-			stripped_scenario_name,
+			scenario_name,
 			&cache_file_globals.header);
 		if (cache_file_globals.tag_header)
 		{

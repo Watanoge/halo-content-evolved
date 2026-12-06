@@ -699,6 +699,7 @@ symbols in this file:
 #include "coop_scripts.h" /* port: port/linux/game/coop_scripts.c */
 #include "coop_enemies.h" /* port: port/linux/game/coop_enemies.c */
 #include "mcc_grenades.h" /* port: port/linux/game/mcc_grenades.h */
+#include "opensauce_hs.h"
 
 /* port: the control and animation impulses the host's actors give their
 units go to the clients' copies (port/linux/game/network_actors.c) */
@@ -5732,9 +5733,17 @@ boolean unit_update(
 			else
 				active_camo_change_this_tick = 1.f/120.f;
 
-			unit->unit.active_camouflage += active_camo_change_this_tick;
+			if (unit->unit.active_camouflage < 1.f)
+			{
+				unit->unit.active_camouflage += active_camo_change_this_tick;
 
-			if (unit->unit.active_camouflage>1.f)
+				if (unit->unit.active_camouflage > 1.f)
+				{
+					unit->unit.active_camouflage = 1.f;
+					unit->unit.cause_for_camo_regrowth = cause_for_camo_regrowth_default;
+				}
+			}
+			else if (!opensauce_map_active() && unit->unit.active_camouflage > 1.f)
 			{
 				unit->unit.active_camouflage = 1.f;
 				unit->unit.cause_for_camo_regrowth = cause_for_camo_regrowth_default;

@@ -957,10 +957,10 @@ static boolean main_script_level_resolve(
 	char candidate[160];
 	size_t length;
 
-	if (!current || !current[0] || !requested)
+	if (!requested)
 		return FALSE;
 	/* port: package mission identities and lookup belong to mcc_main.c. */
-	if (mcc_level_name(current))
+	if (current && current[0] && mcc_level_name(current))
 		return mcc_main_script_level_resolve(current, requested, next, size);
 	for (cursor = requested; *cursor; cursor++)
 	{
@@ -968,12 +968,50 @@ static boolean main_script_level_resolve(
 			leaf = cursor + 1;
 	}
 	length = strlen(leaf);
-	if (length > 4 && !_stricmp(leaf + length - 4, ".map"))
+	if (length > 5 && !_stricmp(leaf + length - 5, ".yelo"))
+		length -= 5;
+	else if (length > 4 && !_stricmp(leaf + length - 4, ".map"))
 		length -= 4;
 	if (!length || length > 64)
 		return FALSE;
+	if (launchpad_spv3_full_ui_active() && main_globals.main_menu_scenario_loaded)
+	{
+		char clean[65];
+
+		snprintf(clean, sizeof(clean), "%.*s", (int)length, leaf);
+		if (custom_edition_spv3_map_present(clean))
+		{
+			snprintf(candidate, sizeof(candidate), "%s%s", SPV3_LEVEL_NAME_PREFIX, clean);
+			if (custom_edition_cache_playable(candidate) && strlen(candidate) < size)
+			{
+				csstrncpy(next, candidate, size - 1);
+				next[size - 1] = 0;
+				return TRUE;
+			}
+		}
+	}
+	if (!current || !current[0])
+		return FALSE;
 	if (custom_edition_level_name(current))
 	{
+		char const *sep = strchr(current, '\\');
+
+		if (sep)
+		{
+			size_t prefix_len = (size_t)(sep - current + 1);
+			boolean is_spv3_prefix = prefix_len == strlen(SPV3_LEVEL_NAME_PREFIX) &&
+				!_strnicmp(current, SPV3_LEVEL_NAME_PREFIX, prefix_len);
+			snprintf(candidate, sizeof(candidate), "%.*s%.*s",
+				(int)prefix_len, current, (int)length, leaf);
+			if ((custom_edition_maps_level_campaign(candidate) ||
+				(is_spv3_prefix && custom_edition_cache_playable(candidate))) &&
+				strlen(candidate) < size)
+			{
+				csstrncpy(next, candidate, size - 1);
+				next[size - 1] = 0;
+				return TRUE;
+			}
+		}
 		snprintf(candidate, sizeof(candidate), "%s%.*s", CUSTOM_EDITION_LEVEL_NAME_PREFIX, (int)length, leaf);
 		if (!custom_edition_maps_level_campaign(candidate) || strlen(candidate) >= size)
 			return FALSE;
@@ -1005,6 +1043,12 @@ void main_script_map_name(
 	{
 		error(_error_silent, "the scripts' map_name %s is no level of %s's campaign: nothing happens",
 			map_name ? map_name : "", current);
+		return;
+	}
+	if (main_globals.main_menu_scenario_loaded)
+	{
+		error(_error_silent, "spv3 ui: launching level %s via map_name", next);
+		main_set_map_name(next);
 		return;
 	}
 	error(_error_silent, "the scripts end %s, with %s next", current, next);
@@ -1667,9 +1711,51 @@ static void main_change_map_name(
 	return;
 }
 
+static boolean main_resolve_spv3_bare_map_name(
+	char const *map_name,
+	char *resolved,
+	size_t size)
+{
+	char const *leaf = map_name;
+	char const *cursor;
+	size_t length;
+	char clean[65];
+	int written;
+
+	if (!map_name || !map_name[0] || !launchpad_spv3_full_ui_active() ||
+		custom_edition_level_name(map_name) || mcc_level_name(map_name))
+	{
+		return FALSE;
+	}
+	for (cursor = map_name; *cursor; cursor++)
+	{
+		if (*cursor == '\\' || *cursor == '/')
+			leaf = cursor + 1;
+	}
+	length = strlen(leaf);
+	if (length > 5 && !_stricmp(leaf + length - 5, ".yelo"))
+		length -= 5;
+	else if (length > 4 && !_stricmp(leaf + length - 4, ".map"))
+		length -= 4;
+	if (!length || length > 64)
+		return FALSE;
+	snprintf(clean, sizeof(clean), "%.*s", (int)length, leaf);
+	if (!custom_edition_spv3_map_present(clean))
+		return FALSE;
+	written = snprintf(resolved, size, "%s%s", SPV3_LEVEL_NAME_PREFIX, clean);
+	return written >= 0 && (size_t)written < size;
+}
+
 void main_set_multiplayer_map_name(
 	char const *map_name)
 {
+	char spv3_resolved[NUMBEROF(main_globals.multiplayer_map_name)];
+
+	if (main_resolve_spv3_bare_map_name(map_name, spv3_resolved, sizeof(spv3_resolved)))
+	{
+		error(_error_silent, "spv3 ui: routing multiplayer map '%s' -> '%s'", map_name, spv3_resolved);
+		map_name = spv3_resolved;
+	}
 	csstrncpy(main_globals.multiplayer_map_name, map_name, NUMBEROF(main_globals.multiplayer_map_name) - 1);
 	main_globals.multiplayer_map_name[NUMBEROF(main_globals.multiplayer_map_name) - 1] = 0;
 	cache_files_give_time_to_precache(main_globals.multiplayer_map_name);
@@ -2554,6 +2640,13 @@ static void main_won_map_private(
 void main_set_map_name(
 	char const *map_name)
 {
+	char spv3_resolved[NUMBEROF(main_globals.soloplayer_map_name)];
+
+	if (main_resolve_spv3_bare_map_name(map_name, spv3_resolved, sizeof(spv3_resolved)))
+	{
+		error(_error_silent, "spv3 ui: routing map '%s' -> '%s'", map_name, spv3_resolved);
+		map_name = spv3_resolved;
+	}
 	main_globals.want_to_be_at_main_menu = FALSE;
 	csstrncpy(main_globals.soloplayer_map_name, map_name, NUMBEROF(main_globals.soloplayer_map_name) - 1);
 	main_globals.soloplayer_map_name[NUMBEROF(main_globals.soloplayer_map_name) - 1] = 0;

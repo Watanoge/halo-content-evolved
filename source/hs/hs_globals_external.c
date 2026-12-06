@@ -905,6 +905,7 @@ symbols in this file:
 #include "rasterizer/rasterizer.h"
 #include "rasterizer/rasterizer_console_vars.h"
 #include "mcc_campaign.h" /* port: port/linux/game/mcc_campaign.c */
+#include "opensauce_hs.h"
 
 /* ---------- constants */
 
@@ -920,6 +921,7 @@ typedef char verify_hs_external_global_definition_size[
 /* ---------- globals */
 
 short const hs_external_global_count = 443;
+short const hs_external_global_opensauce_count = 23;
 
 extern boolean allow_out_of_sync;
 extern boolean breakable_surface_effect_enabled;
@@ -1944,7 +1946,31 @@ static struct hs_external_global_definition global_connection_dont_timeout_defin
 
 static struct hs_external_global_definition run_game_scripts_definition = { "run_game_scripts", _hs_type_boolean, 0, NULL };
 
-struct hs_external_global_definition *hs_external_globals[443] =
+static struct hs_external_global_definition pp_motion_blur_enabled_definition = { "pp_motion_blur_enabled", _hs_type_boolean, 0, &opensauce_pp_motion_blur_enabled };
+static struct hs_external_global_definition pp_motion_blur_amount_definition = { "pp_motion_blur_amount", _hs_type_real, 0, &opensauce_pp_motion_blur_amount };
+static struct hs_external_global_definition speed_hack_log_level_definition = { "speed_hack_log_level", _hs_type_long_integer, 0, &opensauce_speed_hack_log_level };
+static struct hs_external_global_definition vehicle_incremental_rate_definition = { "vehicle_incremental_rate", _hs_type_long_integer, 0, &opensauce_vehicle_incremental_rate };
+static struct hs_external_global_definition biped_incremental_rate_definition = { "biped_incremental_rate", _hs_type_long_integer, 0, &opensauce_biped_incremental_rate };
+static struct hs_external_global_definition projectile_incremental_rate_definition = { "projectile_incremental_rate", _hs_type_long_integer, 0, &opensauce_projectile_incremental_rate };
+static struct hs_external_global_definition oddball_baseline_rate_definition = { "oddball_baseline_rate", _hs_type_long_integer, 0, &opensauce_oddball_baseline_rate };
+static struct hs_external_global_definition local_player_update_rate_definition = { "local_player_update_rate", _hs_type_long_integer, 0, &opensauce_local_player_update_rate };
+static struct hs_external_global_definition local_player_log_level_definition = { "local_player_log_level", _hs_type_long_integer, 0, &opensauce_local_player_log_level };
+static struct hs_external_global_definition net_bandwidth_definition = { "net_bandwidth", _hs_type_long_integer, 0, &opensauce_net_bandwidth };
+static struct hs_external_global_definition cl_remote_player_action_queue_limit_definition = { "cl_remote_player_action_queue_limit", _hs_type_long_integer, 0, &opensauce_cl_remote_player_action_queue_limit };
+static struct hs_external_global_definition cl_remote_player_action_queue_tick_limit_definition = { "cl_remote_player_action_queue_tick_limit", _hs_type_long_integer, 0, &opensauce_cl_remote_player_action_queue_tick_limit };
+static struct hs_external_global_definition leaf_to_leaf_latency_definition = { "leaf_to_leaf_latency", _hs_type_boolean, 0, &opensauce_leaf_to_leaf_latency };
+static struct hs_external_global_definition transport_dumping_definition = { "transport_dumping", _hs_type_boolean, 0, &opensauce_transport_dumping };
+static struct hs_external_global_definition log_server_player_update_history_definition = { "log_server_player_update_history", _hs_type_boolean, 0, &opensauce_log_server_player_update_history };
+static struct hs_external_global_definition use_new_vehicle_update_scheme_definition = { "use_new_vehicle_update_scheme", _hs_type_boolean, 0, &opensauce_use_new_vehicle_update_scheme };
+static struct hs_external_global_definition use_super_remote_players_action_update_definition = { "use_super_remote_players_action_update", _hs_type_boolean, 0, &opensauce_use_super_remote_players_action_update };
+static struct hs_external_global_definition developer_mode_definition = { "developer_mode", _hs_type_short_integer, 0, &opensauce_developer_mode };
+static struct hs_external_global_definition multiplayer_hit_sound_volume_definition = { "multiplayer_hit_sound_volume", _hs_type_real, 0, &opensauce_multiplayer_hit_sound_volume };
+static struct hs_external_global_definition multiplayer_draw_teammates_names_definition = { "multiplayer_draw_teammates_names", _hs_type_boolean, 0, &opensauce_multiplayer_draw_teammates_names };
+static struct hs_external_global_definition error_suppress_all_definition = { "error_suppress_all", _hs_type_boolean, 0, &opensauce_error_suppress_all };
+static struct hs_external_global_definition rasterizer_effects_level_definition = { "rasterizer_effects_level", _hs_type_short_integer, 0, &opensauce_rasterizer_effects_level };
+static struct hs_external_global_definition hud_filter_definition = { "hud_filter", _hs_type_boolean, 0, &opensauce_hud_filter };
+
+struct hs_external_global_definition *hs_external_globals[443 + 23] =
 {
 	&rasterizer_near_clip_distance_definition,
 	&rasterizer_far_clip_distance_definition,
@@ -2389,6 +2415,29 @@ struct hs_external_global_definition *hs_external_globals[443] =
 	&global_connection_dont_timeout_definition,
 	&find_all_fucked_up_shit_definition,
 	&run_game_scripts_definition,
+	&pp_motion_blur_enabled_definition,
+	&pp_motion_blur_amount_definition,
+	&speed_hack_log_level_definition,
+	&vehicle_incremental_rate_definition,
+	&biped_incremental_rate_definition,
+	&projectile_incremental_rate_definition,
+	&oddball_baseline_rate_definition,
+	&local_player_update_rate_definition,
+	&local_player_log_level_definition,
+	&net_bandwidth_definition,
+	&cl_remote_player_action_queue_limit_definition,
+	&cl_remote_player_action_queue_tick_limit_definition,
+	&leaf_to_leaf_latency_definition,
+	&transport_dumping_definition,
+	&log_server_player_update_history_definition,
+	&use_new_vehicle_update_scheme_definition,
+	&use_super_remote_players_action_update_definition,
+	&developer_mode_definition,
+	&multiplayer_hit_sound_volume_definition,
+	&multiplayer_draw_teammates_names_definition,
+	&error_suppress_all_definition,
+	&rasterizer_effects_level_definition,
+	&hud_filter_definition,
 };
 
 /* port: the external globals a map's scripts may set, by
@@ -2875,11 +2924,70 @@ static boolean const hs_external_global_settable_in_maps[]=
 	FALSE, /* global_connection_dont_timeout */
 	FALSE, /* find_all_fucked_up_shit */
 	FALSE, /* run_game_scripts */
+
+	/* OpenSauce external globals (sandboxed opensauce_hs state; reset per map) */
+	TRUE, /* pp_motion_blur_enabled */
+	TRUE, /* pp_motion_blur_amount */
+	TRUE, /* speed_hack_log_level */
+	TRUE, /* vehicle_incremental_rate */
+	TRUE, /* biped_incremental_rate */
+	TRUE, /* projectile_incremental_rate */
+	TRUE, /* oddball_baseline_rate */
+	TRUE, /* local_player_update_rate */
+	TRUE, /* local_player_log_level */
+	TRUE, /* net_bandwidth */
+	TRUE, /* cl_remote_player_action_queue_limit */
+	TRUE, /* cl_remote_player_action_queue_tick_limit */
+	TRUE, /* leaf_to_leaf_latency */
+	TRUE, /* transport_dumping */
+	TRUE, /* log_server_player_update_history */
+	TRUE, /* use_new_vehicle_update_scheme */
+	TRUE, /* use_super_remote_players_action_update */
+	TRUE, /* developer_mode */
+	TRUE, /* multiplayer_hit_sound_volume */
+	TRUE, /* multiplayer_draw_teammates_names */
+	TRUE, /* error_suppress_all */
+	TRUE, /* rasterizer_effects_level */
+	TRUE, /* hud_filter */
 };
 typedef char verify_hs_external_global_settable_in_maps_size[
 	NUMBEROF(hs_external_global_settable_in_maps) == NUMBEROF(hs_external_globals) ? 1 : -1];
 
 /* ---------- public code */
+
+extern boolean opensauce_map_active(void);
+
+static boolean hs_opensauce_global_settable(
+	char const *name)
+{
+	static char const *const allowed[] =
+	{
+		"f3",
+		"f4",
+		"player_magnetism",
+		"player_autoaim",
+		"cheat_controller",
+		"cheat_jetpack",
+		"debug_motion_sensor_draw_all_units",
+		"decals",
+		"rasterizer_water_mipmapping",
+		"rasterizer_debug_model_lod",
+		"rasterizer_fog_atmosphere",
+		"rasterizer_profile_objectlock_time",
+		"rasterizer_stats",
+		NULL
+	};
+	short i;
+
+	if (!name)
+		return FALSE;
+	for (i = 0; allowed[i]; i++)
+	{
+		if (!csstrcmp(name, allowed[i]))
+			return TRUE;
+	}
+	return FALSE;
+}
 
 /* port: whether a map's scripts may set the external global */
 boolean hs_external_global_settable_by_maps(
@@ -2888,6 +2996,13 @@ boolean hs_external_global_settable_by_maps(
 	/* port: MCC's separately scoped campaign controls (mcc_campaign.c) */
 	if (mcc_campaign_global_settable(global_index))
 		return TRUE;
+	if (opensauce_map_active() &&
+		global_index >= 0 &&
+		global_index < (short)NUMBEROF(hs_external_globals) &&
+		hs_opensauce_global_settable(hs_external_globals[global_index]->name))
+	{
+		return TRUE;
+	}
 	return global_index>=0 &&
 		global_index<(short)NUMBEROF(hs_external_global_settable_in_maps) &&
 		hs_external_global_settable_in_maps[global_index];

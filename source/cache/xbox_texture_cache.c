@@ -115,6 +115,7 @@ symbols in this file:
 #include "render/render.h"
 #include "render/render_debug.h"
 #include "scenario/scenario.h"
+#include "structures/structure_bsp_definitions.h"
 #include "sound/sound_manager.h"
 #include "tag_files/tag_files.h"
 #include "tag_files/tag_groups.h"
@@ -123,6 +124,17 @@ symbols in this file:
 #include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
 #include "mcc_cache.h" /* port: port/linux/game/mcc_cache.h */
 #include "mcc_texture_cache.h" /* port: port/linux/game/mcc_texture_cache.h */
+
+extern boolean mod_bitmaps_contain(struct bitmap_data const *bitmap);
+extern pixel32 bitmap_2d_get_pixel(struct bitmap_data *bitmap, union real_point2d const *point, real lod);
+extern void *xgpu_spv3_texture_find(void const *bitmap);
+extern void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD size_word,
+	unsigned char channel_order, void const *raw_pixels, unsigned long raw_bytes,
+	unsigned char const *cpu_sample_pixels, unsigned long cpu_sample_bytes,
+	short cpu_w, short cpu_h, int cpu_is_rgba16);
+extern void xgpu_spv3_texture_idle(void);
+extern void xgpu_spv3_texture_delete(void const *bitmap);
+extern void xgpu_spv3_texture_reset(void);
 
 #ifdef HALO_ANDROID
 #include "android_ce_texture_cache.h" /* port: port/linux/game/android_ce_texture_cache.c */
@@ -357,6 +369,7 @@ void texture_cache_delete(
 	/* port: release CE heap pixels before their bitmap owners disappear. */
 	android_ce_texture_reset();
 #endif
+	xgpu_spv3_texture_reset();
 	data_dispose(xbox_texture_cache_globals.textures);
 	lruv_delete(xbox_texture_cache_globals.cache);
 
@@ -378,6 +391,7 @@ void texture_cache_idle(
 	/* port: release the preceding frame's CE residency locks. */
 	android_ce_texture_idle();
 #endif
+	xgpu_spv3_texture_idle();
 	lruv_idle(xbox_texture_cache_globals.cache);
 
 	return;
@@ -417,6 +431,7 @@ void texture_cache_bitmap_delete(
 	/* port: independent CE allocations have no Xbox LRU block index. */
 	android_ce_texture_delete(bitmap);
 #endif
+	xgpu_spv3_texture_delete(bitmap);
 	if (TEST_FLAG(bitmap->flags, _bitmap_cached_bit))
 	{
 		cache_block_index = bitmap->cache_block_index;
@@ -573,6 +588,7 @@ void texture_cache_flush(
 	/* port: include CE pixels in map unload, reload and explicit flush. */
 	android_ce_texture_reset();
 #endif
+	xgpu_spv3_texture_reset();
 	lruv_flush(xbox_texture_cache_globals.cache);
 
 	return;
@@ -1060,6 +1076,129 @@ void texture_cache_debug_render(
 	return;
 }
 
+static void *texture_cache_get_spv3_gpu(
+	struct bitmap_data *bitmap,
+	boolean load)
+{
+	void *header;
+	byte *raw;
+	D3DBaseTexture d3d_header;
+	struct bitmap_group *group;
+	long bitmap_index = 0;
+	unsigned char channel_order = 0;
+	unsigned char const *cpu_ptr = NULL;
+	unsigned long cpu_bytes = 0;
+	short cpu_w = 0;
+	short cpu_h = 0;
+	int cpu_rgba16 = 0;
+	pixel32 thumb[256];
+
+	header = xgpu_spv3_texture_find(bitmap);
+	if (header || !load)
+	{
+		return header;
+	}
+	if (!texture_cache_bitmap_valid(bitmap) || bitmap->pixels_size <= 0)
+	{
+		return NULL;
+	}
+	group = bitmap_group_get(bitmap->tag_index);
+	if (group && group->bitmaps.address && group->bitmaps.count > 0)
+	{
+		struct bitmap_data *first = (struct bitmap_data *)group->bitmaps.address;
+		long idx = (long)(bitmap - first);
+
+		if (idx >= 0 && idx < group->bitmaps.count)
+		{
+			bitmap_index = idx;
+			channel_order = (unsigned char)custom_edition_bitmap_channel_order(
+				bitmap->tag_index,
+				bitmap_index);
+		}
+	}
+	texture_cache_initialize_hardware_format(bitmap, &d3d_header);
+	raw = match_malloc("c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c", 0, bitmap->pixels_size);
+	if (!raw)
+	{
+		return NULL;
+	}
+	if (!custom_edition_cache_read_raw(bitmap->pixels_offset, bitmap->pixels_size, raw))
+	{
+		match_free("c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c", 0, raw);
+		return NULL;
+	}
+
+	if (bitmap->type == _bitmap_type_2d && !TEST_FLAG(bitmap->flags, _bitmap_linear_bit))
+	{
+		struct structure_bsp *bsp = (global_structure_bsp_index != NONE) ?
+			global_structure_bsp_get() : NULL;
+		boolean is_lightmap = bsp && (bsp->lightmap_group.index == bitmap->tag_index);
+		short sample_mip = is_lightmap ? 0 :
+			((bitmap->mipmap_count > 0) ? (short)fast_ftol(0.7f * (short)bitmap->mipmap_count) : 0);
+		long sample_offset = 0;
+		long sample_bytes;
+		short m;
+
+		for (m = 0; m < sample_mip; m++)
+		{
+			sample_offset += bitmap_mipmap_get_pixel_data_size(bitmap, m);
+		}
+		sample_bytes = bitmap_mipmap_get_pixel_data_size(bitmap, sample_mip);
+		if (sample_bytes > 0 &&
+			sample_offset + sample_bytes <= bitmap->pixels_size &&
+			(is_lightmap || sample_bytes <= 65536))
+		{
+			cpu_ptr = (unsigned char const *)(raw + sample_offset);
+			cpu_bytes = (unsigned long)sample_bytes;
+			cpu_w = MAX((short)(bitmap->width >> sample_mip), 1);
+			cpu_h = MAX((short)(bitmap->height >> sample_mip), 1);
+			cpu_rgba16 = 0;
+		}
+		else
+		{
+			struct bitmap_data tmp = *bitmap;
+			short x;
+			short y;
+
+			tmp.base_address = raw;
+			SET_FLAG(tmp.flags, _bitmap_swizzled_bit, FALSE);
+			SET_FLAG(tmp.flags, _bitmap_cached_bit, FALSE);
+			for (y = 0; y < 16; y++)
+			{
+				for (x = 0; x < 16; x++)
+				{
+					real_point2d pt;
+
+					pt.x = ((real)x + 0.5f) / 16.0f;
+					pt.y = ((real)y + 0.5f) / 16.0f;
+					thumb[y * 16 + x] = bitmap_2d_get_pixel(&tmp, &pt, 1.0f);
+				}
+			}
+			cpu_ptr = (unsigned char const *)thumb;
+			cpu_bytes = sizeof(thumb);
+			cpu_w = 16;
+			cpu_h = 16;
+			cpu_rgba16 = 1;
+		}
+	}
+
+	header = xgpu_spv3_texture_upload_pc(
+		bitmap,
+		d3d_header.Format,
+		d3d_header.Size,
+		channel_order,
+		raw,
+		(unsigned long)bitmap->pixels_size,
+		cpu_ptr,
+		cpu_bytes,
+		cpu_w,
+		cpu_h,
+		cpu_rgba16);
+	match_free("c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c", 0, raw);
+
+	return header;
+}
+
 void *_texture_cache_bitmap_get_hardware_format(
 	struct bitmap_data *bitmap,
 	boolean block,
@@ -1067,12 +1206,27 @@ void *_texture_cache_bitmap_get_hardware_format(
 {
 	void *hardware_format = NULL;
 
+	/* port: maps that leave an interface bitmap reference NONE (e.g. SPV3's
+	multiplayer HUD indicator) pass NULL here */
+	if (!bitmap)
+		return NULL;
+
 	/* port: an MCC map's textures have hardware headers of their own
 	(port/linux/game/mcc_texture_cache.c) */
 	if (mcc_cache_tags_loaded())
 	{
 		hardware_format = mcc_texture_cache_get(bitmap, load);
 		if (hardware_format || mcc_cache_bitmap_valid(bitmap))
+			return hardware_format;
+	}
+
+	if (custom_edition_cache_spv3_loaded() && !mcc_cache_tags_loaded() &&
+		TEST_FLAG(bitmap->flags, _bitmap_cached_bit) &&
+		bitmap->format != _bitmap_format_p8_bump &&
+		!mod_bitmaps_contain(bitmap))
+	{
+		hardware_format = texture_cache_get_spv3_gpu(bitmap, load);
+		if (hardware_format || !load)
 			return hardware_format;
 	}
 

@@ -2743,7 +2743,7 @@ void menu_tags_loaded(
 	boolean coop = game_map && network_coop_campaign_map();
 	boolean pc_menus = menu_switch_pc_for_map(!game_map);
 
-	if (!game_map && (launchpad_is_at_screen() || launchpad_active_title() != _launchpad_title_spv3))
+	if (!game_map && !custom_edition_cache_spv3_loaded())
 	{
 		launchpad_push_haloce_bitmap("ui\\shell\\main_menu\\halo_logo", 0, 1);
 		launchpad_push_haloce_bitmap("scenery\\halo\\bitmaps\\halo outer ring", 0, 2);

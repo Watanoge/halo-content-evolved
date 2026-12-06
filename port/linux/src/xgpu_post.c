@@ -63,6 +63,7 @@ enum
 	_post_program_present,
 	_post_program_fill,
 	_post_program_shadow_blur,
+	_post_program_spv3,
 	NUMBER_OF_POST_PROGRAMS
 };
 
@@ -74,6 +75,7 @@ enum
 	_post_set_hdr,
 	_post_set_fill,
 	_post_set_shadow_blur,
+	_post_set_spv3,
 	NUMBER_OF_POST_SETS
 };
 
@@ -90,6 +92,8 @@ static struct
 	GLint fill_color, fill_ring;
 	/* the shadow blur's direction and scale (xgpu_post_shadow_blur) */
 	GLint shadow_blur;
+	/* OpenSauce/SPV3 visor/thermal/reflex/sprint post-process uniforms */
+	GLint spv3_bounds, spv3_params, spv3_extra;
 	/* each set's programs or textures could not be made */
 	BOOL failed[NUMBER_OF_POST_SETS];
 	/* the size of the textures below, and color's internal format */
@@ -452,6 +456,80 @@ static const char shadow_blur_source[] =
 	"\tresult = vec4(sum / (width * width), 1.0);\n"
 	"}\n";
 
+/* OpenSauce/SPV3 VISR night-vision + edge outline, thermal, reflex, and sprint pass */
+static const char spv3_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"/* visr, visr_flare, thermal, reflex */\n"
+	"uniform vec4 spv3_params;\n"
+	"/* sprint, time_sec, viewport_w, viewport_h */\n"
+	"uniform vec4 spv3_extra;\n"
+	"out vec4 result;\n"
+	"\n"
+	"vec3 sample_clamped(vec2 uv)\n"
+	"{\n"
+	"\treturn textureLod(color_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"}\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec3 base = sample_clamped(uv);\n"
+	"\tvec3 col = base;\n"
+	"\tfloat visr = clamp(spv3_params.x, 0.0, 1.0);\n"
+	"\tfloat flare = clamp(spv3_params.y, 0.0, 1.0);\n"
+	"\tfloat thermal = clamp(spv3_params.z, 0.0, 1.0);\n"
+	"\tfloat reflex = clamp(spv3_params.w, 0.0, 1.0);\n"
+	"\tfloat sprint = clamp(spv3_extra.x, 0.0, 1.0);\n"
+	"\n"
+	"\tif (visr > 0.001 || flare > 0.001)\n"
+	"\t{\n"
+	"\t\tvec2 step_uv = metrics.xy * 1.45;\n"
+	"\t\tvec3 c00 = sample_clamped(uv + vec2(-step_uv.x, -step_uv.y));\n"
+	"\t\tvec3 c10 = sample_clamped(uv + vec2(0.0, -step_uv.y));\n"
+	"\t\tvec3 c20 = sample_clamped(uv + vec2(step_uv.x, -step_uv.y));\n"
+	"\t\tvec3 c01 = sample_clamped(uv + vec2(-step_uv.x, 0.0));\n"
+	"\t\tvec3 c21 = sample_clamped(uv + vec2(step_uv.x, 0.0));\n"
+	"\t\tvec3 c02 = sample_clamped(uv + vec2(-step_uv.x, step_uv.y));\n"
+	"\t\tvec3 c12 = sample_clamped(uv + vec2(0.0, step_uv.y));\n"
+	"\t\tvec3 c22 = sample_clamped(uv + vec2(step_uv.x, step_uv.y));\n"
+	"\t\tvec3 gx = -c00 - 2.0 * c01 - c02 + c20 + 2.0 * c21 + c22;\n"
+	"\t\tvec3 gy = -c00 - 2.0 * c10 - c20 + c02 + 2.0 * c12 + c22;\n"
+	"\t\tfloat lum = dot(base, vec3(0.299, 0.587, 0.114));\n"
+	"\t\tfloat grad = length(gx) * 0.45 + length(gy) * 0.45;\n"
+	"\t\tfloat edge = smoothstep(0.055, 0.30, grad);\n"
+	"\t\tfloat nv_gain = pow(max(lum, 0.001), 0.54) * 1.18 + 0.055;\n"
+	"\t\tvec3 nv_rgb = mix(base * vec3(0.76, 0.90, 1.04), vec3(nv_gain * 0.70, nv_gain * 0.88, nv_gain * 1.05), 0.52);\n"
+	"\t\tfloat scan = 0.985 + 0.015 * sin(gl_FragCoord.y * 1.57 + spv3_extra.y * 6.0);\n"
+	"\t\tvec3 visr_col = nv_rgb * scan + vec3(1.0, 0.78, 0.16) * (edge * 1.10);\n"
+	"\t\tcol = mix(col, visr_col, visr);\n"
+	"\t\tcol += vec3(0.42, 0.82, 1.0) * (flare * 0.24);\n"
+	"\t}\n"
+	"\tif (thermal > 0.001)\n"
+	"\t{\n"
+	"\t\tvec2 step_uv = metrics.xy * 1.5;\n"
+	"\t\tfloat lum = dot(col, vec3(0.299, 0.587, 0.114));\n"
+	"\t\tfloat dx = abs(dot(sample_clamped(uv + vec2(step_uv.x, 0.0)) - sample_clamped(uv - vec2(step_uv.x, 0.0)), vec3(0.333)));\n"
+	"\t\tfloat dy = abs(dot(sample_clamped(uv + vec2(0.0, step_uv.y)) - sample_clamped(uv - vec2(0.0, step_uv.y)), vec3(0.333)));\n"
+	"\t\tfloat edge = smoothstep(0.04, 0.24, dx + dy);\n"
+	"\t\tvec3 cold = vec3(0.06, 0.12, 0.36) + col * vec3(0.18, 0.28, 0.58);\n"
+	"\t\tvec3 warm = mix(vec3(0.95, 0.35, 0.08), vec3(1.0, 0.95, 0.72), smoothstep(0.48, 0.92, lum));\n"
+	"\t\tvec3 th_col = mix(cold, warm, smoothstep(0.16, 0.62, lum)) + vec3(1.0, 0.72, 0.25) * (edge * 0.65);\n"
+	"\t\tcol = mix(col, th_col, thermal);\n"
+	"\t}\n"
+	"\tif (reflex > 0.001 || sprint > 0.001)\n"
+	"\t{\n"
+	"\t\tvec2 norm_uv = clamp((uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001)), 0.0, 1.0) * 2.0 - 1.0;\n"
+	"\t\tfloat rad = smoothstep(0.45, 1.05, length(norm_uv));\n"
+	"\t\tif (reflex > 0.001)\n"
+	"\t\t\tcol = mix(col, col * 1.08 + vec3(0.04, 0.14, 0.22) * rad, reflex * 0.75);\n"
+	"\t\tif (sprint > 0.001)\n"
+	"\t\t\tcol = mix(col, col * (1.0 - rad * 0.14) + vec3(0.03, 0.08, 0.14) * rad, sprint * 0.60);\n"
+	"\t}\n"
+	"\tresult = vec4(max(col, vec3(0.0)), 1.0);\n"
+	"}\n";
+
 #ifndef HALO_GLES
 /* the main functions of SMAA's passes, after SMAA.hlsl; its vertex
 functions' offsets are found for each pixel */
@@ -505,7 +583,7 @@ static GLuint program_build(int which)
 	static const char *const names[NUMBER_OF_POST_PROGRAMS] =
 	{
 		"FXAA", "SMAA edge detection", "SMAA blending weight", "SMAA neighborhood blending",
-		"HDR tone mapping", "HDR presentation", "HDR calibration", "shadow blur"
+		"HDR tone mapping", "HDR presentation", "HDR calibration", "shadow blur", "SPV3 post-process"
 	};
 	static const struct
 	{
@@ -547,6 +625,10 @@ static GLuint program_build(int which)
 	else if (which == _post_program_shadow_blur)
 	{
 		xgpu_text_append(&text, "%s", shadow_blur_source);
+	}
+	else if (which == _post_program_spv3)
+	{
+		xgpu_text_append(&text, "%s", spv3_source);
 	}
 #ifndef HALO_GLES
 	else if (xgpu_smaa_shader_size)
@@ -598,6 +680,12 @@ static GLuint program_build(int which)
 	else if (which == _post_program_shadow_blur)
 	{
 		post.shadow_blur = glGetUniformLocation(program, "blur");
+	}
+	else if (which == _post_program_spv3)
+	{
+		post.spv3_bounds = glGetUniformLocation(program, "bounds");
+		post.spv3_params = glGetUniformLocation(program, "spv3_params");
+		post.spv3_extra = glGetUniformLocation(program, "spv3_extra");
 	}
 	return program;
 }
@@ -1012,3 +1100,37 @@ BOOL xgpu_post_shadow_blur(GLuint source_texture, unsigned long source_width, GL
 	return TRUE;
 }
 #endif
+
+BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GLenum format,
+	unsigned long width, unsigned long height, const GLint corners[4],
+	const float params[4], float sprint, float time_sec)
+{
+	float bounds[4];
+	float extra[4];
+
+	if (!programs_prepare(_post_set_spv3, _post_program_spv3, _post_program_spv3))
+		return FALSE;
+	textures_fit(FALSE, format, width, height);
+	pass_state();
+	if (destination == source)
+	{
+		color_copy(source, corners);
+		source_texture = post.color;
+	}
+	bounds[0] = ((float)corners[0] + 0.5f) / (float)width;
+	bounds[1] = ((float)corners[1] + 0.5f) / (float)height;
+	bounds[2] = ((float)corners[2] - 0.5f) / (float)width;
+	bounds[3] = ((float)corners[3] - 0.5f) / (float)height;
+	extra[0] = sprint;
+	extra[1] = time_sec;
+	extra[2] = (float)(corners[2] - corners[0]);
+	extra[3] = (float)(corners[3] - corners[1]);
+	texture_bind(0, source_texture);
+	glUseProgram(post.programs[_post_program_spv3]);
+	glUniform4fv(post.spv3_bounds, 1, bounds);
+	glUniform4fv(post.spv3_params, 1, params);
+	glUniform4fv(post.spv3_extra, 1, extra);
+	pass_draw(_post_program_spv3, destination, corners, TRUE);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	return TRUE;
+}

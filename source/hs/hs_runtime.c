@@ -554,6 +554,20 @@ struct data_array *hs_global_data;
 struct data_array *hs_thread_data;
 extern struct data_array *hs_syntax_data;
 extern short const hs_external_global_count;
+extern short const hs_external_global_opensauce_count;
+extern boolean opensauce_map_active(void);
+
+#define OPENSAUCE_EXTERNAL_DATUM_BASE 960
+
+static long hs_external_datum_index(
+	short global_designator)
+{
+	short raw = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+
+	if (raw < hs_external_global_count)
+		return raw;
+	return (long)(OPENSAUCE_EXTERNAL_DATUM_BASE + (raw - hs_external_global_count));
+}
 extern long const hs_function_table_count;
 extern short const hs_type_sizes[NUMBER_OF_HS_TYPES];
 boolean debug_scripting;
@@ -788,6 +802,15 @@ void hs_runtime_initialize_for_new_map(
 	/* port: select the MCC-owned array only after its cache was accepted. */
 	mcc_hs_threads_activate();
 	hs_console_state_reset(); /* port: text and snapshots belong to this map. */
+	if (opensauce_map_active())
+	{
+		short os_i;
+		for (os_i = 0; os_i < hs_external_global_opensauce_count; os_i++)
+		{
+			datum_new_at_index(hs_global_data,
+				DATUM_INDEX_NEW(OPENSAUCE_EXTERNAL_DATUM_BASE + os_i, 0xaced));
+		}
+	}
 	data_make_valid(hs_thread_data);
 	hs_runtime_globals.initialized = TRUE;
 	hs_runtime_globals.executing_thread_index = NONE;
@@ -903,6 +926,11 @@ void hs_runtime_dispose_from_old_map(
 	{
 		if (datum_try_and_get(hs_global_data, global_index))
 			datum_delete(hs_global_data, global_index);
+	}
+	for (global_index = 0; global_index < hs_external_global_opensauce_count; global_index++)
+	{
+		if (datum_try_and_get(hs_global_data, OPENSAUCE_EXTERNAL_DATUM_BASE + global_index))
+			datum_delete(hs_global_data, OPENSAUCE_EXTERNAL_DATUM_BASE + global_index);
 	}
 	hs_runtime_globals.initialized = FALSE;
 	hs_console_state_reset(); /* port: release the old map's console ownership. */
@@ -2337,7 +2365,7 @@ void hs_evaluate_set(
 			object_list_remove_reference(hs_global_evaluate((short)variable->data));
 
 		if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL(variable->data))
-			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX((short)variable->data);
+			global_index = hs_external_datum_index((short)variable->data);
 		else
 			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX((short)variable->data)+
 				hs_external_global_count;
@@ -3113,7 +3141,7 @@ static void hs_global_reconcile_read(
 
 		/* the general external/internal index test, repeated inside the external arm, is original (the debug build keeps it) */
 		if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL(global_designator))
-			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+			global_index = hs_external_datum_index(global_designator);
 		else
 			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator)+
 				hs_external_global_count;
@@ -3344,7 +3372,7 @@ static void hs_global_reconcile_write(
 
 		/* the general external/internal index test, repeated inside the external arm, is original (the debug build keeps it) */
 		if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL(global_designator))
-			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+			global_index = hs_external_datum_index(global_designator);
 		else
 			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator)+
 				hs_external_global_count;
@@ -3529,7 +3557,7 @@ static long hs_global_evaluate(
 	hs_global_reconcile_read(global_designator);
 	if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL((word)global_designator))
 	{
-		global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+		global_index = hs_external_datum_index(global_designator);
 	}
 	else
 	{

@@ -1396,6 +1396,482 @@ BOOL xgpu_mcc_texture_upload(GLuint texture, GLenum target, struct xgpu_texture_
 	return TRUE;
 }
 
+/* ---------- OpenSauce/.yelo GPU-resident direct-upload cache */
+
+#define SPV3_GPU_TEXTURE_BUCKETS 1024
+#define SPV3_GPU_VRAM_LIMIT (1536ULL * 1024ULL * 1024ULL)
+
+struct spv3_gpu_texture
+{
+	struct spv3_gpu_texture *bitmap_next;
+	struct spv3_gpu_texture *resource_next;
+	struct spv3_gpu_texture *older;
+	struct spv3_gpu_texture *newer;
+	void const *bitmap;
+	DWORD header[5];
+	GLuint texture;
+	GLenum target;
+	struct xgpu_texture_description description;
+	unsigned char channel_order;
+	unsigned long vram_bytes;
+	unsigned long last_frame;
+	unsigned char *cpu_pixels;
+	unsigned long cpu_pixels_bytes;
+	short cpu_width;
+	short cpu_height;
+	unsigned char cpu_is_rgba16;
+};
+
+static struct spv3_gpu_texture *spv3_bitmap_buckets[SPV3_GPU_TEXTURE_BUCKETS];
+static struct spv3_gpu_texture *spv3_resource_buckets[SPV3_GPU_TEXTURE_BUCKETS];
+static struct spv3_gpu_texture *spv3_oldest;
+static struct spv3_gpu_texture *spv3_newest;
+static unsigned long long spv3_vram_bytes;
+static unsigned long long spv3_vram_peak;
+static unsigned long spv3_loads;
+static unsigned long spv3_evictions;
+static unsigned long spv3_cache_frame = 1;
+
+static unsigned long spv3_texture_bucket(void const *pointer)
+{
+	return (((unsigned long)(uintptr_t)pointer >> 4) * 2654435761UL) % SPV3_GPU_TEXTURE_BUCKETS;
+}
+
+static void spv3_gpu_texture_unlink_lru(struct spv3_gpu_texture *entry)
+{
+	if (entry->older)
+		entry->older->newer = entry->newer;
+	else
+		spv3_oldest = entry->newer;
+	if (entry->newer)
+		entry->newer->older = entry->older;
+	else
+		spv3_newest = entry->older;
+	entry->older = NULL;
+	entry->newer = NULL;
+}
+
+static void spv3_gpu_texture_touch(struct spv3_gpu_texture *entry)
+{
+	if (entry != spv3_newest)
+	{
+		spv3_gpu_texture_unlink_lru(entry);
+		entry->older = spv3_newest;
+		entry->newer = NULL;
+		if (spv3_newest)
+			spv3_newest->newer = entry;
+		else
+			spv3_oldest = entry;
+		spv3_newest = entry;
+	}
+	entry->last_frame = spv3_cache_frame;
+}
+
+static void spv3_gpu_texture_release(struct spv3_gpu_texture *entry)
+{
+	struct spv3_gpu_texture **link;
+
+	link = &spv3_bitmap_buckets[spv3_texture_bucket(entry->bitmap)];
+	while (*link && *link != entry)
+		link = &(*link)->bitmap_next;
+	if (*link == entry)
+		*link = entry->bitmap_next;
+
+	link = &spv3_resource_buckets[spv3_texture_bucket(entry->header)];
+	while (*link && *link != entry)
+		link = &(*link)->resource_next;
+	if (*link == entry)
+		*link = entry->resource_next;
+
+	spv3_gpu_texture_unlink_lru(entry);
+	xgpu_mcc_texture_unbind(entry->header);
+	if (entry->texture)
+	{
+		xgpu_gl_texture_deleted(entry->texture);
+		glDeleteTextures(1, &entry->texture);
+		xgpu_gl_state_invalidate();
+	}
+	spv3_vram_bytes -= entry->vram_bytes;
+	free(entry->cpu_pixels);
+	free(entry);
+}
+
+void *xgpu_spv3_texture_find(void const *bitmap)
+{
+	struct spv3_gpu_texture *entry;
+
+	if (!bitmap)
+		return NULL;
+	for (entry = spv3_bitmap_buckets[spv3_texture_bucket(bitmap)]; entry; entry = entry->bitmap_next)
+	{
+		if (entry->bitmap == bitmap)
+		{
+			spv3_gpu_texture_touch(entry);
+			return entry->header;
+		}
+	}
+	return NULL;
+}
+
+void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD size_word,
+	unsigned char channel_order, void const *raw_pixels, unsigned long raw_bytes,
+	unsigned char const *cpu_sample_pixels, unsigned long cpu_sample_bytes,
+	short cpu_w, short cpu_h, int cpu_is_rgba16)
+{
+	static const unsigned long pc_cube_face[6] = { 0, 2, 1, 3, 4, 5 };
+	struct xgpu_texture_description desc;
+	struct format_information info;
+	GLenum target;
+	GLuint tex = 0;
+	unsigned long face_count, level, gl_face;
+	unsigned long long vram_est = 0;
+	unsigned long raw_offset = 0;
+	unsigned char const *raw_base = (unsigned char const *)raw_pixels;
+	unsigned long *converted = NULL;
+	BOOL direct_bgra = FALSE;
+	BOOL decode_compressed = FALSE;
+	struct spv3_gpu_texture *entry;
+	unsigned long bucket;
+	void *existing;
+
+	if (!bitmap || !raw_pixels || !raw_bytes || !xgpu_gl_ready())
+		return NULL;
+	existing = xgpu_spv3_texture_find(bitmap);
+	if (existing)
+		return existing;
+
+	xgpu_texture_describe(format_word, size_word, &desc);
+	info = format_information(desc.format);
+	if (!desc.width || !desc.height || !desc.depth || !desc.levels || desc.levels > 14 ||
+		!texture_size_supported(&desc) || info.kind == _texel_unknown || info.kind == _texel_p8)
+		return NULL;
+
+	target = desc.cube_map ? GL_TEXTURE_CUBE_MAP : (desc.depth > 1 ? GL_TEXTURE_3D : GL_TEXTURE_2D);
+	face_count = desc.cube_map ? 6 : 1;
+
+	for (level = 0; level < desc.levels; level++)
+	{
+		unsigned long w = level_dimension(desc.width, level);
+		unsigned long h = level_dimension(desc.height, level);
+		unsigned long d = level_dimension(desc.depth, level);
+		unsigned long level_vram = desc.compressed ?
+			(((w + 3) / 4) * ((h + 3) / 4) * info.bytes * d) : (w * h * d * 4UL);
+		vram_est += (unsigned long long)level_vram * face_count;
+	}
+	if (!vram_est || vram_est > SPV3_GPU_VRAM_LIMIT)
+		return NULL;
+
+	while (spv3_oldest && spv3_oldest->last_frame != spv3_cache_frame &&
+		spv3_vram_bytes + vram_est > SPV3_GPU_VRAM_LIMIT)
+	{
+		spv3_gpu_texture_release(spv3_oldest);
+		spv3_evictions++;
+	}
+
+#ifdef HALO_GLES
+	decode_compressed = desc.compressed && !xgpu_capabilities.s3tc;
+#endif
+#if !defined(HALO_GLES) && !defined(HALO_WEB)
+	direct_bgra = (info.kind == _texel_a8r8g8b8 || info.kind == _texel_x8r8g8b8);
+#endif
+#ifdef HALO_WEB
+	decode_compressed |= desc.compressed &&
+		(target == GL_TEXTURE_3D || (desc.width & 3) || (desc.height & 3) ||
+			channel_order != _custom_edition_channels_xbox);
+#endif
+
+	if ((!desc.compressed && !direct_bgra) || decode_compressed)
+	{
+		converted = malloc(desc.width * desc.height * desc.depth * sizeof(unsigned long));
+		if (!converted)
+			return NULL;
+	}
+
+	glGenTextures(1, &tex);
+	if (!tex)
+	{
+		free(converted);
+		return NULL;
+	}
+
+	glBindTexture(target, tex);
+	xgpu_gl_state_invalidate();
+#ifndef HALO_WEB
+	{
+		GLint channels[4];
+		channels[0] = GL_RED;
+		channels[1] = GL_GREEN;
+		channels[2] = GL_BLUE;
+		channels[3] = (direct_bgra && info.kind == _texel_x8r8g8b8) ? GL_ONE : GL_ALPHA;
+		if (channel_order >= NUMBER_OF_CUSTOM_EDITION_CHANNEL_ORDERS)
+			channel_order = _custom_edition_channels_xbox;
+		if (channel_order != _custom_edition_channels_xbox)
+		{
+			GLint stored[4];
+			unsigned long ch;
+
+			stored[0] = channels[0];
+			stored[1] = channels[1];
+			stored[2] = channels[2];
+			stored[3] = channels[3];
+			for (ch = 0; ch < 4; ch++)
+				channels[ch] = stored[custom_edition_channel_sources[channel_order][ch]];
+		}
+		glTexParameteri(target, GL_TEXTURE_SWIZZLE_R, channels[0]);
+		glTexParameteri(target, GL_TEXTURE_SWIZZLE_G, channels[1]);
+		glTexParameteri(target, GL_TEXTURE_SWIZZLE_B, channels[2]);
+		glTexParameteri(target, GL_TEXTURE_SWIZZLE_A, channels[3]);
+	}
+#endif
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
+	glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, (GLint)desc.levels - 1);
+
+	for (level = 0; level < desc.levels; level++)
+	{
+		unsigned long w = level_dimension(desc.width, level);
+		unsigned long h = level_dimension(desc.height, level);
+		unsigned long d = level_dimension(desc.depth, level);
+		unsigned long raw_face_bytes = desc.compressed ?
+			(((w + 3) / 4) * ((h + 3) / 4) * info.bytes * d) :
+			(w * h * d * info.bytes);
+
+		if (raw_face_bytes == 0 ||
+			(unsigned long long)raw_offset + (unsigned long long)raw_face_bytes * face_count > (unsigned long long)raw_bytes)
+		{
+			free(converted);
+			xgpu_gl_texture_deleted(tex);
+			glDeleteTextures(1, &tex);
+			xgpu_gl_state_invalidate();
+			return NULL;
+		}
+
+		for (gl_face = 0; gl_face < face_count; gl_face++)
+		{
+			unsigned long pc_face = desc.cube_map ? pc_cube_face[gl_face] : 0;
+			unsigned char const *src = raw_base + raw_offset + pc_face * raw_face_bytes;
+			GLenum image_target = desc.cube_map ? (GL_TEXTURE_CUBE_MAP_POSITIVE_X + gl_face) : target;
+
+			if (desc.compressed && !decode_compressed)
+			{
+				if (target == GL_TEXTURE_3D)
+					glCompressedTexImage3D(image_target, (GLint)level, compressed_format(info.kind),
+						(GLsizei)w, (GLsizei)h, (GLsizei)d, 0, (GLsizei)raw_face_bytes, src);
+				else
+					glCompressedTexImage2D(image_target, (GLint)level, compressed_format(info.kind),
+						(GLsizei)w, (GLsizei)h, 0, (GLsizei)raw_face_bytes, src);
+			}
+			else if (direct_bgra)
+			{
+				if (target == GL_TEXTURE_3D)
+					glTexImage3D(image_target, (GLint)level, GL_RGBA8,
+						(GLsizei)w, (GLsizei)h, (GLsizei)d, 0, GL_BGRA, GL_UNSIGNED_BYTE, src);
+				else
+					glTexImage2D(image_target, (GLint)level, GL_RGBA8,
+						(GLsizei)w, (GLsizei)h, 0, GL_BGRA, GL_UNSIGNED_BYTE, src);
+			}
+			else
+			{
+#ifdef HALO_GLES
+				if (decode_compressed)
+					dxt_decode_level(info.kind, src, w, h, d, converted);
+				else
+#endif
+				{
+					unsigned long z, y, x;
+					unsigned long row_bytes = w * info.bytes;
+
+					for (z = 0; z < d; z++)
+					{
+						for (y = 0; y < h; y++)
+						{
+							unsigned char const *row = src + (z * h + y) * row_bytes;
+							unsigned long *dst_row = converted + (z * h + y) * w;
+
+							for (x = 0; x < w; x++)
+								dst_row[x] = convert_texel(info.kind, row + x * info.bytes, NULL, x, row);
+						}
+					}
+				}
+#ifdef HALO_WEB
+				{
+					unsigned long texel, count = w * h * d;
+					for (texel = 0; texel < count; texel++)
+					{
+						unsigned long value = converted[texel];
+						if (channel_order == _custom_edition_channels_xbox)
+							converted[texel] = (value & 0xff00ff00UL) | ((value >> 16) & 0xffUL) | ((value & 0xffUL) << 16);
+						else
+						{
+							unsigned long stored[4], ch;
+							stored[0] = (value >> 16) & 0xffUL;
+							stored[1] = (value >> 8) & 0xffUL;
+							stored[2] = value & 0xffUL;
+							stored[3] = (value >> 24) & 0xffUL;
+							converted[texel] = 0;
+							for (ch = 0; ch < 4; ch++)
+								converted[texel] |= stored[custom_edition_channel_sources[channel_order][ch]] << (8 * ch);
+						}
+					}
+				}
+#endif
+				if (target == GL_TEXTURE_3D)
+					glTexImage3D(image_target, (GLint)level, GL_RGBA8,
+						(GLsizei)w, (GLsizei)h, (GLsizei)d, 0, GL_BGRA, GL_UNSIGNED_BYTE, converted);
+				else
+					glTexImage2D(image_target, (GLint)level, GL_RGBA8,
+						(GLsizei)w, (GLsizei)h, 0, GL_BGRA, GL_UNSIGNED_BYTE, converted);
+			}
+		}
+		raw_offset += raw_face_bytes * face_count;
+	}
+	free(converted);
+
+	entry = calloc(1, sizeof(*entry));
+	if (!entry)
+	{
+		xgpu_gl_texture_deleted(tex);
+		glDeleteTextures(1, &tex);
+		xgpu_gl_state_invalidate();
+		return NULL;
+	}
+	if (cpu_sample_pixels && cpu_sample_bytes)
+	{
+		entry->cpu_pixels = malloc(cpu_sample_bytes);
+		if (entry->cpu_pixels)
+		{
+			memcpy(entry->cpu_pixels, cpu_sample_pixels, cpu_sample_bytes);
+			entry->cpu_pixels_bytes = cpu_sample_bytes;
+			entry->cpu_width = cpu_w;
+			entry->cpu_height = cpu_h;
+			entry->cpu_is_rgba16 = cpu_is_rgba16 ? 1 : 0;
+		}
+	}
+
+	entry->bitmap = bitmap;
+	entry->texture = tex;
+	entry->target = target;
+	entry->description = desc;
+	entry->channel_order = channel_order;
+	entry->vram_bytes = (unsigned long)vram_est;
+	entry->header[0] = D3DCOMMON_TYPE_TEXTURE | 1;
+	entry->header[1] = 0xffffffffUL;
+	entry->header[2] = 0;
+	entry->header[3] = format_word;
+	entry->header[4] = size_word;
+
+	bucket = spv3_texture_bucket(bitmap);
+	entry->bitmap_next = spv3_bitmap_buckets[bucket];
+	spv3_bitmap_buckets[bucket] = entry;
+
+	bucket = spv3_texture_bucket(entry->header);
+	entry->resource_next = spv3_resource_buckets[bucket];
+	spv3_resource_buckets[bucket] = entry;
+
+	entry->older = spv3_newest;
+	if (spv3_newest)
+		spv3_newest->newer = entry;
+	else
+		spv3_oldest = entry;
+	spv3_newest = entry;
+	entry->last_frame = spv3_cache_frame;
+
+	spv3_vram_bytes += entry->vram_bytes;
+	if (spv3_vram_bytes > spv3_vram_peak)
+		spv3_vram_peak = spv3_vram_bytes;
+	spv3_loads++;
+	xgpu_statistics_texture_upload(entry->vram_bytes);
+	return entry->header;
+}
+
+static BOOL xgpu_spv3_texture_get(DWORD const *resource, GLuint *texture, GLenum *target,
+	struct xgpu_texture_description *description)
+{
+	struct spv3_gpu_texture *entry;
+
+	if (!resource)
+		return FALSE;
+	for (entry = spv3_resource_buckets[spv3_texture_bucket(resource)]; entry; entry = entry->resource_next)
+	{
+		if (entry->header == resource)
+		{
+			entry->last_frame = spv3_cache_frame;
+			*description = entry->description;
+			description->ce_meter_channels = custom_edition_hud_meter_active &&
+				(entry->channel_order == _custom_edition_channels_xbox);
+			*target = entry->target;
+			*texture = entry->texture;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+void xgpu_spv3_texture_idle(void)
+{
+	if (++spv3_cache_frame == 0)
+	{
+		struct spv3_gpu_texture *entry;
+		for (entry = spv3_oldest; entry; entry = entry->newer)
+			entry->last_frame = 0;
+		spv3_cache_frame = 1;
+	}
+}
+
+void xgpu_spv3_texture_delete(void const *bitmap)
+{
+	struct spv3_gpu_texture *entry;
+
+	if (!bitmap)
+		return;
+	for (entry = spv3_bitmap_buckets[spv3_texture_bucket(bitmap)]; entry; entry = entry->bitmap_next)
+	{
+		if (entry->bitmap == bitmap)
+		{
+			spv3_gpu_texture_release(entry);
+			return;
+		}
+	}
+}
+
+void xgpu_spv3_texture_reset(void)
+{
+	if (spv3_loads || spv3_evictions)
+	{
+		platform_log("textures: OpenSauce GPU cache peak=%lu MB loads=%lu evictions=%lu",
+			(unsigned long)(spv3_vram_peak / (1024ULL * 1024ULL)), spv3_loads, spv3_evictions);
+	}
+	while (spv3_oldest)
+		spv3_gpu_texture_release(spv3_oldest);
+	spv3_vram_bytes = 0;
+	spv3_vram_peak = 0;
+	spv3_loads = 0;
+	spv3_evictions = 0;
+	spv3_cache_frame = 1;
+}
+
+int xgpu_spv3_texture_cpu_sample_info(void const *bitmap, void const **out_pixels,
+	unsigned long *out_bytes, short *out_w, short *out_h, int *out_rgba16)
+{
+	struct spv3_gpu_texture *entry;
+
+	if (!bitmap)
+		return 0;
+	for (entry = spv3_bitmap_buckets[spv3_texture_bucket(bitmap)]; entry; entry = entry->bitmap_next)
+	{
+		if (entry->bitmap == bitmap && entry->cpu_pixels && entry->cpu_pixels_bytes)
+		{
+			*out_pixels = entry->cpu_pixels;
+			*out_bytes = entry->cpu_pixels_bytes;
+			*out_w = entry->cpu_width;
+			*out_h = entry->cpu_height;
+			*out_rgba16 = entry->cpu_is_rgba16;
+			return 1;
+		}
+	}
+	return 0;
+}
+
 /* ---------- cache */
 
 struct texture_entry
@@ -1704,8 +2180,10 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 	const void *ce_resource;
 #endif
 
-	/* Registered MCC headers bypass the native texture and memory-watch caches. */
+	/* Registered MCC or OpenSauce/.yelo headers bypass native guest-memory cache. */
 	if (xgpu_mcc_texture_get(resource, palette, &mcc_texture, target, description))
+		return mcc_texture;
+	if (xgpu_spv3_texture_get(resource, &mcc_texture, target, description))
 		return mcc_texture;
 	data = resource[1]; format_word = resource[3]; size_word = resource[4];
 	bucket = &texture_buckets[bucket_index(data, format_word, size_word)];

@@ -781,20 +781,15 @@ def test_checksum_mismatch_is_reported_not_rejected(report_tool, tmp_path):
     assert report["warnings"] == "checksum mismatch"
 
 
-OPENSAUCE_REFUSED = ("an OpenSauce map that needs OpenSauce (its header asks for memory upgrades, mod data files or "
-                     "the like), which this build does not run")
-
-
-@pytest.mark.parametrize("flags", [1, 2, 4, 1 << 15])
-def test_caches_that_need_opensauce_are_refused(report_tool, tmp_path, flags):
-    """A cache whose OpenSauce header asks for anything of OpenSauce's
-    (memory upgrades, mod data files, any flag) is refused as it is
-    identified."""
+@pytest.mark.parametrize("flags", [1, 2, 3, 4, 1 << 15])
+def test_caches_with_opensauce_flags_load(report_tool, tmp_path, flags):
+    """A cache with an OpenSauce header (memory upgrades, mod data files, or
+    feature flags) is accepted and loads cleanly."""
     path = Map(opensauce_flags=flags).write(tmp_path)
     returncode, report = report_one(report_tool, path)
-    assert returncode == 1
-    assert report["identify"] == OPENSAUCE_REFUSED
-    assert "load" not in report
+    assert returncode == 0
+    assert report["identify"] == "ok"
+    assert report["load"] == "ok"
 
 
 def test_caches_that_only_carry_opensauce_data_load(report_tool, tmp_path):
@@ -1535,15 +1530,13 @@ def test_real_maps_resource_maps_are_valid(report_tool, real_maps):
 
 
 def test_real_maps_opensauce_caches_are_recognized(report_tool, real_maps):
-    """Each .yelo map present is either refused for needing OpenSauce or
-    identified as a Custom Edition cache (a .yelo that asks for nothing of
-    OpenSauce's; the game never looks for .yelo files)."""
+    """Each .yelo map present is identified as a runnable OpenSauce cache."""
     paths = sorted(real_maps.glob("*.yelo"))
     if not paths:
         pytest.skip("no OpenSauce caches present")
     _, blocks = run_report(report_tool, *paths)
     for block in blocks:
-        assert block["identify"] in (OPENSAUCE_REFUSED, "ok"), block["file"]
+        assert block["identify"] == "ok", block["file"]
 
 
 def test_real_maps_convert_as_recorded(report_tool, real_maps):

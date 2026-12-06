@@ -30,6 +30,25 @@ short custom_edition_menu_event(struct widget_instance *widget, struct event_rec
 		return NONE;
 	switch (function_index)
 	{
+	case 107:
+		if (launchpad_spv3_full_ui_active())
+		{
+			platform_request_quit();
+			return TRUE;
+		}
+		break;
+	case 108:
+		event_manager_post_button(event_controller(widget, event), BUTTON_A);
+		return TRUE;
+	case 110:
+		event_manager_post_button(event_controller(widget, event), 10);
+		return TRUE;
+	case 111:
+		event_manager_post_button(event_controller(widget, event), 11);
+		return TRUE;
+	case 128:
+		event_manager_post_button(event_controller(widget, event), BUTTON_X);
+		return TRUE;
 	case _halo_pc_function_back:
 		if (!pc_menu_gamepad_back(widget) && !pc_menu_network_back(widget))
 		{

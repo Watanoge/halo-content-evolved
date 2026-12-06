@@ -30,6 +30,7 @@ for the next main menu.
 #include "tag_files/tag_groups.h"
 #include "text/draw_string.h"
 #include "menu_switch.h"
+#include "custom_edition_cache.h"
 #include "launchpad_mode.h"
 
 /* ---------- constants */
@@ -125,6 +126,7 @@ static boolean menu_switch_line_shown(
 	long definition_tag_index)
 {
 	return !menu_switch.pc_menus && !launchpad_is_at_screen() &&
+		launchpad_active_title() != _launchpad_title_spv3 &&
 		menu_switch_at_main_menu(definition_tag_index);
 }
 
@@ -169,6 +171,8 @@ boolean menu_switch_pc_for_map(
 	{
 		if (launchpad_is_at_screen())
 			menu_switch.pc_menus = TRUE;
+		else if (launchpad_active_title() == _launchpad_title_spv3 && custom_edition_spv3_ui_present())
+			menu_switch.pc_menus = FALSE;
 		else if (launchpad_active_title() == _launchpad_title_xbox)
 			menu_switch.pc_menus = FALSE;
 		else
@@ -217,7 +221,8 @@ boolean menu_switch_update(
 			}
 		}
 	}
-	if (!launchpad_is_at_screen() && menu_switch.read_at != config_changes())
+	if (!launchpad_is_at_screen() && launchpad_active_title() != _launchpad_title_spv3 &&
+		menu_switch.read_at != config_changes())
 	{
 		boolean chosen = menu_switch_pc_chosen();
 
