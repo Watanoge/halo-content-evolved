@@ -453,6 +453,48 @@ int platform_enum_host_files(const char *host_dir,
 	return 1;
 }
 
+char *platform_read_host_file(const char *host_path, size_t max_bytes, size_t *out_size)
+{
+	FILE *file;
+	long length;
+	char *buffer;
+	size_t read_bytes;
+
+	if (!host_path || !host_path[0] || max_bytes == 0)
+		return NULL;
+	file = fopen(host_path, "rb");
+	if (!file)
+		return NULL;
+	if (fseek(file, 0, SEEK_END) != 0)
+	{
+		fclose(file);
+		return NULL;
+	}
+	length = ftell(file);
+	if (length < 0 || (size_t)length > max_bytes || fseek(file, 0, SEEK_SET) != 0)
+	{
+		fclose(file);
+		return NULL;
+	}
+	buffer = malloc((size_t)length + 1);
+	if (!buffer)
+	{
+		fclose(file);
+		return NULL;
+	}
+	read_bytes = (length > 0) ? fread(buffer, 1, (size_t)length, file) : 0;
+	fclose(file);
+	buffer[read_bytes] = '\0';
+	if (out_size)
+		*out_size = read_bytes;
+	return buffer;
+}
+
+void platform_free_host_buffer(void *buffer)
+{
+	free(buffer);
+}
+
 /* ---------- the maps folder's maps */
 
 enum

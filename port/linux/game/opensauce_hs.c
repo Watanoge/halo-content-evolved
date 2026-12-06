@@ -154,6 +154,7 @@ static long opensauce_ui_widget_count = 0;
 static struct opensauce_pp_effect_state opensauce_pp_effects[OPENSAUCE_MAX_PP_EFFECTS];
 static real opensauce_pp_bloom_max_color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 static struct opensauce_runtime_vector opensauce_runtime_vectors[OPENSAUCE_MAX_RUNTIME_VECTORS];
+static real opensauce_lua_pp_overrides[5];
 
 /* ---------- private helpers */
 
@@ -393,6 +394,7 @@ static void opensauce_reset_runtime_state(
 	memset(opensauce_pp_effects, 0, sizeof(opensauce_pp_effects));
 	memset(opensauce_ui_widgets, 0, sizeof(opensauce_ui_widgets));
 	memset(opensauce_runtime_vectors, 0, sizeof(opensauce_runtime_vectors));
+	memset(opensauce_lua_pp_overrides, 0, sizeof(opensauce_lua_pp_overrides));
 	opensauce_ui_widget_count = 0;
 	global_gravity = OPENSAUCE_DEFAULT_GRAVITY;
 }
@@ -588,7 +590,14 @@ void opensauce_hs_get_local_postprocess(
 	if (sprint) *sprint = 0.0f;
 
 	if (!opensauce_map_is_active)
+	{
+		if (visr) *visr = PIN(opensauce_lua_pp_overrides[0], 0.0f, 1.0f);
+		if (visr_flare) *visr_flare = PIN(opensauce_lua_pp_overrides[1], 0.0f, 1.0f);
+		if (thermal) *thermal = PIN(opensauce_lua_pp_overrides[2], 0.0f, 1.0f);
+		if (reflex) *reflex = PIN(opensauce_lua_pp_overrides[3], 0.0f, 1.0f);
+		if (sprint) *sprint = PIN(opensauce_lua_pp_overrides[4], 0.0f, 1.0f);
 		return;
+	}
 
 	for (i = 0; i < OPENSAUCE_MAX_PP_EFFECTS; i++)
 	{
@@ -617,11 +626,27 @@ void opensauce_hs_get_local_postprocess(
 			break;
 		}
 	}
+	if (opensauce_lua_pp_overrides[0] > v) v = PIN(opensauce_lua_pp_overrides[0], 0.0f, 1.0f);
+	if (opensauce_lua_pp_overrides[1] > vf) vf = PIN(opensauce_lua_pp_overrides[1], 0.0f, 1.0f);
+	if (opensauce_lua_pp_overrides[2] > th) th = PIN(opensauce_lua_pp_overrides[2], 0.0f, 1.0f);
+	if (opensauce_lua_pp_overrides[3] > rx) rx = PIN(opensauce_lua_pp_overrides[3], 0.0f, 1.0f);
+	if (opensauce_lua_pp_overrides[4] > sp) sp = PIN(opensauce_lua_pp_overrides[4], 0.0f, 1.0f);
 	if (visr) *visr = v;
 	if (visr_flare) *visr_flare = vf;
 	if (thermal) *thermal = th;
 	if (reflex) *reflex = rx;
 	if (sprint) *sprint = sp;
+}
+
+void opensauce_hs_lua_set_postprocess(
+	short effect_kind,
+	real value)
+{
+	if (effect_kind >= _opensauce_pp_kind_visr && effect_kind <= _opensauce_pp_kind_sprint)
+	{
+		real clamped = (value == value) ? PIN(value, 0.0f, 1.0f) : 0.0f;
+		opensauce_lua_pp_overrides[effect_kind - _opensauce_pp_kind_visr] = clamped;
+	}
 }
 
 /* ---------- HS evaluators (26 functions) */

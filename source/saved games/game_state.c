@@ -130,6 +130,7 @@ symbols in this file:
 #include "mcc_cache.h" /* port: port/linux/game/mcc_cache.h */
 #include "mcc_checkpoint.h" /* port: port/linux/game/mcc_checkpoint.h */
 #include "hs_console_state.h" /* port: port/linux/game/hs_console_state.inl */
+#include "ce_lua_vmem.h" /* port: port/linux/game/ce_lua_vmem.c */
 /* port: object_bounds_cache.c's */
 void object_bounds_cache_invalidate(void);
 
@@ -373,6 +374,7 @@ void game_state_save(
 		network_coop_checkpoint_saved();
 		/* port: (the one a cinematic's skip goes back to) */
 		cinematic_port_checkpoint();
+		ce_lua_vmem_note_checkpoint();
 	}
 	main_start_time();
 	game_state_note_event("checkpoint saved");

@@ -1812,3 +1812,31 @@ unsigned long tag_get_group_tag(
 {
 	return cache_get_tag_instance(tag_index)->group_tag;
 }
+
+boolean cache_files_port_tag_space(
+	void **tag_cache_base,
+	unsigned long *tag_cache_size,
+	unsigned long *scenario_tag_index,
+	unsigned long *checksum,
+	void **tag_instances_out,
+	long *tag_count_out)
+{
+	if (!cache_file_globals.tags_loaded || !cache_file_globals.tag_header || !global_tag_instances)
+		return FALSE;
+
+	if (tag_cache_base)
+		*tag_cache_base = (void *)cache_file_globals.tag_header;
+	if (tag_cache_size)
+		*tag_cache_size = (unsigned long)(cache_file_globals.header.tag_data_size > 0 ?
+			cache_file_globals.header.tag_data_size : 0);
+	if (scenario_tag_index)
+		*scenario_tag_index = (unsigned long)cache_file_globals.tag_header->scenario_tag_index;
+	if (checksum)
+		*checksum = cache_file_globals.tag_header->checksum;
+	if (tag_instances_out)
+		*tag_instances_out = (void *)global_tag_instances;
+	if (tag_count_out)
+		*tag_count_out = global_tag_count;
+
+	return TRUE;
+}

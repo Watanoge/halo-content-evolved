@@ -1098,6 +1098,60 @@ short hs_runtime_port_scenario_boolean(
 	return (boolean)hs_global_evaluate(designator)!=FALSE;
 }
 
+boolean hs_runtime_port_global_get(
+	char const *name,
+	short *out_type,
+	long *out_value)
+{
+	short designator;
+
+	if (!name || !name[0] || !hs_global_data)
+		return FALSE;
+	designator = hs_find_global_by_name(name);
+	if (designator == NONE)
+		return FALSE;
+	if (out_type)
+		*out_type = hs_global_get_type(designator);
+	if (out_value)
+		*out_value = hs_global_evaluate(designator);
+	return TRUE;
+}
+
+boolean hs_runtime_port_global_set(
+	char const *name,
+	short value_type,
+	long value,
+	boolean allow_external)
+{
+	short designator;
+	short actual_type;
+	long global_index;
+
+	if (!name || !name[0] || !hs_global_data)
+		return FALSE;
+	designator = hs_find_global_by_name(name);
+	if (designator == NONE)
+		return FALSE;
+	actual_type = hs_global_get_type(designator);
+	if (value_type != NONE && value_type != actual_type)
+		return FALSE;
+	if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL((word)designator))
+	{
+		if (!allow_external || !hs_external_global_settable_by_maps(HS_GLOBAL_DESIGNATOR_TO_INDEX(designator)))
+			return FALSE;
+		global_index = hs_external_datum_index(designator);
+	}
+	else
+	{
+		global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(designator) + hs_external_global_count;
+	}
+	if (actual_type == _hs_type_object_list)
+		return FALSE;
+	((struct hs_global_datum *)datum_get(hs_global_data, global_index))->value = value;
+	hs_global_reconcile_write(designator);
+	return TRUE;
+}
+
 char const *hs_runtime_get_executing_thread_name(
 	void)
 {

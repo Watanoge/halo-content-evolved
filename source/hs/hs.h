@@ -203,6 +203,16 @@ short hs_runtime_port_executing_script_type(
 /* port: the map's declared boolean, not a disabled initializer's default */
 short hs_runtime_port_scenario_boolean(
 	char const *name);
+/* port: read or write a scenario/external HS global from sandboxed scripts */
+boolean hs_runtime_port_global_get(
+	char const *name,
+	short *out_type,
+	long *out_value);
+boolean hs_runtime_port_global_set(
+	char const *name,
+	short value_type,
+	long value,
+	boolean allow_external);
 char const *hs_runtime_get_executing_thread_name(
 	void);
 boolean hs_wake_by_name(

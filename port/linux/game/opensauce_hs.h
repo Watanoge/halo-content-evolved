@@ -63,6 +63,11 @@ void opensauce_hs_get_local_postprocess(
 	real *reflex,
 	real *sprint);
 
+/* effect_kind: 1=visr, 2=visr_flare, 3=thermal, 4=reflex, 5=sprint */
+void opensauce_hs_lua_set_postprocess(
+	short effect_kind,
+	real value);
+
 boolean opensauce_open_scripted_ui_widget(
 	char const *widget_name);
 

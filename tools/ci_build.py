@@ -169,6 +169,8 @@ def main() -> int:
     shutil.copy2(ROOT / "port/third_party/expat/COPYING", dist / "expat-COPYING.txt")
     # MCC's texture decoder is distributed under bcdec's MIT option.
     shutil.copy2(ROOT / "port/third_party/bcdec/LICENSE", dist / "bcdec-LICENSE.txt")
+    # Sandboxed Lua 5.4.9 scripting runtime (MIT)
+    shutil.copy2(ROOT / "port/third_party/lua54/LICENSE", dist / "lua54-LICENSE.txt")
     if args.platform == "android":
         # the Steam Workshop screen's Steam client (port/android/host/steam_*.c):
         # Zstandard's decoder, whose BSD license asks binaries to carry its

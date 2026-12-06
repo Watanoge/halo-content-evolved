@@ -26,12 +26,13 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .linux_build import (EXPAT_DIR, EXPAT_SOURCES, GAME_FLAGS, KCP_DIR, LINUX_PROFILE, MBEDTLS_DIR, MINIUPNPC_DEFINES,
-                          MINIUPNPC_DIR, MONOCYPHER_DIR, MONOCYPHER_SOURCES, MUSL_MATH_DIR, NO_BUILTIN_WCS_FLAGS,
-                          THIRD_PARTY_INCLUDES, TOML_DIR, XDK_INCLUDE, ZLIB_DEFINES, ZLIB_DIR, ZLIB_SOURCES,
-                          compile_launcher, configuration_defines, game_defines_and_includes, game_sources,
-                          mbedtls_sources, miniupnpc_sources, musl_math_sources, opus_cflags, opus_sources, pgo_mode,
-                          pgo_profile, profile_use_flags, updater_defines, xdk_headers)
+from .linux_build import (EXPAT_DIR, EXPAT_SOURCES, GAME_FLAGS, KCP_DIR, LINUX_PROFILE, LUA_DEFINES, LUA_DIR,
+                          LUA_SOURCES, MBEDTLS_DIR, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MONOCYPHER_DIR,
+                          MONOCYPHER_SOURCES, MUSL_MATH_DIR, NO_BUILTIN_WCS_FLAGS, THIRD_PARTY_INCLUDES, TOML_DIR,
+                          XDK_INCLUDE, ZLIB_DEFINES, ZLIB_DIR, ZLIB_SOURCES, compile_launcher, configuration_defines,
+                          game_defines_and_includes, game_sources, mbedtls_sources, miniupnpc_sources,
+                          musl_math_sources, opus_cflags, opus_sources, pgo_mode, pgo_profile, profile_use_flags,
+                          updater_defines, xdk_headers)
 from .embed_assets import hud_assets_build, hud_configure_inputs
 from .ninja_syntax import Writer
 from . import talking_timer_pack
@@ -499,6 +500,10 @@ def generate_android_build(n: Writer, sln: Any) -> None:
     ])
     for source in musl_math_sources():
         objects.append(guest_object(source, musl_math_cflags))
+    # sandboxed Lua 5.4.9 runtime with 5.3 back-compat (ce_lua.c)
+    lua_cflags = " ".join([guest_abi, "-std=gnu99", *LUA_DEFINES, f"-I{LUA_DIR}", "-w", profile_flags, *libc_includes])
+    for name in LUA_SOURCES:
+        objects.append(guest_object(LUA_DIR / name, lua_cflags))
     runtime_internal_cflags = " ".join([
         guest_abi, "-std=c99", "-ffreestanding", "-fno-common", "-D_XOPEN_SOURCE=700", "-D_GNU_SOURCE",
         f"-I{PORT_DIR}/guest/runtime", f"-I{PORT_DIR}/include",

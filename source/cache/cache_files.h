@@ -191,6 +191,14 @@ unsigned long tag_get_group_tag(long tag_index);
 /* port: whether size bytes at address lie in the tag cache the loaded map's
 tags are in: this build's, or a Custom Edition map's own */
 boolean cache_file_tag_cache_contains(void const *address, long size);
+/* port: read-only descriptor of the loaded tag space for sandboxed scripting */
+boolean cache_files_port_tag_space(
+	void **tag_cache_base,
+	unsigned long *tag_cache_size,
+	unsigned long *scenario_tag_index,
+	unsigned long *checksum,
+	void **tag_instances_out,
+	long *tag_count_out);
 
 /* ---------- prototypes/XBOX_TEXTURE_CACHE.C */
 

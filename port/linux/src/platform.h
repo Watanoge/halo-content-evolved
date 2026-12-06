@@ -40,6 +40,8 @@ when it is clicked) */
 void platform_open_url(const char *url);
 int platform_enum_host_files(const char *host_dir,
 	void (*callback)(const char *name, void *context), void *context);
+char *platform_read_host_file(const char *host_path, size_t max_bytes, size_t *out_size);
+void platform_free_host_buffer(void *buffer);
 void platform_translate_data_path(const char *xbox_path, char *host_path, unsigned long host_path_size);
 
 /* reports an SDK entry point the Linux port does not implement, once per
