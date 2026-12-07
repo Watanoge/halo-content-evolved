@@ -694,6 +694,8 @@ struct widget_instance;
 #include "mcc_menu_text.h" /* port: port/linux/game/mcc_menu_text.c */
 #include "mcc_maps.h" /* port: port/linux/game/mcc_maps.h */
 #include "yelo_maps.h"
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
+#include "spv3_maps.h" /* port: port/linux/game/spv3_maps.h */
 extern boolean custom_edition_cache_tags_loaded(void);
 /* port: port/linux/game/menu_functions.c: a text's colour in place of its
 own (the server browser's pings) */
@@ -3522,7 +3524,10 @@ static void event_handler_dispatch(
 	if (TEST_FLAG(handler->flags, _event_handler_run_scenario_script_bit) &&
 		handler->script[0])
 	{
-		if (!hs_evaluate_by_name(handler->script))
+		/* port: SPV3 co-op intercepts client loadouts & manual pause-menu checkpoints */
+		if (spv3_coop_client_handle_widget_script(handler->script))
+			close_all = TRUE;
+		else if (!hs_evaluate_by_name(handler->script))
 			error(_error_silent, "failed to run ui widget event script '%s'", handler->script);
 	}
 	if (TEST_FLAG(handler->flags, _event_handler_run_function_bit) &&
@@ -7746,6 +7751,11 @@ static void widget_instance_render_recursive(
 	if (mcc_picture_index != NONE || yelo_maps_is_display_index(frame_index))
 	{
 		frame_index = 13;
+		custom_edition_picture = NULL;
+	}
+	else if (spv3_maps_is_display_index(frame_index))
+	{
+		frame_index = spv3_maps_preview_frame(frame_index);
 		custom_edition_picture = NULL;
 	}
 	else

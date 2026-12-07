@@ -75,10 +75,32 @@ static struct
 	int has_bold;
 	int has_semi;
 	int has_display;
+	int has_spv3_light;
 	stbtt_fontinfo bold;
 	stbtt_fontinfo semi;
 	stbtt_fontinfo display;
+	stbtt_fontinfo spv3_light;
+	unsigned char *spv3_light_buf;
 } lp_fonts;
+
+struct lp_qtype_glyph
+{
+	short advance;
+	short bm_w;
+	short bm_h;
+	short ox;
+	short oy;
+	unsigned long px_off;
+};
+
+static struct
+{
+	int attempted;
+	int loaded;
+	struct lp_qtype_glyph glyphs[128];
+	unsigned char *pixels;
+	unsigned long pixels_size;
+} lp_qtype;
 
 static int lp_stricmp(const char *a, const char *b)
 {
@@ -107,6 +129,11 @@ static unsigned long rd_u32(const unsigned char *p)
 static unsigned short rd_u16(const unsigned char *p)
 {
 	return (unsigned short)((unsigned short)p[0] | ((unsigned short)p[1] << 8));
+}
+
+static short rd_s16(const unsigned char *p)
+{
+	return (short)rd_u16(p);
 }
 
 static unsigned char clamp_u8(int v)
@@ -197,6 +224,162 @@ static void lp_ensure_fonts(void)
 	{
 		lp_fonts.display = lp_fonts.bold;
 		lp_fonts.has_display = 1;
+	}
+#ifdef _WIN32
+	if (!lp_fonts.has_spv3_light)
+	{
+		static char const * const light_names[3] = { "segoeuisl.ttf", "segoeuil.ttf", "segoeui.ttf" };
+		char const *windir = getenv("WINDIR");
+		char path[512];
+		int fi;
+
+		if (!windir || !windir[0])
+			windir = "C:\\Windows";
+		for (fi = 0; fi < 3 && !lp_fonts.has_spv3_light; fi++)
+		{
+			FILE *ff;
+			long sz;
+			unsigned char *buf;
+
+			snprintf(path, sizeof(path), "%s\\Fonts\\%s", windir, light_names[fi]);
+			ff = fopen(path, "rb");
+			if (!ff)
+				continue;
+			fseek(ff, 0, SEEK_END);
+			sz = ftell(ff);
+			fseek(ff, 0, SEEK_SET);
+			if (sz > 0 && sz <= 16L * 1024L * 1024L)
+			{
+				buf = malloc((size_t)sz);
+				if (buf && fread(buf, 1, (size_t)sz, ff) == (size_t)sz &&
+					stbtt_InitFont(&lp_fonts.spv3_light, buf, stbtt_GetFontOffsetForIndex(buf, 0)))
+				{
+					lp_fonts.spv3_light_buf = buf;
+					lp_fonts.has_spv3_light = 1;
+				}
+				else
+				{
+					free(buf);
+				}
+			}
+			fclose(ff);
+		}
+	}
+#endif
+	if (!lp_fonts.has_spv3_light && lp_fonts.has_semi)
+	{
+		lp_fonts.spv3_light = lp_fonts.semi;
+		lp_fonts.has_spv3_light = 1;
+	}
+}
+
+static float lp_measure_text_xy(const stbtt_fontinfo *font, float px_h, float x_ratio,
+	float track, const char *text)
+{
+	float scale_y, scale_x;
+	float w = 0.0f;
+	int prev = 0;
+
+	if (!font || !text || !*text)
+		return 0.0f;
+	scale_y = stbtt_ScaleForPixelHeight(font, px_h);
+	scale_x = scale_y * x_ratio;
+	while (*text)
+	{
+		unsigned char c = (unsigned char)*text++;
+		int adv = 0, lsb = 0;
+
+		if (prev)
+			w += (float)stbtt_GetCodepointKernAdvance(font, prev, (int)c) * scale_x;
+		stbtt_GetCodepointHMetrics(font, (int)c, &adv, &lsb);
+		w += (float)adv * scale_x + track;
+		prev = (int)c;
+	}
+	return w > track ? w - track : w;
+}
+
+static void lp_draw_text_condensed(unsigned char *canvas, int cw, int ch,
+	const stbtt_fontinfo *font, float px_h, float x_ratio, float x, float y, float track,
+	int r, int g, int b, int a, int sh_dx, int sh_dy,
+	int sh_r, int sh_g, int sh_b, int shadow_a, const char *text)
+{
+	float scale_y, scale_x;
+	int ascent = 0, descent = 0, line_gap = 0;
+	float baseline;
+	float pen_x = x;
+	int prev = 0;
+
+	if (!font || !text || !*text)
+		return;
+	scale_y = stbtt_ScaleForPixelHeight(font, px_h);
+	scale_x = scale_y * x_ratio;
+	stbtt_GetFontVMetrics(font, &ascent, &descent, &line_gap);
+	baseline = y + (float)ascent * scale_y;
+
+	while (*text)
+	{
+		unsigned char c = (unsigned char)*text++;
+		int adv = 0, lsb = 0;
+		int gx0 = 0, gy0 = 0, gx1 = 0, gy1 = 0;
+		int gw, gh;
+		unsigned char *bmp;
+
+		if (prev)
+			pen_x += (float)stbtt_GetCodepointKernAdvance(font, prev, (int)c) * scale_x;
+		stbtt_GetCodepointHMetrics(font, (int)c, &adv, &lsb);
+		stbtt_GetCodepointBitmapBox(font, (int)c, scale_x, scale_y, &gx0, &gy0, &gx1, &gy1);
+		gw = gx1 - gx0;
+		gh = gy1 - gy0;
+		if (gw > 0 && gh > 0)
+		{
+			bmp = malloc((size_t)(gw * gh));
+			if (bmp)
+			{
+				int rx, ry;
+				int ox = (int)floorf(pen_x + (float)gx0);
+				int oy = (int)floorf(baseline + (float)gy0);
+
+				stbtt_MakeCodepointBitmap(font, bmp, gw, gh, gw, scale_x, scale_y, (int)c);
+				if (shadow_a > 0)
+				{
+					for (ry = 0; ry < gh; ry++)
+					{
+						int py = oy + ry + sh_dy;
+						if (py < 0 || py >= ch)
+							continue;
+						for (rx = 0; rx < gw; rx++)
+						{
+							int px = ox + rx + sh_dx;
+							int sa;
+							if (px < 0 || px >= cw)
+								continue;
+							sa = ((int)bmp[ry * gw + rx] * shadow_a) / 255;
+							if (sa > 0)
+								lp_blend_pixel(&canvas[(py * cw + px) * 4], sh_r, sh_g, sh_b, sa);
+						}
+					}
+				}
+				for (ry = 0; ry < gh; ry++)
+				{
+					int py = oy + ry;
+					if (py < 0 || py >= ch)
+						continue;
+					for (rx = 0; rx < gw; rx++)
+					{
+						int px = ox + rx;
+						int ga;
+						if (px < 0 || px >= cw)
+							continue;
+						ga = ((int)bmp[ry * gw + rx] * a) / 255;
+						if (ga > 0)
+							lp_blend_pixel(&canvas[(py * cw + px) * 4], r, g, b, ga);
+					}
+				}
+				free(bmp);
+			}
+		}
+		pen_x += (float)adv * scale_x + track;
+		prev = (int)c;
 	}
 }
 
@@ -1879,6 +2062,947 @@ static unsigned char *lp_render_footer_rgba(unsigned long *out_w, unsigned long 
 	return canvas;
 }
 
+static unsigned char *lp_render_spv3_mp_header_rgba(unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 1210, h = 118;
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	const char *text = "SPV3 CO-OP & FIREFIGHT";
+	int x, y;
+
+	if (!canvas)
+		return NULL;
+	lp_ensure_fonts();
+	if (lp_fonts.has_bold)
+	{
+		float fsz = 72.0f;
+		int pass;
+
+		for (pass = 0; pass < 2; pass++)
+		{
+			lp_draw_text_shadow(canvas, w, h, &lp_fonts.bold, fsz,
+				pass == 0 ? 74.0f : 72.0f, pass == 0 ? 28.0f : 26.0f, 2.2f,
+				pass == 0 ? 130 : 236, pass == 0 ? 210 : 248, pass == 0 ? 245 : 255,
+				pass == 0 ? 150 : 255, pass == 0 ? 210 : 175, text);
+		}
+	}
+	for (y = 104; y <= 107; y++)
+	{
+		for (x = 72; x < w - 120; x++)
+		{
+			float fade = (float)(w - 120 - x) / 260.0f;
+			int a;
+			if (fade > 1.0f) fade = 1.0f;
+			a = (int)((y == 105 || y == 106 ? 190.0f : 90.0f) * fade);
+			lp_blend_pixel(&canvas[(y * w + x) * 4], 130, 210, 245, a);
+		}
+	}
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static void lp_sample_bilinear(const unsigned char *img, unsigned long iw, unsigned long ih,
+	float u, float v, int out[4])
+{
+	float fx = u * (float)iw - 0.5f;
+	float fy = v * (float)ih - 0.5f;
+	int x0 = (int)floorf(fx);
+	int y0 = (int)floorf(fy);
+	float wx = fx - (float)x0;
+	float wy = fy - (float)y0;
+	int x1 = x0 + 1;
+	int y1 = y0 + 1;
+	int c;
+
+	if (x0 < 0) x0 = 0; if (x0 >= (int)iw) x0 = (int)iw - 1;
+	if (x1 < 0) x1 = 0; if (x1 >= (int)iw) x1 = (int)iw - 1;
+	if (y0 < 0) y0 = 0; if (y0 >= (int)ih) y0 = (int)ih - 1;
+	if (y1 < 0) y1 = 0; if (y1 >= (int)ih) y1 = (int)ih - 1;
+
+	for (c = 0; c < 4; c++)
+	{
+		float p00 = (float)img[(y0 * (int)iw + x0) * 4 + c];
+		float p10 = (float)img[(y0 * (int)iw + x1) * 4 + c];
+		float p01 = (float)img[(y1 * (int)iw + x0) * 4 + c];
+		float p11 = (float)img[(y1 * (int)iw + x1) * 4 + c];
+		float top = p00 + (p10 - p00) * wx;
+		float bot = p01 + (p11 - p01) * wx;
+		out[c] = (int)(top + (bot - top) * wy + 0.5f);
+	}
+}
+
+static unsigned char *lp_render_spv3_preview_card_rgba(
+	int w, int h, int pad, int pad_r, int rad,
+	int max_lw, int max_lh, int logo_lift, float font_px, int sub_y,
+	const char *sub, const char *data_root,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	const struct lp_rgba_image *bg;
+	const struct lp_rgba_image *logo;
+	int ix0 = pad, iy0 = pad, ix1 = w - 1 - pad_r, iy1 = h - 1 - pad;
+	int card_w = ix1 - ix0 + 1;
+	int x, y;
+
+	if (!canvas)
+		return NULL;
+	lp_ensure_fonts();
+	lp_ensure_title_sources(LP_CARD_SPV3, data_root);
+	bg = &lp_bg_cache[LP_CARD_SPV3];
+	logo = &lp_logo_cache[LP_CARD_SPV3];
+
+	for (y = 0; y < h; y++)
+	{
+		float ny = (float)(y - iy0) / (float)h;
+		for (x = 0; x < w; x++)
+		{
+			float nx = card_w > 0 ? (float)(x - ix0) / (float)card_w : (float)x / (float)w;
+			int r, g, b;
+			float vig;
+			int alpha = 255;
+
+			if (x < ix0 || x > ix1 || y < iy0 || y > iy1)
+			{
+				alpha = 0;
+			}
+			else
+			{
+				int dx = 0, dy = 0;
+				if (x < ix0 + rad) dx = (ix0 + rad) - x;
+				else if (x > ix1 - rad) dx = x - (ix1 - rad);
+				if (y < iy0 + rad) dy = (iy0 + rad) - y;
+				else if (y > iy1 - rad) dy = y - (iy1 - rad);
+				if (dx > 0 && dy > 0)
+				{
+					float dist = sqrtf((float)(dx * dx + dy * dy));
+					if (dist > (float)rad)
+						alpha = 0;
+					else if (dist > (float)rad - 1.5f)
+						alpha = (int)(((float)rad - dist) / 1.5f * 255.0f);
+				}
+			}
+			if (alpha <= 0)
+			{
+				canvas[(y * w + x) * 4 + 3] = 0;
+				continue;
+			}
+			if (bg && bg->pixels && bg->width > 4 && bg->height > 4)
+			{
+				int rgba[4];
+				float bu = 0.06f + nx * 0.88f;
+				float bv = 0.06f + ny * 0.88f;
+				lp_sample_bicubic(bg->pixels, bg->width, bg->height, bu, bv, rgba);
+				r = rgba[0]; g = rgba[1]; b = rgba[2];
+			}
+			else
+			{
+				r = (int)(26.0f + 36.0f * nx);
+				g = (int)(40.0f + 46.0f * (1.0f - ny));
+				b = (int)(56.0f + 56.0f * nx);
+			}
+			vig = 0.72f + 0.28f * (1.0f - fabsf(ny - 0.42f) * 1.4f);
+			if (ny > 0.65f)
+				vig *= 1.0f - (ny - 0.65f) * 1.3f;
+			if (vig < 0.30f) vig = 0.30f;
+			canvas[(y * w + x) * 4 + 0] = clamp_u8((int)((float)r * vig));
+			canvas[(y * w + x) * 4 + 1] = clamp_u8((int)((float)g * vig));
+			canvas[(y * w + x) * 4 + 2] = clamp_u8((int)((float)b * vig));
+			canvas[(y * w + x) * 4 + 3] = clamp_u8(alpha);
+		}
+	}
+
+	if (logo && logo->pixels && logo->width > 4 && logo->height > 4)
+	{
+		int dw = max_lw;
+		int dh = (int)((float)dw * (float)logo->height / (float)logo->width);
+		int ox, oy;
+
+		if (dh > max_lh)
+		{
+			dh = max_lh;
+			dw = (int)((float)dh * (float)logo->width / (float)logo->height);
+		}
+		ox = ix0 + (card_w - dw) / 2;
+		oy = (h - logo_lift - dh) / 2;
+		for (y = 0; y < dh; y++)
+		{
+			int py = oy + y;
+			float v = ((float)y + 0.5f) / (float)dh;
+			if (py < 0 || py >= h) continue;
+			for (x = 0; x < dw; x++)
+			{
+				int px = ox + x;
+				int rgba[4];
+				float u = ((float)x + 0.5f) / (float)dw;
+				if (px < 0 || px >= w) continue;
+				lp_sample_bicubic(logo->pixels, logo->width, logo->height, u, v, rgba);
+				if (rgba[3] > 2)
+					lp_blend_pixel(&canvas[(py * w + px) * 4], rgba[0], rgba[1], rgba[2], rgba[3]);
+			}
+		}
+	}
+
+	if (sub && lp_fonts.has_semi)
+	{
+		float sw = lp_measure_text(&lp_fonts.semi, font_px, 1.0f, sub);
+
+		lp_draw_text_shadow(canvas, w, h, &lp_fonts.semi, font_px,
+			(float)ix0 + (float)card_w * 0.5f - sw * 0.5f, (float)sub_y, 1.0f,
+			214, 240, 255, 245, 200, sub);
+	}
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static unsigned char *lp_render_spv3_mp_preview_rgba(int variant, const char *data_root,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const char *sub = variant == 1 ? "LOCAL NETWORK  |  2-128 PLAYERS" :
+		(variant == 2 ? "FIREFIGHT SURVIVAL  |  SHARED LIVES" : "CAMPAIGN CO-OP  |  FIREFIGHT CO-OP");
+	return lp_render_spv3_preview_card_rgba(614, 488, 6, 28, 14, 440, 224, 70, 23.0f, 488 - 54, sub, data_root, out_w, out_h);
+}
+
+static unsigned char *lp_render_spv3_map_preview_rgba(int variant, const char *data_root,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const char *sub = variant == 1 ? "FIREFIGHT CO-OP" : "CAMPAIGN CO-OP";
+	return lp_render_spv3_preview_card_rgba(280, 228, 3, 3, 10, 220, 116, 44, 18.0f, 228 - 28, sub, data_root, out_w, out_h);
+}
+
+static unsigned char *lp_render_spv3_mission_preview_rgba(int slot, const char *data_root,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 280, h = 228;
+	const int pad = 3, rad = 10;
+	int ix0 = pad, iy0 = pad, ix1 = w - 1 - pad, iy1 = h - 1 - pad;
+	int card_w = ix1 - ix0 + 1, card_h = iy1 - iy0 + 1;
+	char map_path[512];
+	const char *tag_name = NULL;
+	long tag_frame = 0;
+	unsigned char *src = NULL;
+	unsigned long sw = 0, sh = 0;
+	unsigned char *canvas;
+	float u0, u1, v0, v1, card_aspect, src_aspect;
+	float crop_u0, crop_u1, crop_v0, crop_v1, sub_w, sub_h;
+	int x, y;
+
+	if (slot >= 0 && slot <= 6)
+	{
+		tag_name = "ui\\shell\\spv3_ui\\missions";
+		tag_frame = slot;
+	}
+	else if (slot >= 7 && slot <= 14)
+	{
+		tag_name = "ui\\shell\\spv3_ui\\missions2";
+		tag_frame = slot - 7;
+	}
+	else if (slot >= 15 && slot <= 17)
+	{
+		tag_name = "ui\\shell\\spv3_ui\\missions_lum";
+		tag_frame = slot - 15;
+	}
+	else if (slot == 18 || slot == 19)
+	{
+		tag_name = "ui\\shell\\spv3_ui\\campaign\\location_desc_image2";
+		tag_frame = slot - 18;
+	}
+	if (tag_name && lp_resolve_spv3_ui_path(data_root, map_path, sizeof(map_path)))
+		src = lp_extract_cache_bitmap(map_path, tag_name, tag_frame, &sw, &sh);
+	if (!src || sw <= 4 || sh <= 4)
+	{
+		free(src);
+		return lp_render_spv3_map_preview_rgba(slot >= 18 ? 1 : 0, data_root, out_w, out_h);
+	}
+	canvas = calloc((size_t)(w * h * 4), 1);
+	if (!canvas)
+	{
+		free(src);
+		return lp_render_spv3_map_preview_rgba(slot >= 18 ? 1 : 0, data_root, out_w, out_h);
+	}
+	crop_u0 = 0.123f;
+	crop_u1 = 0.878f;
+	crop_v0 = slot >= 18 ? 0.215f : 0.165f;
+	crop_v1 = slot >= 18 ? 0.625f : 0.520f;
+	sub_w = (crop_u1 - crop_u0) * (float)sw;
+	sub_h = (crop_v1 - crop_v0) * (float)sh;
+	card_aspect = (float)card_w / (float)card_h;
+	src_aspect = sub_h > 0.0f ? sub_w / sub_h : 1.0f;
+	u0 = crop_u0; u1 = crop_u1; v0 = crop_v0; v1 = crop_v1;
+	if (src_aspect > card_aspect)
+	{
+		float keep = (crop_u1 - crop_u0) * (card_aspect / src_aspect);
+		float mid = (crop_u0 + crop_u1) * 0.5f;
+		u0 = mid - keep * 0.5f;
+		u1 = mid + keep * 0.5f;
+	}
+	else if (src_aspect < card_aspect)
+	{
+		float keep = (crop_v1 - crop_v0) * (src_aspect / card_aspect);
+		float mid = (crop_v0 + crop_v1) * 0.5f;
+		v0 = mid - keep * 0.5f;
+		v1 = mid + keep * 0.5f;
+	}
+	for (y = 0; y < h; y++)
+	{
+		float ny = card_h > 0 ? (float)(y - iy0) / (float)card_h : 0.0f;
+		float bv = v0 + ny * (v1 - v0);
+		for (x = 0; x < w; x++)
+		{
+			float nx = card_w > 0 ? (float)(x - ix0) / (float)card_w : 0.0f;
+			float bu = u0 + nx * (u1 - u0);
+			int alpha = 255;
+			int rgba[4];
+			float vig;
+
+			if (x < ix0 || x > ix1 || y < iy0 || y > iy1)
+			{
+				alpha = 0;
+			}
+			else
+			{
+				int dx = 0, dy = 0;
+				if (x < ix0 + rad) dx = (ix0 + rad) - x;
+				else if (x > ix1 - rad) dx = x - (ix1 - rad);
+				if (y < iy0 + rad) dy = (iy0 + rad) - y;
+				else if (y > iy1 - rad) dy = y - (iy1 - rad);
+				if (dx > 0 && dy > 0)
+				{
+					float dist = sqrtf((float)(dx * dx + dy * dy));
+					if (dist > (float)rad) alpha = 0;
+					else if (dist > (float)rad - 1.5f)
+						alpha = (int)(((float)rad - dist) / 1.5f * 255.0f);
+				}
+			}
+			if (alpha <= 0)
+			{
+				canvas[(y * w + x) * 4 + 3] = 0;
+				continue;
+			}
+			lp_sample_bicubic(src, sw, sh, bu, bv, rgba);
+			vig = 1.0f - 0.18f * (fabsf(nx - 0.5f) + fabsf(ny - 0.5f));
+			if (vig < 0.72f) vig = 0.72f;
+			canvas[(y * w + x) * 4 + 0] = clamp_u8((int)((float)rgba[0] * vig));
+			canvas[(y * w + x) * 4 + 1] = clamp_u8((int)((float)rgba[1] * vig));
+			canvas[(y * w + x) * 4 + 2] = clamp_u8((int)((float)rgba[2] * vig));
+			canvas[(y * w + x) * 4 + 3] = clamp_u8(alpha);
+		}
+	}
+	free(src);
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static unsigned char *lp_render_spv3_difficulty_preview_rgba(int diff_row, const char *data_root,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	static const char * const diff_tags[4] = {
+		"ui\\shell\\spv3_ui\\diff\\normal",
+		"ui\\shell\\spv3_ui\\diff\\heroic",
+		"ui\\shell\\spv3_ui\\diff\\legendary",
+		"ui\\shell\\spv3_ui\\diff\\noble"
+	};
+	static const char * const diff_labels[4] = { "NORMAL", "HEROIC", "LEGENDARY", "NOBLE" };
+	const int w = 280, h = 228;
+	const int pad = 3, rad = 10;
+	int ix0 = pad, iy0 = pad, ix1 = w - 1 - pad, iy1 = h - 1 - pad;
+	int card_w = ix1 - ix0 + 1, card_h = iy1 - iy0 + 1;
+	char map_path[512];
+	unsigned char *src = NULL;
+	unsigned long sw = 0, sh = 0;
+	unsigned char *canvas;
+	float u0, u1, v0, v1, crop_w, crop_h, card_aspect, src_aspect;
+	int x, y;
+
+	if (diff_row < 0 || diff_row > 3)
+		diff_row = 0;
+	if (lp_resolve_spv3_ui_path(data_root, map_path, sizeof(map_path)))
+		src = lp_extract_cache_bitmap(map_path, diff_tags[diff_row], 1, &sw, &sh);
+	if (!src || sw <= 64 || sh <= 300)
+	{
+		free(src);
+		canvas = calloc((size_t)(w * h * 4), 1);
+		if (!canvas)
+			return NULL;
+		for (y = iy0; y <= iy1; y++)
+		{
+			for (x = ix0; x <= ix1; x++)
+			{
+				unsigned char *p = &canvas[(y * w + x) * 4];
+				p[0] = 24; p[1] = 32; p[2] = 42; p[3] = 255;
+			}
+		}
+		lp_ensure_fonts();
+		if (lp_fonts.has_semi)
+		{
+			float tw = lp_measure_text(&lp_fonts.semi, 26.0f, 1.0f, diff_labels[diff_row]);
+			lp_draw_text_shadow(canvas, w, h, &lp_fonts.semi, 26.0f,
+				(float)w * 0.5f - tw * 0.5f, (float)h * 0.5f - 13.0f, 1.0f,
+				220, 238, 252, 255, 180, diff_labels[diff_row]);
+		}
+		*out_w = (unsigned long)w;
+		*out_h = (unsigned long)h;
+		return canvas;
+	}
+	canvas = calloc((size_t)(w * h * 4), 1);
+	if (!canvas)
+	{
+		free(src);
+		return NULL;
+	}
+	u0 = 26.0f / (float)sw;
+	u1 = (float)(sw - 26) / (float)sw;
+	v0 = 26.0f / (float)sh;
+	v1 = 296.0f / (float)sh;
+	crop_w = (u1 - u0) * (float)sw;
+	crop_h = (v1 - v0) * (float)sh;
+	card_aspect = (float)card_w / (float)card_h;
+	src_aspect = crop_h > 0.0f ? crop_w / crop_h : card_aspect;
+	if (src_aspect > card_aspect)
+	{
+		float keep = (u1 - u0) * (card_aspect / src_aspect);
+		float mid = (u0 + u1) * 0.5f;
+		u0 = mid - keep * 0.5f;
+		u1 = mid + keep * 0.5f;
+	}
+	else if (src_aspect < card_aspect)
+	{
+		float keep = (v1 - v0) * (src_aspect / card_aspect);
+		float mid = (v0 + v1) * 0.5f;
+		v0 = mid - keep * 0.5f;
+		v1 = mid + keep * 0.5f;
+	}
+	for (y = 0; y < h; y++)
+	{
+		float ny = card_h > 0 ? (float)(y - iy0) / (float)card_h : 0.0f;
+		float bv = v0 + ny * (v1 - v0);
+		for (x = 0; x < w; x++)
+		{
+			float nx = card_w > 0 ? (float)(x - ix0) / (float)card_w : 0.0f;
+			float bu = u0 + nx * (u1 - u0);
+			int alpha = 255;
+			int rgba[4];
+			int dr, dg, db;
+			int border;
+
+			if (x < ix0 || x > ix1 || y < iy0 || y > iy1)
+			{
+				alpha = 0;
+			}
+			else
+			{
+				int dx = 0, dy = 0;
+				if (x < ix0 + rad) dx = (ix0 + rad) - x;
+				else if (x > ix1 - rad) dx = x - (ix1 - rad);
+				if (y < iy0 + rad) dy = (iy0 + rad) - y;
+				else if (y > iy1 - rad) dy = y - (iy1 - rad);
+				if (dx > 0 && dy > 0)
+				{
+					float dist = sqrtf((float)(dx * dx + dy * dy));
+					if (dist > (float)rad) alpha = 0;
+					else if (dist > (float)rad - 1.5f)
+						alpha = (int)(((float)rad - dist) / 1.5f * 255.0f);
+				}
+			}
+			if (alpha <= 0)
+			{
+				canvas[(y * w + x) * 4 + 3] = 0;
+				continue;
+			}
+			lp_sample_bilinear(src, sw, sh, bu, bv, rgba);
+			dr = 18; dg = 24; db = 32;
+			if (rgba[3] > 0)
+			{
+				int sa = rgba[3];
+				int inv = 255 - sa;
+				dr = (rgba[0] * sa + dr * inv) / 255;
+				dg = (rgba[1] * sa + dg * inv) / 255;
+				db = (rgba[2] * sa + db * inv) / 255;
+			}
+			border = (x <= ix0 + 1 || x >= ix1 - 1 || y <= iy0 + 1 || y >= iy1 - 1);
+			if (border)
+			{
+				dr = (dr * 180 + 170 * 75) / 255;
+				dg = (dg * 180 + 200 * 75) / 255;
+				db = (db * 180 + 220 * 75) / 255;
+			}
+			canvas[(y * w + x) * 4 + 0] = clamp_u8(dr);
+			canvas[(y * w + x) * 4 + 1] = clamp_u8(dg);
+			canvas[(y * w + x) * 4 + 2] = clamp_u8(db);
+			canvas[(y * w + x) * 4 + 3] = clamp_u8(alpha);
+		}
+	}
+	free(src);
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static unsigned char *lp_render_spv3_menu_button_rgba(int focused,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 482, h = 68;
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	unsigned char *mask = calloc((size_t)(w * h * 4), 1);
+	unsigned char *tmp = calloc((size_t)(w * h), 1);
+	unsigned char *blur = calloc((size_t)(w * h), 1);
+	const char *label = "CO-OP / MULTIPLAYER";
+	const stbtt_fontinfo *font;
+	float px_h = 30.8f;
+	float x_ratio = 0.94f;
+	float track = 1.2f;
+	int radius = focused ? 2 : 1;
+	int x, y;
+
+	if (!canvas || !mask || !tmp || !blur)
+	{
+		free(canvas);
+		free(mask);
+		free(tmp);
+		free(blur);
+		return NULL;
+	}
+	lp_ensure_fonts();
+	font = lp_fonts.has_spv3_light ? &lp_fonts.spv3_light :
+		(lp_fonts.has_semi ? &lp_fonts.semi : (lp_fonts.has_bold ? &lp_fonts.bold : NULL));
+	if (font)
+	{
+		float tw = lp_measure_text_xy(font, px_h, x_ratio, track, label);
+		float tx = (float)w * 0.5f - tw * 0.5f;
+		float ty = 15.2f;
+
+		lp_draw_text_condensed(mask, w, h, font, px_h, x_ratio, tx, ty, track,
+			255, 255, 255, 255, 0, 0, 0, 0, 0, 0, label);
+		for (y = 0; y < h; y++)
+		{
+			for (x = 0; x < w; x++)
+			{
+				int dx, sum = 0, cnt = 0;
+				for (dx = -radius; dx <= radius; dx++)
+				{
+					int sx = x + dx;
+					if (sx >= 0 && sx < w)
+					{
+						sum += (int)mask[(y * w + sx) * 4 + 3];
+						cnt++;
+					}
+				}
+				tmp[y * w + x] = (unsigned char)(cnt > 0 ? sum / cnt : 0);
+			}
+		}
+		for (y = 0; y < h; y++)
+		{
+			for (x = 0; x < w; x++)
+			{
+				int dy, sum = 0, cnt = 0;
+				for (dy = -radius; dy <= radius; dy++)
+				{
+					int sy = y + dy;
+					if (sy >= 0 && sy < h)
+					{
+						sum += (int)tmp[sy * w + x];
+						cnt++;
+					}
+				}
+				blur[y * w + x] = (unsigned char)(cnt > 0 ? sum / cnt : 0);
+			}
+		}
+		for (y = 0; y < h; y++)
+		{
+			for (x = 0; x < w; x++)
+			{
+				int ba = (int)blur[y * w + x];
+				if (ba > 0)
+				{
+					int ga = focused ? (ba * 140) / 255 : (ba * 36) / 255;
+					if (focused)
+						lp_blend_pixel(&canvas[(y * w + x) * 4], 195, 232, 245, ga);
+					else
+						lp_blend_pixel(&canvas[(y * w + x) * 4], 220, 235, 245, ga);
+				}
+			}
+		}
+		lp_draw_text_condensed(canvas, w, h, font, px_h, x_ratio, tx, ty, track,
+			focused ? 255 : 225, focused ? 255 : 232, focused ? 255 : 240,
+			focused ? 255 : 210, 0, 0, 0, 0, 0, 0, label);
+	}
+	free(mask);
+	free(tmp);
+	free(blur);
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static unsigned char *lp_render_spv3_mm_bar_rgba(int row_idx,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 960, h = 560;
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	int cy = 40 + row_idx * 80;
+	int half_h = 36;
+	int y0 = cy - half_h;
+	int y1 = cy + half_h;
+	int x, y;
+
+	if (!canvas)
+		return NULL;
+	if (y0 < 0) y0 = 0;
+	if (y1 >= h) y1 = h - 1;
+	for (y = y0; y <= y1; y++)
+	{
+		float dy = fabsf((float)(y - cy)) / (float)half_h;
+		float vfade = 1.0f - dy * dy * 0.28f;
+		int border = (y <= y0 + 2 || y >= y1 - 2) ? 1 : 0;
+
+		for (x = 0; x < w; x++)
+		{
+			float hfade = 1.0f;
+			int edge = 200;
+			int alpha;
+
+			if (x < edge)
+			{
+				float t = (float)x / (float)edge;
+				hfade = t * t * (3.0f - 2.0f * t);
+			}
+			else if (x >= w - edge)
+			{
+				float t = (float)(w - 1 - x) / (float)edge;
+				hfade = t * t * (3.0f - 2.0f * t);
+			}
+			alpha = (int)((border ? 34.0f : 52.0f) * vfade * hfade);
+			if (alpha > 0)
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 228, 238, 248, clamp_u8(alpha));
+		}
+	}
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static int lp_load_spv3_qtype_font(const char *data_root)
+{
+	char map_path[512];
+	FILE *f;
+	unsigned char hdr[0x800];
+	unsigned long tag_off, meta_sz, first_va, cnt, delta, i;
+	unsigned char *meta;
+
+	if (lp_qtype.attempted)
+		return lp_qtype.loaded;
+	lp_qtype.attempted = 1;
+	if (!lp_resolve_spv3_ui_path(data_root, map_path, sizeof(map_path)))
+		return 0;
+	f = fopen(map_path, "rb");
+	if (!f)
+		return 0;
+	if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
+		(memcmp(hdr, "daeh", 4) != 0 && memcmp(hdr, "head", 4) != 0))
+	{
+		fclose(f);
+		return 0;
+	}
+	tag_off = rd_u32(hdr + 0x10);
+	meta_sz = rd_u32(hdr + 0x14);
+	if (meta_sz < 0x30 || meta_sz > 32UL * 1024UL * 1024UL)
+	{
+		fclose(f);
+		return 0;
+	}
+	meta = malloc(meta_sz);
+	if (!meta)
+	{
+		fclose(f);
+		return 0;
+	}
+	if (fseek(f, (long)tag_off, SEEK_SET) != 0 || fread(meta, 1, meta_sz, f) != meta_sz)
+	{
+		free(meta);
+		fclose(f);
+		return 0;
+	}
+	fclose(f);
+	first_va = rd_u32(meta + 0);
+	cnt = rd_u32(meta + 12);
+	if (cnt > 16384 || first_va < 0x28)
+	{
+		free(meta);
+		return 0;
+	}
+	delta = first_va - 0x28;
+	for (i = 0; i < cnt; i++)
+	{
+		unsigned long eo = 0x28 + i * 32;
+		const char *name;
+		unsigned long no, doff, ccnt, caddr, psz, paddr, k;
+
+		if (eo + 32 > meta_sz)
+			break;
+		if (memcmp(meta + eo, "tnof", 4) != 0)
+			continue;
+		no = rd_u32(meta + eo + 16);
+		doff = rd_u32(meta + eo + 20);
+		if (no < delta || doff < delta)
+			continue;
+		no -= delta;
+		doff -= delta;
+		if (no >= meta_sz || doff + 0x9C > meta_sz)
+			continue;
+		name = (const char *)(meta + no);
+		if (lp_stricmp(name, "ui\\qtype1") != 0)
+			continue;
+		ccnt = rd_u32(meta + doff + 0x7C);
+		caddr = rd_u32(meta + doff + 0x80);
+		psz = rd_u32(meta + doff + 0x88);
+		paddr = rd_u32(meta + doff + 0x94);
+		if (caddr < delta || paddr < delta || ccnt == 0 || ccnt > 4096 || psz == 0 || psz > 4UL * 1024UL * 1024UL)
+			break;
+		caddr -= delta;
+		paddr -= delta;
+		if (caddr + ccnt * 20 > meta_sz || paddr + psz > meta_sz)
+			break;
+		lp_qtype.pixels = malloc(psz);
+		if (!lp_qtype.pixels)
+			break;
+		memcpy(lp_qtype.pixels, meta + paddr, psz);
+		lp_qtype.pixels_size = psz;
+		for (k = 0; k < ccnt; k++)
+		{
+			const unsigned char *ce = meta + caddr + k * 20;
+			unsigned short ch = rd_u16(ce + 0);
+			if (ch < 128)
+			{
+				lp_qtype.glyphs[ch].advance = rd_s16(ce + 2);
+				lp_qtype.glyphs[ch].bm_w = rd_s16(ce + 4);
+				lp_qtype.glyphs[ch].bm_h = rd_s16(ce + 6);
+				lp_qtype.glyphs[ch].ox = rd_s16(ce + 8);
+				lp_qtype.glyphs[ch].oy = rd_s16(ce + 10);
+				lp_qtype.glyphs[ch].px_off = rd_u32(ce + 16);
+			}
+		}
+		lp_qtype.loaded = 1;
+		break;
+	}
+	free(meta);
+	return lp_qtype.loaded;
+}
+
+static void lp_draw_spv3_qtype_mask(unsigned char *mask, int w, int h, float tx, float baseline_y,
+	float scale_x, float scale_y, float track, float space_adv, const char *text)
+{
+	float pen_x = tx;
+	const char *p;
+
+	for (p = text; *p; p++)
+	{
+		unsigned char c = (unsigned char)*p;
+		const struct lp_qtype_glyph *g;
+
+		if (c >= 128)
+			continue;
+		g = &lp_qtype.glyphs[c];
+		if (c == ' ')
+		{
+			pen_x += space_adv;
+			continue;
+		}
+		if (g->bm_w > 0 && g->bm_h > 0 &&
+			g->px_off + (unsigned long)g->bm_w * (unsigned long)g->bm_h <= lp_qtype.pixels_size)
+		{
+			float gx0 = pen_x + (float)g->ox * scale_x;
+			float gy0 = baseline_y - (float)g->oy * scale_y;
+			float gw = (float)g->bm_w * scale_x;
+			float gh = (float)g->bm_h * scale_y;
+			int y_start = (int)floorf(gy0) - 1;
+			int y_end = (int)ceilf(gy0 + gh) + 1;
+			int x_start = (int)floorf(gx0) - 1;
+			int x_end = (int)ceilf(gx0 + gw) + 1;
+			int py, px;
+
+			if (y_start < 0) y_start = 0;
+			if (y_end >= h) y_end = h - 1;
+			if (x_start < 0) x_start = 0;
+			if (x_end >= w) x_end = w - 1;
+
+			for (py = y_start; py <= y_end; py++)
+			{
+				float sy = ((float)py + 0.5f - gy0) / scale_y - 0.5f;
+				int iy = (int)floorf(sy);
+				float fy = sy - (float)iy;
+
+				if (sy < -0.5f || sy > (float)g->bm_h - 0.5f)
+					continue;
+				for (px = x_start; px <= x_end; px++)
+				{
+					float sx = ((float)px + 0.5f - gx0) / scale_x - 0.5f;
+					int ix = (int)floorf(sx);
+					float fx = sx - (float)ix;
+					float v00, v10, v01, v11, val;
+					int iv;
+
+					if (sx < -0.5f || sx > (float)g->bm_w - 0.5f)
+						continue;
+					v00 = (ix >= 0 && ix < g->bm_w && iy >= 0 && iy < g->bm_h) ?
+						(float)lp_qtype.pixels[g->px_off + (unsigned long)(iy * g->bm_w + ix)] : 0.0f;
+					v10 = (ix + 1 >= 0 && ix + 1 < g->bm_w && iy >= 0 && iy < g->bm_h) ?
+						(float)lp_qtype.pixels[g->px_off + (unsigned long)(iy * g->bm_w + ix + 1)] : 0.0f;
+					v01 = (ix >= 0 && ix < g->bm_w && iy + 1 >= 0 && iy + 1 < g->bm_h) ?
+						(float)lp_qtype.pixels[g->px_off + (unsigned long)((iy + 1) * g->bm_w + ix)] : 0.0f;
+					v11 = (ix + 1 >= 0 && ix + 1 < g->bm_w && iy + 1 >= 0 && iy + 1 < g->bm_h) ?
+						(float)lp_qtype.pixels[g->px_off + (unsigned long)((iy + 1) * g->bm_w + ix + 1)] : 0.0f;
+					val = v00 * (1.0f - fx) * (1.0f - fy) + v10 * fx * (1.0f - fy) +
+						v01 * (1.0f - fx) * fy + v11 * fx * fy;
+					val *= (g->bm_w == 1 ? 1.45f : 1.18f);
+					iv = (int)(val + 0.5f);
+					if (iv > 255) iv = 255;
+					if (iv > (int)mask[py * w + px])
+						mask[py * w + px] = (unsigned char)iv;
+				}
+			}
+		}
+		pen_x += (float)g->advance * scale_x + track;
+	}
+}
+
+static unsigned char *lp_render_spv3_pause_button_rgba(const char *label, int focused,
+	const char *data_root, unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 554, h = 62;
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	int x, y;
+	unsigned char base_rgb = focused ? 254 : 206;
+
+	if (!canvas)
+		return NULL;
+	for (y = 0; y < h; y++)
+	{
+		for (x = 0; x < w; x++)
+		{
+			unsigned char *px = &canvas[(y * w + x) * 4];
+			px[0] = base_rgb;
+			px[1] = base_rgb;
+			px[2] = base_rgb;
+		}
+	}
+	if (focused)
+	{
+		for (y = 0; y < h; y++)
+		{
+			for (x = 0; x < 12; x++)
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 255, 255, 255, 255);
+			for (x = 20; x < w; x++)
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 254, 254, 254, 38);
+		}
+	}
+	if (label && *label)
+	{
+		unsigned char *mask = calloc((size_t)(w * h), 1);
+		unsigned char *tmp = focused ? calloc((size_t)(w * h), 1) : NULL;
+		unsigned char *blur = focused ? calloc((size_t)(w * h), 1) : NULL;
+
+		if (mask)
+		{
+			if (lp_load_spv3_qtype_font(data_root))
+			{
+				lp_draw_spv3_qtype_mask(mask, w, h, 42.0f, 39.5f, 1.56f, 1.60f, 1.8f, 12.0f, label);
+			}
+			else
+			{
+				const stbtt_fontinfo *font;
+				lp_ensure_fonts();
+				font = lp_fonts.has_spv3_light ? &lp_fonts.spv3_light :
+					(lp_fonts.has_semi ? &lp_fonts.semi : (lp_fonts.has_bold ? &lp_fonts.bold : NULL));
+				if (font)
+				{
+					unsigned char *rgba_tmp = calloc((size_t)(w * h * 4), 1);
+					if (rgba_tmp)
+					{
+						lp_draw_text_condensed(rgba_tmp, w, h, font, 22.0f, 1.22f, 42.0f, 20.0f, 2.0f,
+							255, 255, 255, 255, 0, 0, 0, 0, 0, 0, label);
+						for (y = 0; y < h; y++)
+						{
+							for (x = 0; x < w; x++)
+								mask[y * w + x] = rgba_tmp[(y * w + x) * 4 + 3];
+						}
+						free(rgba_tmp);
+					}
+				}
+			}
+
+			if (focused && tmp && blur)
+			{
+				int radius = 2;
+				for (y = 0; y < h; y++)
+				{
+					for (x = 0; x < w; x++)
+					{
+						int dx, sum = 0, cnt = 0;
+						for (dx = -radius; dx <= radius; dx++)
+						{
+							int sx = x + dx;
+							if (sx >= 0 && sx < w)
+							{
+								sum += (int)mask[y * w + sx];
+								cnt++;
+							}
+						}
+						tmp[y * w + x] = (unsigned char)(cnt > 0 ? sum / cnt : 0);
+					}
+				}
+				for (y = 0; y < h; y++)
+				{
+					for (x = 0; x < w; x++)
+					{
+						int dy, sum = 0, cnt = 0;
+						for (dy = -radius; dy <= radius; dy++)
+						{
+							int sy = y + dy;
+							if (sy >= 0 && sy < h)
+							{
+								sum += (int)tmp[sy * w + x];
+								cnt++;
+							}
+						}
+						blur[y * w + x] = (unsigned char)(cnt > 0 ? sum / cnt : 0);
+					}
+				}
+				for (y = 0; y < h; y++)
+				{
+					for (x = 0; x < w; x++)
+					{
+						int ba = (int)blur[y * w + x];
+						if (ba > 0)
+							lp_blend_pixel(&canvas[(y * w + x) * 4], 255, 255, 255, (ba * 115) / 255);
+					}
+				}
+			}
+
+			for (y = 0; y < h; y++)
+			{
+				for (x = 0; x < w; x++)
+				{
+					int ma = (int)mask[y * w + x];
+					if (ma > 0)
+					{
+						if (focused)
+							lp_blend_pixel(&canvas[(y * w + x) * 4], 245, 245, 245, ma);
+						else
+							lp_blend_pixel(&canvas[(y * w + x) * 4], 206, 206, 206, (ma * 166) / 255);
+					}
+				}
+			}
+		}
+		free(mask);
+		free(tmp);
+		free(blur);
+	}
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
 unsigned char *launchpad_art_render_rgba(const char *spec, const char *data_root,
 	unsigned long *out_w, unsigned long *out_h)
 {
@@ -1888,6 +3012,49 @@ unsigned char *launchpad_art_render_rgba(const char *spec, const char *data_root
 		return lp_render_header_rgba(out_w, out_h);
 	if (!strcmp(spec, "footer"))
 		return lp_render_footer_rgba(out_w, out_h);
+	if (!strcmp(spec, "spv3_mp_header"))
+		return lp_render_spv3_mp_header_rgba(out_w, out_h);
+	if (!strcmp(spec, "spv3_mp_preview"))
+		return lp_render_spv3_mp_preview_rgba(0, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_mp_preview_lan"))
+		return lp_render_spv3_mp_preview_rgba(1, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_mp_preview_coop"))
+		return lp_render_spv3_mp_preview_rgba(2, data_root, out_w, out_h);
+	if (!strncmp(spec, "spv3_mission_", 13))
+	{
+		char *endp = NULL;
+		long slot = strtol(spec + 13, &endp, 10);
+		if (endp && *endp == '\0' && slot >= 0 && slot < 20)
+			return lp_render_spv3_mission_preview_rgba((int)slot, data_root, out_w, out_h);
+	}
+	if (!strcmp(spec, "spv3_map_camp"))
+		return lp_render_spv3_map_preview_rgba(0, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_map_ff"))
+		return lp_render_spv3_map_preview_rgba(1, data_root, out_w, out_h);
+	if (!strncmp(spec, "spv3_diff_", 10) && spec[10] >= '0' && spec[10] <= '3' && spec[11] == '\0')
+		return lp_render_spv3_difficulty_preview_rgba((int)(spec[10] - '0'), data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_btn_mp_0"))
+		return lp_render_spv3_menu_button_rgba(0, out_w, out_h);
+	if (!strcmp(spec, "spv3_btn_mp_1"))
+		return lp_render_spv3_menu_button_rgba(1, out_w, out_h);
+	if (!strncmp(spec, "spv3_mm_bar_", 12) && spec[12] >= '0' && spec[12] <= '6' && spec[13] == '\0')
+		return lp_render_spv3_mm_bar_rgba((int)(spec[12] - '0'), out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_settings_0"))
+		return lp_render_spv3_pause_button_rgba("SETTINGS", 0, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_settings_1"))
+		return lp_render_spv3_pause_button_rgba("SETTINGS", 1, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_ff_on_0"))
+		return lp_render_spv3_pause_button_rgba("FRIENDLY FIRE ON", 0, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_ff_on_1"))
+		return lp_render_spv3_pause_button_rgba("FRIENDLY FIRE ON", 1, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_ff_off_0"))
+		return lp_render_spv3_pause_button_rgba("FRIENDLY FIRE OFF", 0, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_ff_off_1"))
+		return lp_render_spv3_pause_button_rgba("FRIENDLY FIRE OFF", 1, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_bar_0"))
+		return lp_render_spv3_pause_button_rgba(NULL, 0, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_pause_bar_1"))
+		return lp_render_spv3_pause_button_rgba(NULL, 1, data_root, out_w, out_h);
 	if (!strcmp(spec, "xbox_0"))
 		return lp_render_card_rgba(LP_CARD_XBOX, 0, data_root, out_w, out_h);
 	if (!strcmp(spec, "xbox_1"))

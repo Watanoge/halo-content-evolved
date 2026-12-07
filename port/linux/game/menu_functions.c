@@ -120,6 +120,8 @@ their handlers open opens.
 #include "../src/workshop_authors.h"
 #include "text_filter.h"
 #include "launchpad_mode.h"
+#include "spv3_coop.h"
+#include "spv3_maps.h"
 #include "../src/spv3_extractor.h"
 
 #include <stdio.h>
@@ -1564,9 +1566,32 @@ static boolean mcc_solo_back(struct widget_instance *list, boolean *widget_delet
 	return TRUE;
 }
 
+static short spv3_list_kind_current = 0;
+
+static boolean spv3_mode_active(void)
+{
+	return launchpad_active_title() == _launchpad_title_spv3;
+}
+
+static enum spv3_map_list_kind spv3_active_map_list_kind(short kind)
+{
+	return (kind & 1) ? _spv3_list_firefight : _spv3_list_campaign;
+}
+
+static void spv3_current_map_text(short map, wchar_t *text)
+{
+	wchar_t const *name = spv3_maps_name(
+		spv3_maps_display_index(spv3_active_map_list_kind(spv3_list_kind_current), map));
+
+	ustrncpy(text, name ? name : L"", ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
+}
+
 /* a map list's entries of a kind (the Map screen's difficulties aside) */
 static short map_kind_count(short kind, short multiplayer_map_count)
 {
+	if (spv3_mode_active())
+		return spv3_maps_count(spv3_active_map_list_kind(kind));
 	switch (kind)
 	{
 	case MAP_KIND_SINGLEPLAYER:
@@ -1592,6 +1617,8 @@ static short map_kind_count(short kind, short multiplayer_map_count)
 description (map_description_show) */
 static short map_kind_display_index(short kind, short entry)
 {
+	if (spv3_mode_active())
+		return spv3_maps_display_index(spv3_active_map_list_kind(kind), entry);
 	switch (kind)
 	{
 	case MAP_KIND_CUSTOM_SINGLEPLAYER:
@@ -1606,7 +1633,11 @@ static short map_kind_display_index(short kind, short entry)
 /* the level name of a Custom Edition kind's entry, or NULL */
 static char const *custom_map_level_name(short kind, short entry)
 {
-	return custom_edition_maps_level_name(map_kind_display_index(kind, entry));
+	short di = map_kind_display_index(kind, entry);
+
+	if (spv3_maps_is_display_index(di))
+		return spv3_maps_level_name(di);
+	return custom_edition_maps_level_name(di);
 }
 
 /* "initialize sp level list solo" starts on the level last played */
@@ -3937,6 +3968,8 @@ static void text_field_show(struct widget_instance *value, char const *text, boo
 
 /* ---- the menu */
 
+static short spv3_pending_mp_mode = 0;
+
 /* "mp type set mode": the item's (by its name) */
 static void multiplayer_mode_set(struct widget_instance *widget)
 {
@@ -3945,10 +3978,18 @@ static void multiplayer_mode_set(struct widget_instance *widget)
 	/* (an instance's name is cut to 31 characters:
 	"multiplayer_type_create_interne") */
 	multiplayer.mode =
-		strstr(name, "create_inter") ? _multiplayer_mode_host_internet :
+		(strstr(name, "create_inter") || (spv3_mode_active() && strstr(name, "coop_item"))) ?
+			_multiplayer_mode_host_internet :
 		strstr(name, "create_lan") ? _multiplayer_mode_host_lan :
 		strstr(name, "join_lan") ? _multiplayer_mode_lan :
 		strstr(name, "join_direct") ? _multiplayer_mode_direct_link : _multiplayer_mode_server_browser;
+	if (spv3_mode_active())
+	{
+		if (strstr(name, "create_lan"))
+			spv3_pending_mp_mode = 2;
+		else if (strstr(name, "create_inter"))
+			spv3_pending_mp_mode = 0;
+	}
 }
 
 /* player 1's profile for the controller's player in a network game */
@@ -3978,6 +4019,13 @@ static boolean multiplayer_host(struct widget_instance *widget, struct event_rec
 	return ui_widget_port_host(widget, event, widget_deleted);
 }
 
+static boolean spv3_coop_mp_open(struct widget_instance *widget, struct event_record *event, short controller,
+	boolean *widget_deleted)
+{
+	spv3_pending_mp_mode = 1;
+	return multiplayer_host(widget, event, controller, widget_deleted);
+}
+
 /* ---- the map list (the Map screen's): its chooser's SINGLEPLAYER levels,
 MULTIPLAYER maps, CUSTOM SINGLEPLAYER or CUSTOM MULTIPLAYER maps (the map
 lists', above). A level or Custom Edition campaign map chosen lists the
@@ -3995,6 +4043,7 @@ enum
 static struct
 {
 	short kind, step;
+	short spv3_filter; /* 0=campaign only, 1=firefight only, 2=both */
 	/* hosting over the network, which co-op needs */
 	boolean hosting;
 	/* the multiplayer maps (ui_widget_port_multiplayer_maps): the Xbox's,
@@ -4037,6 +4086,43 @@ static void map_difficulty_text(short difficulty, wchar_t *text)
 	string_get("pc\\main_menu\\player_profiles_select\\difficulty_names", difficulty, text);
 }
 
+static short spv3_difficulty_row_to_engine(short row)
+{
+	switch (row)
+	{
+	case 0: return 1; /* Normal */
+	case 1: return 2; /* Heroic */
+	case 2: return 3; /* Legendary */
+	case 3: return 0; /* Noble (uses Easy slot in SPV3) */
+	default: return 1;
+	}
+}
+
+static short spv3_difficulty_engine_to_row(short difficulty)
+{
+	switch (difficulty)
+	{
+	case 1: return 0; /* Normal */
+	case 2: return 1; /* Heroic */
+	case 3: return 2; /* Legendary */
+	case 0: return 3; /* Noble */
+	default: return 0;
+	}
+}
+
+static void spv3_difficulty_text(short row, wchar_t *text)
+{
+	static wchar_t const * const names[4] = { L"Normal", L"Heroic", L"Legendary", L"Noble" };
+	ustrncpy(text, names[PIN(row, 0, 3)], ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
+}
+
+static wchar_t const *spv3_engine_difficulty_label(short difficulty)
+{
+	static wchar_t const * const labels[4] = { L"Noble", L"Normal", L"Heroic", L"Legendary" };
+	return labels[PIN(difficulty, 0, 3)];
+}
+
 static struct
 {
 	short first, chosen, step, level;
@@ -4045,6 +4131,36 @@ static struct
 } mcc_host_list;
 
 static struct mcc_map_browser mcc_host_browsers[2];
+
+static void lobby_browser_reset_for_mode_switch(void);
+
+static struct
+{
+	short first, chosen, step, level;
+	boolean multiplayer_only;
+	boolean campaign;
+} yelo_host_list;
+
+static struct yelo_map_browser yelo_host_browsers[2];
+
+void spv3_menu_reset_for_mode_switch(void)
+{
+	csmemset(&map_list, 0, sizeof(map_list));
+	csmemset(&mcc_host_list, 0, sizeof(mcc_host_list));
+	csmemset(&yelo_solo_list, 0, sizeof(yelo_solo_list));
+	csmemset(yelo_solo_browsers, 0, sizeof(yelo_solo_browsers));
+	csmemset(&yelo_host_list, 0, sizeof(yelo_host_list));
+	csmemset(yelo_host_browsers, 0, sizeof(yelo_host_browsers));
+	spv3_list_kind_current = 0;
+	multiplayer.mode = 0;
+	multiplayer.game_count = 0;
+	multiplayer.game_chosen = 0;
+	multiplayer.lobby_first = 0;
+	multiplayer.cooperative_maximum_players_set = FALSE;
+	spv3_pending_mp_mode = 0;
+	lobby_browser_reset_for_mode_switch();
+	halo_menus_art_invalidate_themed();
+}
 
 static void mcc_host_map_text(short row, wchar_t *text)
 {
@@ -4108,15 +4224,6 @@ static boolean mcc_host_list_choose(struct widget_instance *list, boolean *widge
 	ui_play_audio_feedback_sound(SOUND_FORWARD);
 	return FALSE;
 }
-
-static struct
-{
-	short first, chosen, step, level;
-	boolean multiplayer_only;
-	boolean campaign;
-} yelo_host_list;
-
-static struct yelo_map_browser yelo_host_browsers[2];
 
 static void yelo_host_map_text(short row, wchar_t *text)
 {
@@ -4188,6 +4295,24 @@ static boolean map_list_initialize(struct widget_instance *list)
 	short mcc_kind = map_list.kind;
 
 	map_list.hosting = global_network_game_server_get() != NULL && !network_game_is_splitscreen_local();
+	if (spv3_mode_active())
+	{
+		short pending = spv3_pending_mp_mode;
+		struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+
+		spv3_maps_scan();
+		map_list.spv3_filter = (pending >= 0 && pending <= 2) ? pending : 0;
+		map_list.kind = (map_list.spv3_filter == 1) ? 1 : 0;
+		map_list.step = MAP_STEP_MAPS;
+		map_kind_set(list, map_list.kind);
+		map_step_open(list, MAP_STEP_MAPS, 0);
+		if (kind_row)
+			kind_row->visible = (map_list.spv3_filter == 2);
+		if (map_list.spv3_filter != 2 && focused_row(list) == 0)
+			focus_row(list, 1);
+		spv3_pending_mp_mode = 0;
+		return TRUE;
+	}
 	mcc_maps_rescan();
 	csmemset(&mcc_host_list, 0, sizeof(mcc_host_list));
 	mcc_host_list.multiplayer_only = !map_list.hosting;
@@ -4296,9 +4421,58 @@ static void map_screen_row_text(short entry, wchar_t *text)
 static void map_list_update(struct widget_instance *list)
 {
 	struct widget_instance *description = list->parameters.list.extended_description;
-	short kind = map_kind_shown(list, map_list.hosting, map_list.kind), count, entry;
-	short shown;
-	boolean own_screen = custom_edition_menu_widget(list) && !strcmp(list->name, "select_screen_list_template");
+	short kind, count, entry, shown;
+	boolean own_screen;
+
+	if (spv3_mode_active())
+	{
+		struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+		struct widget_instance *spinner = named(list, "list_item_0_map_kind_spinner", 0);
+		boolean locked = (map_list.spv3_filter != 2);
+
+		if (locked)
+		{
+			if (kind_row)
+				kind_row->visible = FALSE;
+			if (focused_row(list) == 0)
+				focus_row(list, 1);
+			kind = map_list.spv3_filter;
+		}
+		else
+		{
+			if (kind_row)
+				kind_row->visible = TRUE;
+			kind = spinner ? (short)(spinner->parameters.list.selected_index & 1) : (short)(map_list.kind & 1);
+		}
+		if (kind != map_list.kind)
+		{
+			map_list.kind = kind;
+			map_list.step = MAP_STEP_MAPS;
+			map_list.first = map_list.chosen = 0;
+		}
+		spv3_list_kind_current = kind;
+		count = map_step_count();
+		entry = map_kind_rows_update(list, &map_list.first, count,
+			map_list.step == MAP_STEP_DIFFICULTIES ? spv3_difficulty_text : spv3_current_map_text);
+		if (entry != NONE)
+			map_list.chosen = entry;
+		visible_set(named(description, "mp_map_right_item", 0), map_list.chosen < count);
+		shown = map_list.step == MAP_STEP_DIFFICULTIES ? map_list.level : map_list.chosen;
+		if (map_list.step == MAP_STEP_DIFFICULTIES)
+		{
+			map_description_show(description, NONE,
+				(short)(SPV3_DIFFICULTY_DISPLAY_BASE + PIN(map_list.chosen, 0, 3)));
+		}
+		else
+		{
+			map_description_show(description, NONE,
+				map_list.chosen < count ? map_kind_display_index(kind, shown) : NONE);
+		}
+		profile_name_show(description);
+		return;
+	}
+	kind = map_kind_shown(list, map_list.hosting, map_list.kind);
+	own_screen = custom_edition_menu_widget(list) && !strcmp(list->name, "select_screen_list_template");
 
 	if (own_screen)
 	{
@@ -4398,6 +4572,24 @@ static boolean map_list_choose(struct widget_instance *list, boolean *widget_del
 	map_list_update(list);
 	chosen = map_list.chosen;
 
+	if (spv3_mode_active())
+	{
+		if (chosen >= map_step_count())
+			return campaign_fail();
+		if (map_list.step == MAP_STEP_DIFFICULTIES)
+		{
+			char const *map_name = custom_map_level_name(map_list.kind, map_list.level);
+			short difficulty = spv3_difficulty_row_to_engine(chosen);
+
+			if (!ui_widget_port_cooperative_level_choose(map_name, difficulty))
+				return campaign_fail();
+			return ui_widget_port_open(list, SERVER_SETUP_NAME, widget_deleted);
+		}
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		map_list.level = chosen;
+		map_step_open(list, MAP_STEP_DIFFICULTIES, spv3_difficulty_engine_to_row(main_get_difficulty()));
+		return FALSE;
+	}
 	if (map_kind_mcc(map_list.kind))
 		return mcc_host_list_choose(list, widget_deleted);
 	if (map_kind_yelo(map_list.kind))
@@ -4519,6 +4711,108 @@ static short gametype_bank(long profile_index)
 	return GAMETYPE_BANK_STANDARD;
 }
 
+static boolean gametype_name_has_prefix_ci(wchar_t const *name, wchar_t const *prefix)
+{
+	size_t i;
+
+	if (!name || !prefix)
+		return FALSE;
+	for (i = 0; prefix[i] != 0; i++)
+	{
+		wchar_t a = name[i];
+		wchar_t b = prefix[i];
+		if (!a)
+			return FALSE;
+		if (a >= L'A' && a <= L'Z') a = (wchar_t)(a - L'A' + L'a');
+		if (b >= L'A' && b <= L'Z') b = (wchar_t)(b - L'A' + L'a');
+		if (a != b)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static boolean gametype_name_eq_ci(wchar_t const *a, wchar_t const *b)
+{
+	size_t i;
+
+	if (!a || !b)
+		return FALSE;
+	for (i = 0; a[i] != 0 && b[i] != 0; i++)
+	{
+		wchar_t ca = a[i];
+		wchar_t cb = b[i];
+		if (ca >= L'A' && ca <= L'Z') ca = (wchar_t)(ca - L'A' + L'a');
+		if (cb >= L'A' && cb <= L'Z') cb = (wchar_t)(cb - L'A' + L'a');
+		if (ca != cb)
+			return FALSE;
+	}
+	return a[i] == 0 && b[i] == 0;
+}
+
+static boolean spv3_gametype_allowed_for_active_mode(long profile_index)
+{
+	struct game_variant variant;
+	wchar_t name[MAX_GAMENAME];
+	boolean is_builtin = ((unsigned long)profile_index & PLAYLIST_READ_ONLY_BIT) != 0;
+
+	if (!playlist_profile_get(profile_index, &variant))
+		return FALSE;
+	if (!playlist_profile_get_display_name(profile_index, name))
+		name[0] = 0;
+	if (spv3_mode_active())
+	{
+		if (!is_builtin)
+		{
+			return gametype_name_has_prefix_ci(name, L"SPV3") ||
+				gametype_name_has_prefix_ci(name, L"[SPV3]");
+		}
+		return FALSE;
+	}
+	if (!is_builtin &&
+		(gametype_name_has_prefix_ci(name, L"[SPV3]") ||
+		gametype_name_has_prefix_ci(name, L"SPV3 ")))
+	{
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static short filter_gametypes_for_active_mode(long *indices, short count, short *last_io)
+{
+	boolean spv3 = spv3_mode_active();
+	long last_profile = (last_io && *last_io >= 0 && *last_io < count) ? indices[*last_io] : NONE;
+	short new_count = 0;
+	short new_last = 0;
+	short i;
+
+	for (i = 0; i < count; i++)
+	{
+		if (spv3_gametype_allowed_for_active_mode(indices[i]))
+		{
+			if (indices[i] == last_profile)
+				new_last = new_count;
+			indices[new_count++] = indices[i];
+		}
+	}
+	if (new_count == 0 && spv3)
+	{
+		for (i = 0; i < count; i++)
+		{
+			wchar_t name[MAX_GAMENAME];
+			if (playlist_profile_get_display_name(indices[i], name) && gametype_name_eq_ci(name, L"Slayer"))
+			{
+				indices[0] = indices[i];
+				new_count = 1;
+				new_last = 0;
+				break;
+			}
+		}
+	}
+	if (last_io)
+		*last_io = new_last;
+	return new_count;
+}
+
 static void gametype_bank_read(short bank)
 {
 	short index;
@@ -4527,8 +4821,23 @@ static void gametype_bank_read(short bank)
 	multiplayer.bank_count = 0;
 	for (index = 0; index < multiplayer.gametype_count; index++)
 	{
-		if (gametype_bank(multiplayer.gametypes[index]) == bank)
+		if (gametype_bank(multiplayer.gametypes[index]) == bank &&
+			spv3_gametype_allowed_for_active_mode(multiplayer.gametypes[index]))
 			multiplayer.bank[multiplayer.bank_count++] = index;
+	}
+	if (spv3_mode_active() && multiplayer.bank_count == 0 && bank == GAMETYPE_BANK_STANDARD)
+	{
+		for (index = 0; index < multiplayer.gametype_count; index++)
+		{
+			wchar_t name[MAX_GAMENAME];
+			if (gametype_bank(multiplayer.gametypes[index]) == bank &&
+				playlist_profile_get_display_name(multiplayer.gametypes[index], name) &&
+				gametype_name_eq_ci(name, L"Slayer"))
+			{
+				multiplayer.bank[multiplayer.bank_count++] = index;
+				break;
+			}
+		}
 	}
 	multiplayer.gametype_first = 0;
 	multiplayer.gametype_chosen = 0;
@@ -4692,6 +5001,8 @@ static boolean gametype_list_initialize(struct widget_instance *list)
 
 	multiplayer.gametype_count = ui_widget_port_gametypes(multiplayer.gametypes, MAXIMUM_GAMETYPES, &last);
 	gametype_bank_read(multiplayer.gametype_count ? gametype_bank(multiplayer.gametypes[last]) : GAMETYPE_BANK_STANDARD);
+	if (spv3_mode_active() && multiplayer.bank_count == 0)
+		gametype_bank_read(GAMETYPE_BANK_STANDARD);
 	for (index = 0; index < multiplayer.bank_count; index++)
 	{
 		if (multiplayer.bank[index] == last)
@@ -5310,7 +5621,8 @@ static void browser_games_read(void)
 			struct advertised_game *game = &games[index];
 
 			if (network_game_client_advertised_game_is_valid(game) && !advertised_in_progress(game) == (pass == 0) &&
-				game_from_peer(game) == (multiplayer.mode == _multiplayer_mode_direct_link))
+				game_from_peer(game) == (multiplayer.mode == _multiplayer_mode_direct_link) &&
+				(!game->map_name[0] || spv3_coop_is_spv3_map(game->map_name) == spv3_mode_active()))
 			{
 				multiplayer.games[multiplayer.game_count++] = game;
 			}
@@ -5560,11 +5872,30 @@ static byte advertised_game_kind(struct advertised_game *game)
 	return network_game_client_advertised_game_kind(global_network_game_client_get(), game);
 }
 
+static char const *browser_resolve_spv3_map(
+	char const *map,
+	char *resolved,
+	size_t size)
+{
+	if (!map || !map[0] || strchr(map, '\\') || strchr(map, '/'))
+		return map;
+	if (spv3_mode_active())
+	{
+		snprintf(resolved, size, SPV3_LEVEL_NAME_PREFIX "%s", map);
+		if (spv3_maps_find_display_index(resolved) != NONE ||
+			custom_edition_map_file_present(resolved))
+			return resolved;
+	}
+	return map;
+}
+
 /* a map's name as the menus show it (a campaign level's too, hosted as
 network co-op; its scenario's name, if not one of theirs), from its
 scenario's path or name */
 static void map_display_name(char const *map_name, wchar_t *text)
 {
+	char resolved_buf[128];
+	char const *resolved;
 	char const *const *names;
 	short index;
 	short count = xbox_multiplayer_map_count(ui_widget_port_multiplayer_maps(&names, NULL));
@@ -5600,6 +5931,20 @@ static void map_display_name(char const *map_name, wchar_t *text)
 		}
 		text[ROW_TEXT_LENGTH - 1] = 0;
 		return;
+	}
+
+	resolved = browser_resolve_spv3_map(map_name, resolved_buf, sizeof(resolved_buf));
+	if (spv3_coop_is_spv3_map(resolved))
+	{
+		short di = spv3_maps_find_display_index(resolved);
+		wchar_t const *name = di != NONE ? spv3_maps_name(di) : NULL;
+
+		if (name)
+		{
+			ustrncpy(text, name, ROW_TEXT_LENGTH - 1);
+			text[ROW_TEXT_LENGTH - 1] = 0;
+			return;
+		}
 	}
 
 	/* (a Custom Edition map's, if this machine has it: custom_edition_maps.c) */
@@ -5817,6 +6162,12 @@ static struct
 advertisement's flag, or its listing's (the lobby's line, lobby_update) */
 static boolean lobby_joined_dedicated;
 
+static void lobby_browser_reset_for_mode_switch(void)
+{
+	csmemset(&lobby_browser, 0, sizeof(lobby_browser));
+	lobby_joined_dedicated = FALSE;
+}
+
 static void lobby_dedicated_set(struct advertised_game *game, boolean listed)
 {
 	void *client = global_network_game_client_get();
@@ -5946,14 +6297,20 @@ name cleaned (player_name_clean), and a game whose name has nothing left
 that names it left out; returns how many are left */
 static short lobby_browser_valid_games(struct p2p_listing *games, short count)
 {
+	boolean spv3 = spv3_mode_active();
 	short read;
 	short written = 0;
 
 	for (read = 0; read < count; read++)
 	{
+		char resolved_buf[128];
+		char const *resolved_map;
 		wchar_t name[P2P_LISTING_NAME_SIZE + 1];
 		short index;
 
+		resolved_map = browser_resolve_spv3_map(games[read].map, resolved_buf, sizeof(resolved_buf));
+		if (games[read].map[0] && spv3_coop_is_spv3_map(resolved_map) != spv3)
+			continue;
 		text_to_wide(games[read].name, name, NUMBEROF(name));
 		if (!player_name_clean(name, NUMBEROF(name)))
 			continue;
@@ -5973,10 +6330,15 @@ Edition map it has not can be downloaded as it joins, if map downloads are
 on (its host shares it, as hosts do unless they turned it off) */
 static int lobby_browser_map_state(char const *map)
 {
+	char resolved_buf[128];
+	char const *resolved;
 	char const *const *names;
 	short index;
 	short count;
 
+	resolved = browser_resolve_spv3_map(map, resolved_buf, sizeof(resolved_buf));
+	if (spv3_coop_is_spv3_map(resolved))
+		return custom_edition_map_file_present(resolved) ? P2P_LOBBY_MAP_INSTALLED : P2P_LOBBY_MAP_MISSING;
 	if (custom_edition_level_name(map))
 	{
 		if (custom_edition_maps_display_index(map) != NONE)
@@ -7377,9 +7739,15 @@ static void lobby_map_show(struct widget_instance *description, char const *map_
 		if (!_stricmp(scenario_name(names[index]), scenario_name(map_name)))
 			map = index;
 	}
+	if (spv3_coop_is_spv3_map(map_name))
+	{
+		short di = spv3_maps_find_display_index(map_name);
+		if (di != NONE)
+			map = di;
+	}
 	/* (a Custom Edition map's picture and name, multiplayer or campaign, by
 	its display index, if this machine has it: custom_edition_maps.c) */
-	if (custom_edition_level_name(map_name) && custom_edition_maps_display_index(map_name) != NONE)
+	else if (custom_edition_level_name(map_name) && custom_edition_maps_display_index(map_name) != NONE)
 		map = custom_edition_maps_display_index(map_name);
 	/* (a network co-op game's level: its picture and name, sp_levels' and
 	map_list's, in the place of the map's) */
@@ -8118,6 +8486,7 @@ static void lobby_update(struct widget_instance *list)
 		countdown) */
 		wchar_t author[ROW_TEXT_LENGTH * 2];
 		boolean authored = lobby_author_line(game->map.name, author, NUMBEROF(author));
+		wchar_t const *mode_line = kind ? kind : engine_names[PIN(game->variant.game_engine_index, 0, 5)];
 
 		name[0] = 0;
 		if (dedicated)
@@ -8131,11 +8500,16 @@ static void lobby_update(struct widget_instance *list)
 			text_append(name, NUMBEROF(name), word);
 			text_append(name, NUMBEROF(name), L"\r\n");
 		}
+		if (!game->variant.game_engine_index && spv3_coop_is_spv3_map(game->map.name) &&
+			game->difficulty >= 0 && game->difficulty < 4)
+		{
+			mode_line = spv3_engine_difficulty_label(game->difficulty);
+		}
 		ustrncpy(gametype, game->variant.human_readable_game_description, NUMBEROF(gametype) - 1);
 		gametype[NUMBEROF(gametype) - 1] = 0;
 		usnprintf(text, NUMBEROF(text) - 1, L"%s%s%s%s\r\n%s\r\n%d of %d players\r\n%s%s", authored ? author : L"",
 			authored ? L"\r\n" : L"", name, gametype,
-			kind ? kind : engine_names[PIN(game->variant.game_engine_index, 0, 5)], lobby_player_count,
+			mode_line, lobby_player_count,
 			game->maximum_players, authored ? L"" : L"\r\n",
 			seconds > 0 ? L"Starting in:" : game->machine_count < 2 || dedicated ? L"Waiting for players" : L"");
 		text[NUMBEROF(text) - 1] = 0;
@@ -9371,6 +9745,7 @@ static void gametype_edit_read(void)
 	short last;
 
 	gametype_edit.count = ui_widget_port_gametypes(gametype_edit.gametypes, MAXIMUM_GAMETYPES, &last);
+	gametype_edit.count = filter_gametypes_for_active_mode(gametype_edit.gametypes, gametype_edit.count, &last);
 	gametype_edit.chosen = (short)MIN(gametype_edit.chosen, MAX(0, gametype_edit.count - 1));
 	gametype_edit.stale = FALSE;
 }
@@ -9382,6 +9757,7 @@ static boolean gametype_edit_list_initialize(struct widget_instance *list)
 
 	gametype_edit.setup = FALSE;
 	gametype_edit.count = ui_widget_port_gametypes(gametype_edit.gametypes, MAXIMUM_GAMETYPES, &last);
+	gametype_edit.count = filter_gametypes_for_active_mode(gametype_edit.gametypes, gametype_edit.count, &last);
 	gametype_edit.chosen = last;
 	gametype_edit.first = (short)MAX(0, MIN(last - GAMETYPE_EDIT_ROWS / 2, gametype_edit.count - GAMETYPE_EDIT_ROWS));
 	gametype_edit.stale = FALSE;
@@ -10406,6 +10782,10 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "join controller to mp game"))
 		{
 			return multiplayer_host(widget, event, controller, widget_deleted);
+		}
+		else if (!strcmp(name, "port spv3 coop mp"))
+		{
+			return spv3_coop_mp_open(widget, event, controller, widget_deleted);
 		}
 		else if (!strcmp(name, "mp level list initialize"))
 		{

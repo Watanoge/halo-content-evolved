@@ -125,6 +125,7 @@ index and tag, since the map placed them at the same index everywhere.
 #include "coop_spectate.h"
 #include "coop_sound_sync.h"
 #include "network_coop.h"
+#include "spv3_coop.h"
 #include "vehicle_riding.h"
 #include "network_distributed.h"
 #include "../src/server_events.h" /* port: port/linux/src/server_events.c */
@@ -1184,13 +1185,20 @@ static void host_send_object_looks(
 			continue;
 		if (host_sent_looks[absolute_index].object_index != iterator.index)
 		{
-			/* an object seen for the first time looks the same on every machine */
+			boolean initial_perm = (TEST_FLAG(_object_mask_biped, object->object.type) &&
+				object->object.region_permutations[0] != 0 &&
+				object->object.region_permutations[0] != (byte)NONE);
+
+			/* an object seen for the first time usually looks the same on every machine;
+			   however if a script already swapped its permutation on creation (e.g. SPV3
+			   armor permutation on spawn), send it immediately so clients match */
 			host_sent_looks[absolute_index].object_index = iterator.index;
-			host_sent_looks[absolute_index].changed = FALSE;
+			host_sent_looks[absolute_index].changed = initial_perm;
 			host_sent_looks[absolute_index].scale = object->object.scale;
 			csmemcpy(host_sent_looks[absolute_index].region_permutations, object->object.region_permutations,
 				sizeof(object->object.region_permutations));
-			continue;
+			if (!initial_perm)
+				continue;
 		}
 		changing = host_sent_looks[absolute_index].scale != object->object.scale ||
 			csmemcmp(host_sent_looks[absolute_index].region_permutations, object->object.region_permutations,
@@ -2874,7 +2882,21 @@ void network_coop_note_title(
 	short title_index,
 	real delay)
 {
-	struct distributed_coop_event *event = event_new(_coop_event_title);
+	struct scenario *scenario = global_scenario_try_and_get();
+	struct distributed_coop_event *event;
+
+	/* port: SPV3 BR firing mode HUD hints (br_1_shot / br_3_shot / sbr_*) are per-player
+	and must not be broadcast to remote co-op players */
+	if (scenario && VALID_INDEX(title_index, scenario->cutscene_chapter_titles.count))
+	{
+		byte const *title_bytes = (byte const *)tag_block_get_element_with_size(
+			&scenario->cutscene_chapter_titles, title_index, 0x60);
+		char const *title_name = title_bytes ? (char const *)(title_bytes + 4) : NULL;
+
+		if (title_name && (strncmp(title_name, "br_", 3) == 0 || strncmp(title_name, "sbr_", 4) == 0))
+			return;
+	}
+	event = event_new(_coop_event_title);
 
 	if (!event)
 		return;
@@ -3481,6 +3503,7 @@ void network_coop_host_tick(
 	host_send_hud_state();
 	host_send_broken_surfaces();
 	host_send_events();
+	spv3_coop_host_tick();
 }
 
 /* client, after each tick */

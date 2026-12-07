@@ -50,6 +50,8 @@ void launchpad_art_set_haloce_bitmap(int slot_kind, const unsigned char *data,
 	unsigned long size, unsigned long width, unsigned long height, int format, int swizzled);
 void launchpad_art_clear_cached_sources(void);
 void halo_menus_art_invalidate_launchpad(void);
+void halo_menus_art_invalidate_themed(void);
+int launchpad_is_spv3_theme_active(void);
 
 /* F9 / global return-to-Launchpad signal between platform and game loop. */
 void launchpad_request_return(void);

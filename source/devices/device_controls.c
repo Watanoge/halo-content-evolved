@@ -35,6 +35,7 @@ symbols in this file:
 #include "device_controls.h"
 #include "memory/data.h"
 #include "scenario/scenario_definitions.h"
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 /* ---------- constants */
 
@@ -140,6 +141,9 @@ void control_touched(
 {
 	struct control_datum *control= control_get(control_index);
 	struct control_definition *definition= control_definition_get(control->definition_index);
+
+	/* port: allow SPV3 co-op host/joiner armor ability pickup tracking */
+	spv3_coop_note_control_touched(control_index, unit_index);
 
 	if (definition->control.triggers_when == 0)
 		control_toggle(control_index);

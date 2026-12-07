@@ -107,6 +107,7 @@ symbols in this file:
 #include "object_lists.h"
 #include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "coop_scripts.h" /* port: port/linux/game/coop_scripts.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 /* ---------- constants */
 
@@ -216,11 +217,18 @@ boolean hs_trigger_volume_test_objects(
 	long reference_index;
 	long object_index;
 	boolean result;
+	short tested_count = 0;
+	boolean single_player_list = FALSE;
 
 	result = all;
 	object_index = object_list_get_first(object_list_index, &reference_index);
 	while (object_index != NONE)
 	{
+		tested_count++;
+		if (tested_count == 1 && player_index_from_unit_index(object_index) != NONE)
+			single_player_list = TRUE;
+		else
+			single_player_list = FALSE;
 		if (scenario_trigger_volume_test_object(
 			trigger_volume_index,
 			object_index))
@@ -240,6 +248,26 @@ boolean hs_trigger_volume_test_objects(
 		object_index = object_list_get_next(
 			object_list_index,
 			&reference_index);
+	}
+
+	/* port: SPV3 scripts test (volume_test_objects <vol> player0_global) rather than
+	(players); in co-op, check all living players so any player triggers progression. */
+	if (!result && !all && single_player_list && network_coop_active() &&
+		spv3_coop_is_spv3_map(NULL) && player_data)
+	{
+		struct data_iterator piter;
+		struct player_datum *pdatum;
+
+		data_iterator_new(&piter, player_data);
+		while ((pdatum = (struct player_datum *)data_iterator_next(&piter)) != NULL)
+		{
+			if (!pdatum->quit_out_of_game && pdatum->unit_index != NONE &&
+				scenario_trigger_volume_test_object(trigger_volume_index, pdatum->unit_index))
+			{
+				result = TRUE;
+				break;
+			}
+		}
 	}
 
 	/* port: only the volumes hs_debug_data has bits for (a script's index,

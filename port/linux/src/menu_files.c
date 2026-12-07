@@ -1103,6 +1103,89 @@ void halo_menus_art_forget(void)
 	memset(art_filter, 0, sizeof(art_filter));
 }
 
+static int menu_art_is_color_preserved(const char *png)
+{
+	if (!png)
+		return 1;
+	if (strncmp(png, "launchpad:", 10) == 0)
+		return 1;
+	if (strstr(png, "sp_levels") || strstr(png, "mp_map_grafix") ||
+		strstr(png, "color_picker") || strstr(png, "red_blue") ||
+		strstr(png, "difficulty"))
+	{
+		return 1;
+	}
+	return 0;
+}
+
+static void menu_art_apply_spv3_theme(unsigned char *pixels, unsigned long width, unsigned long height)
+{
+	unsigned long count = width * height;
+	unsigned long i;
+
+	if (!pixels)
+		return;
+	for (i = 0; i < count; i++)
+	{
+		unsigned char *p = pixels + i * 4;
+		unsigned int r = p[0], g = p[1], b = p[2], a = p[3];
+		float luma;
+		float tr, tg, tb;
+
+		if (a == 0)
+			continue;
+		/* Keep near-white typography/icons crisp; transform Halo blue chrome fills & outlines. */
+		if (b <= r + 12 && b <= g + 12 && r > 175 && g > 175 && b > 175)
+			continue;
+		luma = (0.2126f * (float)r + 0.7152f * (float)g + 0.0722f * (float)b) / 255.0f;
+		/* SPV3 smoked frosted slate-glass -> pale silver-ice border -> bright frost-white sheen */
+		if (luma < 0.25f)
+		{
+			float t = luma / 0.25f;
+			tr = 24.0f + t * 28.0f;
+			tg = 32.0f + t * 34.0f;
+			tb = 40.0f + t * 42.0f;
+		}
+		else if (luma < 0.65f)
+		{
+			float t = (luma - 0.25f) / 0.40f;
+			tr = 52.0f + t * 124.0f;
+			tg = 66.0f + t * 142.0f;
+			tb = 82.0f + t * 144.0f;
+		}
+		else
+		{
+			float t = (luma - 0.65f) / 0.35f;
+			tr = 176.0f + t * 72.0f;
+			tg = 208.0f + t * 44.0f;
+			tb = 226.0f + t * 29.0f;
+		}
+		p[0] = (unsigned char)(tr > 255.0f ? 255 : (tr < 0.0f ? 0 : tr));
+		p[1] = (unsigned char)(tg > 255.0f ? 255 : (tg < 0.0f ? 0 : tg));
+		p[2] = (unsigned char)(tb > 255.0f ? 255 : (tb < 0.0f ? 0 : tb));
+	}
+}
+
+void halo_menus_art_invalidate_themed(void)
+{
+	long index;
+
+	for (index = 0; index < art_count; index++)
+	{
+		if (art[index].png && strncmp(art[index].png, "launchpad:", 10) != 0)
+		{
+			if (art[index].texture)
+			{
+				xgpu_gl_texture_deleted(art[index].texture);
+				glDeleteTextures(1, &art[index].texture);
+				art[index].texture = 0;
+			}
+			art[index].failed = 0;
+			art[index].levels = 0;
+		}
+	}
+}
+
 void halo_menus_art_invalidate_launchpad(void)
 {
 	long index;
@@ -1149,8 +1232,21 @@ unsigned int menu_art_texture(unsigned long data, unsigned long *levels)
 		{
 			unsigned long size = 0;
 			const unsigned char *png = file_data(art[index].png, &size);
+			int spv3_theme = launchpad_is_spv3_theme_active();
 
-			art[index].texture = png ? hud_hires_png_texture(png, size, &art[index].levels) : 0;
+			if (png && spv3_theme && !menu_art_is_color_preserved(art[index].png))
+			{
+				unsigned long w = 0, h = 0;
+				unsigned char *rgba = hud_hires_png_decode(png, size, &w, &h);
+
+				if (rgba)
+				{
+					menu_art_apply_spv3_theme(rgba, w, h);
+					art[index].texture = hud_hires_rgba_texture(rgba, w, h, &art[index].levels);
+				}
+			}
+			if (!art[index].texture)
+				art[index].texture = png ? hud_hires_png_texture(png, size, &art[index].levels) : 0;
 		}
 		if (!art[index].texture)
 		{

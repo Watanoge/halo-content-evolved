@@ -236,6 +236,7 @@ symbols in this file:
 #include "units/unit_definitions.h"
 #include "units/units.h"
 #include "mcc_projectiles.h" /* port: port/linux/game/mcc_projectiles.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "bitmaps/bitmap_group.h"
@@ -1974,8 +1975,13 @@ static boolean weapon_trigger_can_fire_again(
 	fraction = TEST_FLAG(trigger_definition->flags, _weapon_trigger_analog_rate_of_fire_bit)
 		? weapon->weapon.primary_trigger
 		: trigger->rate_of_fire;
-	rate_of_fire = (trigger_definition->final_rate_of_fire - trigger_definition->initial_rate_of_fire) *
-		fraction + trigger_definition->initial_rate_of_fire;
+	{
+		real init_rof = trigger_definition->initial_rate_of_fire;
+		real final_rof = trigger_definition->final_rate_of_fire;
+
+		spv3_coop_weapon_br_override(weapon_index, trigger_index, &init_rof, &final_rof, NULL);
+		rate_of_fire = (final_rof - init_rof) * fraction + init_rof;
+	}
 	required_ticks = rate_of_fire > 0.0001f ? TICKS_PER_SECOND / rate_of_fire : 0.0f;
 
 	if (weapon_definition->weapon.age_rate_of_fire_penalty > 0.0f)
@@ -3049,17 +3055,22 @@ static void weapon_trigger_release_charge(
 	struct weapon_definition *weapon_definition= weapon_definition_get(weapon->definition_index);
 	struct weapon_trigger_definition *trigger_definition= TAG_BLOCK_GET_ELEMENT(&weapon_definition->weapon.triggers, trigger_index, struct weapon_trigger_definition);
 
-	if (trigger_definition->spew_time>0.0f)
 	{
-		weapon_trigger_change_state(weapon_index, trigger_index, _trigger_spewing, (short)(trigger_definition->spew_time*TICKS_PER_SECOND));
-	}
-	else
-	{
-		if (weapon_definition->weapon.triggers.count>1)
+		real spew_time = trigger_definition->spew_time;
+
+		spv3_coop_weapon_br_override(weapon_index, trigger_index, NULL, NULL, &spew_time);
+		if (spew_time>0.0f)
 		{
-			weapon_trigger_fire(weapon_index, 1);
+			weapon_trigger_change_state(weapon_index, trigger_index, _trigger_spewing, (short)(spew_time*TICKS_PER_SECOND));
 		}
-		weapon_trigger_recover(weapon_index, trigger_index);
+		else
+		{
+			if (weapon_definition->weapon.triggers.count>1)
+			{
+				weapon_trigger_fire(weapon_index, 1);
+			}
+			weapon_trigger_recover(weapon_index, trigger_index);
+		}
 	}
 
 	if (trigger)

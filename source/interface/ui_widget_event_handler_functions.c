@@ -933,6 +933,7 @@ symbols in this file:
 #include "text/unicode.h"
 #include "halo_menus.h" /* port: PC_MENU_FUNCTION_BASE */
 #include "mcc_ui.h" /* port: port/linux/game/mcc_ui.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 /* ---------- constants */
 
@@ -6137,8 +6138,10 @@ boolean ui_widget_port_cooperative_level_choose(
 	struct game_variant variant;
 
 	/* (a campaign level, or a Custom Edition campaign map's:
-	port/linux/game/custom_edition_maps.c) */
-	if (!server || !map_name || !custom_edition_maps_level_campaign(map_name))
+	port/linux/game/custom_edition_maps.c, or an SPV3 map's:
+	port/linux/game/spv3_coop.c) */
+	if (!server || !map_name || (!custom_edition_maps_level_campaign(map_name) &&
+		!spv3_coop_is_spv3_map(map_name)))
 		return FALSE;
 	csmemset(&variant, 0, sizeof(variant));
 	ustrncpy(variant.human_readable_game_description, L"Co-op",

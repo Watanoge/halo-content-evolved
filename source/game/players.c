@@ -284,6 +284,7 @@ symbols in this file:
 #include "units/vehicle_definitions.h"
 #include "units/vehicles.h"
 #include "mcc_seats.h" /* port: port/linux/game/mcc_seats.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 /* network_game_globals.c's */
 boolean network_game_distributed_client(void);
@@ -1351,7 +1352,7 @@ long find_best_starting_location_index(
 /* port: paints a network co-op player's unit in their profile colour. The
 campaign Spartan is always green because its tag fixes that colour, which
 overrides the colour the unit is created with; this replaces fixed colours. */
-static void players_coop_color_unit(
+void players_coop_color_unit(
 	long unit_index,
 	real_rgb_color const *color)
 {
@@ -2966,6 +2967,9 @@ static boolean players_respawn_network_coop(
 		a death is everyone else, and not someone still held for that opening */
 		if (player->unit_index != NONE || player->quit_out_of_game)
 			continue;
+		/* port: do not respawn players in SPV3 Firefight once Team Lives reach 0 */
+		if (!spv3_coop_player_may_respawn(iterator.datum_index))
+			continue;
 		if (first_spawn)
 		{
 			if (player->statistics.deaths != 0 || cinematic_in_progress() ||
@@ -3275,8 +3279,10 @@ static boolean players_coop_room_to_spawn(
 	while ((player = data_iterator_next(&iterator)) != NULL)
 	{
 		long since = players_coop_state.spawnable_since[DATUM_INDEX_TO_ABSOLUTE_INDEX(iterator.datum_index)];
+		/* port: SPV3 Firefight has no Pelican intro; spawn teammates 1s after controls unlock */
+		long disembark_ticks = spv3_coop_fast_spawn() ? TICKS_PER_SECOND : COOP_DISEMBARK_TICKS;
 
-		if (player_spawnable_beside(player) != NONE && since != 0 && game_time_get() + 1 - since >= COOP_DISEMBARK_TICKS)
+		if (player_spawnable_beside(player) != NONE && since != 0 && game_time_get() + 1 - since >= disembark_ticks)
 			return TRUE;
 	}
 
@@ -3391,6 +3397,9 @@ void players_respawn_at_checkpoint(
 		real_point3d const *position;
 
 		if (player->unit_index != NONE || player->quit_out_of_game)
+			continue;
+		/* port: do not respawn players in SPV3 Firefight once Team Lives reach 0 */
+		if (!spv3_coop_player_may_respawn(iterator.datum_index))
 			continue;
 		player_spawn(iterator.datum_index);
 		position = players_checkpoint_position(iterator.datum_index);
@@ -5080,7 +5089,7 @@ void players_update_before_game(
 						uses that group, the same rule as a death */
 						if (game_connection() != _game_connection_network_server)
 							player_spawn(iterator.datum_index);
-						else if (players_coop_may_spawn())
+						else if (players_coop_may_spawn() && spv3_coop_player_may_respawn(iterator.datum_index))
 						{
 							player_spawn(iterator.datum_index);
 							player_place_beside_teammate(iterator.datum_index);
@@ -5091,7 +5100,8 @@ void players_update_before_game(
 							players_respawn_network_coop(TRUE);
 						}
 					}
-					else if (!players_globals->all_dead)
+					else if (!players_globals->all_dead &&
+						spv3_coop_player_may_respawn(iterator.datum_index)) /* port: SPV3 Firefight shared Team Lives */
 						main_respawn(players_globals->respawn_failed);
 				}
 			}

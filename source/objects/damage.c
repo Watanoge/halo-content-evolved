@@ -142,6 +142,7 @@ symbols in this file:
 #include "mcc_damage.h" /* port: port/linux/game/mcc_damage.c */
 #include "mcc_ui_teams.h" /* port: port/linux/game/mcc_ui_teams.c */
 #include "server_team_switch.h" /* port: port/linux/game/server_team_switch.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 /* network_game_globals.c's */
 boolean network_game_distributed_client(void);
@@ -1139,6 +1140,16 @@ static void object_damage_aftermath(
 				damage->owner_team_index);
 			game_modes_kill_by_melee(FALSE);
 		}
+	}
+	else if (!game_engine_running() && !TEST_FLAG(damage->flags, _damage_no_statistics_bit))
+	{
+		/* port: track SPV3 co-op campaign & Firefight kills, assists, and deaths */
+		spv3_coop_record_damage(
+			object_index,
+			damage->owner_player_index,
+			damage->owner_team_index,
+			shield_damage + body_damage,
+			TEST_FLAG(being_damaged_flags, _object_being_damaged_body_depleted_bit));
 	}
 	else if (game_engine_can_score())
 	{

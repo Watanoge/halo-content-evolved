@@ -9,6 +9,7 @@ Strict C89 (gnu89) for compatibility across Windows, Linux, Android, and Web.
 #include "cseries.h"
 #include "main/main.h"
 #include "launchpad_mode.h"
+#include "spv3_coop.h"
 
 #include <string.h>
 
@@ -75,6 +76,11 @@ boolean launchpad_spv3_full_ui_active(void)
 	return !lp_at_screen && lp_active == _launchpad_title_spv3;
 }
 
+int launchpad_is_spv3_theme_active(void)
+{
+	return (launchpad_spv3_full_ui_active() || spv3_coop_is_spv3_map(NULL)) ? 1 : 0;
+}
+
 enum launchpad_title launchpad_active_title(void)
 {
 	launchpad_mode_initialize();
@@ -92,6 +98,7 @@ void launchpad_select_title(enum launchpad_title title)
 	}
 	lp_active = title;
 	lp_at_screen = FALSE;
+	spv3_menu_reset_for_mode_switch();
 	if (main_menu_is_active())
 		main_menu_unload();
 	main_goto_main_menu();
@@ -105,6 +112,7 @@ void launchpad_return_to_screen(void)
 	if (lp_at_screen && main_menu_is_active())
 		return;
 	lp_at_screen = TRUE;
+	spv3_menu_reset_for_mode_switch();
 	if (main_menu_is_active())
 		main_menu_unload();
 	main_goto_main_menu();

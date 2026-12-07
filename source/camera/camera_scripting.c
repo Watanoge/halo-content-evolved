@@ -50,6 +50,8 @@ symbols in this file:
 #include "scenario/scenario.h"
 #include "scenario/scenario_definitions.h"
 #include "tag_files/tag_groups.h"
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
+#include <string.h>
 
 /* ---------- constants */
 
@@ -288,6 +290,8 @@ void scripted_camera_set(
 		&global_scenario_get()->cutscene_camera_points,
 		camera_point_index,
 		struct scenario_cutscene_camera_point);
+	if (spv3_coop_suppress_dead_camera() && strstr(camera_point->name, "dead_biped") != NULL)
+		return;
 	camera_time = (short)transition_time / TICKS_PER_SECOND;
 	/* port: short cuts also need an explicit reset, before the observer moves */
 	if (camera_time <= 0)

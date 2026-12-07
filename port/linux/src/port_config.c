@@ -718,6 +718,8 @@ static const struct config_setting config_settings[] =
 		"Folder holding SPV3 .yelo maps and bitmaps.map/sounds.map/loc.map\n"
 		"(an extracted spv3_maps/ library or an existing SPV3 install); empty\n"
 		"looks in spv3_maps next to the data root." },
+	{ "spv3.firefight_lives", _config_integer, "10", "HALO_SPV3_FIREFIGHT_LIVES", _environment_value, _platform_all,
+		"Shared team lives pool in SPV3 Firefight co-op (0 = unlimited)." },
 	{ "paths.lua_scripts", _config_string, "\"\"", "HALO_LUA_SCRIPTS_PATH", _environment_value, _platform_desktop,
 		"Optional folder holding Lua scripts (scripts/global, scripts/map)." },
 	{ "game.mcc_campaigns", _config_boolean, "true", "HALO_MCC_CAMPAIGNS", _environment_value, _platform_all,

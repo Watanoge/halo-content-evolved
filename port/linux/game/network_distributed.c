@@ -93,6 +93,8 @@ machine (their datum identifiers need not be).
 #include "mcc_load_network.h"
 #include "network_afk.h"
 #include "network_map_vote.h"
+#include "opensauce_hs.h"
+#include "spv3_coop.h"
 #include "latency_meter.h"
 #include "profile_sections.h"
 #include "server_director.h"
@@ -6093,8 +6095,21 @@ void network_distributed_handle_message(
 	if (size < sizeof(header) || !game_in_progress())
 		return;
 	csmemcpy(&header, message, sizeof(header));
-	/* MCC messages never execute in an ordinary OpenCE session, even in a batch. */
-	if (header.type >= _distributed_message_mcc_grenades && !mcc_cache_tags_loaded())
+	/* MCC messages never execute in an ordinary OpenCE session, except:
+	   - _distributed_message_mcc_grenades (97) when OpenSauce 4-grenade SPV3 maps are loaded
+	   - _distributed_message_spv3_coop (108) / _request (109) strictly on SPV3 maps */
+	if (header.type == _distributed_message_spv3_coop ||
+		header.type == _distributed_message_spv3_coop_request)
+	{
+		if (!spv3_coop_is_spv3_map(NULL))
+			return;
+	}
+	else if (header.type == _distributed_message_mcc_grenades)
+	{
+		if (!mcc_cache_tags_loaded() && !opensauce_four_grenades_active())
+			return;
+	}
+	else if (header.type >= _distributed_message_mcc_grenades && !mcc_cache_tags_loaded())
 		return;
 	/* a tick's messages in one: each as if it came alone */
 	if (header.type == _distributed_message_batch)
@@ -6136,6 +6151,8 @@ void network_distributed_handle_message(
 	case _distributed_message_pings: entry_size = sizeof(struct distributed_player_ping); break;
 	case _distributed_message_mcc_grenades: entry_size = mcc_network_inventory_entry_size(); break;
 	case _distributed_message_mcc_campaign: entry_size = mcc_network_campaign_entry_size(); break;
+	case _distributed_message_spv3_coop: entry_size = spv3_coop_entry_size(); break;
+	case _distributed_message_spv3_coop_request: entry_size = spv3_coop_request_entry_size(); break;
 	case _distributed_message_mcc_game_speed:
 		/* A clock command is host-only and ordered, never accepted from datagrams. */
 		if (machine_index != NONE || network_connection_last_read_was_unreliable() ||
@@ -6225,6 +6242,7 @@ void network_distributed_handle_message(
 	case _distributed_message_votekick:
 	case _distributed_message_chat_up:
 	case _distributed_message_fire_origins:
+	case _distributed_message_spv3_coop_request:
 		if (machine_index == NONE || game_connection() != _game_connection_network_server)
 			return;
 		/* (heard from: the latency meter's connection problem) */
@@ -6370,6 +6388,12 @@ void network_distributed_handle_message(
 		break;
 	case _distributed_message_mcc_grenades:
 		mcc_network_handle_inventories(entries, header.count);
+		break;
+	case _distributed_message_spv3_coop:
+		spv3_coop_handle_message(entries, header.count);
+		break;
+	case _distributed_message_spv3_coop_request:
+		spv3_coop_handle_request(machine_index, entries, header.count);
 		break;
 	case _distributed_message_mcc_campaign:
 		mcc_network_handle_campaign(entries, header.count);

@@ -485,6 +485,7 @@ symbols in this file:
 #include "server_director.h" /* port: port/linux/game/server_director.c */
 #include "bots.h" /* port: port/linux/game/bots.c */
 #include "network_coop.h" /* port: port/linux/game/network_coop.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 /* port: internet play's Discord presence (port/linux/src/p2p.c), and the
 server browser's listing of a public game (p2p_lobby.c) */
@@ -1609,7 +1610,9 @@ static void network_game_server_list(
 	char gametype[NUMBEROF(game->variant.human_readable_game_description) + 1];
 	/* port: MCC metadata supplies only the browser's 32-character display label. */
 	char map_title[33];
-	char const *map_label = tag_name_strip_path(game->map.name);
+	/* port: preserve spv3_maps\ prefix within the 32-char browser listing field */
+	char const *map_label = (spv3_coop_is_spv3_map(game->map.name) && strlen(game->map.name) <= 32) ?
+		game->map.name : tag_name_strip_path(game->map.name);
 	wchar_t const *mcc_title = mcc_server_map_title(game->map.name);
 	boolean in_progress = state != _network_game_server_state_pregame || network_game_server_game_is_loading(server);
 	boolean open = state == _network_game_server_state_ingame ? network_game_server_accepts_late_joins(server) :
@@ -1622,9 +1625,13 @@ static void network_game_server_list(
 	if (!game->variant.game_engine_index && game->difficulty >= 0 && game->difficulty < 4)
 	{
 		static char const *const difficulty_names[] = { "Easy", "Normal", "Heroic", "Legendary" };
+		/* port: SPV3 uses Normal/Heroic/Legendary/Noble (Noble mapped to Easy slot 0) */
+		static char const *const spv3_difficulty_names[] = { "Noble", "Normal", "Heroic", "Legendary" };
+		char const *diff_label = spv3_coop_is_spv3_map(game->map.name) ?
+			spv3_difficulty_names[game->difficulty] : difficulty_names[game->difficulty];
 		size_t length = strlen(gametype);
 
-		snprintf(gametype + length, sizeof(gametype) - length, " %s", difficulty_names[game->difficulty]);
+		snprintf(gametype + length, sizeof(gametype) - length, " %s", diff_label);
 	}
 	/* port: numeric Workshop filenames retain their identity for joining;
 	 * the listing shows the authored title through its existing text field. */
@@ -3932,7 +3939,8 @@ void network_game_server_change_map_name(
 	server->game.map.name[NETWORK_GAME_MAP_NAME_LENGTH - 1] = 0;
 	/* port: a Custom Edition map by its own name, its version (its hash's)
 	telling which one it is (port/linux/game/map_share.c) */
-	map_share_level_name_choose(server->game.map.name, NETWORK_GAME_MAP_NAME_LENGTH);
+	if (!spv3_coop_is_spv3_map(server->game.map.name))
+		map_share_level_name_choose(server->game.map.name, NETWORK_GAME_MAP_NAME_LENGTH);
 	server->game.map.version = (long)cache_files_map_version(server->game.map.name);
 
 	if (!network_game_server_send_game_data_pregame(server))
@@ -4718,7 +4726,8 @@ static void network_game_server_cooperative_round(
 	csstrncpy(server->game.map.name, network_game_server_cooperative_next_map, sizeof(server->game.map.name) - 1);
 	server->game.map.name[sizeof(server->game.map.name) - 1] = 0;
 	/* port: by its own name, and its version (port/linux/game/map_share.c) */
-	map_share_level_name_choose(server->game.map.name, sizeof(server->game.map.name));
+	if (!spv3_coop_is_spv3_map(server->game.map.name))
+		map_share_level_name_choose(server->game.map.name, sizeof(server->game.map.name));
 	server->game.map.version = (long)cache_files_map_version(server->game.map.name);
 	main_set_multiplayer_map_name(server->game.map.name);
 	server->game.maximum_teams = 1;
