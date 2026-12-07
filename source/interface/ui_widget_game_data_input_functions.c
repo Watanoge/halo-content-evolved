@@ -777,7 +777,7 @@ void ui_widget_game_data_function_invoke(
 			return;
 		}
 		if (function == 46 && widget->parent && widget->parent->name &&
-			strcmp(widget->parent->name, "select_screen_list_template"))
+			!strcmp(widget->parent->name, "profile_edit_select_list"))
 		{
 			struct widget_instance *settings_list = widget->parent;
 
@@ -789,7 +789,8 @@ void ui_widget_game_data_function_invoke(
 			}
 			return;
 		}
-		if (function == 46 && widget->parent)
+		if (function == 46 && widget->parent && widget->parent->name &&
+			!strcmp(widget->parent->name, "select_screen_list_template"))
 		{
 			extern void pc_menu_map_list_update(struct widget_instance *list);
 			pc_menu_map_list_update(widget->parent);
@@ -811,23 +812,45 @@ static void widget_function_null(
 static void settings_menu_update_extended_description(
 	struct widget_instance *list_widget)
 {
-	struct ui_widget_definition *description_definition = ui_widget_definition_get(
-		list_widget->parameters.list.extended_description->definition_tag_index);
+	struct ui_widget_definition *description_definition;
 	struct widget_instance *description_picture;
 	struct widget_instance *description_text;
 	struct widget_instance *child;
 	short index;
 
-	match_vassert(
-		"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
-		0x12C,
-		list_widget->focused_child && list_widget->parameters.list.extended_description,
-		"invalid widget trying to update its extended list description");
-	match_vassert(
-		"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
-		0x12D,
-		description_definition->child_count == 2,
-		"this doesn't look like the settings select widget to me");
+	if (!list_widget || !list_widget->focused_child || !list_widget->parameters.list.extended_description)
+		return;
+	description_definition = ui_widget_definition_get(
+		list_widget->parameters.list.extended_description->definition_tag_index);
+	if (!description_definition || description_definition->child_count != 2)
+	{
+		index = ui_widget_port_list_index(list_widget);
+		if (index != NONE)
+		{
+			boolean set_picture = FALSE;
+			boolean set_text = FALSE;
+
+			for (child = list_widget->parameters.list.extended_description->child; child; child = child->next)
+			{
+				if (!set_picture && child->type == _ui_widget_type_bitmap)
+				{
+					child->animation.current_frame_index = index;
+					set_picture = TRUE;
+				}
+				else if (!set_text && child->type == _ui_widget_type_text_box)
+				{
+					long str_count = ui_widget_text_box_string_count(child->definition_tag_index);
+					short safe_index = index;
+
+					if (str_count > 0 && safe_index >= str_count)
+						safe_index = 0;
+					child->parameters.text_box.string_list_index = safe_index;
+					set_text = TRUE;
+				}
+			}
+		}
+		return;
+	}
 
 	description_picture = list_widget->parameters.list.extended_description->child;
 	description_text = description_picture->next;
@@ -945,10 +968,17 @@ static void multiplayer_type_menu_update_extended_description(
 
 	if (index != NONE)
 	{
-		list_widget->parameters.list.extended_description->child->
-			animation.current_frame_index = index;
-		list_widget->parameters.list.extended_description->child->next->
-			parameters.text_box.string_list_index = index;
+		struct widget_instance *desc_pic =
+			list_widget->parameters.list.extended_description->child;
+		struct widget_instance *desc_txt = desc_pic->next;
+		long str_count =
+			ui_widget_text_box_string_count(desc_txt->definition_tag_index);
+		short safe_index = index;
+
+		if (str_count > 0 && safe_index >= str_count)
+			safe_index = 0;
+		desc_pic->animation.current_frame_index = safe_index;
+		desc_txt->parameters.text_box.string_list_index = safe_index;
 	}
 	return;
 }

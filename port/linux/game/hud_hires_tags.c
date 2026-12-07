@@ -36,6 +36,7 @@ When the texture cannot be drawn, the sprites are drawn from their bitmap.
 #include "hud_hires_crosshairs.h"
 #include "controller_glyphs.h"
 #include "keyboard_glyphs.h"
+#include "launchpad_mode.h"
 #include "scenario/scenario_definitions.h"
 #include "cache/texture_cache.h"
 #ifdef HALO_ANDROID
@@ -480,6 +481,14 @@ static boolean ce_hud_buttons_stock(struct icon_hud_element_definition const *ic
 		{15,-6,-2,-5,0,0,11}, {16,-6,-2,-5,0,0,12}
 	};
 	if (!custom_edition_cache_tags_loaded()) return TRUE;
+	if (launchpad_is_spv3_theme_active())
+	{
+		if (button < 0 || button >= NUMBEROF(stock) ||
+			icon->sequence_index != stock[button][0] ||
+			icon->text_index != stock[button][6])
+			return FALSE;
+		return TRUE;
+	}
 	if (button < 0 || button >= NUMBEROF(stock) ||
 		icon->sequence_index != stock[button][0] || icon->width_offset != stock[button][1] ||
 		icon->offset.x != stock[button][2] || icon->offset.y != stock[button][3] ||
@@ -553,6 +562,7 @@ boolean hud_hires_button_draw(struct icon_hud_element_definition const *icon,
 	short style, slot;
 
 	if (!hud_globals || (!config_boolean("display.high_res_hud") &&
+		!launchpad_is_spv3_theme_active() &&
 		(!custom_edition_cache_tags_loaded() ||
 		custom_edition_cache_stock_tag(hud_globals->messaging.messaging_icons.index))))
 		return FALSE;

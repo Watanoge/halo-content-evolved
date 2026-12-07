@@ -336,12 +336,16 @@ static void motion_sensor_update(
 		three or four local players (split screen) wrote past both and into
 		stack_buffer ("corrupt stack at 0") */
 		short blip_counts[MAXIMUM_LOCAL_PLAYERS] = { 0 };
+		/* port: track each slot's squared distance and hostility so dense SPV3
+		battles keep the 16 closest/highest-priority blips instead of dropping
+		nearby enemies once the first 16 units in datum order fill the list. */
+		real blip_dist_sq[MAXIMUM_LOCAL_PLAYERS][MAXIMUM_MOTION_SENSOR_BLIPS] = { { 0.0f } };
+		boolean blip_is_enemy[MAXIMUM_LOCAL_PLAYERS][MAXIMUM_MOTION_SENSOR_BLIPS] = { { FALSE } };
 		short scan_players[MAXIMUM_LOCAL_PLAYERS];
 		short player_count = local_player_count();
 		short local_player_index = local_player_get_next(NONE);
 		struct object_iterator iter;
 		real_point3d camera_positions[MAXIMUM_LOCAL_PLAYERS];
-		boolean done = FALSE;
 		short player_scan_index;
 
 		for (player_scan_index = 0;
@@ -385,14 +389,13 @@ static void motion_sensor_update(
 		alike, each player's own pass keeps his friends: update_motion_sensor) */
 		game_engine_motion_sensor_viewer(NONE);
 		object_iterator_new(&iter, _object_mask_unit, TRUE);
-		while (object_iterator_next(&iter) && !done)
+		while (object_iterator_next(&iter))
 		{
 			if (should_track_object(iter.index) &&
 				should_draw_object(iter.index))
 			{
 				real_point3d center;
 				real object_radius;
-				short players_full = 0;
 
 				object_get_bounding_sphere(
 					iter.index,
@@ -413,61 +416,106 @@ static void motion_sensor_update(
 							local_player_get_player_index(scan_player_index))
 							->unit_index != NONE)
 					{
-						short blip_index = blip_counts[scan_player_index];
+						real_vector3d displacement;
+						real dist_sq;
+						real max_range_sq;
 
-						if (blip_index >= MAXIMUM_MOTION_SENSOR_BLIPS)
+						displacement.i =
+							center.x -
+							camera_positions[scan_player_index].x;
+						displacement.j =
+							center.y -
+							camera_positions[scan_player_index].y;
+						displacement.k =
+							center.z -
+							camera_positions[scan_player_index].z;
+
+						/* test the range before taking a blip slot in multiplayer
+						too: with the native builds' larger sessions, units out of
+						range would otherwise fill the slots (update_motion_sensor
+						only drops them later) and crowd nearby ones out. Like that
+						test, the multiplayer range ignores height. */
+						if (game_engine_running())
+							displacement.k = 0.0f;
+
+						dist_sq = magnitude_squared3d(&displacement);
+						max_range_sq =
+							hud_globals->defaults.motion_sensor_range *
+							hud_globals->defaults.motion_sensor_range;
+
+						if (dist_sq <= max_range_sq)
 						{
-							players_full++;
-						}
-						else
-						{
-							real_vector3d displacement;
+							struct motion_sensor_player *player =
+								&motion_sensor_globals->players[scan_player_index];
+							struct motion_sensor_datum *sensor =
+								&player->sensor_data[active_sensor_index];
+							short blip_index = blip_counts[scan_player_index];
+							struct motion_sensor_blip candidate;
+							boolean candidate_enemy;
 
-							displacement.i =
-								center.x -
-								camera_positions[scan_player_index].x;
-							displacement.j =
-								center.y -
-								camera_positions[scan_player_index].y;
-							displacement.k =
-								center.z -
-								camera_positions[scan_player_index].z;
+							motion_sensor_blip_set_type_and_size(
+								&candidate,
+								iter.index,
+								scan_player_index);
+							candidate_enemy =
+								candidate.type == _blip_type_enemy ||
+								candidate.type == _blip_type_vehicle_enemy;
 
-							/* test the range before taking a blip slot in multiplayer
-							too: with the native builds' larger sessions, units out of
-							range would otherwise fill the slots (update_motion_sensor
-							only drops them later) and crowd nearby ones out. Like that
-							test, the multiplayer range ignores height. */
-							if (game_engine_running())
-								displacement.k = 0.0f;
-
-							if (magnitude_squared3d(&displacement) <=
-								hud_globals->defaults.motion_sensor_range *
-									hud_globals->defaults.motion_sensor_range)
+							if (blip_index < MAXIMUM_MOTION_SENSOR_BLIPS)
 							{
-								struct motion_sensor_player *player =
-									&motion_sensor_globals->players[scan_player_index];
-								struct motion_sensor_datum *sensor =
-									&player->sensor_data[active_sensor_index];
-								struct motion_sensor_blip *blip =
-									&sensor->blips[blip_index];
-
-								motion_sensor_blip_set_type_and_size(
-									blip,
-									iter.index,
-									scan_player_index);
-
+								sensor->blips[blip_index] = candidate;
 								player->unit_indices[blip_index] = iter.index;
+								blip_dist_sq[scan_player_index][blip_index] = dist_sq;
+								blip_is_enemy[scan_player_index][blip_index] = candidate_enemy;
 								sensor->blip_count++;
 								blip_counts[scan_player_index] =
 									(short)(blip_index + 1);
 							}
+							else
+							{
+								/* Replace the lowest-priority / farthest non-self blip
+								when this unit has higher priority or is closer. */
+								short worst = NONE;
+								short k;
+
+								for (k = 0; k < MAXIMUM_MOTION_SENSOR_BLIPS; k++)
+								{
+									boolean k_self = sensor->blips[k].type == _blip_type_self;
+									boolean k_enemy = blip_is_enemy[scan_player_index][k];
+									boolean worst_enemy;
+
+									if (k_self)
+										continue;
+									if (worst == NONE)
+									{
+										worst = k;
+										continue;
+									}
+									worst_enemy = blip_is_enemy[scan_player_index][worst];
+									if (worst_enemy && !k_enemy)
+										worst = k;
+									else if (k_enemy == worst_enemy &&
+										blip_dist_sq[scan_player_index][k] >
+											blip_dist_sq[scan_player_index][worst])
+										worst = k;
+								}
+								if (worst != NONE && candidate.type != _blip_type_self)
+								{
+									boolean w_enemy = blip_is_enemy[scan_player_index][worst];
+									if ((candidate_enemy && !w_enemy) ||
+										(candidate_enemy == w_enemy &&
+											dist_sq < blip_dist_sq[scan_player_index][worst]))
+									{
+										sensor->blips[worst] = candidate;
+										player->unit_indices[worst] = iter.index;
+										blip_dist_sq[scan_player_index][worst] = dist_sq;
+										blip_is_enemy[scan_player_index][worst] = candidate_enemy;
+									}
+								}
+							}
 						}
 					}
 				}
-
-				if (players_full == player_count)
-					done = TRUE;
 			}
 		}
 	}

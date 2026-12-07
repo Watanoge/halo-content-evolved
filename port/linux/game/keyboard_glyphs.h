@@ -12,6 +12,7 @@ void keyboard_glyph_draw_compact(char const *label, union rectangle2d *cursor, u
 int keyboard_glyph_background(int symbol, float x, float y, float width, float height, unsigned long color);
 void keyboard_glyphs_dispose(void);
 int keyboard_hud_prompt(short local_player, short icon, union rectangle2d *cursor, unsigned long color);
+int keyboard_hud_prompt_spv3(short local_player, short icon, union rectangle2d *cursor, unsigned long color);
 int keyboard_hud_inline(short icon, union rectangle2d *cursor);
 void keyboard_score_hint(long player, wchar_t *text, long capacity);
 

@@ -2056,6 +2056,21 @@ boolean main_menu_is_active(
 	return we_are_at_the_main_menu;
 }
 
+long ui_widget_text_box_string_count(
+	long definition_tag_index)
+{
+	struct ui_widget_definition *definition;
+	struct string_list *str_list;
+
+	if (definition_tag_index == NONE)
+		return 0;
+	definition = ui_widget_definition_get(definition_tag_index);
+	if (!definition || definition->text_label_string_list.index == NONE)
+		return 0;
+	str_list = unicode_string_list_definition_get(definition->text_label_string_list.index);
+	return str_list ? str_list->strings.count : 0;
+}
+
 void ui_widget_load_progress_widget(
 	void)
 {
@@ -4965,7 +4980,10 @@ static boolean ui_network_server_hosting_cooperative(
 	struct network_game *game = network_game_get_game();
 
 	return global_network_game_server_get() && game && !game->variant.game_engine_index &&
-		custom_edition_maps_level_campaign(game->map.name);
+		(custom_edition_maps_level_campaign(game->map.name) ||
+		spv3_coop_is_spv3_map(game->map.name) ||
+		mcc_maps_level_campaign(game->map.name) ||
+		yelo_maps_level_campaign(game->map.name));
 }
 
 void network_game_server_start_now(struct network_game_server *server);

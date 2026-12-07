@@ -486,6 +486,8 @@ symbols in this file:
 #include "bots.h" /* port: port/linux/game/bots.c */
 #include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
+#include "launchpad_mode.h" /* port: port/linux/game/launchpad_mode.h */
+#include "spv3_maps.h" /* port: port/linux/game/spv3_maps.h */
 
 /* port: internet play's Discord presence (port/linux/src/p2p.c), and the
 server browser's listing of a public game (p2p_lobby.c) */
@@ -4936,11 +4938,32 @@ static boolean network_game_server_setup_game_from_playlist(
 	{
 		wchar_t machine_name[MAXIMUM_MACHINE_NAME_LENGTH] = L"<unknown>";
 
+		/* port: never inherit a non-SPV3 staged map while in SPV3 mode */
+		if (launchpad_is_spv3_theme_active() &&
+			(!server->game.map.name[0] || !spv3_coop_is_spv3_map(server->game.map.name)))
+		{
+			char const *fallback_map = NULL;
+			short di;
+
+			spv3_maps_scan();
+			di = spv3_maps_display_index(_spv3_list_campaign, 0);
+			if (di == NONE)
+				di = spv3_maps_display_index(_spv3_list_firefight, 0);
+			if (di != NONE)
+				fallback_map = spv3_maps_level_name(di);
+			if (fallback_map && fallback_map[0])
+			{
+				csstrncpy(server->game.map.name, fallback_map, sizeof(server->game.map.name) - 1);
+				server->game.map.name[sizeof(server->game.map.name) - 1] = '\0';
+			}
+		}
+
 		network_game_generate_local_machine_name(machine_name);
 		ustrncpy(server->game.name, machine_name, NETWORK_GAME_NAME_LENGTH - 1);
 		server->game.name[NETWORK_GAME_NAME_LENGTH - 1] = L'\0';
 		/* port: by its own name, and its version (port/linux/game/map_share.c) */
-		map_share_level_name_choose(server->game.map.name, sizeof(server->game.map.name));
+		if (!spv3_coop_is_spv3_map(server->game.map.name))
+			map_share_level_name_choose(server->game.map.name, sizeof(server->game.map.name));
 		server->game.map.version = (long)cache_files_map_version(server->game.map.name);
 		server->game.minimum_players = 2;
 		server->game.maximum_players = MAXIMUM_NETWORK_PLAYER_COUNT;

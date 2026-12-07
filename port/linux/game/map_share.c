@@ -66,6 +66,7 @@ what it says it has grows.
 #include "custom_edition_cache.h"
 #include "custom_edition_maps.h"
 #include "yelo_maps.h"
+#include "spv3_coop.h"
 #include "map_share.h"
 #include "mcc_share.h"
 #include "server_director.h"
@@ -1511,6 +1512,14 @@ boolean map_share_download_begin(
 		!config_boolean("network.map_download") || map_share_host() || !global_network_game_client_get() ||
 		!halo_custom_edition_tag_cache())
 	{
+		return FALSE;
+	}
+	if (spv3_coop_is_spv3_map(level_name))
+	{
+		csmemset(download, 0, sizeof(*download));
+		download->state = _download_failed;
+		snprintf(download->message, sizeof(download->message),
+			"Install SPV3 via the OpenCE Launchpad before joining SPV3 games.");
 		return FALSE;
 	}
 	if (download->state == _download_asking || download->state == _download_transferring)
@@ -3596,6 +3605,7 @@ static void host_request(
 	/* (the game's map alone, a Custom Edition map's, of the game's version
 	if it is asked for) */
 	if (!game || csstrcmp(game->map.name, request->level_name) || !custom_edition_level_name(request->level_name) ||
+		spv3_coop_is_spv3_map(request->level_name) ||
 		!custom_edition_map_file_path(request->level_name, path) ||
 		(TEST_FLAG(request->wanted, _map_share_file_map) && !game->map.version))
 	{

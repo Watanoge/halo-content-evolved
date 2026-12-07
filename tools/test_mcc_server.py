@@ -133,6 +133,7 @@ static int game_modes_kind(struct variant *v,int *o){(void)v;(void)o;return 0;}
 static char player_name_character_ascii(wchar_t c){return c>=32&&c<127?(char)c:'?';}
 static char const *tag_name_strip_path(char const *p){char const *s=strrchr(p,'\\');return s?s+1:p;}
 static wchar_t const *mcc_server_map_title(char const *p){return !strncmp(p,"mcc_maps\\",9)?title:NULL;}
+static boolean spv3_coop_is_spv3_map(char const *p){return !strncmp(p,"spv3_maps\\",10);}
 static void p2p_set_game_listing(char const *n,char const *m,char const *g,int e,int k,int o,int p,int t){
     (void)n;(void)g;(void)e;(void)k;(void)o;(void)p;(void)t;
     assert(strlen(m)<=32);strcpy(published,m);

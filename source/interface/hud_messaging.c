@@ -150,6 +150,8 @@ symbols in this file:
 #include "text/unicode.h"
 #include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "controller_remap.h" /* port: port/linux/game/controller_remap_game.c */
+#include "custom_edition_cache.h" /* port: scale CE/SPV3 high-res interface pickup icons */
+#include "launchpad_mode.h"
 
 #include <stddef.h>
 
@@ -161,7 +163,8 @@ enum
 	hud_number_group_tag = 'hud#',
 	NUMBER_OF_HUD_MESSAGING_DATUMS = 4,
 	NUMBER_OF_HUD_MESSAGES_PER_DATUM = 4,
-	MAXIMUM_HUD_STATE_MESSAGE_TEXT_LENGTH = 256
+	MAXIMUM_HUD_STATE_MESSAGE_TEXT_LENGTH = 256,
+	_hud_messaging_bitmap_group_type_interface_bitmaps = 4
 };
 
 enum hud_corner
@@ -562,16 +565,30 @@ static void render_state_bitmap(
 	if (bitmap && _texture_cache_bitmap_get_hardware_format(
 		(struct bitmap_data *)bitmap, FALSE, TRUE))
 	{
+		boolean is_interface_bitmap;
+		struct bitmap_group *bitmap_group;
+
 		if (mcc_hud_icon_draw(bitmap_group_index, bitmap, clip, cursor_bounds, color, icon, FALSE))
 			return;
 		/* port: retain MCC icon ownership before the high-resolution fallback. */
 		if (mcc_cache_tags_loaded() && hud_hires_button_draw(icon, cursor_bounds, color))
 			return;
+		bitmap_group = bitmap_group_index != NONE ? bitmap_group_get(bitmap_group_index) : NULL;
+		is_interface_bitmap = bitmap_group != NULL &&
+			bitmap_group->type == _hud_messaging_bitmap_group_type_interface_bitmaps;
 		bitmap = hud_hires_sprite_bitmap(bitmap, icon->sequence_index);
 		scale = local_player_count() > 1 ? 0.75f : 1.0f;
 		/* port: a Custom Edition map's Halo PC high resolution icons drawn
 		at their flags' scale, their offsets as they are */
-		bitmap_scale = scale*custom_edition_hud_bitmap_scale(bitmap_group_index);
+		{
+			real ce_scale = custom_edition_hud_bitmap_scale(bitmap_group_index);
+			bitmap_scale = scale * ce_scale;
+			if (is_interface_bitmap && !clip && bitmap->width >= 128 &&
+				custom_edition_cache_tags_loaded() && ce_scale == 1.0f)
+			{
+				bitmap_scale *= 0.5f;
+			}
+		}
 		point.x = (short)(icon->offset.x * scale + cursor_bounds->x0);
 		point.y = (short)(cursor_bounds->y1 - icon->offset.y * scale);
 		hud_draw_bitmap_direct(
@@ -582,13 +599,14 @@ static void render_state_bitmap(
 			bitmap_scale,
 			0.0f,
 			TEST_FLAG(icon->flags, _hud_icon_use_color_bit) ? icon->color : color,
-			FALSE);
+			is_interface_bitmap);
 		if (TEST_FLAG(icon->flags, _hud_icon_absolute_width_bit))
 			cursor_bounds->x0 = (short)(icon->width_offset * scale + point.x);
 		else if (clip)
 		{
 			cursor_bounds->x0 = (short)(
-				(clip->x1 - clip->x0) * bitmap->width * bitmap_scale + icon->width_offset * scale + point.x);
+				(clip->x1 - clip->x0) * (is_interface_bitmap ? 1.0f : (real)bitmap->width) *
+				bitmap_scale + icon->width_offset * scale + point.x);
 		}
 		else
 		{
@@ -1614,8 +1632,17 @@ void hud_messaging_update(
 							short icon_index = NONE;
 							/* port: resolve keyboard actions before controller translation loses
 							 * their meaning. The feature declines unsupported/custom icons. */
-							if (keyboard_hud_prompt(local_player_index, element->data, &line_cursor, pixel_color))
+							if (launchpad_is_spv3_theme_active())
+							{
+								if (keyboard_hud_prompt_spv3(
+									local_player_index, element->data, &line_cursor, pixel_color))
+									break;
+							}
+							else if (keyboard_hud_prompt(
+								local_player_index, element->data, &line_cursor, pixel_color))
+							{
 								break;
+							}
 
 							if (element->data > _icon_right_stick)
 							{
@@ -1752,7 +1779,8 @@ void hud_messaging_update(
 									&hud_globals->messaging.button_icons,
 									icon_index,
 									struct icon_hud_element_definition);
-								if (TEST_FLAG(icon->flags, _hud_icon_use_text_bit))
+								if (TEST_FLAG(icon->flags, _hud_icon_use_text_bit) &&
+									!(launchpad_is_spv3_theme_active() && icon_index >= 0 && icon_index < 6))
 								{
 									real_argb_color text_color;
 									wchar_t const *icon_text;

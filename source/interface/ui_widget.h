@@ -71,6 +71,7 @@ boolean ui_widget_port_mcc_multiplayer_map_choose(char const *level_name);
 boolean ui_widget_port_mcc_cooperative_level_choose(char const *level_name, short difficulty);
 boolean ui_widget_port_yelo_multiplayer_map_choose(char const *level_name);
 boolean ui_widget_port_yelo_cooperative_level_choose(char const *level_name, short difficulty);
+long ui_widget_text_box_string_count(long definition_tag_index);
 
 boolean event_controller_index_compatible_with_widget(
 	struct event_record const *event,

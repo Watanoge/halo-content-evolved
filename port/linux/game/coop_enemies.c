@@ -48,6 +48,7 @@ Only the host runs the AI, so all of this is the host's.
 
 #include "coop_enemies.h"
 #include "network_coop.h"
+#include "spv3_coop.h"
 
 #include <math.h>
 #include <string.h>
@@ -458,7 +459,11 @@ short coop_enemies_extra_count(
 		extra = ((long)count * coop_enemies.percent * (players - 1) + 50) / 100;
 		extra = MIN(extra, (long)count * (COOP_ENEMIES_MAXIMUM_GROWTH - 1));
 	}
-	room = MAXIMUM_ACTORS - COOP_ENEMIES_LEVEL_ACTORS - actor_data->actual_count;
+	{
+		long reserved_actors = spv3_coop_is_firefight_map(NULL) ? 320L : (long)COOP_ENEMIES_LEVEL_ACTORS;
+
+		room = MAXIMUM_ACTORS - reserved_actors - actor_data->actual_count;
+	}
 	return (short)PIN(extra, 0, MAX(room, 0));
 }
 

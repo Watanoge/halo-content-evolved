@@ -5192,6 +5192,8 @@ ui_widget_port_cooperative_level_choose). A Custom Edition map this machine
 has not is taken to be one: co-op is the only game with no game engine. */
 static boolean game_cooperative(struct network_game const *game)
 {
+	if (game && spv3_coop_is_spv3_map(game->map.name))
+		return !game->variant.game_engine_index;
 	if (game && mcc_level_name(game->map.name))
 		return !game->variant.game_engine_index &&
 			(mcc_maps_level_campaign(game->map.name) || mcc_maps_find(game->map.name) == NONE);
