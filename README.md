@@ -20,17 +20,57 @@ The game runs natively on **Windows, Linux, Android** and in the **web browser**
 <img width="1284" height="1007" alt="The game running on Windows" src="https://github.com/user-attachments/assets/0a4412e1-f6d3-48ed-8e17-0a374c2122f1" />
 <p align="center"><em>OpenCE running on Windows (release build)</em></p>
 
+## OpenCE Launcher (`main` branch)
+
+This repository holds the full build (`main`) and cleanly stacked pull-request stages (`PR1`–`PR5`) on top of upstream OpenCE `testing` (`3e7c242b`):
+
+1. **Unified Launchpad & Pre-Engine Content Setup (`PR1-launchpad`)**
+   - **Zero-data first launch (no map files required to open the Launchpad):** When launched on desktop without `maps/`, OpenCE opens a procedural SDL3 Launchpad before initializing the Halo engine — no `.map` files or committed binary images are required to render the UI or run setup.
+   - **High-resolution map banners & SPV3 branding:** Choose between **Original Xbox**, **OpenCE**, and **Halo SPV3** with matched typography, high-resolution `ui.map`/`ui.yelo` banner textures (`halo outer ring`, `galaxy`, and frame-cropped `a30_1`/`b30_1`), right-side SPV3 Co-op & Firefight branding, procedural fallbacks when data is missing, and clean returning via the **3-way Quit modal** (**Return to Launchpad**, **Quit to Desktop**, **Cancel**).
+   - **Focused Installers vs Content Setup:** Clicking an uninstalled **SPV3** card opens a dedicated centered SPV3 Installer (`SPV3 .ZIP`, `SPV3 FOLDER`, `BACK` evenly spaced, `EXTRACT` locked until staged and turning into solo `CANCEL` during extraction); **Content Setup** provides clean 2-click **Delete Xbox** and **Delete SPV3** management plus centered **BACK**.
+
+2. **Native OpenSauce (`.yelo`) Loader, Runtime & Renderer (`PR2-yelo-opensauce-loader`)**
+   - Loads prefix-free `.yelo` and OpenSauce cache files directly in `custom_maps/`, `yelo_maps/` (`paths.yelo_maps`, including package subfolders and OpenSauce `<mod>_bitmaps.map` / `<mod>_sounds.map` / `<mod>_loc.map` resource fallbacks), and `spv3_maps/` (`paths.spv3`).
+   - Adds **YELO SINGLEPLAYER** and **YELO MULTIPLAYER** tabs with package subfolder browsing to OpenCE singleplayer, multiplayer create-game, server rotation, map sharing, and co-op menus (OpenCE mode only).
+   - Provides 64 MiB tag cache backing, 64-bit resource extent tokens, 4-grenade map support, OpenSauce HS globals/functions (`opensauce_hs`), BSP sets (`opensauce_bsp_sets`), object/shader transforms (`opensauce_transforms`), direct GPU-upload OpenSauce texture caching, and OpenGL/GLES VISR, thermal, reflex, and sprint post-processing.
+   - Fixes custom bitmap `ce_linear` UV scaling and negative UI widget bounds clipping so SPV3's native main menu renders visibly and responds accurately to mouse input.
+
+3. **Sandboxed Dual Lua 5.4.9 (`LUA_COMPAT_5_3`) Scripting (`PR3-ce-opence-lua`)**
+   - Runs both **legacy Chimera/SPV3 Lua scripts** (through a bounded virtual-address translation layer `ce_lua_vmem` with no raw RAM pointer access) and a **modern portable `opence.*` API** across Windows, Linux, Android, and WebAssembly.
+   - Enforces per-VM 16 MiB memory and 250k instruction limits, sandboxed `io`/`os` stubs, downloaded-map write restrictions, and repeated callback error suppression. See [docs/lua_scripting.md](docs/lua_scripting.md).
+
+4. **SPV3 Campaign Co-op, Firefight & Native Menu Integration (`PR4-spv3-coop`)**
+   - **SPV3 Campaign Co-op & 4-Arena Firefight:** Dedicated `spv3_coop` runtime with campaign/Firefight team synchronization, loadout & armor ability replication, shared Firefight team lives (`spv3.firefight_lives`), spectating, and ranked co-op scoreboard rows.
+   - **Isolated SPV3 Browser & Additive Netcode:** Dedicated SPV3 mission & Firefight catalog (`spv3_maps`), Noble/Normal/Heroic/Legendary difficulty mapping, SPV3 lobby filtering, and additive distributed packets (`108`/`109`) preserving wire compatibility for vanilla OpenCE.
+   - **Native SPV3 Menu, HUD & Pause Fixes:** Injects the **Multiplayer** entry point and clean Co-op/Firefight preview art directly into SPV3's native `ui.yelo`, orders `FIREFIGHT CO-OP` directly under `CAMPAIGN CO-OP` above `LAN CO-OP`, fixes SPV3 Campaign/Firefight/Customization/Skulls submenu crashes, restores weapon pickup prompts (`[E]`/controller) and item icons, fixes SPV3 motion sensor sweep & host map-share safety, and wires Settings/Return to Launchpad/Friendly Fire into pause menus.
+
+5. **Native SPV3 Settings UI & Cross-Platform GLSL Post-Processing (`PR5-spv3-settings`)**
+   - **Native SPV3 Settings & Persistence:** Opens SPV3's glassmorphic `player_profile_edit_screen` directly from the main menu with full Video (`SPV3 GRAPHICS:` + `COLOR & ADVANCED:`), Audio, Controls, Mouse, Gamepad, and Network settings synced to `[spv3]` in `config.toml`, plus persistent SPV3 Customization (`spv3.customization_flags`) and Skulls (`spv3.skulls_mask`).
+   - **Cross-Platform GLSL / GLES Post-Processing Pipeline:** Multi-pass pre-HUD shaders for Bloom, MXAO (Low/High depth-buffer SSAO), Depth of Field (Low/High), Camera Motion Blur (Low/Mid/High), Procedural Lens Flare & Lens Dirt, HudV5 Visor overlay, CAS Sharpening, Film Grain, Gamma, Colorblind Daltonization (Protanopia/Deuteranopia/Tritanopia), and OpenSauce G-Buffer/Depth-Fade globals — alongside VISR, Thermal, Reflex, and Sprint.
+
+### Launchpad, OpenSauce, Lua & SPV3 settings (`config.toml`)
+
+| Setting | Env override | Default | Purpose |
+| --- | --- | --- | --- |
+| `display.startup_screen` | `HALO_STARTUP_SCREEN` | `"launchpad"` | Initial frontend: `"launchpad"`, `"xbox"`, `"opence"`, or `"spv3"`. |
+| `paths.yelo_maps` | `HALO_YELO_MAPS_PATH` | `""` | Folder holding standalone OpenSauce `.yelo` maps and optional mod resource maps; empty uses `yelo_maps/` in the data root. |
+| `paths.spv3` | `HALO_SPV3_PATH` | `""` | Folder holding SPV3 `.yelo` maps and `bitmaps.map`/`sounds.map`/`loc.map`; empty uses `spv3_maps/` in the data root. |
+| `spv3.firefight_lives` | `HALO_SPV3_FIREFIGHT_LIVES` | `"10"` | Starting shared team lives in SPV3 Firefight Co-op (`0` = unlimited). |
+| `spv3.post_processing` | `HALO_SPV3_POST_PROCESSING` | `true` | Master toggle for SPV3 full-screen GLSL post-processing effects. |
+| `spv3.bloom`, `spv3.mxao`, `spv3.dof`, `spv3.motion_blur` | `HALO_SPV3_*` | `true`, `"low"`, `"off"`, `"off"` | SPV3 Bloom, depth-buffer MXAO (`"off"`/`"low"`/`"high"`), Depth of Field, and Camera Motion Blur (`"off"`/`"low"`/`"mid"`/`"high"`). |
+| `spv3.lens_flare`, `spv3.lens_dirt`, `spv3.visor`, `spv3.sharpening`, `spv3.film_grain` | `HALO_SPV3_*` | `true`/`true`/`true`/`true`/`false` | Procedural Lens Flare/Dirt, HudV5 Visor overlay, CAS Sharpening, and Film Grain. |
+| `spv3.colorblind`, `spv3.gamma`, `spv3.gbuffer`, `spv3.depth_fade` | `HALO_SPV3_*` | `"off"`, `1.0`, `true`, `true` | Colorblind Daltonization (`"off"`/`"protanopia"`/`"deuteranopia"`/`"tritanopia"`), Gamma, and OpenSauce depth buffer/fade options. |
+| `spv3.customization_flags`, `spv3.skulls_mask` | `HALO_SPV3_*` | `0`, `0` | Persisted SPV3 Customization and Skulls selections across sessions. |
+| `game.lua_scripts` | `HALO_LUA_SCRIPTS` | `true` | Enable or disable sandboxed Chimera/OpenCE Lua scripts. |
+| `paths.lua_scripts` | `HALO_LUA_SCRIPTS_PATH` | `""` | Optional folder holding custom `scripts/global/` and `scripts/map/` Lua scripts. |
+
 ## A copy of Halo: Combat Evolved is required
 
-OpenCE does not include the game data. You **must provide your own Xbox disc image** (`.xiso` or `.iso`) of Halo: Combat Evolved. Every version of the game works. The maps of the European (PAL) version were made for a slower console - the game changes them to play as the North American (NTSC) maps do, so players of the two versions can play together.
+OpenCE does not include the game data. On desktop, **the Launchpad UI opens even when no map files are present** so you can browse setup options immediately; **to boot past the Launchpad into the game itself**, you still **must provide your own Xbox disc image** (`.xiso` or `.iso`) of Halo: Combat Evolved (or install Halo SPV3). Every version of the game works. The maps of the European (PAL) version were made for a slower console - the game changes them to play as the North American (NTSC) maps do, so players of the two versions can play together.
 
-1. Start the game (`halo.exe` on Windows and `halo` on Linux). 
-2. At the first start you will get a pop up message asking for the disc image. Select it in the
-   file picker. On Linux and Windows, a disc image (`.iso` or `.xiso`) next
-   to the executable is used without the file picker. Where no file picker
-   can be shown (on Linux, without the desktop portal or `zenity`), the game
-   says to put the disc image next to the executable, and stops.
-3. The game extracts the `maps` folder. Then the game starts.
+1. Start the game (`halo.exe` on Windows and `halo` on Linux).
+2. At first start without `maps/`, the pre-engine **OpenCE Launchpad** opens with procedural artwork and a **Content Setup** flow (no `.map` files required).
+3. Click an uninstalled **Original Xbox** / **OpenCE** card to pick your Halo `.iso` / `.xiso` disc image (or place one beside the executable to pick it up automatically) and extract `maps/`, or click **SPV3** to open the SPV3 Installer (`SPV3 .ZIP` / `SPV3 FOLDER` + `EXTRACT`). Once installed, the Launchpad boots straight into the chosen title.
 
 The `maps` folder holds the Xbox maps only. If it holds Halo PC's maps
 instead (a Halo PC or Custom Edition install's `maps` folder), the game says
