@@ -446,20 +446,19 @@ static boolean custom_edition_map_path(
 
 	if (map_share_game_map_version(map_name, &version) && version)
 	{
-		char const *name = tag_name_strip_path(map_name);
 		unsigned long now = GetTickCount() | 1;
 
 		if (custom_edition_version_lookup.looked_at && now - custom_edition_version_lookup.looked_at < 1000 &&
-			custom_edition_version_lookup.version == version && !csstrcasecmp(custom_edition_version_lookup.name, name))
+			custom_edition_version_lookup.version == version && !csstrcasecmp(custom_edition_version_lookup.name, map_name))
 		{
 			if (custom_edition_version_lookup.found)
 				strcpy(path, custom_edition_version_lookup.path);
 			return custom_edition_version_lookup.found;
 		}
-		if (strlen(name) >= MAP_PATH_SIZE)
+		if (strlen(map_name) >= MAP_PATH_SIZE)
 			return FALSE;
 		custom_edition_version_lookup.found = custom_edition_map_find_version(map_name, version, path);
-		strcpy(custom_edition_version_lookup.name, name);
+		strcpy(custom_edition_version_lookup.name, map_name);
 		strcpy(custom_edition_version_lookup.path, custom_edition_version_lookup.found ? path : "");
 		custom_edition_version_lookup.version = version;
 		custom_edition_version_lookup.looked_at = now;
@@ -493,15 +492,27 @@ static boolean custom_edition_parent_dir(
 	return TRUE;
 }
 
-static boolean custom_edition_resource_map_path_for_map(
+static boolean custom_edition_resource_map_path_for_map_mod(
 	char const *map_path,
+	char const *mod_name,
 	enum resource_map_type type,
 	char *path)
 {
 	char const *name = resource_map_type_describe(type);
 	char map_dir[MAP_PATH_SIZE];
+	char prefixed[128];
 	short folder;
 
+	if (mod_name && mod_name[0])
+	{
+		snprintf(prefixed, sizeof(prefixed), "%s_%s", mod_name, name);
+		if (custom_edition_parent_dir(map_path, map_dir) &&
+			maps_folder_has(map_dir, prefixed, MAP_FILE_EXTENSION, path))
+			return TRUE;
+		if (map_path && _strnicmp(map_path, YELO_MAP_DIRECTORY, strlen(YELO_MAP_DIRECTORY)) == 0 &&
+			maps_folder_has(YELO_MAP_DIRECTORY, prefixed, MAP_FILE_EXTENSION, path))
+			return TRUE;
+	}
 	if (custom_edition_parent_dir(map_path, map_dir) &&
 		maps_folder_has(map_dir, name, MAP_FILE_EXTENSION, path))
 		return TRUE;
@@ -523,6 +534,14 @@ static boolean custom_edition_resource_map_path_for_map(
 		sprintf(path, "%s%s%s", maps_folder(0), name, MAP_FILE_EXTENSION);
 
 	return FALSE;
+}
+
+static boolean custom_edition_resource_map_path_for_map(
+	char const *map_path,
+	enum resource_map_type type,
+	char *path)
+{
+	return custom_edition_resource_map_path_for_map_mod(map_path, NULL, type, path);
 }
 
 /* A cache's resource map of `type`, bitmaps.map and so on, in the first maps
@@ -1148,36 +1167,45 @@ boolean custom_edition_map_find_version(
 			return TRUE;
 		}
 	}
-	/* (custom_maps' other versions of the name: the one whose name ends in
+	/* (custom_maps / yelo_maps other versions of the name: the one whose name ends in
 	the version's digits, if its hash is that) */
-	if (strlen(maps_folder(0)) + strlen(name) + 1 + MAP_SHARE_NAME_DIGITS + strlen(MAP_FILE_EXTENSION) >= MAP_PATH_SIZE)
-		return FALSE;
-	sprintf(digits, "%08lx", version);
-	sprintf(pattern, "%s%s_*%s", maps_folder(0), name, MAP_FILE_EXTENSION);
-	find = FindFirstFileA(pattern, &data);
-	if (find == INVALID_HANDLE_VALUE)
-		return FALSE;
-	do
 	{
-		char file_name[sizeof(data.cFileName) + 1];
-		size_t length;
+		char const *hash_dir = (preferred_dir && !_stricmp(preferred_dir, YELO_MAP_DIRECTORY)) ?
+			YELO_MAP_DIRECTORY : maps_folder(0);
+		char const *hash_ext = (preferred_dir && !_stricmp(preferred_dir, YELO_MAP_DIRECTORY)) ?
+			YELO_FILE_EXTENSION : MAP_FILE_EXTENSION;
+		char const *leaf = tag_name_strip_path(name);
+		size_t ext_len = strlen(hash_ext);
 
-		memcpy(file_name, data.cFileName, sizeof(data.cFileName));
-		file_name[sizeof(data.cFileName)] = 0;
-		length = strlen(file_name);
-		if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || length <= strlen(MAP_FILE_EXTENSION))
-			continue;
-		file_name[length - strlen(MAP_FILE_EXTENSION)] = 0;
-		/* (version 1 is also a hash's of digits 00000000: map_share_hash_version) */
-		if (!map_share_name_hashed(file_name) || (size_t)map_share_name_base_length(file_name) != strlen(name) ||
-			_strnicmp(file_name, name, strlen(name)) || (version != 1 && strcmp(file_name + strlen(name) + 1, digits)))
+		if (strlen(hash_dir) + strlen(leaf) + 1 + MAP_SHARE_NAME_DIGITS + ext_len >= MAP_PATH_SIZE)
+			return FALSE;
+		sprintf(digits, "%08lx", version);
+		sprintf(pattern, "%s%s_*%s", hash_dir, leaf, hash_ext);
+		find = FindFirstFileA(pattern, &data);
+		if (find == INVALID_HANDLE_VALUE)
+			return FALSE;
+		do
 		{
-			continue;
-		}
-		sprintf(path, "%s%s%s", maps_folder(0), file_name, MAP_FILE_EXTENSION);
-		found = map_share_map_version(path, &found_version) && found_version == version;
-	} while (!found && FindNextFileA(find, &data));
-	CloseHandle(find);
+			char file_name[sizeof(data.cFileName) + 1];
+			size_t length;
+
+			memcpy(file_name, data.cFileName, sizeof(data.cFileName));
+			file_name[sizeof(data.cFileName)] = 0;
+			length = strlen(file_name);
+			if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || length <= ext_len)
+				continue;
+			file_name[length - ext_len] = 0;
+			/* (version 1 is also a hash's of digits 00000000: map_share_hash_version) */
+			if (!map_share_name_hashed(file_name) || (size_t)map_share_name_base_length(file_name) != strlen(leaf) ||
+				_strnicmp(file_name, leaf, strlen(leaf)) || (version != 1 && strcmp(file_name + strlen(leaf) + 1, digits)))
+			{
+				continue;
+			}
+			sprintf(path, "%s%s%s", hash_dir, file_name, hash_ext);
+			found = map_share_map_version(path, &found_version) && found_version == version;
+		} while (!found && FindNextFileA(find, &data));
+		CloseHandle(find);
+	}
 
 	return found;
 }
@@ -1349,6 +1377,16 @@ boolean custom_edition_cache_present(
 	long message_size)
 {
 	char const *name = tag_name_strip_path(level_name);
+	boolean is_yelo_level;
+	char const *folder_label;
+	char const *ext_label;
+
+	{
+		char const *dir = custom_edition_level_split(level_name, NULL);
+		is_yelo_level = (dir != NULL && !strcmp(dir, YELO_MAP_DIRECTORY));
+		folder_label = is_yelo_level ? "yelo_maps" : "custom_maps";
+		ext_label = is_yelo_level ? ".yelo" : ".map";
+	}
 	char path[MAP_PATH_SIZE];
 	struct custom_edition_file file;
 	struct cache_file_identity identity;
@@ -1367,11 +1405,12 @@ boolean custom_edition_cache_present(
 			error(_error_silent, "custom edition: '%s' is another version of the host's map (the host's %08lx)", path,
 				version);
 			snprintf(message, message_size,
-				"Your %.64s.map is a different version from the host's. Copy the host's into custom_maps.", name);
+				"Your %.64s%s is a different version from the host's. Copy the host's into %s.",
+				name, ext_label, folder_label);
 			return FALSE;
 		}
-		snprintf(message, message_size, "You don't have the map %.*s.map. If you have it, copy it into custom_maps.",
-			(int)MIN(64, map_share_name_base_length(name)), name);
+		snprintf(message, message_size, "You don't have the map %.*s%s. If you have it, copy it into %s.",
+			(int)MIN(64, map_share_name_base_length(name)), name, ext_label, folder_label);
 		return FALSE;
 	}
 	if (!halo_custom_edition_tag_cache())
@@ -1399,7 +1438,7 @@ boolean custom_edition_cache_present(
 		error(_error_silent, "custom edition: '%s' cannot be played: %s", path,
 			status != _cache_file_status_ok ? cache_file_status_describe(status) :
 			"it is not a Halo Custom Edition cache");
-		snprintf(message, message_size, "Your %.64s.map can't be played (debug.txt says why).", name);
+		snprintf(message, message_size, "Your %.64s%s can't be played (debug.txt says why).", name, ext_label);
 		return FALSE;
 	}
 	for (type = _resource_map_bitmaps; type < NUMBER_OF_RESOURCE_MAP_TYPES; type++)
@@ -1409,12 +1448,13 @@ boolean custom_edition_cache_present(
 
 		if (!(needed & (1u << type)))
 			continue;
-		if (!custom_edition_resource_map_path_for_map(path, (enum resource_map_type)type, resource_path))
+		if (!custom_edition_resource_map_path_for_map_mod(path, identity.mod_name, (enum resource_map_type)type, resource_path))
 		{
 			error(_error_silent, "custom edition: the map '%s' needs %s.map, which no maps folder has", level_name,
 				resource_name);
 			snprintf(message, message_size,
-				"The map %.64s needs Custom Edition's %s.map in custom_maps.", name, resource_name);
+				"The map %.64s needs Custom Edition's %s.map in %s (or custom_maps).",
+				name, resource_name, folder_label);
 			return FALSE;
 		}
 	}
@@ -1514,7 +1554,7 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 	{
 		char resource_path[MAP_PATH_SIZE];
 
-		if (!custom_edition_resource_map_path_for_map(path, (enum resource_map_type)type, resource_path) ||
+		if (!custom_edition_resource_map_path_for_map_mod(path, identity.mod_name, (enum resource_map_type)type, resource_path) ||
 			!custom_edition_file_open(&globals->resource_files[type], resource_path))
 		{
 			error(_error_silent, "custom edition: no resource map '%s'", resource_path);

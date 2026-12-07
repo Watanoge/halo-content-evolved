@@ -70,6 +70,7 @@ globals) never read; one that sets any is refused. */
 #define CACHE_HEADER_SCENARIO_TYPE_OFFSET 0x60
 #define CACHE_HEADER_CHECKSUM_OFFSET 0x64
 #define CACHE_HEADER_OPENSAUCE_OFFSET 0x70
+#define CACHE_HEADER_OPENSAUCE_MOD_NAME_OFFSET 0xB0
 #define CACHE_HEADER_FOOTER_OFFSET 0x7FC
 
 /* the tag index at the start of the tag data (OpenSauce
@@ -1053,6 +1054,19 @@ static enum cache_file_status custom_edition_header_verify(
 	if (read_u32(bytes + CACHE_HEADER_OPENSAUCE_OFFSET) == OPENSAUCE_HEADER_SIGNATURE)
 	{
 		identity->opensauce_flags = read_u16(bytes + CACHE_HEADER_OPENSAUCE_OFFSET + OPENSAUCE_HEADER_FLAGS_OFFSET);
+		if (identity->opensauce_flags & OPENSAUCE_FLAG_USES_MOD_DATA_FILES)
+		{
+			size_t mi;
+
+			for (mi = 0; mi < CACHE_FILE_STRING_BYTES - 1; mi++)
+			{
+				uint8_t ch = bytes[CACHE_HEADER_OPENSAUCE_MOD_NAME_OFFSET + mi];
+				if (!ch || ch < 0x20 || ch > 0x7E)
+					break;
+				identity->mod_name[mi] = (char)ch;
+			}
+			identity->mod_name[mi] = 0;
+		}
 	}
 	tag_cache_limit = custom_edition_identity_tag_cache_limit(identity, CUSTOM_EDITION_TAG_CACHE_BYTES);
 	if (identity->compressed_file_length)

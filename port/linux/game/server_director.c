@@ -589,6 +589,8 @@ static boolean server_apply_entry(
 			difficulty = 1;
 		if (!(entry->map_kind == _server_map_mcc ?
 			ui_widget_port_mcc_cooperative_level_choose(entry->level, difficulty) :
+			entry->map_kind == _server_map_yelo ?
+			ui_widget_port_yelo_cooperative_level_choose(entry->level, difficulty) :
 			ui_widget_port_cooperative_level_choose(entry->level, difficulty)))
 		{
 			server_log(_server_log_warning, "lobby", "%s cannot be played as co-op", entry->level);

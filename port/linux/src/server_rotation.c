@@ -337,7 +337,7 @@ int server_rotation_parse_entry(const char *text, int length, struct server_entr
 	{
 		char *map = copy;
 		size_t map_length;
-		char prefix[12] = "", mcc_prefix[9] = "";
+		char prefix[12] = "", mcc_prefix[9] = "", yelo_prefix[10] = "";
 
 		while (is_space(*map))
 			map++;
@@ -359,6 +359,8 @@ int server_rotation_parse_entry(const char *text, int length, struct server_entr
 		/* (custom_maps\ in any case) */
 		if (map_length >= 12 && map[11] == '\\')
 			snprintf(prefix, sizeof(prefix), "%.11s", map);
+		if (map_length >= 10 && map[9] == '\\')
+			snprintf(yelo_prefix, sizeof(yelo_prefix), "%.9s", map);
 		/* Explicit MCC names are resolved by the MCC adapter. Bare names
 		retain their Xbox/CE lookup order. */
 		if (map_length >= 9 && map[8] == '\\')
@@ -368,6 +370,18 @@ int server_rotation_parse_entry(const char *text, int length, struct server_entr
 			entry->map_kind = _server_map_mcc;
 			snprintf(entry->level, sizeof(entry->level), "%s", map);
 			snprintf(entry->map_name, sizeof(entry->map_name), "%s", strrchr(map, '\\') + 1);
+		}
+		else if (text_equal_case(yelo_prefix, "yelo_maps"))
+		{
+			entry->map_kind = _server_map_yelo;
+			memcpy(entry->map, "yelo_maps", 9);
+			if (!map[10] || strchr(map + 10, ':'))
+			{
+				snprintf(entry->rejected, sizeof(entry->rejected), "\"%s\" is not a map's name", map + 10);
+				return 1;
+			}
+			snprintf(entry->map_name, sizeof(entry->map_name), "%s", map + 10);
+			snprintf(entry->level, sizeof(entry->level), "yelo_maps\\%s", map + 10);
 		}
 		else if (text_equal_case(prefix, "custom_maps"))
 		{
@@ -595,7 +609,7 @@ int server_map_header(const char *path, long *version, long *scenario_type)
 
 /* the map file of a name in a folder (d:\maps, an absolute folder): the
 first of its spellings found, into path */
-static int map_file(const char *folder, const char *name, char *path, int size)
+static int map_file_ext(const char *folder, const char *name, const char *ext, char *path, int size)
 {
 	char xbox_path[512];
 	char file_name[300];
@@ -604,17 +618,20 @@ static int map_file(const char *folder, const char *name, char *path, int size)
 
 	if (folder[0] == 'd' && folder[1] == ':')
 	{
-		snprintf(xbox_path, sizeof(xbox_path), "%s\\%s.map", folder, name);
+		snprintf(xbox_path, sizeof(xbox_path), "%s\\%s%s", folder, name, ext);
 		platform_translate_path(xbox_path, path, (unsigned long)size);
 	}
 	else
 	{
-		snprintf(path, (size_t)size, "%s/%s.map", folder, name);
-		/* (a file named in other letters' case, cmt_Snow_Grove.map: the maps'
-		list names each in lower case, and the game finds it in any case, as
-		platform_translate_path does) */
-		snprintf(file_name, sizeof(file_name), "%s.map", name);
-		if (!server_map_header(path, &version, &type) &&
+		char normalized[300];
+		size_t ni;
+
+		for (ni = 0; name[ni] && ni + 1 < sizeof(normalized); ni++)
+			normalized[ni] = (name[ni] == '\\') ? '/' : name[ni];
+		normalized[ni] = 0;
+		snprintf(path, (size_t)size, "%s/%s%s", folder, normalized, ext);
+		snprintf(file_name, sizeof(file_name), "%s%s", normalized, ext);
+		if (!strchr(normalized, '/') && !server_map_header(path, &version, &type) &&
 			posix_find_entry_case_insensitive(folder, file_name, on_disk, sizeof(on_disk)))
 		{
 			snprintf(path, (size_t)size, "%s/%s", folder, on_disk);
@@ -623,13 +640,18 @@ static int map_file(const char *folder, const char *name, char *path, int size)
 	return server_map_header(path, &version, &type);
 }
 
+static int map_file(const char *folder, const char *name, char *path, int size)
+{
+	return map_file_ext(folder, name, ".map", path, size);
+}
+
 /* a campaign level plays only as co-op, a multiplayer map never so, and
 the main menu's not at all (the scenario's type in its header); the maps
 folder's an Xbox cache file, custom_maps' a Custom Edition one (version) */
 static void server_rotation_check_kind(struct server_entry *entry, long type, long version)
 {
 	int coop = !strcmp(entry->gametype, "coop");
-	long wanted = entry->map_kind == _server_map_custom ? 609 : 5;
+	long wanted = (entry->map_kind == _server_map_custom || entry->map_kind == _server_map_yelo) ? 609 : 5;
 
 	if (version != wanted)
 		snprintf(entry->rejected, sizeof(entry->rejected), "%s is not %s cache file (version %ld, not %ld)",
@@ -654,6 +676,16 @@ static void custom_maps_folder(char *folder, int size)
 		platform_translate_path("d:\\custom_maps", folder, (unsigned long)size);
 }
 
+static void yelo_maps_folder(char *folder, int size)
+{
+	const char *setting = config_string("paths.yelo_maps");
+
+	if (setting[0])
+		snprintf(folder, (size_t)size, "%s", setting);
+	else
+		platform_translate_path("d:\\yelo_maps", folder, (unsigned long)size);
+}
+
 void server_rotation_resolve(struct server_entry *entry)
 {
 	char path[1024];
@@ -665,6 +697,20 @@ void server_rotation_resolve(struct server_entry *entry)
 	if (entry->map_kind == _server_map_mcc)
 	{
 		mcc_server_resolve(entry);
+		return;
+	}
+	if (entry->map_kind == _server_map_yelo)
+	{
+		yelo_maps_folder(folder, sizeof(folder));
+		if (map_file_ext(folder, entry->map_name, ".yelo", path, sizeof(path)))
+		{
+			server_map_header(path, &version, &type);
+			server_rotation_check_kind(entry, type, version);
+			return;
+		}
+		snprintf(entry->rejected, sizeof(entry->rejected), "there is no Yelo map %s (yelo_maps/%s.yelo)",
+			entry->map_name, entry->map_name);
+		entry->map_missing = 1;
 		return;
 	}
 	custom_maps_folder(folder, sizeof(folder));
@@ -762,6 +808,43 @@ static int maps_in_folder(const char *folder, int custom,
 	return count;
 }
 
+static int yelo_maps_in_folder(const char *folder,
+	void (*each)(void *context, const char *name, const char *level, const char *kind), void *context)
+{
+	void *directory = posix_directory_open(folder);
+	char name[256];
+	int count = 0;
+
+	if (!directory)
+		return 0;
+	while (posix_directory_next(directory, name, sizeof(name)))
+	{
+		size_t length = strlen(name);
+		char path[1400];
+		char map[SERVER_MAP_SIZE];
+		char level[SERVER_MAP_SIZE + 32];
+		long version, type;
+		size_t index;
+
+		if (length < 6 || length - 5 >= sizeof(map) ||
+			!text_equal_case(name + length - 5, ".yelo"))
+			continue;
+		snprintf(map, sizeof(map), "%.*s", (int)(length - 5), name);
+		for (index = 0; map[index]; index++)
+			map[index] = (char)tolower((unsigned char)map[index]);
+		if (!strcmp(map, "bitmaps") || !strcmp(map, "sounds") || !strcmp(map, "loc") || !strcmp(map, "ui"))
+			continue;
+		snprintf(path, sizeof(path), "%s/%s", folder, name);
+		if (!server_map_header(path, &version, &type) || type != 1 || version != 609)
+			continue;
+		snprintf(level, sizeof(level), "yelo_maps\\%s", map);
+		each(context, map, level, "yelo");
+		count++;
+	}
+	posix_directory_close(directory);
+	return count;
+}
+
 int server_maps_each(void (*each)(void *context, const char *name, const char *level, const char *kind),
 	void *context)
 {
@@ -772,6 +855,8 @@ int server_maps_each(void (*each)(void *context, const char *name, const char *l
 	count = maps_in_folder(folder, 0, each, context);
 	custom_maps_folder(folder, sizeof(folder));
 	count += maps_in_folder(folder, 1, each, context);
+	yelo_maps_folder(folder, sizeof(folder));
+	count += yelo_maps_in_folder(folder, each, context);
 	count += mcc_server_maps_each(each, context);
 	return count;
 }

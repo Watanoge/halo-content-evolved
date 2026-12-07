@@ -1472,7 +1472,7 @@ static void yelo_browser_description(struct widget_instance *description, struct
 
 		yelo_map_browser_text(browser, browser->chosen, text);
 		text_set(named(description, "mcc_folder_name", 0), text);
-		text_set(named(description, "mcc_folder_help", 0), help);
+		text_set_length(named(description, "mcc_folder_help", 0), help, MCC_FOLDER_HELP_LENGTH);
 		visible_set(named(description, "mcc_folder_name", 0), TRUE);
 		visible_set(named(description, "mcc_folder_help", 0), TRUE);
 	}

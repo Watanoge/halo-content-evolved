@@ -65,6 +65,7 @@ what it says it has grows.
 #include "cache_file_formats.h"
 #include "custom_edition_cache.h"
 #include "custom_edition_maps.h"
+#include "yelo_maps.h"
 #include "map_share.h"
 #include "mcc_share.h"
 #include "server_director.h"
@@ -1580,7 +1581,11 @@ offer alone, the host's word, would take the disk) */
 static boolean download_file_create(
 	struct download_file *file)
 {
-	FILE *stream = fopen(file->part_path, "wb");
+	FILE *stream;
+
+	CreateDirectoryA(YELO_MAP_DIRECTORY, NULL);
+	CreateDirectoryA(CUSTOM_EDITION_MAP_DIRECTORY, NULL);
+	stream = fopen(file->part_path, "wb");
 
 	if (!stream)
 		return FALSE;
@@ -1670,11 +1675,15 @@ static void download_offered(
 		name and its hash's first digits) */
 		if (file->kind == _map_share_file_map)
 		{
-			snprintf(file->final_path, sizeof(file->final_path), "%s%s.map", CUSTOM_EDITION_MAP_DIRECTORY, name);
+			boolean is_yelo_level = yelo_level_name(download->level_name);
+			char const *dir = is_yelo_level ? YELO_MAP_DIRECTORY : CUSTOM_EDITION_MAP_DIRECTORY;
+			char const *ext = is_yelo_level ? ".yelo" : ".map";
+
+			snprintf(file->final_path, sizeof(file->final_path), "%s%s%s", dir, name, ext);
 			if (GetFileAttributesA(file->final_path) != (unsigned long)-1)
 			{
-				snprintf(file->final_path, sizeof(file->final_path), "%s%s_%s.map", CUSTOM_EDITION_MAP_DIRECTORY, name,
-					digits);
+				snprintf(file->final_path, sizeof(file->final_path), "%s%s_%s%s", dir, name,
+					digits, ext);
 			}
 		}
 		else
@@ -1897,6 +1906,7 @@ static void download_unfinish(
 		DeleteFileA(download->files[index].final_path);
 	}
 	custom_edition_maps_look_again();
+	yelo_maps_rescan();
 }
 
 /* ---------- downloaded maps
@@ -2047,6 +2057,7 @@ static void download_finish(
 		map_share_map_hash_remember(file->final_path, file->hash);
 	}
 	custom_edition_maps_look_again();
+	yelo_maps_rescan();
 	if (!custom_edition_cache_present(download->level_name, download->version, message, sizeof(message)))
 	{
 		csstrncpy(download->message, message, sizeof(download->message) - 1);

@@ -22,6 +22,7 @@ pieces' hashes any player sends it, and each piece as it arrives.
 #include "cache_file_formats.h"
 #include "custom_edition_cache.h"
 #include "custom_edition_maps.h"
+#include "yelo_maps.h"
 #include "map_share.h"
 
 #include <stdio.h>
@@ -776,6 +777,8 @@ void map_share_level_name_choose(
 	char name[MAP_SHARE_PATH_SIZE];
 	char digits[MAP_SHARE_NAME_DIGITS + 1];
 	byte hash[MAP_SHARE_HASH_BYTES];
+	char const *prefix = CUSTOM_EDITION_LEVEL_NAME_PREFIX;
+	char const *source = NULL;
 	long length;
 
 	globals->chosen_level[0] = 0;
@@ -784,23 +787,46 @@ void map_share_level_name_choose(
 	{
 		return;
 	}
-	/* the map's own name: its file's, without a hash it ends in (another
-	version's, or one of before) if that is its hash's */
-	csstrncpy(name, tag_name_strip_path(path), sizeof(name) - 1);
+	if (yelo_level_name(level_name))
+	{
+		size_t dir_len = csstrlen(YELO_MAP_DIRECTORY);
+		prefix = YELO_LEVEL_NAME_PREFIX;
+		if (!_strnicmp(path, YELO_MAP_DIRECTORY, dir_len))
+			source = path + dir_len;
+	}
+	else if (!_strnicmp(level_name, SPV3_LEVEL_NAME_PREFIX, csstrlen(SPV3_LEVEL_NAME_PREFIX)))
+	{
+		prefix = SPV3_LEVEL_NAME_PREFIX;
+	}
+	if (!source)
+		source = tag_name_strip_path(path);
+
+	/* the map's own name: its file's, without its extension (.yelo or .map),
+	and without a hash it ends in if that is its hash's */
+	csstrncpy(name, source, sizeof(name) - 1);
 	name[sizeof(name) - 1] = 0;
-	length = (long)csstrlen(name) - 4;
+	length = (long)csstrlen(name);
+	if (length > 5 && !_stricmp(name + length - 5, ".yelo"))
+		length -= 5;
+	else if (length > 4 && !_stricmp(name + length - 4, ".map"))
+		length -= 4;
+	else
+		return;
 	if (length <= 0)
 		return;
 	name[length] = 0;
 	map_share_hash_digits(hash, digits);
-	if (map_share_name_hashed(name) && !csstrcmp(name + length - MAP_SHARE_NAME_DIGITS, digits))
+	if (!strchr(name, '\\') && !strchr(name, '/') &&
+		map_share_name_hashed(name) && !csstrcmp(name + length - MAP_SHARE_NAME_DIGITS, digits))
+	{
 		length -= MAP_SHARE_NAME_DIGITS + 1;
-	if (length <= 0 || csstrlen(CUSTOM_EDITION_LEVEL_NAME_PREFIX) + length >= (unsigned long)size ||
-		csstrlen(CUSTOM_EDITION_LEVEL_NAME_PREFIX) + length >= sizeof(globals->chosen_level))
+	}
+	if (length <= 0 || csstrlen(prefix) + length >= (unsigned long)size ||
+		csstrlen(prefix) + length >= sizeof(globals->chosen_level))
 	{
 		return;
 	}
-	csprintf(level_name, "%s%.*s", CUSTOM_EDITION_LEVEL_NAME_PREFIX, (int)length, name);
+	csprintf(level_name, "%s%.*s", prefix, (int)length, name);
 	csstrncpy(globals->chosen_level, level_name, sizeof(globals->chosen_level) - 1);
 	globals->chosen_version = map_share_hash_version(hash);
 	error(_error_silent, "map sharing: the game's map is %s (%s, version %08lx)", level_name, path,
