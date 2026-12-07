@@ -8898,17 +8898,27 @@ void halo_screen_tone_map(short x0, short y0, short x1, short y1)
 }
 
 void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
-	float visr, float visr_flare, float thermal, float reflex, float sprint)
+	const struct xgpu_spv3_post_params *params)
 {
 	struct render_target_entry *target;
-	GLuint source, destination;
+	struct render_target_entry *depth;
+	struct xgpu_spv3_post_params local;
+	GLuint source, destination, depth_tex = 0;
 	GLint corners[4];
-	float params[4];
+	BOOL active;
 
-	if (!device.gl_ready)
+	if (!device.gl_ready || !params)
 		return;
-	if (visr <= 0.001f && visr_flare <= 0.001f && thermal <= 0.001f &&
-		reflex <= 0.001f && sprint <= 0.001f)
+	local = *params;
+	local.time_sec = (float)(SDL_GetTicks() % 60000UL) * 0.001f;
+	local.reversed_depth = xgpu_reversed_depth ? 1 : 0;
+	active = (local.visr > 0.001f || local.visr_flare > 0.001f ||
+		local.thermal > 0.001f || local.reflex > 0.001f || local.sprint > 0.001f ||
+		local.bloom > 0.001f || local.lens_flare > 0.001f || local.lens_dirt > 0.001f ||
+		local.visor > 0.001f || local.film_grain > 0.001f || local.sharpening > 0.001f ||
+		local.mxao_level > 0 || local.dof_level > 0 || local.motion_blur_level > 0 ||
+		local.colorblind_mode > 0 || fabsf(local.gamma - 1.0f) > 0.005f);
+	if (!active)
 		return;
 	target = render_target_get(&device.back_buffer);
 	if (!target)
@@ -8917,16 +8927,25 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 	corners[1] = scaled_pixel(y0, target->target.scale[1]);
 	corners[2] = scaled_pixel(x1, target->target.scale[0]);
 	corners[3] = scaled_pixel(y1, target->target.scale[1]);
+	if (local.gbuffer_enabled &&
+		(local.mxao_level > 0 || local.dof_level > 0 || local.motion_blur_level > 0))
+	{
+		depth = render_target_get(&device.depth_buffer);
+		if (depth && depth->target.depth && depth->target.texture &&
+			depth->target.gl_width == target->target.gl_width &&
+			depth->target.gl_height == target->target.gl_height)
+		{
+			if (depth->target.unresolved)
+				render_target_resolve(&depth->target);
+			depth_tex = depth->target.texture;
+		}
+	}
 	render_target_resolve(&target->target);
 	source = framebuffer_get(target->target.texture, 0);
 	destination = target->target.samples ? multisample_framebuffer(target->target.multisample, NULL) : source;
-	params[0] = visr;
-	params[1] = visr_flare;
-	params[2] = thermal;
-	params[3] = reflex;
 	if (xgpu_post_spv3(source, target->target.texture, destination, target->target.format,
-		target->target.gl_width, target->target.gl_height, corners, params, sprint,
-		(float)(SDL_GetTicks() % 60000UL) * 0.001f) && target->target.samples)
+		target->target.gl_width, target->target.gl_height, corners, depth_tex, &local) &&
+		target->target.samples)
 	{
 		target->target.unresolved = TRUE;
 	}

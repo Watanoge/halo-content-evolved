@@ -3003,6 +3003,95 @@ static unsigned char *lp_render_spv3_pause_button_rgba(const char *label, int fo
 	return canvas;
 }
 
+static unsigned char *lp_render_spv3_vkey_rgba(int state, int tex_w, int key_w,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	int h = 32;
+	unsigned char *canvas = calloc((size_t)tex_w * (size_t)h, 4);
+	float x0 = 1.5f;
+	float x1 = (float)key_w - 1.5f;
+	float y0 = 2.0f;
+	float y1 = 29.0f;
+	float cx = 0.5f * (x0 + x1);
+	float cy = 0.5f * (y0 + y1);
+	float hx = 0.5f * (x1 - x0);
+	float hy = 0.5f * (y1 - y0);
+	float rad = 6.0f;
+	int border_r, border_g, border_b, border_a;
+	int fill_r, fill_g, fill_b, fill_a;
+	int x, y;
+
+	if (!canvas)
+		return NULL;
+	if (state == 1)
+	{
+		/* selected / pressed */
+		border_r = 255; border_g = 255; border_b = 255; border_a = 255;
+		fill_r = 165; fill_g = 225; fill_b = 255; fill_a = 125;
+	}
+	else if (state == 2)
+	{
+		/* engaged / sticky (Shift / Caps / Symbols) */
+		border_r = 120; border_g = 210; border_b = 255; border_a = 200;
+		fill_r = 70; fill_g = 165; fill_b = 220; fill_a = 60;
+	}
+	else
+	{
+		/* hilite / focused */
+		border_r = 215; border_g = 242; border_b = 255; border_a = 235;
+		fill_r = 95; fill_g = 185; fill_b = 235; fill_a = 78;
+	}
+	for (y = 0; y < h; y++)
+	{
+		for (x = 0; x < key_w && x < tex_w; x++)
+		{
+			float px = (float)x + 0.5f;
+			float py = (float)y + 0.5f;
+			float dx = fabsf(px - cx) - (hx - rad);
+			float dy = fabsf(py - cy) - (hy - rad);
+			float ox = dx > 0.0f ? dx : 0.0f;
+			float oy = dy > 0.0f ? dy : 0.0f;
+			float inner = dx > dy ? dx : dy;
+			float sd = sqrtf(ox * ox + oy * oy) + (inner < 0.0f ? inner : 0.0f) - rad;
+			float outer_cov;
+			float border_w;
+			int idx = (y * tex_w + x) * 4;
+
+			if (sd > 0.7f)
+				continue;
+			outer_cov = (0.7f - sd) / 1.0f;
+			if (outer_cov > 1.0f) outer_cov = 1.0f;
+			if (outer_cov < 0.0f) outer_cov = 0.0f;
+			if (sd >= -1.8f)
+			{
+				if (sd < -1.1f)
+				{
+					float t = (sd - (-1.8f)) / 0.7f;
+					border_w = t;
+				}
+				else
+				{
+					border_w = 1.0f;
+				}
+				canvas[idx + 0] = clamp_u8((int)(fill_r + (border_r - fill_r) * border_w));
+				canvas[idx + 1] = clamp_u8((int)(fill_g + (border_g - fill_g) * border_w));
+				canvas[idx + 2] = clamp_u8((int)(fill_b + (border_b - fill_b) * border_w));
+				canvas[idx + 3] = clamp_u8((int)((fill_a + (border_a - fill_a) * border_w) * outer_cov));
+			}
+			else
+			{
+				canvas[idx + 0] = (unsigned char)fill_r;
+				canvas[idx + 1] = (unsigned char)fill_g;
+				canvas[idx + 2] = (unsigned char)fill_b;
+				canvas[idx + 3] = clamp_u8((int)((float)fill_a * outer_cov));
+			}
+		}
+	}
+	*out_w = (unsigned long)tex_w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
 unsigned char *launchpad_art_render_rgba(const char *spec, const char *data_root,
 	unsigned long *out_w, unsigned long *out_h)
 {
@@ -3055,6 +3144,28 @@ unsigned char *launchpad_art_render_rgba(const char *spec, const char *data_root
 		return lp_render_spv3_pause_button_rgba(NULL, 0, data_root, out_w, out_h);
 	if (!strcmp(spec, "spv3_pause_bar_1"))
 		return lp_render_spv3_pause_button_rgba(NULL, 1, data_root, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_h_32"))
+		return lp_render_spv3_vkey_rgba(0, 32, 32, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_s_32"))
+		return lp_render_spv3_vkey_rgba(1, 32, 32, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_h_64"))
+		return lp_render_spv3_vkey_rgba(0, 64, 64, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_s_64"))
+		return lp_render_spv3_vkey_rgba(1, 64, 64, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_h_96"))
+		return lp_render_spv3_vkey_rgba(0, 128, 96, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_s_96"))
+		return lp_render_spv3_vkey_rgba(1, 128, 96, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_e_96"))
+		return lp_render_spv3_vkey_rgba(2, 128, 96, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_h_128"))
+		return lp_render_spv3_vkey_rgba(0, 128, 128, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_s_128"))
+		return lp_render_spv3_vkey_rgba(1, 128, 128, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_h_192"))
+		return lp_render_spv3_vkey_rgba(0, 256, 192, out_w, out_h);
+	if (!strcmp(spec, "spv3_vk_s_192"))
+		return lp_render_spv3_vkey_rgba(1, 256, 192, out_w, out_h);
 	if (!strcmp(spec, "xbox_0"))
 		return lp_render_card_rgba(LP_CARD_XBOX, 0, data_root, out_w, out_h);
 	if (!strcmp(spec, "xbox_1"))

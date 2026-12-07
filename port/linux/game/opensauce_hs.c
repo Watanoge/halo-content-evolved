@@ -21,6 +21,7 @@ and yelo scenario initialization for OpenCE.
 #include "sound/sound_classes.h"
 #include "tag_files/tag_groups.h"
 #include "main/main.h"
+#include "rasterizer/rasterizer_console_vars.h"
 #include "units/units.h"
 
 #include "cache_file_formats.h"
@@ -70,7 +71,26 @@ enum opensauce_pp_kind
 	_opensauce_pp_kind_thermal,
 	_opensauce_pp_kind_reflex,
 	_opensauce_pp_kind_sprint,
+	_opensauce_pp_kind_mxao_low,
+	_opensauce_pp_kind_mxao_high,
+	_opensauce_pp_kind_dof_low,
+	_opensauce_pp_kind_dof_high,
+	_opensauce_pp_kind_motion_blur_low,
+	_opensauce_pp_kind_motion_blur_high,
+	_opensauce_pp_kind_lens_flare,
+	_opensauce_pp_kind_lens_dirt,
+	_opensauce_pp_kind_visor,
+	_opensauce_pp_kind_film_grain,
+	_opensauce_pp_kind_colorblind_protan,
+	_opensauce_pp_kind_colorblind_deutan,
+	_opensauce_pp_kind_colorblind_tritan,
 };
+
+extern int config_boolean(char const *name);
+extern long config_integer(char const *name);
+extern double config_real(char const *name);
+extern int config_text(char const *name, char *text, size_t size);
+extern int config_write(char const *name, char const *value);
 
 #define OPENSAUCE_DEFAULT_GRAVITY 0.0035651792f
 
@@ -120,6 +140,21 @@ union opensauce_real_long
 
 boolean opensauce_pp_motion_blur_enabled = FALSE;
 real opensauce_pp_motion_blur_amount = 0.0f;
+boolean opensauce_pp_internal_enabled = TRUE;
+boolean opensauce_pp_external_enabled = TRUE;
+boolean opensauce_pp_fxaa_enabled = FALSE;
+boolean opensauce_rasterizer_gbuffer_enabled = TRUE;
+boolean opensauce_rasterizer_effect_depth_fade = TRUE;
+
+static struct opensauce_spv3_postprocess_config opensauce_spv3_cfg = {
+	0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+	1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f,
+	1L, 0L, 0L, 0L, TRUE
+};
+static boolean opensauce_spv3_post_enabled = TRUE;
+static boolean opensauce_persistence_ready = FALSE;
+static long opensauce_last_skulls_mask = 0;
+static long opensauce_last_custom_flags = 0;
 
 long opensauce_speed_hack_log_level = 0;
 long opensauce_vehicle_incremental_rate = 0;
@@ -243,7 +278,7 @@ static void opensauce_load_efpc_instances(
 
 		memcpy(name, elem, 31);
 		name[31] = '\0';
-		if (opensauce_stristr(name, "flare"))
+		if (opensauce_stristr(name, "flare") && opensauce_stristr(name, "visr"))
 			kind = _opensauce_pp_kind_visr_flare;
 		else if (opensauce_stristr(name, "visr"))
 			kind = _opensauce_pp_kind_visr;
@@ -253,6 +288,26 @@ static void opensauce_load_efpc_instances(
 			kind = _opensauce_pp_kind_reflex;
 		else if (opensauce_stristr(name, "sprint"))
 			kind = _opensauce_pp_kind_sprint;
+		else if (opensauce_stristr(name, "mxao_high"))
+			kind = _opensauce_pp_kind_mxao_high;
+		else if (opensauce_stristr(name, "ambient_occlusion") || opensauce_stristr(name, "mxao"))
+			kind = _opensauce_pp_kind_mxao_low;
+		else if (opensauce_stristr(name, "depth_of_field_high") || opensauce_stristr(name, "dof_high"))
+			kind = _opensauce_pp_kind_dof_high;
+		else if (opensauce_stristr(name, "depth_of_field") || opensauce_stristr(name, "dof"))
+			kind = _opensauce_pp_kind_dof_low;
+		else if (opensauce_stristr(name, "motion_blur_high"))
+			kind = _opensauce_pp_kind_motion_blur_high;
+		else if (opensauce_stristr(name, "motion_blur"))
+			kind = _opensauce_pp_kind_motion_blur_low;
+		else if (opensauce_stristr(name, "lens_flare"))
+			kind = _opensauce_pp_kind_lens_flare;
+		else if (opensauce_stristr(name, "lensdirt_for_gameplay") || opensauce_stristr(name, "lensdirt") || opensauce_stristr(name, "lens_dirt"))
+			kind = _opensauce_pp_kind_lens_dirt;
+		else if (opensauce_stristr(name, "hudv5") || opensauce_stristr(name, "visor"))
+			kind = _opensauce_pp_kind_visor;
+		else if (opensauce_stristr(name, "film_grain"))
+			kind = _opensauce_pp_kind_film_grain;
 		opensauce_pp_effects[i].kind = kind;
 	}
 }
@@ -378,14 +433,134 @@ static void opensauce_load_widgets_block(
 	}
 }
 
+static long opensauce_spv3_parse_level(
+	char const *value,
+	char const *const *names,
+	long count,
+	long fallback)
+{
+	long i;
+
+	if (!value || !value[0])
+		return fallback;
+	for (i = 0; i < count; i++)
+	{
+		if (opensauce_stricmp(value, names[i]) == 0)
+			return i;
+	}
+	return fallback;
+}
+
+static long opensauce_spv3_custom_pack(
+	void)
+{
+	long flags = 0x40000000L;
+	flags |= (opensauce_projectile_incremental_rate & 0xFFL);
+	flags |= (opensauce_biped_incremental_rate & 0x0FL) << 8;
+	if (opensauce_use_super_remote_players_action_update)
+		flags |= (1L << 12);
+	if (opensauce_hud_filter)
+		flags |= (1L << 13);
+	return flags;
+}
+
+static long opensauce_spv3_skulls_pack(
+	void)
+{
+	return (opensauce_speed_hack_log_level & 0x7FFFL) |
+		((opensauce_vehicle_incremental_rate & 0x7FFFL) << 15);
+}
+
+void opensauce_hs_sync_spv3_config(
+	void)
+{
+	static char const *const level3[3] = { "off", "low", "high" };
+	static char const *const blur4[4] = { "off", "low", "mid", "high" };
+	static char const *const cb4[4] = { "off", "protanopia", "deuteranopia", "tritanopia" };
+	char text[64];
+	real gamma_val;
+	unsigned long f1_bits = 0UL;
+
+	opensauce_spv3_post_enabled = config_boolean("spv3.post_processing") != 0;
+	opensauce_pp_internal_enabled = opensauce_spv3_post_enabled;
+	opensauce_pp_external_enabled = opensauce_spv3_post_enabled;
+	opensauce_rasterizer_gbuffer_enabled = config_boolean("spv3.gbuffer") != 0;
+	opensauce_rasterizer_effect_depth_fade = config_boolean("spv3.depth_fade") != 0;
+	text[0] = '\0';
+	if (config_text("display.anti_aliasing", text, sizeof(text)))
+		opensauce_pp_fxaa_enabled = (opensauce_stricmp(text, "off") != 0);
+
+	opensauce_spv3_cfg.bloom = (opensauce_spv3_post_enabled && config_boolean("spv3.bloom")) ? 1.0f : 0.0f;
+	opensauce_spv3_cfg.bloom_exposure = opensauce_pp_bloom_exposure;
+
+	text[0] = '\0';
+	config_text("spv3.mxao", text, sizeof(text));
+	opensauce_spv3_cfg.mxao_level = opensauce_spv3_post_enabled ?
+		opensauce_spv3_parse_level(text, level3, 3L, 1L) : 0L;
+
+	text[0] = '\0';
+	config_text("spv3.dof", text, sizeof(text));
+	opensauce_spv3_cfg.dof_level = opensauce_spv3_post_enabled ?
+		opensauce_spv3_parse_level(text, level3, 3L, 0L) : 0L;
+
+	text[0] = '\0';
+	config_text("spv3.motion_blur", text, sizeof(text));
+	opensauce_spv3_cfg.motion_blur_level = opensauce_spv3_post_enabled ?
+		opensauce_spv3_parse_level(text, blur4, 4L, 0L) : 0L;
+
+	opensauce_spv3_cfg.lens_flare = (opensauce_spv3_post_enabled && config_boolean("spv3.lens_flare")) ? 1.0f : 0.0f;
+	opensauce_spv3_cfg.lens_dirt = (opensauce_spv3_post_enabled && config_boolean("spv3.lens_dirt")) ? 1.0f : 0.0f;
+	opensauce_spv3_cfg.visor = (opensauce_spv3_post_enabled && config_boolean("spv3.visor")) ? 1.0f : 0.0f;
+	opensauce_spv3_cfg.film_grain = (opensauce_spv3_post_enabled && config_boolean("spv3.film_grain")) ? 1.0f : 0.0f;
+	opensauce_spv3_cfg.sharpening = (opensauce_spv3_post_enabled && config_boolean("spv3.sharpening")) ? 1.0f : 0.0f;
+	opensauce_spv3_cfg.gbuffer_enabled = opensauce_rasterizer_gbuffer_enabled;
+
+	text[0] = '\0';
+	config_text("spv3.colorblind", text, sizeof(text));
+	opensauce_spv3_cfg.colorblind_mode = opensauce_spv3_post_enabled ?
+		opensauce_spv3_parse_level(text, cb4, 4L, 0L) : 0L;
+
+	gamma_val = (real)config_real("spv3.gamma");
+	if (!(gamma_val >= 0.5f && gamma_val <= 2.5f))
+		gamma_val = 1.0f;
+	opensauce_spv3_cfg.gamma = opensauce_spv3_post_enabled ? gamma_val : 1.0f;
+
+	opensauce_pp_motion_blur_enabled = (opensauce_spv3_cfg.motion_blur_level > 0);
+	opensauce_pp_motion_blur_amount = (opensauce_spv3_cfg.motion_blur_level == 3) ? 1.0f :
+		(opensauce_spv3_cfg.motion_blur_level == 2) ? 0.65f :
+		(opensauce_spv3_cfg.motion_blur_level == 1) ? 0.35f : 0.0f;
+
+	/* Mirror SPV3 options into f1 matching CMT/post_processing.lua bit encoding. */
+	f1_bits |= (opensauce_spv3_cfg.mxao_level == 2) ? 4UL :
+		(opensauce_spv3_cfg.mxao_level == 1) ? 2UL : 1UL;
+	f1_bits |= (opensauce_spv3_cfg.dof_level == 2) ? 32UL :
+		(opensauce_spv3_cfg.dof_level == 1) ? 16UL : 8UL;
+	f1_bits |= (opensauce_spv3_cfg.motion_blur_level == 3) ? 512UL :
+		(opensauce_spv3_cfg.motion_blur_level == 2) ? 128UL :
+		(opensauce_spv3_cfg.motion_blur_level == 1) ? 256UL : 64UL;
+	f1_bits |= (opensauce_spv3_cfg.lens_flare > 0.5f) ? 2048UL : 1024UL;
+	f1_bits |= opensauce_spv3_post_enabled ? 8192UL : 4096UL;
+	f1_bits |= (opensauce_spv3_cfg.lens_dirt > 0.5f) ? 32768UL : 16384UL;
+	f1_bits |= (opensauce_spv3_cfg.visor > 0.5f) ? 131072UL : 65536UL;
+	f1_bits |= 262144UL; /* 3D off */
+	f1_bits |= 1UL << (22 + (int)PIN(opensauce_spv3_cfg.colorblind_mode, 0L, 3L));
+	rasterizer_debug_options.f[1] = (real)f1_bits;
+}
+
 static void opensauce_reset_runtime_state(
 	void)
 {
 	opensauce_pp_motion_blur_enabled = FALSE;
 	opensauce_pp_motion_blur_amount = 0.0f;
+	opensauce_pp_internal_enabled = TRUE;
+	opensauce_pp_external_enabled = TRUE;
+	opensauce_pp_fxaa_enabled = FALSE;
+	opensauce_rasterizer_gbuffer_enabled = TRUE;
+	opensauce_rasterizer_effect_depth_fade = TRUE;
 	opensauce_pp_bloom_exposure = 1.0f;
 
 	opensauce_map_is_active = FALSE;
+	opensauce_persistence_ready = FALSE;
 	opensauce_grenade_count = 2;
 	opensauce_sound_gain_dirty = FALSE;
 	opensauce_pp_bloom_max_color[0] = 1.0f;
@@ -525,10 +700,34 @@ void opensauce_map_on_load(
 	opensauce_transforms_on_load(tag_cache, loaded_bytes);
 	if (opensauce_map_is_active)
 	{
+		long saved_skulls;
+		long saved_custom;
+
 		if (opensauce_local_player_update_rate == 0)
 			opensauce_local_player_update_rate = 1;
 		if (opensauce_rasterizer_effects_level <= 0)
 			opensauce_rasterizer_effects_level = 4;
+
+		saved_skulls = config_integer("spv3.skulls_mask");
+		opensauce_speed_hack_log_level = saved_skulls & 0x7FFFL;
+		opensauce_vehicle_incremental_rate = (saved_skulls >> 15) & 0x7FFFL;
+		opensauce_last_skulls_mask = opensauce_spv3_skulls_pack();
+
+		saved_custom = config_integer("spv3.customization_flags");
+		if ((saved_custom & 0x40000000L) != 0)
+		{
+			opensauce_projectile_incremental_rate = saved_custom & 0xFFL;
+			opensauce_biped_incremental_rate = (saved_custom >> 8) & 0x0FL;
+			opensauce_use_super_remote_players_action_update = ((saved_custom >> 12) & 1L) != 0;
+			opensauce_hud_filter = ((saved_custom >> 13) & 1L) != 0;
+		}
+		else
+		{
+			opensauce_projectile_incremental_rate = 15;
+		}
+		opensauce_last_custom_flags = opensauce_spv3_custom_pack();
+		opensauce_persistence_ready = TRUE;
+		opensauce_hs_sync_spv3_config();
 		error(_error_silent, "opensauce: initialized scenario (gravity=%.4f, widgets=%ld, grenades=%ld)",
 			(double)gravity_scale, opensauce_ui_widget_count, opensauce_grenade_count);
 	}
@@ -547,6 +746,26 @@ void opensauce_hs_tick(
 	void)
 {
 	long i;
+
+	if (opensauce_map_is_active && opensauce_persistence_ready && main_menu_is_active())
+	{
+		long cur_skulls = opensauce_spv3_skulls_pack();
+		long cur_custom = opensauce_spv3_custom_pack();
+		char buf[32];
+
+		if (cur_skulls != opensauce_last_skulls_mask)
+		{
+			opensauce_last_skulls_mask = cur_skulls;
+			snprintf(buf, sizeof(buf), "%ld", cur_skulls);
+			config_write("spv3.skulls_mask", buf);
+		}
+		if (cur_custom != opensauce_last_custom_flags)
+		{
+			opensauce_last_custom_flags = cur_custom;
+			snprintf(buf, sizeof(buf), "%ld", cur_custom);
+			config_write("spv3.customization_flags", buf);
+		}
+	}
 
 	for (i = 0; i < OPENSAUCE_MAX_PP_EFFECTS; i++)
 	{
@@ -640,6 +859,108 @@ void opensauce_hs_get_local_postprocess(
 	if (thermal) *thermal = th;
 	if (reflex) *reflex = rx;
 	if (sprint) *sprint = sp;
+}
+
+void opensauce_hs_get_postprocess_config(
+	struct opensauce_spv3_postprocess_config *out)
+{
+	long i;
+	boolean spv3_active = launchpad_is_spv3_theme_active() ||
+		spv3_coop_is_spv3_map(NULL);
+
+	if (!out)
+		return;
+	memset(out, 0, sizeof(*out));
+	out->gamma = 1.0f;
+	out->bloom_exposure = opensauce_pp_bloom_exposure;
+
+	opensauce_hs_get_local_postprocess(&out->visr, &out->visr_flare,
+		&out->thermal, &out->reflex, &out->sprint);
+
+	if (!opensauce_map_is_active || !opensauce_pp_internal_enabled)
+		return;
+	if (spv3_active && !opensauce_spv3_post_enabled)
+		return;
+
+	if (spv3_active)
+	{
+		out->gamma = opensauce_spv3_cfg.gamma;
+		out->colorblind_mode = opensauce_spv3_cfg.colorblind_mode;
+	}
+	if (main_menu_is_active())
+		return;
+
+	if (spv3_active)
+	{
+		out->bloom = opensauce_spv3_cfg.bloom;
+		out->bloom_exposure = opensauce_pp_bloom_exposure;
+		out->lens_flare = opensauce_spv3_cfg.lens_flare;
+		out->lens_dirt = opensauce_spv3_cfg.lens_dirt;
+		out->visor = opensauce_spv3_cfg.visor;
+		out->film_grain = opensauce_spv3_cfg.film_grain;
+		out->sharpening = opensauce_spv3_cfg.sharpening;
+		out->mxao_level = opensauce_spv3_cfg.mxao_level;
+		out->dof_level = opensauce_spv3_cfg.dof_level;
+		out->motion_blur_level = opensauce_spv3_cfg.motion_blur_level;
+		out->gbuffer_enabled = opensauce_rasterizer_gbuffer_enabled;
+	}
+
+	for (i = 0; i < OPENSAUCE_MAX_PP_EFFECTS; i++)
+	{
+		struct opensauce_pp_effect_state const *st = &opensauce_pp_effects[i];
+		real strength;
+
+		if (!st->active)
+			continue;
+		strength = PIN(st->fade, 0.0f, 1.0f);
+		if (strength <= 0.01f)
+			continue;
+
+		switch (st->kind)
+		{
+		case _opensauce_pp_kind_dof_low:
+			if (out->dof_level < 1L) out->dof_level = 1L;
+			break;
+		case _opensauce_pp_kind_dof_high:
+			if (out->dof_level < 2L) out->dof_level = 2L;
+			break;
+		case _opensauce_pp_kind_mxao_low:
+			if (out->mxao_level < 1L) out->mxao_level = 1L;
+			break;
+		case _opensauce_pp_kind_mxao_high:
+			if (out->mxao_level < 2L) out->mxao_level = 2L;
+			break;
+		case _opensauce_pp_kind_motion_blur_low:
+			if (out->motion_blur_level < 1L) out->motion_blur_level = 1L;
+			break;
+		case _opensauce_pp_kind_motion_blur_high:
+			if (out->motion_blur_level < 3L) out->motion_blur_level = 3L;
+			break;
+		case _opensauce_pp_kind_lens_flare:
+			if (strength > out->lens_flare) out->lens_flare = strength;
+			break;
+		case _opensauce_pp_kind_lens_dirt:
+			if (strength > out->lens_dirt) out->lens_dirt = strength;
+			break;
+		case _opensauce_pp_kind_visor:
+			if (strength > out->visor) out->visor = strength;
+			break;
+		case _opensauce_pp_kind_film_grain:
+			if (strength > out->film_grain) out->film_grain = strength;
+			break;
+		case _opensauce_pp_kind_colorblind_protan:
+			out->colorblind_mode = 1L;
+			break;
+		case _opensauce_pp_kind_colorblind_deutan:
+			out->colorblind_mode = 2L;
+			break;
+		case _opensauce_pp_kind_colorblind_tritan:
+			out->colorblind_mode = 3L;
+			break;
+		default:
+			break;
+		}
+	}
 }
 
 void opensauce_hs_lua_set_postprocess(

@@ -17,6 +17,33 @@ extern "C" {
 
 extern boolean opensauce_pp_motion_blur_enabled;
 extern real opensauce_pp_motion_blur_amount;
+extern boolean opensauce_pp_internal_enabled;
+extern boolean opensauce_pp_external_enabled;
+extern boolean opensauce_pp_fxaa_enabled;
+extern boolean opensauce_rasterizer_gbuffer_enabled;
+extern boolean opensauce_rasterizer_effect_depth_fade;
+
+struct opensauce_spv3_postprocess_config
+{
+	real visr;
+	real visr_flare;
+	real thermal;
+	real reflex;
+	real sprint;
+	real bloom;
+	real bloom_exposure;
+	real lens_flare;
+	real lens_dirt;
+	real visor;
+	real film_grain;
+	real sharpening;
+	real gamma;
+	long mxao_level;        /* 0=off, 1=low, 2=high */
+	long dof_level;         /* 0=off, 1=low, 2=high */
+	long motion_blur_level; /* 0=off, 1=low, 2=mid, 3=high */
+	long colorblind_mode;   /* 0=off, 1=protanopia, 2=deuteranopia, 3=tritanopia */
+	boolean gbuffer_enabled;
+};
 
 extern long opensauce_speed_hack_log_level;
 extern long opensauce_vehicle_incremental_rate;
@@ -62,6 +89,12 @@ void opensauce_hs_get_local_postprocess(
 	real *thermal,
 	real *reflex,
 	real *sprint);
+
+void opensauce_hs_sync_spv3_config(
+	void);
+
+void opensauce_hs_get_postprocess_config(
+	struct opensauce_spv3_postprocess_config *out);
 
 /* effect_kind: 1=visr, 2=visr_flare, 3=thermal, 4=reflex, 5=sprint */
 void opensauce_hs_lua_set_postprocess(

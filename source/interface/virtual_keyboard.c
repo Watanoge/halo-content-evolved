@@ -98,6 +98,8 @@ symbols in this file:
 #include "text/unicode.h"
 #include "text_filter.h" /* port: port/linux/game/text_filter.c */
 
+extern boolean custom_edition_cache_spv3_loaded(void);
+
 /* ---------- constants */
 
 enum
@@ -760,6 +762,7 @@ static void virtual_keyboard_render_internal(
 	draw_string_set_draw_mode(virtual_keyboard_globals.keyboard->font_tag.index, NONE, 2, 0, &text_color);
 	{
 		struct virtual_keyboard_key *keys = virtual_keyboard_globals.keyboard->keys.address;
+		boolean spv3_vk = custom_edition_cache_spv3_loaded();
 		wchar_t string[24] = {0};
 		long key_index;
 
@@ -768,7 +771,7 @@ static void virtual_keyboard_render_internal(
 			struct virtual_keyboard_key *key = &keys[key_index];
 			struct font_character *font_character;
 			long bitmap_index;
-			struct bitmap_data *bitmap;
+			struct bitmap_data *bitmap = NULL;
 
 			string[0] = virtual_keyboard_get_character((word)key_index);
 			font_character = font_get_character_by_ascii_code(keyboard_font_header, string[0]);
@@ -776,16 +779,6 @@ static void virtual_keyboard_render_internal(
 			{
 				string[0] = 0x7F;
 				font_character = font_get_character_by_ascii_code(keyboard_font_header, string[0]);
-			}
-			if (font_character)
-			{
-				rectangle2d key_bounds = keyboard_rect[key_index];
-
-				key_bounds.x0 += 2;
-				key_bounds.x1 += 2;
-				key_bounds.y0 += 5;
-				key_bounds.y1 += 5;
-				rasterizer_draw_unicode_string(&key_bounds, NULL, NULL, 0, string);
 			}
 
 			if (virtual_keyboard_layout_table[virtual_keyboard_globals.row][virtual_keyboard_globals.column] == key_index)
@@ -801,11 +794,24 @@ static void virtual_keyboard_render_internal(
 			}
 
 			if (bitmap_index != NONE)
-			{
 				bitmap = bitmap_group_get_bitmap_from_sequence(bitmap_index, 0, 0);
-				if (bitmap)
-					draw_bitmap_in_rect(bitmap, &keyboard_rect[key_index], NULL, NULL, 0xffffffff, NULL, FALSE);
+
+			if (spv3_vk && bitmap)
+				draw_bitmap_in_rect(bitmap, &keyboard_rect[key_index], NULL, NULL, 0xffffffff, NULL, TRUE);
+
+			if (font_character)
+			{
+				rectangle2d key_bounds = keyboard_rect[key_index];
+
+				key_bounds.x0 += 2;
+				key_bounds.x1 += 2;
+				key_bounds.y0 += 5;
+				key_bounds.y1 += 5;
+				rasterizer_draw_unicode_string(&key_bounds, NULL, NULL, 0, string);
 			}
+
+			if (!spv3_vk && bitmap)
+				draw_bitmap_in_rect(bitmap, &keyboard_rect[key_index], NULL, NULL, 0xffffffff, NULL, FALSE);
 		}
 
 		if (virtual_keyboard_globals.keyboard->special_key_labels_string_list_tag.index != NONE)
@@ -903,6 +909,9 @@ static void virtual_keyboard_render_internal(
 				if (bitmap_index != NONE)
 					bitmap = bitmap_group_get_bitmap_from_sequence(bitmap_index, 0, 0);
 
+				if (spv3_vk && bitmap)
+					draw_bitmap_in_rect(bitmap, &keyboard_rect[key_index], &keyboard_rect[key_index], NULL, 0xffffffff, NULL, TRUE);
+
 				if (label)
 				{
 					rectangle2d label_bounds = keyboard_rect[key_index];
@@ -913,7 +922,7 @@ static void virtual_keyboard_render_internal(
 					label_bounds.y1 += 5;
 					rasterizer_draw_unicode_string(&label_bounds, NULL, NULL, 0, label);
 				}
-				if (bitmap)
+				if (!spv3_vk && bitmap)
 					draw_bitmap_in_rect(bitmap, &keyboard_rect[key_index], &keyboard_rect[key_index], NULL, 0xffffffff, NULL, FALSE);
 			}
 		}

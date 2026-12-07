@@ -3119,6 +3119,7 @@ static void spv3_ui_patch_button(
 				SET_FLAG(handlers[handler].flags, _event_handler_try_to_branch_on_failure_bit, FALSE);
 				handlers[handler].function = 0;
 			}
+			SET_FLAG(handlers[handler].flags, _event_handler_run_scenario_script_bit, FALSE);
 		}
 	}
 	if (conditional_widget_idx != NONE)
@@ -3506,9 +3507,86 @@ static void patch_spv3_map_preview(
 		reference_set(&lobby_pic_def->background_bitmap, BITMAP_GROUP_TAG, bmp_tag);
 }
 
+static void spv3_ui_patch_virtual_keyboard(void)
+{
+	static struct
+	{
+		char const *tag_name;
+		char const *art_spec;
+		short tex_w;
+	} const entries[11] =
+	{
+		{ "ui\\kbd_hilite1", "launchpad:spv3_vk_h_32", 32 },
+		{ "ui\\kbd_select1", "launchpad:spv3_vk_s_32", 32 },
+		{ "ui\\kbd_hilite2", "launchpad:spv3_vk_h_64", 64 },
+		{ "ui\\kbd_select2", "launchpad:spv3_vk_s_64", 64 },
+		{ "ui\\kbd_hilite3", "launchpad:spv3_vk_h_96", 128 },
+		{ "ui\\kbd_select3", "launchpad:spv3_vk_s_96", 128 },
+		{ "ui\\kbd_engaged3", "launchpad:spv3_vk_e_96", 128 },
+		{ "ui\\kbd_hilite4", "launchpad:spv3_vk_h_128", 128 },
+		{ "ui\\kbd_select4", "launchpad:spv3_vk_s_128", 128 },
+		{ "ui\\kbd_hilite6", "launchpad:spv3_vk_h_192", 256 },
+		{ "ui\\kbd_select6", "launchpad:spv3_vk_s_192", 256 },
+	};
+	long i;
+
+	for (i = 0; i < (long)NUMBEROF(entries); i++)
+	{
+		long tag = tag_loaded(BITMAP_GROUP_TAG, entries[i].tag_name);
+		struct bitmap_group *grp;
+		struct bitmap_data *bmp;
+		struct bitmap_group_sequence *seq;
+
+		if (tag == NONE)
+			continue;
+		grp = tag_get(BITMAP_GROUP_TAG, tag);
+		if (!grp)
+			continue;
+		bmp = allocate(sizeof(*bmp));
+		if (!bmp)
+			continue;
+		memset(bmp, 0, sizeof(*bmp));
+		bmp->signature = BITMAP_GROUP_TAG;
+		bmp->width = PLACEHOLDER_SIZE;
+		bmp->height = PLACEHOLDER_SIZE;
+		bmp->depth = 1;
+		bmp->type = _bitmap_type_2d;
+		bmp->format = _bitmap_format_a8r8g8b8;
+		bmp->flags = FLAG(_bitmap_has_power_of_two_dimensions_bit);
+		bmp->tag_index = tag;
+		bmp->cache_block_index = NONE;
+		if (!rasterizer_bitmap_new(bmp))
+			continue;
+		bmp->width = entries[i].tex_w;
+		bmp->height = 32;
+		if (menu_tags.bitmap_count >= 0)
+		{
+			struct bitmap_data **arr = realloc(menu_tags.bitmaps,
+				(menu_tags.bitmap_count + 1) * sizeof(*menu_tags.bitmaps));
+			if (arr)
+			{
+				menu_tags.bitmaps = arr;
+				menu_tags.bitmaps[menu_tags.bitmap_count++] = bmp;
+			}
+		}
+		if (bmp->hardware_format)
+			halo_menus_art_register(bmp->hardware_format, entries[i].art_spec);
+		grp->bitmaps.count = 1;
+		grp->bitmaps.address = bmp;
+		if (grp->sequences.count > 0 && grp->sequences.address)
+		{
+			seq = grp->sequences.address;
+			seq->first_bitmap_index = 0;
+			seq->bitmap_count = 1;
+		}
+	}
+}
+
 static void spv3_ui_settings_patch(
 	struct cache_file_tag_instance *instances)
 {
+	long native_settings_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG,
+		"ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\player_profile_edit_screen");
 	long settings_screen_idx = widget_named(PAUSE_SETTINGS_SCREEN);
 	long settings_create_idx = widget_named("main_menu/profile_manager/settings_creating_profile");
 	long profile_mgr_idx = widget_named("main_menu/profile_manager/player_profile_manager");
@@ -3516,13 +3594,42 @@ static void spv3_ui_settings_patch(
 	long quit_screen_idx = widget_named("main_menu/quit_select/quit_screen");
 	long fn_edit_begin = function_index("profile set edit begin", "spv3_ui", 0);
 
-	spv3_ui_patch_button(
-		"ui\\shell\\main_menu\\main_menu_item_settings",
-		settings_screen_idx,
-		settings_create_idx,
-		fn_edit_begin);
+	if (native_settings_tag == NONE)
+	{
+		spv3_ui_patch_button(
+			"ui\\shell\\main_menu\\main_menu_item_settings",
+			settings_screen_idx,
+			settings_create_idx,
+			fn_edit_begin);
+	}
+	else if (fn_edit_begin != NONE)
+	{
+		/* Keep SPV3's native player_profile_edit_screen target; ensure edit-begin check uses port helper. */
+		long btn_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG, "ui\\shell\\main_menu\\main_menu_item_settings");
+		struct ui_widget_definition *btn_def = btn_tag != NONE ? tag_get(UI_WIDGET_DEFINITION_TAG, btn_tag) : NULL;
+		if (btn_def && btn_def->event_handlers.address)
+		{
+			struct ui_widget_event_handler_reference *handlers = btn_def->event_handlers.address;
+			long h;
+			for (h = 0; h < btn_def->event_handlers.count; h++)
+			{
+				if ((handlers[h].event_type == 0 || handlers[h].event_type == 12) &&
+					TEST_FLAG(handlers[h].flags, _event_handler_open_widget_bit))
+				{
+					SET_FLAG(handlers[h].flags, _event_handler_run_function_bit, TRUE);
+					SET_FLAG(handlers[h].flags, _event_handler_try_to_branch_on_failure_bit, TRUE);
+					handlers[h].function = (short)fn_edit_begin;
+				}
+			}
+		}
+	}
 	spv3_ui_patch_button(
 		"ui\\shell\\main_menu\\main_menu_profile_pic_settings",
+		profile_mgr_idx,
+		profile_create_idx,
+		fn_edit_begin);
+	spv3_ui_patch_button(
+		"ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\profile_item",
 		profile_mgr_idx,
 		profile_create_idx,
 		fn_edit_begin);
@@ -3531,6 +3638,7 @@ static void spv3_ui_settings_patch(
 		quit_screen_idx,
 		NONE,
 		NONE);
+	spv3_ui_patch_virtual_keyboard();
 	inject_spv3_mp_button(instances);
 	patch_spv3_map_preview(instances);
 	platform_log("menus: SPV3 UI Settings, Return to Launchpad, and Multiplayer wired");

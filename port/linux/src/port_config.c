@@ -1499,6 +1499,41 @@ static const struct config_setting config_settings[] =
 		"Megabytes a recording keeps in memory, 4 to 1024: two halves, each\n"
 		"written out as a part when it fills." },
 #endif
+	{ "spv3.post_processing", _config_boolean, "true", "HALO_SPV3_POST_PROCESSING", _environment_value, _platform_all,
+		"Enable SPV3 full-screen GLSL post-processing effects (Bloom, MXAO,\n"
+		"DoF, Motion Blur, Lens Flare/Dirt, Visor, Sharpening, Colorblind)." },
+	{ "spv3.bloom", _config_boolean, "true", "HALO_SPV3_BLOOM", _environment_value, _platform_all,
+		"SPV3 bloom glow on bright emissives and highlights." },
+	{ "spv3.mxao", _config_string, "\"low\"", "HALO_SPV3_MXAO", _environment_value, _platform_all,
+		"SPV3 screen-space ambient occlusion: \"off\", \"low\" or \"high\"." },
+	{ "spv3.dof", _config_string, "\"off\"", "HALO_SPV3_DOF", _environment_value, _platform_all,
+		"SPV3 depth of field blur: \"off\", \"low\" or \"high\"." },
+	{ "spv3.motion_blur", _config_string, "\"off\"", "HALO_SPV3_MOTION_BLUR", _environment_value, _platform_all,
+		"SPV3 camera motion blur: \"off\", \"low\", \"mid\" or \"high\"." },
+	{ "spv3.lens_flare", _config_boolean, "true", "HALO_SPV3_LENS_FLARE", _environment_value, _platform_all,
+		"SPV3 procedural anamorphic/ghost lens flare from bright highlights." },
+	{ "spv3.lens_dirt", _config_boolean, "true", "HALO_SPV3_LENS_DIRT", _environment_value, _platform_all,
+		"SPV3 visor/lens dirt illuminated by bright blooms." },
+	{ "spv3.visor", _config_boolean, "true", "HALO_SPV3_VISOR", _environment_value, _platform_all,
+		"SPV3 HudV5 curved visor frame vignette overlay." },
+	{ "spv3.film_grain", _config_boolean, "false", "HALO_SPV3_FILM_GRAIN", _environment_value, _platform_all,
+		"SPV3 subtle cinema film grain overlay." },
+	{ "spv3.sharpening", _config_boolean, "true", "HALO_SPV3_SHARPENING", _environment_value, _platform_all,
+		"SPV3 contrast-adaptive sharpening (CAS)." },
+	{ "spv3.colorblind", _config_string, "\"off\"", "HALO_SPV3_COLORBLIND", _environment_value, _platform_all,
+		"SPV3 colorblind accessibility filter: \"off\", \"protanopia\",\n"
+		"\"deuteranopia\" or \"tritanopia\"." },
+	{ "spv3.gamma", _config_real, "1.0", "HALO_SPV3_GAMMA", _environment_value, _platform_all,
+		"SPV3 post-process output gamma correction (0.7 to 1.5; 1.0 neutral)." },
+	{ "spv3.gbuffer", _config_boolean, "true", "HALO_SPV3_GBUFFER", _environment_value, _platform_all,
+		"Expose the depth buffer to SPV3 depth-aware effects (MXAO, DoF,\n"
+		"Motion Blur)." },
+	{ "spv3.depth_fade", _config_boolean, "true", "HALO_SPV3_DEPTH_FADE", _environment_value, _platform_all,
+		"OpenSauce soft particle/effect depth fade." },
+	{ "spv3.customization_flags", _config_integer, "0", "HALO_SPV3_CUSTOMIZATION_FLAGS", _environment_value, _platform_all,
+		"Persisted SPV3 Customization menu selections bitfield." },
+	{ "spv3.skulls_mask", _config_integer, "0", "HALO_SPV3_SKULLS_MASK", _environment_value, _platform_all,
+		"Persisted SPV3 Skulls selection bitmask." },
 };
 
 #define NUMBER_OF_CONFIG_SETTINGS (sizeof(config_settings) / sizeof(config_settings[0]))

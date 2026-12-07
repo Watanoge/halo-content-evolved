@@ -91,9 +91,121 @@ symbols in this file:
 #include "models/models.h"
 #include "structure_culling.h" /* port: port/linux/game/structure_culling.c */
 #include "opensauce_hs.h" /* port: port/linux/game/opensauce_hs.h */
+#include "xgpu_spv3_post.h" /* port: port/linux/include/xgpu_spv3_post.h */
 
 extern void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
-	float visr, float flare, float thermal, float reflex, float sprint);
+	struct xgpu_spv3_post_params const *params);
+
+struct spv3_prev_camera_state
+{
+	boolean valid;
+	real vp[16];
+	real_point3d pos;
+	real_vector3d fwd;
+	short w, h;
+};
+
+static struct spv3_prev_camera_state spv3_prev_cameras[4];
+
+static void spv3_build_curr_vp(
+	struct render_camera const *cam,
+	struct render_frustum const *frustum,
+	float out_vp[16])
+{
+	float w2v[4][4];
+	float proj[4][4];
+	float zn = cam->z_near > 0.01f ? cam->z_near : 0.01f;
+	float zf = cam->z_far > zn + 1.0f ? cam->z_far : zn + 1.0f;
+	int r, c, k;
+
+	csmemset(w2v, 0, sizeof(w2v));
+	w2v[0][0] = frustum->world_to_view.forward.i;
+	w2v[0][1] = frustum->world_to_view.left.i;
+	w2v[0][2] = frustum->world_to_view.up.i;
+	w2v[0][3] = frustum->world_to_view.position.x;
+	w2v[1][0] = frustum->world_to_view.forward.j;
+	w2v[1][1] = frustum->world_to_view.left.j;
+	w2v[1][2] = frustum->world_to_view.up.j;
+	w2v[1][3] = frustum->world_to_view.position.y;
+	w2v[2][0] = frustum->world_to_view.forward.k;
+	w2v[2][1] = frustum->world_to_view.left.k;
+	w2v[2][2] = frustum->world_to_view.up.k;
+	w2v[2][3] = frustum->world_to_view.position.z;
+	w2v[3][3] = 1.0f;
+
+	csmemset(proj, 0, sizeof(proj));
+	proj[0][0] = frustum->projection_matrix[0][0];
+	proj[0][2] = frustum->projection_matrix[2][0];
+	proj[1][1] = -frustum->projection_matrix[1][1];
+	proj[1][2] = -frustum->projection_matrix[2][1];
+	proj[2][2] = -zf / (zf - zn);
+	proj[2][3] = -(zf * zn) / (zf - zn);
+	proj[3][2] = -1.0f;
+
+	for (r = 0; r < 4; r++)
+	{
+		for (c = 0; c < 4; c++)
+		{
+			float s = 0.0f;
+			for (k = 0; k < 4; k++)
+				s += proj[r][k] * w2v[k][c];
+			out_vp[c * 4 + r] = s;
+		}
+	}
+}
+
+static boolean spv3_mat4_invert(
+	float const m[16],
+	float inv_out[16])
+{
+	float inv[16];
+	float det;
+	int i;
+
+	inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+	inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+	inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+	inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+	inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+	inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+	inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+	inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+	inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+	inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+	inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+	inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+	inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+	inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+	inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+	inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+
+	det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+	if (det > -1e-9f && det < 1e-9f)
+		return FALSE;
+	det = 1.0f / det;
+	for (i = 0; i < 16; i++)
+		inv_out[i] = inv[i] * det;
+	return TRUE;
+}
+
+static void spv3_mat4_mul(
+	float const a[16],
+	float const b[16],
+	float out[16])
+{
+	int c, r, k;
+
+	for (c = 0; c < 4; c++)
+	{
+		for (r = 0; r < 4; r++)
+		{
+			float s = 0.0f;
+			for (k = 0; k < 4; k++)
+				s += a[k * 4 + r] * b[c * 4 + k];
+			out[c * 4 + r] = s;
+		}
+	}
+}
 
 /* ---------- constants */
 
@@ -179,6 +291,7 @@ void render_initialize(
 void render_initialize_for_new_map(
 	void)
 {
+	csmemset(spv3_prev_cameras, 0, sizeof(spv3_prev_cameras));
 	/* port: preserve retail's energy-then-two-sided-glass compositing. */
 	models_fix_transparent_part_links();
 	render_objects_initialize_for_new_map();
@@ -440,20 +553,88 @@ static void render_window(
 				rasterizer_camera->viewport_bounds.y0,
 				rasterizer_camera->viewport_bounds.x1,
 				rasterizer_camera->viewport_bounds.y1);
-			/* port: SPV3 VISR / Thermal / Reflex / Sprint full-screen post-process */
+			/* port: SPV3 full-screen post-process pipeline (Bloom, MXAO, DoF, Motion Blur, VISR, Colorblind, etc.) */
 			{
-				real pp_visr = 0.0f, pp_flare = 0.0f, pp_thermal = 0.0f, pp_reflex = 0.0f, pp_sprint = 0.0f;
+				struct opensauce_spv3_postprocess_config pp_cfg;
+				boolean active;
 
-				opensauce_hs_get_local_postprocess(&pp_visr, &pp_flare, &pp_thermal, &pp_reflex, &pp_sprint);
-				if (pp_visr > 0.001f || pp_flare > 0.001f || pp_thermal > 0.001f ||
-					pp_reflex > 0.001f || pp_sprint > 0.001f)
+				opensauce_hs_get_postprocess_config(&pp_cfg);
+				active = (pp_cfg.visr > 0.001f || pp_cfg.visr_flare > 0.001f ||
+					pp_cfg.thermal > 0.001f || pp_cfg.reflex > 0.001f || pp_cfg.sprint > 0.001f ||
+					pp_cfg.bloom > 0.001f || pp_cfg.lens_flare > 0.001f || pp_cfg.lens_dirt > 0.001f ||
+					pp_cfg.visor > 0.001f || pp_cfg.film_grain > 0.001f || pp_cfg.sharpening > 0.001f ||
+					pp_cfg.mxao_level > 0 || pp_cfg.dof_level > 0 || pp_cfg.motion_blur_level > 0 ||
+					pp_cfg.colorblind_mode > 0 || (pp_cfg.gamma - 1.0f) > 0.005f || (1.0f - pp_cfg.gamma) > 0.005f);
+				if (active)
 				{
+					struct xgpu_spv3_post_params pp_params;
+					short widx = render.window_index >= 0 && render.window_index < 4 ? render.window_index : 0;
+					struct spv3_prev_camera_state *prev = &spv3_prev_cameras[widx];
+					short vw = (short)(rasterizer_camera->viewport_bounds.x1 - rasterizer_camera->viewport_bounds.x0);
+					short vh = (short)(rasterizer_camera->viewport_bounds.y1 - rasterizer_camera->viewport_bounds.y0);
+
+					csmemset(&pp_params, 0, sizeof(pp_params));
+					pp_params.visr = pp_cfg.visr;
+					pp_params.visr_flare = pp_cfg.visr_flare;
+					pp_params.thermal = pp_cfg.thermal;
+					pp_params.reflex = pp_cfg.reflex;
+					pp_params.sprint = pp_cfg.sprint;
+					pp_params.bloom = pp_cfg.bloom;
+					pp_params.bloom_exposure = pp_cfg.bloom_exposure;
+					pp_params.lens_flare = pp_cfg.lens_flare;
+					pp_params.lens_dirt = pp_cfg.lens_dirt;
+					pp_params.visor = pp_cfg.visor;
+					pp_params.film_grain = pp_cfg.film_grain;
+					pp_params.sharpening = pp_cfg.sharpening;
+					pp_params.gamma = pp_cfg.gamma;
+					pp_params.mxao_level = (int)pp_cfg.mxao_level;
+					pp_params.dof_level = (int)pp_cfg.dof_level;
+					pp_params.motion_blur_level = (int)pp_cfg.motion_blur_level;
+					pp_params.colorblind_mode = (int)pp_cfg.colorblind_mode;
+					pp_params.gbuffer_enabled = pp_cfg.gbuffer_enabled ? 1 : 0;
+					pp_params.z_near = rasterizer_camera->z_near > 0.01f ? rasterizer_camera->z_near : 0.01f;
+					pp_params.z_far = rasterizer_camera->z_far > pp_params.z_near + 1.0f ?
+						rasterizer_camera->z_far : pp_params.z_near + 1.0f;
+
+					if (pp_params.motion_blur_level > 0 && pp_params.gbuffer_enabled && render.frustum.projection_valid)
+					{
+						float curr_vp[16];
+						float inv_curr[16];
+
+						spv3_build_curr_vp(rasterizer_camera, &render.frustum, curr_vp);
+						if (prev->valid && prev->w == vw && prev->h == vh)
+						{
+							real dx = rasterizer_camera->position.x - prev->pos.x;
+							real dy = rasterizer_camera->position.y - prev->pos.y;
+							real dz = rasterizer_camera->position.z - prev->pos.z;
+							real dist2 = dx * dx + dy * dy + dz * dz;
+							real fwd_dot = rasterizer_camera->forward.i * prev->fwd.i +
+								rasterizer_camera->forward.j * prev->fwd.j +
+								rasterizer_camera->forward.k * prev->fwd.k;
+							if (dist2 <= 4.0f && fwd_dot >= 0.5f && spv3_mat4_invert(curr_vp, inv_curr))
+							{
+								spv3_mat4_mul(prev->vp, inv_curr, pp_params.curr_to_prev_clip);
+								pp_params.has_prev_camera = 1;
+							}
+						}
+						csmemcpy(prev->vp, curr_vp, sizeof(curr_vp));
+						prev->pos = rasterizer_camera->position;
+						prev->fwd = rasterizer_camera->forward;
+						prev->w = vw;
+						prev->h = vh;
+						prev->valid = TRUE;
+					}
+					else
+					{
+						prev->valid = FALSE;
+					}
+
 					halo_screen_spv3_postprocess(
 						rasterizer_camera->viewport_bounds.x0,
 						rasterizer_camera->viewport_bounds.y0,
 						rasterizer_camera->viewport_bounds.x1,
 						rasterizer_camera->viewport_bounds.y1,
-						pp_visr, pp_flare, pp_thermal, pp_reflex, pp_sprint);
+						&pp_params);
 				}
 			}
 		}

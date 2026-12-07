@@ -63,6 +63,10 @@ enum
 	_post_program_present,
 	_post_program_fill,
 	_post_program_shadow_blur,
+	_post_program_spv3_bright,
+	_post_program_spv3_blur,
+	_post_program_spv3_mxao,
+	_post_program_spv3_ao_blur,
 	_post_program_spv3,
 	NUMBER_OF_POST_PROGRAMS
 };
@@ -92,8 +96,19 @@ static struct
 	GLint fill_color, fill_ring;
 	/* the shadow blur's direction and scale (xgpu_post_shadow_blur) */
 	GLint shadow_blur;
-	/* OpenSauce/SPV3 visor/thermal/reflex/sprint post-process uniforms */
-	GLint spv3_bounds, spv3_params, spv3_extra;
+	/* OpenSauce/SPV3 post-process uniforms & intermediate targets */
+	GLint spv3_bounds[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_params[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_extra[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_post_a[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_post_b[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_post_c[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_prev_clip[NUMBER_OF_POST_PROGRAMS];
+	unsigned long spv3_half_width, spv3_half_height;
+	GLenum spv3_half_format;
+	GLuint spv3_half_a, spv3_half_b, spv3_ao_a, spv3_ao_b;
+	GLuint spv3_half_a_fbo, spv3_half_b_fbo, spv3_ao_a_fbo, spv3_ao_b_fbo;
+	GLuint spv3_depth_sampler;
 	/* each set's programs or textures could not be made */
 	BOOL failed[NUMBER_OF_POST_SETS];
 	/* the size of the textures below, and color's internal format */
@@ -456,15 +471,165 @@ static const char shadow_blur_source[] =
 	"\tresult = vec4(sum / (width * width), 1.0);\n"
 	"}\n";
 
-/* OpenSauce/SPV3 VISR night-vision + edge outline, thermal, reflex, and sprint pass */
+/* OpenSauce/SPV3 half-res bright-pass filter (bloom + flare + lens dirt source) */
+static const char spv3_bright_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"/* x: bloom_exposure */\n"
+	"uniform vec4 spv3_post_a;\n"
+	"out vec4 result;\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 e = metrics.xy * 0.5;\n"
+	"\tvec3 c0 = textureLod(color_texture, clamp(uv + vec2(-e.x, -e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 c1 = textureLod(color_texture, clamp(uv + vec2( e.x, -e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 c2 = textureLod(color_texture, clamp(uv + vec2(-e.x,  e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 c3 = textureLod(color_texture, clamp(uv + vec2( e.x,  e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 avg = (c0 + c1 + c2 + c3) * 0.25;\n"
+	"\tfloat peak = max(avg.r, max(avg.g, avg.b));\n"
+	"\tfloat thresh = 0.72 / clamp(spv3_post_a.x, 0.35, 2.5);\n"
+	"\tfloat knee = max(0.0, peak - thresh + 0.12);\n"
+	"\tfloat soft = min(knee, 0.24);\n"
+	"\tfloat weight = max(0.0, peak - thresh + (soft * soft) / 0.48) / max(peak, 0.0001);\n"
+	"\tresult = vec4(avg * clamp(weight, 0.0, 2.5), 1.0);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 9-tap separable Gaussian blur */
+static const char spv3_blur_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"uniform vec4 spv3_post_a;\n"
+	"out vec4 result;\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 step_uv = spv3_post_a.xy * metrics.xy;\n"
+	"\tvec3 sum = textureLod(color_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rgb * 0.227027;\n"
+	"\tsum += (textureLod(color_texture, clamp(uv + step_uv * 1.3846, bounds.xy, bounds.zw), 0.0).rgb +\n"
+	"\t        textureLod(color_texture, clamp(uv - step_uv * 1.3846, bounds.xy, bounds.zw), 0.0).rgb) * 0.316216;\n"
+	"\tsum += (textureLod(color_texture, clamp(uv + step_uv * 3.2308, bounds.xy, bounds.zw), 0.0).rgb +\n"
+	"\t        textureLod(color_texture, clamp(uv - step_uv * 3.2308, bounds.xy, bounds.zw), 0.0).rgb) * 0.070270;\n"
+	"\tresult = vec4(sum, 1.0);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 half-res depth-buffer SSAO (MXAO Low / High) */
+static const char spv3_mxao_source[] =
+	"uniform sampler2D depth_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"/* z_near, z_far, reversed_depth, mxao_level */\n"
+	"uniform vec4 spv3_post_b;\n"
+	"out vec4 result;\n"
+	"\n"
+	"float read_fwd_depth(vec2 uv)\n"
+	"{\n"
+	"\tfloat d = textureLod(depth_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).r;\n"
+	"\treturn spv3_post_b.z > 0.5 ? (1.0 - d) : d;\n"
+	"}\n"
+	"\n"
+	"float linearize_depth(float d_fwd)\n"
+	"{\n"
+	"\tfloat zn = max(spv3_post_b.x, 0.01);\n"
+	"\tfloat zf = max(spv3_post_b.y, zn + 1.0);\n"
+	"\treturn (zn * zf) / max(zf - d_fwd * (zf - zn), 0.0001);\n"
+	"}\n"
+	"\n"
+	"float ign(vec2 p)\n"
+	"{\n"
+	"\treturn fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));\n"
+	"}\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tfloat d0 = read_fwd_depth(uv);\n"
+	"\tif (d0 >= 0.9994)\n"
+	"\t{\n"
+	"\t\tresult = vec4(1.0, 1.0, 1.0, 1.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tfloat z0 = linearize_depth(d0);\n"
+	"\tif (z0 < 0.35)\n"
+	"\t{\n"
+	"\t\tresult = vec4(1.0, 1.0, 1.0, 1.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tint taps = spv3_post_b.w > 1.5 ? 16 : 8;\n"
+	"\tfloat angle0 = ign(gl_FragCoord.xy) * 6.2831853;\n"
+	"\tfloat radius_uv = clamp(0.022 / max(sqrt(z0), 0.5), 0.004, 0.038);\n"
+	"\tfloat occ = 0.0;\n"
+	"\tfor (int i = 0; i < 16; i++)\n"
+	"\t{\n"
+	"\t\tif (i >= taps) break;\n"
+	"\t\tfloat r = sqrt((float(i) + 0.5) / float(taps)) * radius_uv;\n"
+	"\t\tfloat th = angle0 + float(i) * 2.3999632;\n"
+	"\t\tvec2 suv = clamp(uv + vec2(cos(th), sin(th)) * vec2(r, r * (metrics.z * metrics.y)), bounds.xy, bounds.zw);\n"
+	"\t\tfloat sd = read_fwd_depth(suv);\n"
+	"\t\tif (sd >= 0.9994) continue;\n"
+	"\t\tfloat sz = linearize_depth(sd);\n"
+	"\t\tif (sz < 0.35) continue;\n"
+	"\t\tfloat dz = z0 - sz;\n"
+	"\t\tfloat range = 1.0 - smoothstep(0.35, 2.2, abs(dz));\n"
+	"\t\tfloat ao_tap = smoothstep(0.015 * z0, 0.22 * z0, dz);\n"
+	"\t\tocc += ao_tap * range;\n"
+	"\t}\n"
+	"\tfloat strength = spv3_post_b.w > 1.5 ? 1.15 : 0.78;\n"
+	"\tfloat ao = clamp(1.0 - (occ / float(taps)) * strength, 0.22, 1.0);\n"
+	"\tresult = vec4(ao, clamp(z0 / 64.0, 0.0, 1.0), 0.0, 1.0);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 half-res bilateral AO blur */
+static const char spv3_ao_blur_source[] =
+	"uniform sampler2D ao_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"out vec4 result;\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 center_val = textureLod(ao_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rg;\n"
+	"\tfloat sum = center_val.r;\n"
+	"\tfloat wsum = 1.0;\n"
+	"\tfor (int y = -1; y <= 1; y++)\n"
+	"\t{\n"
+	"\t\tfor (int x = -1; x <= 1; x++)\n"
+	"\t\t{\n"
+	"\t\t\tif (x == 0 && y == 0) continue;\n"
+	"\t\t\tvec2 suv = clamp(uv + vec2(float(x), float(y)) * metrics.xy * 1.5, bounds.xy, bounds.zw);\n"
+	"\t\t\tvec2 s = textureLod(ao_texture, suv, 0.0).rg;\n"
+	"\t\t\tfloat w = exp(-abs(s.g - center_val.g) * 18.0);\n"
+	"\t\t\tsum += s.r * w;\n"
+	"\t\t\twsum += w;\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\tresult = vec4(sum / wsum, center_val.g, 0.0, 1.0);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 composite post-process: DoF, Motion Blur, MXAO, CAS, Bloom/Flare/Dirt, Abilities, Visor, Grain, Gamma, Colorblind */
 static const char spv3_source[] =
 	"uniform sampler2D color_texture;\n"
+	"uniform sampler2D bloom_texture;\n"
+	"uniform sampler2D ao_texture;\n"
+	"uniform sampler2D depth_texture;\n"
 	"uniform vec4 metrics;\n"
 	"uniform vec4 bounds;\n"
 	"/* visr, visr_flare, thermal, reflex */\n"
 	"uniform vec4 spv3_params;\n"
 	"/* sprint, time_sec, viewport_w, viewport_h */\n"
 	"uniform vec4 spv3_extra;\n"
+	"/* bloom_strength, lens_flare, lens_dirt, visor */\n"
+	"uniform vec4 spv3_post_a;\n"
+	"/* z_near, z_far, reversed_depth, (mxao + 4*dof + 16*mblur + 64*colorblind + 256*has_depth + 512*has_prev) */\n"
+	"uniform vec4 spv3_post_b;\n"
+	"/* film_grain, sharpening, gamma, bloom_exposure */\n"
+	"uniform vec4 spv3_post_c;\n"
+	"uniform mat4 spv3_prev_clip;\n"
 	"out vec4 result;\n"
 	"\n"
 	"vec3 sample_clamped(vec2 uv)\n"
@@ -472,11 +637,138 @@ static const char spv3_source[] =
 	"\treturn textureLod(color_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rgb;\n"
 	"}\n"
 	"\n"
+	"float read_fwd_depth(vec2 uv)\n"
+	"{\n"
+	"\tfloat d = textureLod(depth_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).r;\n"
+	"\treturn spv3_post_b.z > 0.5 ? (1.0 - d) : d;\n"
+	"}\n"
+	"\n"
+	"float linearize_depth(float d_fwd)\n"
+	"{\n"
+	"\tfloat zn = max(spv3_post_b.x, 0.01);\n"
+	"\tfloat zf = max(spv3_post_b.y, zn + 1.0);\n"
+	"\treturn (zn * zf) / max(zf - d_fwd * (zf - zn), 0.0001);\n"
+	"}\n"
+	"\n"
 	"void main()\n"
 	"{\n"
 	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 norm_uv = clamp((uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001)), 0.0, 1.0);\n"
 	"\tvec3 base = sample_clamped(uv);\n"
 	"\tvec3 col = base;\n"
+	"\tint flags = int(spv3_post_b.w + 0.5);\n"
+	"\tint mxao_lvl = flags & 3;\n"
+	"\tint dof_lvl = (flags >> 2) & 3;\n"
+	"\tint mb_lvl = (flags >> 4) & 3;\n"
+	"\tint cb_mode = (flags >> 6) & 3;\n"
+	"\tbool has_depth = ((flags & 256) != 0);\n"
+	"\tbool has_prev = ((flags & 512) != 0);\n"
+	"\tfloat d_fwd = has_depth ? read_fwd_depth(uv) : 1.0;\n"
+	"\tfloat lin_z = has_depth ? linearize_depth(d_fwd) : 100.0;\n"
+	"\n"
+	"\tif (dof_lvl > 0 && has_depth && lin_z >= 0.35)\n"
+	"\t{\n"
+	"\t\tvec2 cuv = (bounds.xy + bounds.zw) * 0.5;\n"
+	"\t\tfloat cz = linearize_depth(read_fwd_depth(cuv));\n"
+	"\t\tfloat coc = clamp((abs(lin_z - cz) / max(cz * 1.45, 2.5)) - 0.18, 0.0, 1.0);\n"
+	"\t\tfloat rad = coc * (dof_lvl > 1 ? 4.2 : 2.4);\n"
+	"\t\tif (rad > 0.25)\n"
+	"\t\t{\n"
+	"\t\t\tint taps = dof_lvl > 1 ? 12 : 8;\n"
+	"\t\t\tvec3 dof_acc = col;\n"
+	"\t\t\tfloat dof_w = 1.0;\n"
+	"\t\t\tfor (int i = 0; i < 12; i++)\n"
+	"\t\t\t{\n"
+	"\t\t\t\tif (i >= taps) break;\n"
+	"\t\t\t\tfloat th = float(i) * 2.3999632 + 0.5;\n"
+	"\t\t\t\tfloat rr = sqrt((float(i) + 0.5) / float(taps)) * rad;\n"
+	"\t\t\t\tvec2 suv = clamp(uv + vec2(cos(th), sin(th)) * rr * metrics.xy, bounds.xy, bounds.zw);\n"
+	"\t\t\t\tif (linearize_depth(read_fwd_depth(suv)) >= 0.35)\n"
+	"\t\t\t\t{\n"
+	"\t\t\t\t\tdof_acc += sample_clamped(suv);\n"
+	"\t\t\t\t\tdof_w += 1.0;\n"
+	"\t\t\t\t}\n"
+	"\t\t\t}\n"
+	"\t\t\tcol = mix(col, dof_acc / dof_w, clamp(coc * 1.1, 0.0, 0.85));\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\n"
+	"\tif (mb_lvl > 0 && has_depth && has_prev && d_fwd < 0.9994 && lin_z >= 0.35)\n"
+	"\t{\n"
+	"\t\tvec4 curr_clip = vec4(norm_uv * 2.0 - 1.0, d_fwd, 1.0);\n"
+	"\t\tvec4 prev_clip = spv3_prev_clip * curr_clip;\n"
+	"\t\tif (prev_clip.w > 0.001)\n"
+	"\t\t{\n"
+	"\t\t\tvec2 prev_norm = (prev_clip.xy / prev_clip.w) * 0.5 + 0.5;\n"
+	"\t\t\tfloat mb_scale = mb_lvl == 1 ? 0.50 : (mb_lvl == 2 ? 0.78 : 1.05);\n"
+	"\t\t\tvec2 vel = (norm_uv - prev_norm) * (bounds.zw - bounds.xy) * mb_scale;\n"
+	"\t\t\tfloat vlen = length(vel / metrics.xy);\n"
+	"\t\t\tif (vlen > 0.35)\n"
+	"\t\t\t{\n"
+	"\t\t\t\tvel *= min(vlen, 22.0) / max(vlen, 0.0001);\n"
+	"\t\t\t\tint taps = mb_lvl == 1 ? 4 : (mb_lvl == 2 ? 6 : 8);\n"
+	"\t\t\t\tvec3 mb_acc = col;\n"
+	"\t\t\t\tfor (int i = 1; i < 8; i++)\n"
+	"\t\t\t\t{\n"
+	"\t\t\t\t\tif (i >= taps) break;\n"
+	"\t\t\t\t\tfloat t = float(i) / float(taps - 1) - 0.5;\n"
+	"\t\t\t\t\tmb_acc += sample_clamped(uv + vel * t);\n"
+	"\t\t\t\t}\n"
+	"\t\t\t\tcol = mb_acc / float(taps);\n"
+	"\t\t\t}\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\n"
+	"\tif (spv3_post_c.y > 0.001)\n"
+	"\t{\n"
+	"\t\tvec3 n = sample_clamped(uv + vec2(0.0, -metrics.y));\n"
+	"\t\tvec3 s = sample_clamped(uv + vec2(0.0,  metrics.y));\n"
+	"\t\tvec3 w = sample_clamped(uv + vec2(-metrics.x, 0.0));\n"
+	"\t\tvec3 e = sample_clamped(uv + vec2( metrics.x, 0.0));\n"
+	"\t\tvec3 mn = min(col, min(min(n, s), min(w, e)));\n"
+	"\t\tvec3 mx = max(col, max(max(n, s), max(w, e)));\n"
+	"\t\tvec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.0001)), vec3(0.0), vec3(1.0));\n"
+	"\t\tfloat weight = -0.14 * spv3_post_c.y * dot(sqrt(amp), vec3(0.3333));\n"
+	"\t\tvec3 sharp = (col + (n + s + w + e) * weight) / max(1.0 + 4.0 * weight, 0.001);\n"
+	"\t\tcol = clamp(sharp, mn * 0.92, mx * 1.08 + vec3(0.02));\n"
+	"\t}\n"
+	"\n"
+	"\tif (mxao_lvl > 0 && has_depth && d_fwd < 0.9994)\n"
+	"\t{\n"
+	"\t\tfloat ao = textureLod(ao_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).r;\n"
+	"\t\tfloat lum = dot(col, vec3(0.299, 0.587, 0.114));\n"
+	"\t\tfloat protect = 1.0 - smoothstep(0.60, 1.15, lum);\n"
+	"\t\tcol *= mix(1.0, ao, 0.85 * protect);\n"
+	"\t}\n"
+	"\n"
+	"\tfloat bloom_on = spv3_post_a.x;\n"
+	"\tfloat flare_on = spv3_post_a.y;\n"
+	"\tfloat dirt_on = spv3_post_a.z;\n"
+	"\tif (bloom_on > 0.001 || flare_on > 0.001 || dirt_on > 0.001)\n"
+	"\t{\n"
+	"\t\tvec3 blm = textureLod(bloom_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\t\tif (bloom_on > 0.001)\n"
+	"\t\t\tcol += blm * (0.42 * bloom_on * clamp(spv3_post_c.w, 0.25, 2.5));\n"
+	"\t\tif (flare_on > 0.001)\n"
+	"\t\t{\n"
+	"\t\t\tvec2 mid = (bounds.xy + bounds.zw) * 0.5;\n"
+	"\t\t\tvec2 ghost_vec = (mid - uv) * 0.45;\n"
+	"\t\t\tvec3 g0 = textureLod(bloom_texture, clamp(uv + ghost_vec * 1.0, bounds.xy, bounds.zw), 0.0).rgb * vec3(0.45, 0.70, 1.0);\n"
+	"\t\t\tvec3 g1 = textureLod(bloom_texture, clamp(uv + ghost_vec * 2.1, bounds.xy, bounds.zw), 0.0).rgb * vec3(0.75, 0.55, 1.0);\n"
+	"\t\t\tvec3 g2 = textureLod(bloom_texture, clamp(uv + ghost_vec * 3.4, bounds.xy, bounds.zw), 0.0).rgb * vec3(0.35, 0.85, 0.90);\n"
+	"\t\t\tfloat radial = smoothstep(0.95, 0.15, length(norm_uv * 2.0 - 1.0));\n"
+	"\t\t\tcol += (g0 * 0.45 + g1 * 0.30 + g2 * 0.25) * (0.38 * flare_on * radial);\n"
+	"\t\t}\n"
+	"\t\tif (dirt_on > 0.001)\n"
+	"\t\t{\n"
+	"\t\t\tvec2 dv = norm_uv * vec2(11.0, 7.0);\n"
+	"\t\t\tfloat smudge = sin(dv.x + sin(dv.y * 1.3)) * cos(dv.y - cos(dv.x * 0.9));\n"
+	"\t\t\tfloat speck = fract(sin(dot(floor(norm_uv * 28.0), vec2(12.9898, 78.233))) * 43758.5453);\n"
+	"\t\t\tfloat dirt = smoothstep(0.25, 0.90, smudge * 0.5 + 0.5) * (0.45 + 0.55 * speck);\n"
+	"\t\t\tcol += blm * (dirt * 0.42 * dirt_on);\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\n"
 	"\tfloat visr = clamp(spv3_params.x, 0.0, 1.0);\n"
 	"\tfloat flare = clamp(spv3_params.y, 0.0, 1.0);\n"
 	"\tfloat thermal = clamp(spv3_params.z, 0.0, 1.0);\n"
@@ -520,12 +812,51 @@ static const char spv3_source[] =
 	"\t}\n"
 	"\tif (reflex > 0.001 || sprint > 0.001)\n"
 	"\t{\n"
-	"\t\tvec2 norm_uv = clamp((uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001)), 0.0, 1.0) * 2.0 - 1.0;\n"
-	"\t\tfloat rad = smoothstep(0.45, 1.05, length(norm_uv));\n"
+	"\t\tvec2 vnorm = norm_uv * 2.0 - 1.0;\n"
+	"\t\tfloat rad = smoothstep(0.45, 1.05, length(vnorm));\n"
 	"\t\tif (reflex > 0.001)\n"
 	"\t\t\tcol = mix(col, col * 1.08 + vec3(0.04, 0.14, 0.22) * rad, reflex * 0.75);\n"
 	"\t\tif (sprint > 0.001)\n"
 	"\t\t\tcol = mix(col, col * (1.0 - rad * 0.14) + vec3(0.03, 0.08, 0.14) * rad, sprint * 0.60);\n"
+	"\t}\n"
+	"\n"
+	"\tif (spv3_post_a.w > 0.001)\n"
+	"\t{\n"
+	"\t\tvec2 p = norm_uv * 2.0 - 1.0;\n"
+	"\t\tfloat lum_v = dot(col, vec3(0.299, 0.587, 0.114));\n"
+	"\t\tfloat vis_fade = smoothstep(0.015, 0.09, lum_v);\n"
+	"\t\tfloat rim = smoothstep(0.86, 1.24, length(p * vec2(0.82, 1.0)));\n"
+	"\t\tfloat line = smoothstep(0.025, 0.0, abs(length(p * vec2(0.82, 1.0)) - 0.96));\n"
+	"\t\tcol = col * (1.0 - rim * 0.18 * spv3_post_a.w) + vec3(0.08, 0.18, 0.28) * (line * 0.16 * spv3_post_a.w * vis_fade);\n"
+	"\t}\n"
+	"\tif (spv3_post_c.x > 0.001)\n"
+	"\t{\n"
+	"\t\tfloat n = fract(sin(dot(gl_FragCoord.xy + vec2(spv3_extra.y * 61.0), vec2(12.9898, 78.233))) * 43758.5453);\n"
+	"\t\tfloat luma = dot(col, vec3(0.299, 0.587, 0.114));\n"
+	"\t\tcol += (n - 0.5) * (0.035 * spv3_post_c.x * (1.0 - luma * 0.45));\n"
+	"\t}\n"
+	"\tif (abs(spv3_post_c.z - 1.0) > 0.005)\n"
+	"\t{\n"
+	"\t\tfloat inv_g = 1.0 / clamp(spv3_post_c.z, 0.5, 2.5);\n"
+	"\t\tcol = pow(max(col, vec3(0.0001)), vec3(inv_g));\n"
+	"\t}\n"
+	"\tif (cb_mode > 0)\n"
+	"\t{\n"
+	"\t\tvec3 c = clamp(col, 0.0, 1.0);\n"
+	"\t\tfloat L = 17.8824 * c.r + 43.5161 * c.g + 4.11935 * c.b;\n"
+	"\t\tfloat M = 3.45565 * c.r + 27.1554 * c.g + 3.86714 * c.b;\n"
+	"\t\tfloat S = 0.0299566 * c.r + 0.184309 * c.g + 1.46709 * c.b;\n"
+	"\t\tfloat l = L, m = M, s = S;\n"
+	"\t\tif (cb_mode == 1) l = 2.02344 * M - 2.52581 * S;\n"
+	"\t\telse if (cb_mode == 2) m = 0.494207 * L + 1.24827 * S;\n"
+	"\t\telse s = -0.395913 * L + 0.801109 * M;\n"
+	"\t\tvec3 sim;\n"
+	"\t\tsim.r = 0.0809444 * l - 0.130504 * m + 0.116721 * s;\n"
+	"\t\tsim.g = -0.0102485 * l + 0.0540193 * m - 0.113615 * s;\n"
+	"\t\tsim.b = -0.0003653 * l - 0.0041216 * m + 0.693511 * s;\n"
+	"\t\tvec3 err = c - sim;\n"
+	"\t\tvec3 corr = vec3(0.0, 0.7 * err.r + err.g, 0.7 * err.r + err.b);\n"
+	"\t\tcol = max(col + corr, vec3(0.0));\n"
 	"\t}\n"
 	"\tresult = vec4(max(col, vec3(0.0)), 1.0);\n"
 	"}\n";
@@ -583,7 +914,8 @@ static GLuint program_build(int which)
 	static const char *const names[NUMBER_OF_POST_PROGRAMS] =
 	{
 		"FXAA", "SMAA edge detection", "SMAA blending weight", "SMAA neighborhood blending",
-		"HDR tone mapping", "HDR presentation", "HDR calibration", "shadow blur", "SPV3 post-process"
+		"HDR tone mapping", "HDR presentation", "HDR calibration", "shadow blur",
+		"SPV3 bright pass", "SPV3 blur", "SPV3 MXAO", "SPV3 AO blur", "SPV3 post-process"
 	};
 	static const struct
 	{
@@ -593,6 +925,7 @@ static GLuint program_build(int which)
 	{
 		{ "color_texture", 0 }, { "edges_texture", 0 }, { "area_texture", 1 },
 		{ "search_texture", 2 }, { "weights_texture", 1 },
+		{ "bloom_texture", 1 }, { "ao_texture", 2 }, { "depth_texture", 3 },
 	};
 	struct xgpu_text text = { 0 };
 	GLuint fragment_shader, program;
@@ -625,6 +958,22 @@ static GLuint program_build(int which)
 	else if (which == _post_program_shadow_blur)
 	{
 		xgpu_text_append(&text, "%s", shadow_blur_source);
+	}
+	else if (which == _post_program_spv3_bright)
+	{
+		xgpu_text_append(&text, "%s", spv3_bright_source);
+	}
+	else if (which == _post_program_spv3_blur)
+	{
+		xgpu_text_append(&text, "%s", spv3_blur_source);
+	}
+	else if (which == _post_program_spv3_mxao)
+	{
+		xgpu_text_append(&text, "%s", spv3_mxao_source);
+	}
+	else if (which == _post_program_spv3_ao_blur)
+	{
+		xgpu_text_append(&text, "%s", spv3_ao_blur_source);
 	}
 	else if (which == _post_program_spv3)
 	{
@@ -681,11 +1030,15 @@ static GLuint program_build(int which)
 	{
 		post.shadow_blur = glGetUniformLocation(program, "blur");
 	}
-	else if (which == _post_program_spv3)
+	else if (which >= _post_program_spv3_bright && which <= _post_program_spv3)
 	{
-		post.spv3_bounds = glGetUniformLocation(program, "bounds");
-		post.spv3_params = glGetUniformLocation(program, "spv3_params");
-		post.spv3_extra = glGetUniformLocation(program, "spv3_extra");
+		post.spv3_bounds[which] = glGetUniformLocation(program, "bounds");
+		post.spv3_params[which] = glGetUniformLocation(program, "spv3_params");
+		post.spv3_extra[which] = glGetUniformLocation(program, "spv3_extra");
+		post.spv3_post_a[which] = glGetUniformLocation(program, "spv3_post_a");
+		post.spv3_post_b[which] = glGetUniformLocation(program, "spv3_post_b");
+		post.spv3_post_c[which] = glGetUniformLocation(program, "spv3_post_c");
+		post.spv3_prev_clip[which] = glGetUniformLocation(program, "spv3_prev_clip");
 	}
 	return program;
 }
@@ -742,6 +1095,51 @@ static void textures_fit(BOOL smaa, GLenum format, unsigned long width, unsigned
 		post.weights = texture_new(GL_RGBA8, width, height, GL_RGBA, NULL);
 		post.edges_framebuffer = framebuffer_new(post.edges);
 		post.weights_framebuffer = framebuffer_new(post.weights);
+	}
+}
+
+static void spv3_textures_fit(GLenum format, unsigned long width, unsigned long height,
+	BOOL need_bloom, BOOL need_ao)
+{
+	unsigned long hw = width > 1UL ? width / 2UL : 1UL;
+	unsigned long hh = height > 1UL ? height / 2UL : 1UL;
+	GLenum half_fmt = (format == GL_RGBA16F) ? GL_RGBA16F : GL_RGBA8;
+
+	if (post.spv3_half_width != hw || post.spv3_half_height != hh || post.spv3_half_format != half_fmt)
+	{
+		GLuint textures[4] = { post.spv3_half_a, post.spv3_half_b, post.spv3_ao_a, post.spv3_ao_b };
+		GLuint framebuffers[4] = { post.spv3_half_a_fbo, post.spv3_half_b_fbo, post.spv3_ao_a_fbo, post.spv3_ao_b_fbo };
+
+		glDeleteFramebuffers(4, framebuffers);
+		glDeleteTextures(4, textures);
+		post.spv3_half_a = post.spv3_half_b = post.spv3_ao_a = post.spv3_ao_b = 0;
+		post.spv3_half_a_fbo = post.spv3_half_b_fbo = post.spv3_ao_a_fbo = post.spv3_ao_b_fbo = 0;
+		post.spv3_half_width = hw;
+		post.spv3_half_height = hh;
+		post.spv3_half_format = half_fmt;
+	}
+	if (need_bloom && !post.spv3_half_a)
+	{
+		post.spv3_half_a = texture_new(half_fmt, hw, hh, GL_RGBA, NULL);
+		post.spv3_half_b = texture_new(half_fmt, hw, hh, GL_RGBA, NULL);
+		post.spv3_half_a_fbo = framebuffer_new(post.spv3_half_a);
+		post.spv3_half_b_fbo = framebuffer_new(post.spv3_half_b);
+	}
+	if (need_ao && !post.spv3_ao_a)
+	{
+		post.spv3_ao_a = texture_new(GL_RGBA8, hw, hh, GL_RGBA, NULL);
+		post.spv3_ao_b = texture_new(GL_RGBA8, hw, hh, GL_RGBA, NULL);
+		post.spv3_ao_a_fbo = framebuffer_new(post.spv3_ao_a);
+		post.spv3_ao_b_fbo = framebuffer_new(post.spv3_ao_b);
+	}
+	if (!post.spv3_depth_sampler)
+	{
+		glGenSamplers(1, &post.spv3_depth_sampler);
+		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
 	}
 }
 
@@ -1103,34 +1501,165 @@ BOOL xgpu_post_shadow_blur(GLuint source_texture, unsigned long source_width, GL
 
 BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GLenum format,
 	unsigned long width, unsigned long height, const GLint corners[4],
-	const float params[4], float sprint, float time_sec)
+	GLuint depth_texture, const struct xgpu_spv3_post_params *params)
 {
-	float bounds[4];
-	float extra[4];
+	float bounds[4], half_bounds[4], ability[4], extra[4], post_a[4], post_b[4], post_c[4], half_metrics[4];
+	GLint half_corners[4];
+	BOOL need_bloom, need_ao, has_depth;
+	int flags;
 
-	if (!programs_prepare(_post_set_spv3, _post_program_spv3, _post_program_spv3))
+	if (!params || !programs_prepare(_post_set_spv3, _post_program_spv3_bright, _post_program_spv3))
 		return FALSE;
 	textures_fit(FALSE, format, width, height);
+	need_bloom = (params->bloom > 0.001f || params->lens_flare > 0.001f || params->lens_dirt > 0.001f);
+	has_depth = (params->gbuffer_enabled && depth_texture != 0);
+	need_ao = (has_depth && params->mxao_level > 0);
+	spv3_textures_fit(format, width, height, need_bloom, need_ao);
 	pass_state();
 	if (destination == source)
 	{
 		color_copy(source, corners);
 		source_texture = post.color;
 	}
+
 	bounds[0] = ((float)corners[0] + 0.5f) / (float)width;
 	bounds[1] = ((float)corners[1] + 0.5f) / (float)height;
 	bounds[2] = ((float)corners[2] - 0.5f) / (float)width;
 	bounds[3] = ((float)corners[3] - 0.5f) / (float)height;
-	extra[0] = sprint;
-	extra[1] = time_sec;
+
+	half_corners[0] = corners[0] / 2;
+	half_corners[1] = corners[1] / 2;
+	half_corners[2] = (corners[2] + 1) / 2;
+	half_corners[3] = (corners[3] + 1) / 2;
+	if (half_corners[2] <= half_corners[0]) half_corners[2] = half_corners[0] + 1;
+	if (half_corners[3] <= half_corners[1]) half_corners[3] = half_corners[1] + 1;
+	half_bounds[0] = ((float)half_corners[0] + 0.5f) / (float)post.spv3_half_width;
+	half_bounds[1] = ((float)half_corners[1] + 0.5f) / (float)post.spv3_half_height;
+	half_bounds[2] = ((float)half_corners[2] - 0.5f) / (float)post.spv3_half_width;
+	half_bounds[3] = ((float)half_corners[3] - 0.5f) / (float)post.spv3_half_height;
+	half_metrics[0] = 1.0f / (float)post.spv3_half_width;
+	half_metrics[1] = 1.0f / (float)post.spv3_half_height;
+	half_metrics[2] = (float)post.spv3_half_width;
+	half_metrics[3] = (float)post.spv3_half_height;
+
+	ability[0] = params->visr;
+	ability[1] = params->visr_flare;
+	ability[2] = params->thermal;
+	ability[3] = params->reflex;
+	extra[0] = params->sprint;
+	extra[1] = params->time_sec;
 	extra[2] = (float)(corners[2] - corners[0]);
 	extra[3] = (float)(corners[3] - corners[1]);
+	post_a[0] = params->bloom;
+	post_a[1] = params->lens_flare;
+	post_a[2] = params->lens_dirt;
+	post_a[3] = params->visor;
+	post_c[0] = params->film_grain;
+	post_c[1] = params->sharpening;
+	post_c[2] = params->gamma;
+	post_c[3] = params->bloom_exposure;
+
+	flags = (params->mxao_level & 3) |
+		((params->dof_level & 3) << 2) |
+		((params->motion_blur_level & 3) << 4) |
+		((params->colorblind_mode & 3) << 6) |
+		(has_depth ? 256 : 0) |
+		((has_depth && params->has_prev_camera) ? 512 : 0);
+	post_b[0] = params->z_near;
+	post_b[1] = params->z_far;
+	post_b[2] = params->reversed_depth ? 1.0f : 0.0f;
+	post_b[3] = (float)flags;
+
+	if (need_bloom)
+	{
+		float dir_x[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+		float dir_y[4] = { 0.0f, 1.0f, 0.0f, 0.0f };
+		float exp_vec[4];
+
+		exp_vec[0] = params->bloom_exposure;
+		exp_vec[1] = exp_vec[2] = exp_vec[3] = 0.0f;
+
+		glBindFramebuffer(GL_FRAMEBUFFER, post.spv3_half_a_fbo);
+		glViewport(half_corners[0], half_corners[1], half_corners[2] - half_corners[0], half_corners[3] - half_corners[1]);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		texture_bind(0, source_texture);
+		glUseProgram(post.programs[_post_program_spv3_bright]);
+		glUniform4fv(post.metrics[_post_program_spv3_bright], 1, half_metrics);
+		glUniform4fv(post.spv3_bounds[_post_program_spv3_bright], 1, bounds);
+		glUniform4fv(post.spv3_post_a[_post_program_spv3_bright], 1, exp_vec);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, post.spv3_half_b_fbo);
+		texture_bind(0, post.spv3_half_a);
+		glUseProgram(post.programs[_post_program_spv3_blur]);
+		glUniform4fv(post.metrics[_post_program_spv3_blur], 1, half_metrics);
+		glUniform4fv(post.spv3_bounds[_post_program_spv3_blur], 1, half_bounds);
+		glUniform4fv(post.spv3_post_a[_post_program_spv3_blur], 1, dir_x);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, post.spv3_half_a_fbo);
+		texture_bind(0, post.spv3_half_b);
+		glUniform4fv(post.spv3_post_a[_post_program_spv3_blur], 1, dir_y);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+	}
+
+	if (need_ao)
+	{
+		float mxao_vec[4];
+		mxao_vec[0] = params->z_near;
+		mxao_vec[1] = params->z_far;
+		mxao_vec[2] = params->reversed_depth ? 1.0f : 0.0f;
+		mxao_vec[3] = (float)params->mxao_level;
+
+		glBindFramebuffer(GL_FRAMEBUFFER, post.spv3_ao_a_fbo);
+		glViewport(half_corners[0], half_corners[1], half_corners[2] - half_corners[0], half_corners[3] - half_corners[1]);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, depth_texture);
+		glBindSampler(3, post.spv3_depth_sampler);
+		glUseProgram(post.programs[_post_program_spv3_mxao]);
+		glUniform4fv(post.metrics[_post_program_spv3_mxao], 1, half_metrics);
+		glUniform4fv(post.spv3_bounds[_post_program_spv3_mxao], 1, bounds);
+		glUniform4fv(post.spv3_post_b[_post_program_spv3_mxao], 1, mxao_vec);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, post.spv3_ao_b_fbo);
+		texture_bind(2, post.spv3_ao_a);
+		glUseProgram(post.programs[_post_program_spv3_ao_blur]);
+		glUniform4fv(post.metrics[_post_program_spv3_ao_blur], 1, half_metrics);
+		glUniform4fv(post.spv3_bounds[_post_program_spv3_ao_blur], 1, half_bounds);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+	}
+
 	texture_bind(0, source_texture);
+	if (need_bloom)
+		texture_bind(1, post.spv3_half_a);
+	else
+		texture_bind(1, source_texture);
+	if (need_ao)
+		texture_bind(2, post.spv3_ao_b);
+	if (has_depth)
+	{
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, depth_texture);
+		glBindSampler(3, post.spv3_depth_sampler);
+	}
 	glUseProgram(post.programs[_post_program_spv3]);
-	glUniform4fv(post.spv3_bounds, 1, bounds);
-	glUniform4fv(post.spv3_params, 1, params);
-	glUniform4fv(post.spv3_extra, 1, extra);
+	glUniform4fv(post.spv3_bounds[_post_program_spv3], 1, bounds);
+	glUniform4fv(post.spv3_params[_post_program_spv3], 1, ability);
+	glUniform4fv(post.spv3_extra[_post_program_spv3], 1, extra);
+	glUniform4fv(post.spv3_post_a[_post_program_spv3], 1, post_a);
+	glUniform4fv(post.spv3_post_b[_post_program_spv3], 1, post_b);
+	glUniform4fv(post.spv3_post_c[_post_program_spv3], 1, post_c);
+	if (post.spv3_prev_clip[_post_program_spv3] >= 0)
+		glUniformMatrix4fv(post.spv3_prev_clip[_post_program_spv3], 1, GL_FALSE, params->curr_to_prev_clip);
 	pass_draw(_post_program_spv3, destination, corners, TRUE);
+
+	glBindSampler(0, 0);
+	glBindSampler(1, 0);
+	glBindSampler(2, 0);
+	glBindSampler(3, 0);
+	glActiveTexture(GL_TEXTURE0);
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	return TRUE;
 }

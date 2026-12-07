@@ -2354,7 +2354,8 @@ static void player_profile_edit_select_menu_update_extended_description(
 	}
 	/* port: the PC version's buttons (a list of their own, past its items)
 	leave the last item's description shown, as they have none */
-	if (pc_menu_tag(list_widget->definition_tag_index) && list_widget->focused_child->type == _ui_widget_type_column_list)
+	if ((pc_menu_tag(list_widget->definition_tag_index) || custom_edition_menu_widget(list_widget)) &&
+		list_widget->focused_child->type == _ui_widget_type_column_list)
 		index = NONE;
 
 	if (index != NONE)
@@ -2380,9 +2381,24 @@ static void player_profile_edit_select_menu_update_extended_description(
 	}
 	if (index != NONE)
 	{
+		short string_count;
+		short clamped = index;
+
 		description_child = list_widget->parameters.list.extended_description->child;
-		description_child->parameters.text_box.string_list_index = index;
-		description_child->next->animation.current_frame_index = index;
+		string_count = (short)ui_widget_text_box_string_count(
+			description_child->definition_tag_index);
+		if (string_count > 0 && clamped >= string_count)
+			clamped = (short)(string_count - 1);
+		description_child->parameters.text_box.string_list_index = clamped;
+		if (description_child->next)
+		{
+			if (description_child->next->animation.number_of_sprite_frames > 0 &&
+				index >= description_child->next->animation.number_of_sprite_frames)
+				description_child->next->animation.current_frame_index =
+					(short)(description_child->next->animation.number_of_sprite_frames - 1);
+			else
+				description_child->next->animation.current_frame_index = index;
+		}
 	}
 	return;
 }

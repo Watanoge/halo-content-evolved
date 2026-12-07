@@ -4503,6 +4503,8 @@ static boolean player_profiles_list_initialize(
 
 	event_handler_functions.profile_index = NONE;
 	memset(cached_player_profile, NONE, 0x9C);
+	if (custom_edition_menu_widget(widget) && definition->type != 2)
+		return FALSE;
 	match_vassert("c:\\halo\\SOURCE\\interface\\ui_widget_event_handler_functions.c", 1686,
 		definition->type == 2,
 		"expected a spinner list widget for 'player settings list' widget");

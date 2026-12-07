@@ -921,7 +921,7 @@ typedef char verify_hs_external_global_definition_size[
 /* ---------- globals */
 
 short const hs_external_global_count = 443;
-short const hs_external_global_opensauce_count = 23;
+short const hs_external_global_opensauce_count = 28;
 
 extern boolean allow_out_of_sync;
 extern boolean breakable_surface_effect_enabled;
@@ -1969,8 +1969,13 @@ static struct hs_external_global_definition multiplayer_draw_teammates_names_def
 static struct hs_external_global_definition error_suppress_all_definition = { "error_suppress_all", _hs_type_boolean, 0, &opensauce_error_suppress_all };
 static struct hs_external_global_definition rasterizer_effects_level_definition = { "rasterizer_effects_level", _hs_type_short_integer, 0, &opensauce_rasterizer_effects_level };
 static struct hs_external_global_definition hud_filter_definition = { "hud_filter", _hs_type_boolean, 0, &opensauce_hud_filter };
+static struct hs_external_global_definition pp_internal_post_processes_enabled_definition = { "pp_internal_post_processes_enabled", _hs_type_boolean, 0, &opensauce_pp_internal_enabled };
+static struct hs_external_global_definition pp_external_post_processes_enabled_definition = { "pp_external_post_processes_enabled", _hs_type_boolean, 0, &opensauce_pp_external_enabled };
+static struct hs_external_global_definition pp_fxaa_enabled_definition = { "pp_fxaa_enabled", _hs_type_boolean, 0, &opensauce_pp_fxaa_enabled };
+static struct hs_external_global_definition rasterizer_gbuffer_enabled_definition = { "rasterizer_gbuffer_enabled", _hs_type_boolean, 0, &opensauce_rasterizer_gbuffer_enabled };
+static struct hs_external_global_definition rasterizer_effect_depth_fade_definition = { "rasterizer_effect_depth_fade", _hs_type_boolean, 0, &opensauce_rasterizer_effect_depth_fade };
 
-struct hs_external_global_definition *hs_external_globals[443 + 23] =
+struct hs_external_global_definition *hs_external_globals[443 + 28] =
 {
 	&rasterizer_near_clip_distance_definition,
 	&rasterizer_far_clip_distance_definition,
@@ -2438,6 +2443,11 @@ struct hs_external_global_definition *hs_external_globals[443 + 23] =
 	&error_suppress_all_definition,
 	&rasterizer_effects_level_definition,
 	&hud_filter_definition,
+	&pp_internal_post_processes_enabled_definition,
+	&pp_external_post_processes_enabled_definition,
+	&pp_fxaa_enabled_definition,
+	&rasterizer_gbuffer_enabled_definition,
+	&rasterizer_effect_depth_fade_definition,
 };
 
 /* port: the external globals a map's scripts may set, by
@@ -2949,6 +2959,11 @@ static boolean const hs_external_global_settable_in_maps[]=
 	TRUE, /* error_suppress_all */
 	TRUE, /* rasterizer_effects_level */
 	TRUE, /* hud_filter */
+	TRUE, /* pp_internal_post_processes_enabled */
+	TRUE, /* pp_external_post_processes_enabled */
+	TRUE, /* pp_fxaa_enabled */
+	TRUE, /* rasterizer_gbuffer_enabled */
+	TRUE, /* rasterizer_effect_depth_fade */
 };
 typedef char verify_hs_external_global_settable_in_maps_size[
 	NUMBEROF(hs_external_global_settable_in_maps) == NUMBEROF(hs_external_globals) ? 1 : -1];

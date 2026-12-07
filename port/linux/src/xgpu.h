@@ -426,10 +426,12 @@ radius ring[3] to ring[2]; ring[2] 0 for the whole rectangle. FALSE if its
 program does not build. */
 BOOL xgpu_post_fill(const GLint corners[4], const float color[3], const float ring[4]);
 
-/* OpenSauce/SPV3 visor, thermal, reflex, and sprint post-process pass */
+#include "xgpu_spv3_post.h"
+
+/* OpenSauce/SPV3 full-screen post-process pipeline */
 BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GLenum format,
 	unsigned long width, unsigned long height, const GLint corners[4],
-	const float params[4], float sprint, float time_sec);
+	GLuint depth_texture, const struct xgpu_spv3_post_params *params);
 #ifndef HALO_GLES
 /* blurs a shadow map scale (2 to 8) times the Xbox's 128 texels each way,
 width by height pixels, from source_texture into destination_texture's
