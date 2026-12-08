@@ -29,6 +29,7 @@ static struct collision_bsp bsp;
 static struct bsp3d_node nodes[4];
 static real_plane3d planes[4];
 static long queried_node;
+static int single_leaf_queries;
 static short queried_depth;
 static real plane3d_distance_to_point(const real_plane3d *p,const real_point3d *v)
 { return p->n.i*v->x+p->n.j*v->y+p->n.k*v->z-p->d; }
@@ -40,13 +41,17 @@ static struct structure_bsp structure;
 static int roots[1024], root_count, stock_calls, reads, model_builds, cluster_reads;
 static float object_depth[1024], structure_depth;
 static int bad_leaf, debug_collision_skip_objects, debug_collision_skip_vectors;
+#define _object_mask_vehicle 4
+static struct object_datum *object_try_and_get_and_verify_type(long index,int mask) { return index>=0 && index<1024 && objects[index].object.type==2 ? &objects[index] : NULL; }
 static struct object_datum *object_get(long index) { reads++; return &objects[index]; }
 static struct structure_bsp *global_structure_bsp_get(void) { return &structure; }
 static struct collision_bsp *global_collision_bsp_get(void) { return &bsp; }
 static void *breakable_surface_flags_get(void) { return NULL; }
-static int collision_bsp_test_vector_from_node(unsigned long flags,const struct collision_bsp *bsp,int breaks,void *bits,
+static int collision_bsp_test_vector_from_node(unsigned long flags,const struct collision_bsp *bsp,int breaks,const byte *bits,
  const real_point3d *p,const real_vector3d *v,float limit,struct collision_bsp_test_vector_result *r,long start,short depth,struct collision_bsp_vector_cache *cache)
-{ queried_node=start;queried_depth=depth;r->t=structure_depth;r->leaf_count=2;r->leaf_indices[0]=bad_leaf?9:0;r->leaf_indices[1]=1;return structure_depth<1; }
+{ queried_node=start;queried_depth=depth;
+  if (start & LONG_MIN) { single_leaf_queries++; r->leaf_count=start!=NONE; r->leaf_indices[0]=0; return 0; }
+  r->t=structure_depth;r->leaf_count=2;r->leaf_indices[0]=bad_leaf?9:0;r->leaf_indices[1]=1;return structure_depth<1; }
 static long cluster_get_first_collideable_object(long *reference,short cluster)
 { cluster_reads++;*reference=0;return root_count?roots[0]:NONE; }
 static long cluster_get_next_collideable_object(long *reference)
@@ -62,6 +67,8 @@ static void plasma_collision_model_depths(const struct collision_model_instance 
  const real_vector3d *v,int count,const unsigned int *mask,float *depths)
 { int i;for(i=0;i<count;i++)if(mask[i/32]&(1U<<(i%32))) { float d=object_depth[m->object_index];if(d>=0&&d<1&&d<depths[i])depths[i]=d; } }
 void plasma_collision_end(void);
+static long const *object_bounds_cache_cluster_objects(short cluster, unsigned long flags, long *count) { return NULL; }
+static boolean object_bounds_cache_missed_by_vector(long object, unsigned long flags, real_point3d const *point, real_vector3d const *vector) { return FALSE; }
 #include "under_test.inc"
 static void setup(void)
 {
@@ -83,7 +90,7 @@ int main(int argc,char **argv)
  for(i=0;i<32;i++)CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.4f,"same closest eligible blocker");
  CHECK(reads==3 && model_builds==1 && cluster_reads==2,"one metadata/model read per batch and cluster");
  CHECK(!stock_calls,"ordinary case uses batch");plasma_collision_end();
- CHECK(!game_batch.active && !game_batch.point && !game_batch.structure && !game_batch.objects[0].model_state,"borrowed state cleared");
+ CHECK(!batch.active && !batch.point && !batch.structure && !batch.objects[0].model_state,"borrowed state cleared");
  setup();root_count=1;object_depth[0]=-1;objects[0].object.first_child_object_index=1;object_depth[1]=.25f;
  plasma_collision_begin(flags,&p,NONE);
  for(i=0;i<32;i++)CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.25f,"missing parent model still visits child");
@@ -105,15 +112,8 @@ int main(int argc,char **argv)
  setup();debug_collision_skip_objects=1;plasma_collision_begin(flags,&p,NONE);
  CHECK(plasma_collision_depth(flags,&p,&v,NONE)==2,"debug skips objects");plasma_collision_end();
  setup();bad_leaf=1;plasma_collision_begin(flags,&p,NONE);CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.123f && stock_calls==1,"malformed leaf uses diagnostic stock path");plasma_collision_end();
- setup();root_count=600;plasma_collision_begin(flags,&p,NONE);
- CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.8f && !stock_calls,"past the object limit, those it has still block, with no stock queries");
- CHECK(game_batch.count==512 && !game_batch.failed,"and the batch stays a batch");
- CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.8f && !stock_calls,"for its other rays too");plasma_collision_end();
- setup();root_count=600;object_depth[599]=.1f;structure_depth=.65f;plasma_collision_begin(flags,&p,NONE);
- CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.65f && !stock_calls,"the BSP's hit stands for every ray, and an object past the limit is not tested");plasma_collision_end();
- setup();root_count=1;objects[0].object.first_child_object_index=1;object_depth[1]=.1f;
- plasma_collision_begin(flags,&p,NONE);game_batch.count=512;game_batch.lookup[0]=1;game_batch.objects[0].index=0;game_batch.objects[0].eligible=1;game_batch.objects[0].child=1;game_batch.objects[0].next=NONE;game_batch.objects[0].sphere_distance=-1;
- CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.8f && !stock_calls && !game_batch.failed,"a child past the limit is left out, not a failure");plasma_collision_end();
+ setup();root_count=600;plasma_collision_begin(flags,&p,NONE);CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.123f && stock_calls==1,"capacity overflow falls back");
+ CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.123f && stock_calls==2,"overflow remains stock for batch");plasma_collision_end();
  setup();plasma_collision_begin(0,&p,NONE);CHECK(plasma_collision_depth(0,&p,&v,NONE)==.123f,"unsupported flags use stock");plasma_collision_end();
  CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.123f,"inactive query uses stock");
  setup();plasma_collision_begin(flags,&p,NONE);
@@ -124,6 +124,13 @@ int main(int argc,char **argv)
  plasma_collision_begin(flags,&p,NONE);
  CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.8f&&model_builds==2,"disjoint sphere is excluded before per-ray model work");
  plasma_collision_end();
+ setup();planes[0].d=-10;nodes[0].children[1]=LONG_MIN;root_count=1;
+ objects[0].object.bounding_sphere_center.x=1;objects[0].object.bounding_sphere_radius=.25f;object_depth[0]=.4f;
+ plasma_collision_begin(flags,&p,NONE);v.i=1;v.j=v.k=0;
+ CHECK(plasma_collision_depth(flags,&p,&v,NONE)==.4f,"first ray hits object in a proven leaf");
+ v.i=0;v.j=1;
+ CHECK(plasma_collision_depth(flags,&p,&v,NONE)==2 && single_leaf_queries==1,"same leaf still checks different object rays");
+ plasma_collision_end();v.i=1;v.j=0;
  /* A whole ray cube follows two planes, but straddles the third. */
  setup();planes[0].d=-10;nodes[0].children[1]=1;planes[1].d=10;nodes[1].children[0]=2;
  plasma_collision_begin(flags,&p,NONE);plasma_collision_depth(flags,&p,&v,NONE);
@@ -147,6 +154,24 @@ int main(int argc,char **argv)
  CHECK(queried_node==0 && queried_depth==0,"invalid descendant falls back");plasma_collision_end();
  nodes[0].children[1]=NONE;plasma_collision_begin(flags,&p,NONE);plasma_collision_depth(flags,&p,&v,NONE);
  CHECK(queried_node==NONE && queried_depth==1,"contained solid leaf preserves entry depth");plasma_collision_end();
+ /* The root first divides positive X at .5. The Y plane below it is
+    reached even when exactly on its front boundary. */
+ {
+  real_vector3d rays[5]={{1,1,0},{0,1,0},{0,0,0},{0,-1,0},{.5f,-1,0}};
+  long expected_node[5]={0,1,LONG_MIN,LONG_MIN,0};
+  short expected_depth[5]={0,1,2,2,0};
+  setup();planes[0].d=.5f;nodes[0].children[0]=1;
+  planes[1].n.i=0;planes[1].n.j=1;planes[1].d=.25f;nodes[1].children[0]=LONG_MIN;
+  plasma_collision_begin(flags,&p,NONE);trace_batch_starts(rays,5,1.f);
+  CHECK(batch.starts_ready,"valid origin path");
+  for(i=0;i<5;i++){
+   struct trace_start_node node=batch.origin_nodes[batch.starts[i]];
+   CHECK(node.index==expected_node[i] && node.depth==expected_depth[i],"first crossed plane in tree order");
+  }
+  plasma_collision_end();nodes[1].children[0]=0;
+  plasma_collision_begin(flags,&p,NONE);trace_batch_starts(rays,5,1.f);
+  CHECK(!batch.starts_ready,"cyclic origin path uses guarded traversal");plasma_collision_end();
+ }
  /* Compare the moved invariant arithmetic against the engine predicate,
     including inside starts, zero vectors, tangencies and large origins. */
  for(i=0;i<10000;i++)
@@ -160,15 +185,18 @@ int main(int argc,char **argv)
   objects[0].object.bounding_sphere_radius=(i%7)*.25f;
   v.i=(i%11-5)*.5f;v.j=(i%13-6)*.25f;v.k=(i%17-8)*.125f;
   plasma_collision_begin(flags,&p,NONE);
-  cached=trace_object(&game_batch,0);
-  game_batch.vector_squared=v.i*v.i+v.j*v.j+v.k*v.k;
-  CHECK(trace_sphere(&game_batch,cached,&v)==fast_vector_intersects_sphere(&p,&v,&cached->center,cached->radius),"cached sphere matches engine predicate");
+  cached=trace_object(0);
+  batch.vector_squared=v.i*v.i+v.j*v.j+v.k*v.k;
+  CHECK(trace_sphere(cached,&v)==fast_vector_intersects_sphere(&p,&v,&cached->center,cached->radius),"cached sphere matches engine predicate");
   plasma_collision_end();
  }
  {
   real_vector3d vectors[PLASMA_COLLISION_RAYS+1];
   real expected[PLASMA_COLLISION_RAYS+1],actual[PLASMA_COLLISION_RAYS+1];
   setup();p.x=p.y=p.z=0;root_count=2;object_depth[0]=-1;
+  /* Each positive X ray crosses the synthetic partition. The stub below
+     that partition supplies both test clusters. */
+  planes[0].d=.5f;
   objects[0].object.first_child_object_index=1;objects[1].object.next_object_index=2;
   object_depth[1]=.4f;object_depth[2]=.2f;objects[2].object.bounding_sphere_center.y=.8f;
   objects[2].object.bounding_sphere_radius=.3f;
@@ -181,7 +209,7 @@ int main(int argc,char **argv)
   plasma_collision_end();
   plasma_collision_depths(flags,&p,vectors,PLASMA_COLLISION_RAYS,NONE,actual);
   CHECK(!memcmp(expected,actual,PLASMA_COLLISION_RAYS*sizeof(real)),"model-major collection preserves every sphere/child/cluster gate");
-  CHECK(!game_batch.active&&!game_batch.point&&!game_batch.objects[0].pending[0],"model-major completion clears borrowed state and pending rays");
+  CHECK(!batch.active&&!batch.point&&!batch.objects[0].pending[0],"model-major completion clears borrowed state and pending rays");
   bad_leaf=1;plasma_collision_depths(flags,&p,vectors,PLASMA_COLLISION_RAYS,NONE,actual);
   for(i=0;i<PLASMA_COLLISION_RAYS;i++)CHECK(actual[i]==.123f,"invalid geometry falls back for the complete batch");
   setup();debug_collision_skip_vectors=1;
@@ -192,43 +220,12 @@ int main(int argc,char **argv)
   for(i=0;i<=PLASMA_COLLISION_RAYS;i++)CHECK(actual[i]==.123f,"oversized batch uses scalar stock queries without bitset writes");
  }
  {
-  /* port: a light's rays shared between batches an octant at a time, as the
-     helper threads and the game thread take them (task_work): the depths one
-     batch gives, whoever takes which octants, and a failed share's octants
-     traced by the stock query */
-  static struct trace_batch shares[3];
-  static struct trace_task task;
-  static real_vector3d rays[PLASMA_COLLISION_RAYS];
-  static real one[PLASMA_COLLISION_RAYS];
-  int n=0,face,x,y,round;
-  for(face=0;face<6;face++)for(y=0;y<8;y++)for(x=0;x<8;x++)
-  {
-   real c[3];int axis=face/2;
-   c[axis]=(face&1)?1.f:-1.f;c[(axis+1)%3]=2.f*(x+.5f)/8-1;c[(axis+2)%3]=2.f*(y+.5f)/8-1;
-   rays[n].i=c[0];rays[n].j=c[1];rays[n].k=c[2];n++;
-  }
-  setup();p.x=p.y=p.z=0;root_count=3;
-  objects[0].object.bounding_sphere_center.x=2;objects[0].object.bounding_sphere_radius=1.2f;object_depth[0]=.4f;
-  objects[1].object.bounding_sphere_center.y=-2;objects[1].object.bounding_sphere_radius=1.5f;object_depth[1]=.6f;
-  objects[2].object.bounding_sphere_center.z=1.5f;objects[2].object.bounding_sphere_radius=1.f;object_depth[2]=.3f;
-  plasma_collision_depths(flags,&p,rays,n,NONE,one);
-  for(i=1;i<n&&one[i]==one[0];i++);
-  CHECK(i<n,"(the rays see different objects)");
-  for(round=0;round<3;round++)
-  {
-   task_fill(&task,flags,&p,rays,n,NONE);task.next=0;
-   task_work(&task,&shares[round],1+round);task_work(&task,&shares[(round+1)%3],2);
-   while(task_work(&task,&shares[(round+2)%3],TRACE_CHUNKS));
-   CHECK(task.finished==TRACE_CHUNKS&&!task.failed,"every octant traced, once");
-   task_stock(&task);
-   CHECK(!memcmp(one,task.depths,n*sizeof(real)),"shared octants give one batch's depths");
-  }
-  bad_leaf=1;stock_calls=0;
-  task_fill(&task,flags,&p,rays,n,NONE);task.next=0;
-  task_work(&task,&shares[0],3);while(task_work(&task,&shares[1],TRACE_CHUNKS));
-  CHECK(task.finished==TRACE_CHUNKS&&task.failed==(1<<TRACE_CHUNKS)-1&&!stock_calls,"a failed share stops, and the stock query is the game thread's");
-  task_stock(&task);
-  for(i=0;i<n;i++)CHECK(task.depths[i]==.123f,"a failed share's octants are traced by the stock query");
+  real depths[2];real_vector3d rays[2]={{1,0,0},{0,1,0}};
+  setup();objects[0].object.type=2;object_depth[0]=.6f;object_depth[1]=.1f;structure_depth=.05f;
+  plasma_collision_object_depths(0,&p,rays,2,depths);
+  CHECK(depths[0]==.6f && depths[1]==.6f && !cluster_reads && !stock_calls,"owner batch ignores closer world and unrelated blockers");
+  plasma_collision_object_depths(1024,&p,rays,2,depths);CHECK(depths[0]==1,"deleted or recycled owner stays clear");
+  debug_collision_skip_objects=1;plasma_collision_object_depths(0,&p,rays,2,depths);CHECK(depths[0]==1,"owner batch preserves debug skip");
  }
  return 0;
 }

@@ -1476,10 +1476,9 @@ public class HaloActivity extends SDLActivity {
             else
                 touchControls.stopDeviceInput();
         }
-        super.onWindowFocusChanged(hasFocus);
-        // the system bars come back after a swipe or after the launcher was over them
         if (hasFocus)
             hideSystemBars();
+        super.onWindowFocusChanged(hasFocus);
     }
 
     @Override
@@ -1596,6 +1595,7 @@ public class HaloActivity extends SDLActivity {
      * bars there.
      */
     private void hideSystemBars() {
+        fillDisplayCutout();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
             hideSystemBarsWithInsets();
         else
@@ -1611,9 +1611,26 @@ public class HaloActivity extends SDLActivity {
             hideSystemBarsLegacy();
             return;
         }
+        getWindow().setDecorFitsSystemWindows(false);
         controller.hide(WindowInsets.Type.systemBars());
         controller.setSystemBarsBehavior(
                 WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    }
+
+    /**
+     * SDL changes the cutout mode on the window's existing LayoutParams.
+     * Calling setAttributes() notifies the window manager of the change so
+     * the game can fill the status bar area on devices such as the AYN Thor.
+     */
+    private void fillDisplayCutout() {
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        int cutout = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (attributes.layoutInDisplayCutoutMode != cutout) {
+            attributes.layoutInDisplayCutoutMode = cutout;
+            getWindow().setAttributes(attributes);
+        }
     }
 
     /** Android 9 and 10, and anywhere the above has no controller */

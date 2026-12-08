@@ -6,30 +6,29 @@
 #include "real_math.h"
 #include "plasma_lighting.h"
 #include "plasma_model_shader.h"
-#include "rocket_lighting.h"
+#include "projectile_lighting.h"
 #include "muzzle_lighting.h"
-#include "covenant_lighting.h"
-#include "covenant_emitter_lighting.h"
-#include "ammo_counter_lighting.h"
-#include "needler_lighting.h"
-#include "lighting_menu.h"
+#include "object_emitter_lighting.h"
+#include "held_weapon_lighting.h"
 #include "shield_glow.h"
 #include "overshield_effect.h"
 
 void plasma_lighting_prepare(long light, long object, long definition) {}
+void plasma_lighting_attachment_position(long light, long object,
+	real_point3d *position, real_vector3d const *forward, float scale) {}
 float plasma_lighting_radius(long light, long object, float radius) { return radius; }
-void plasma_lighting_color(long light, long object, float *red, float *green, float *blue) {}
-float lighting_glow_scale(void) { return 1.0f; }
-int lighting_stock(void) { return 1; }
-int plasma_lighting_vehicle_occlusion(long light) { return FALSE; }
-void plasma_lighting_frame_begin(void) {}
+int plasma_lighting_vehicle_occlusion(long light, long *ignore) { return FALSE; }
+long plasma_lighting_shadow_owner(long light, struct plasma_shadow_source *grenade)
+{
+	grenade->grounded = grenade->exclude_emitter = FALSE;
+	grenade->excluded_wielder = grenade->emitter_object = grenade->casing = grenade->stuck_host = NONE;
+	return NONE;
+}
 void plasma_lighting_frame_end(void) {}
 void plasma_lighting_reset(void) {}
 void plasma_lighting_window_begin(void) {}
-void plasma_lighting_window_end(void) {}
 void plasma_lighting_submitted(long light, long rasterizer) {}
 int plasma_lighting_selected(long rasterizer) { return FALSE; }
-int plasma_lighting_prong_cone(long rasterizer, float axis[3], float origin[3], float *radius) { return FALSE; }
 void plasma_model_lighting_reset(void) {}
 void plasma_model_lighting_slot(long light, short slot) {}
 unsigned int plasma_model_lighting_mask(void) { return 0; }
@@ -41,13 +40,9 @@ void plasma_falloff_end(void) {}
 void plasma_falloff_dispose(void) {}
 
 void rocket_lighting_update(void) {}
-void rocket_lighting_forget(void) {}
-void rocket_lighting_frame_end(void) {}
-void rocket_lighting_window_begin(void) {}
-void rocket_lighting_submitted(long light, long rasterizer) {}
-int rocket_lighting_selected(long rasterizer) { return FALSE; }
-float rocket_lighting_radius(long light, long object, float radius) { return radius; }
 
+void muzzle_lighting_projectile_created(long projectile, long weapon) {}
+void muzzle_lighting_effect_light(long light, long owner, long mount) {}
 void muzzle_lighting_shot(long weapon, short trigger) {}
 void muzzle_lighting_update(void) {}
 void muzzle_lighting_frame_end(void) {}
@@ -57,28 +52,31 @@ void muzzle_lighting_submitted(long light, long rasterizer) {}
 int muzzle_lighting_selected(long rasterizer) { return FALSE; }
 float muzzle_lighting_radius(long light, float radius) { return radius; }
 int muzzle_lighting_vehicle_occlusion(long light) { return FALSE; }
+long muzzle_lighting_shadow_caster(long light, long emitter_object,
+	long *excluded_shooter, long *collision_owner) { *excluded_shooter = *collision_owner = NONE; return NONE; }
 
 void covenant_lighting_update(void) {}
-void covenant_lighting_forget(void) {}
-void covenant_lighting_frame_end(void) {}
-void covenant_lighting_window_begin(void) {}
-void covenant_lighting_submitted(long light, long rasterizer) {}
-int covenant_lighting_selected(long rasterizer) { return FALSE; }
-float covenant_lighting_radius(long light, long object, float radius) { return radius; }
+void projectile_lighting_forget(void) {}
+void projectile_lighting_frame_end(void) {}
+void projectile_lighting_window_begin(void) {}
+void projectile_lighting_submitted(long light, long rasterizer) {}
+int projectile_lighting_selected(long rasterizer) { return FALSE; }
+float projectile_lighting_radius(long light, long object, float radius) { return radius; }
 float covenant_lighting_scale(const char *name) { return 0.0f; }
 void covenant_lighting_color(long object, long definition, real_rgb_color *color) {}
 int covenant_lighting_owns(long light, long object) { return FALSE; }
 
-int covenant_emitter_lighting_enabled(void) { return FALSE; }
-void covenant_emitter_lighting_update(void) {}
-void covenant_emitter_lighting_frame_end(void) {}
-void covenant_emitter_lighting_forget(void) {}
-void covenant_emitter_lighting_window_begin(void) {}
-void covenant_emitter_lighting_submitted(long light, long rasterizer) {}
-int covenant_emitter_lighting_selected(long rasterizer) { return FALSE; }
-long covenant_emitter_lighting_occlusion_ignore(long light) { return NONE; }
-float covenant_emitter_lighting_radius(long light, float radius) { return radius; }
-int covenant_emitter_lighting_cone(long rasterizer, float axis[3], float origin[3], float *radius) { return 0; }
+int object_emitter_lighting_enabled(void) { return FALSE; }
+void object_emitter_lighting_update(void) {}
+long object_emitter_lighting_shadow_owner(long light, struct plasma_shadow_source *shadow) { shadow->exclude_emitter = FALSE; shadow->emitter_object = shadow->excluded_wielder = NONE; return NONE; }
+void object_emitter_lighting_frame_end(void) {}
+void object_emitter_lighting_forget(void) {}
+void object_emitter_lighting_window_begin(void) {}
+void object_emitter_lighting_submitted(long light, long rasterizer) {}
+int object_emitter_lighting_selected(long rasterizer) { return FALSE; }
+long object_emitter_lighting_occlusion_ignore(long light) { return NONE; }
+float object_emitter_lighting_radius(long light, float radius) { return radius; }
+int object_emitter_lighting_cone(long rasterizer, float axis[3], float origin[3], float *radius) { return 0; }
 
 int ammo_counter_lighting_position(long weapon, real_point3d *position, real_vector3d *direction) { return 0; }
 void ammo_counter_lighting_screen(struct shader *shader, real_rgb_color *color) {}
@@ -99,16 +97,16 @@ void shield_glow_submitted(long light, long rasterizer) {}
 boolean shield_glow_selected(long rasterizer) { return FALSE; }
 float shield_glow_radius(long light, float radius) { return radius; }
 
-int covenant_emitter_lighting_vehicle_occlusion(long light) { (void)light; return 0; }
+int object_emitter_lighting_vehicle_occlusion(long light) { (void)light; return 0; }
 
-int lighting_menu_text(const char *name, char *text, unsigned int size, int defaults) { return -1; }
-int lighting_menu_write(const char *name, const char *value) { return -1; }
+/* (lighting_menu.h: Video Setup hides Dynamic Lighting here) */
 int lighting_menu_available(void) { return 0; }
-int lighting_force_off(const char *name, int forced) { return 0; }
-int lighting_forced_off(const char *name) { return 0; }
-int lighting_moving_lights_384(void) { return 0; }
-int lighting_fast_occlusion_math(void) { return 0; }
-int lighting_parallel_light_rays(void) { return 0; }
-int lighting_background_light_rays(void) { return 0; }
-int lighting_promoted_cap(void) { return 0; }
-void plasma_lighting_rank(void) {}
+/* (the Vulkan and deko3d renderers' model variant, never asked for while the
+   mask above is 0: d3d8_vk.c, d3d8_dk.c) */
+void *plasma_occlusion_model_texture(int slot, float transform[4]) { (void)slot; (void)transform; return 0; }
+/* (nv2a_vsh.c and nv2a_psh.c's model variant, which only the desktop OpenGL
+   renderer asks for: compiled into the macOS and PS5 guests, never called) */
+void plasma_model_emit_uniform(struct xgpu_text *text) { (void)text; }
+void plasma_model_emit_vertex(struct xgpu_text *text, const unsigned long *instruction,
+	unsigned long index, const struct nv2a_vertex_lighting *lighting) { (void)text; (void)instruction; (void)index; (void)lighting; }
+void plasma_model_emit_pixel(struct xgpu_text *text) { (void)text; }

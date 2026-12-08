@@ -1,7 +1,5 @@
 /* Optional shield illumination. Surface appearance and host policy remain
-   owned by their existing modules; these lights exist only during rendering.
-   From GulchCE, without its Shield Look: the shader is the unit's own, and
-   nothing recharges apart from the shader's intensity. */
+   owned by their existing modules; these lights exist only during rendering. */
 #include "cseries.h"
 #include "real_math.h"
 #include "objects/objects.h"
@@ -14,14 +12,13 @@
 #include "units/units.h"
 #include "camera/observer.h"
 #include "game/players.h"
-#include "network_shield_effects.h"
+#include "network_host_policy.h"
 #include "shield_glow.h"
+
 #include "overshield_effect.h"
 #include "plasma_occlusion.h"
 #include <math.h>
 #include <string.h>
-#include "lighting_config.h"
-#include "network_replay.h"
 
 int config_boolean(const char *name);
 const char *config_string(const char *name);
@@ -81,9 +78,6 @@ boolean shield_glow_enabled(
 	static boolean enabled = FALSE;
 	short effects = network_shield_effects();
 
-	/* (before the host's choice: it only ever hides this machine's glow) */
-	if (lighting_forced_off("display.shield_glow"))
-		return FALSE;
 	if (effects != NONE)
 	{
 		changes = (unsigned long)-1;
@@ -93,10 +87,11 @@ boolean shield_glow_enabled(
 	}
 	if (changes != config_changes())
 	{
+		char const *intensity = config_string("display.shield_glow_intensity");
+
 		changes = config_changes();
-		/* (LIGHTING at STOCK: no added light, the shield's glow too) */
-		enabled = config_boolean("display.shield_glow") != 0 && !lighting_stock();
-		shield_glow_scale = lighting_glow_scale();
+		enabled = config_boolean("display.shield_glow") != 0;
+		shield_glow_scale = intensity && !strcmp(intensity, "light_show") ? 3.f : 1.f;
 	}
 	return enabled;
 }
@@ -125,13 +120,6 @@ static real shield_glow_camera_distance(real_point3d const *point)
 {
 	real nearest = SHIELD_GLOW_RANGE * 2.f;
 	short player;
-	/* a replay's playback has no local player: its view is the replay's camera */
-	if (network_replay_viewing())
-	{
-		struct observer_result const *camera = network_replay_camera();
-		if (camera)
-			nearest = MIN(nearest, distance3d(point, &camera->position));
-	}
 	for (player = local_player_get_next(NONE); player != NONE; player = local_player_get_next(player))
 	{
 		struct observer_result const *camera = observer_get_camera(player);
@@ -341,6 +329,17 @@ boolean shield_glow_selected(long rasterizer)
 	for (i = 0; i < SHIELD_GLOW_MAXIMUM; i++)
 		if (shield_glows[i].unit_index != NONE && shield_glows[i].rasterizer == rasterizer) return TRUE;
 	return FALSE;
+}
+
+/* Hits and animated overshields use the same render-owned light. Match the
+   live datum so a released slot cannot exempt someone else's shield. */
+long shield_glow_shadow_owner(long light)
+{
+	short i;
+	for (i = 0; i < SHIELD_GLOW_MAXIMUM; i++)
+		if (shield_glows[i].connected && shield_glows[i].light_index == light)
+			return shield_glows[i].unit_index;
+	return NONE;
 }
 
 float shield_glow_radius(long light, float radius)

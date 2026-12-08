@@ -1129,6 +1129,9 @@ A profiling build plays with normal builds. It does not use
 - [Kenney](https://kenney.nl/)'s [Input Prompts](https://kenney.nl/assets/input-prompts)
   (CC0), the controller buttons' pictures on the Switch and the PS5, and
   a replay's button prompts everywhere.
+- Aerocatia and Jessie's HUD work in
+  [Halo PC Restored](https://github.com/Aerocatia/halopc-restored), which the
+  high-res HUD (the HIGH-RES HUD setting) is built on.
 - AL2009man's [Gamepad Asset Pack](https://github.com/AL2009man/Gamepad-Asset-Pack)
   (MIT), the controllers of the button-layout overlay (Gamepad Setup's
   BUTTON LAYOUT).

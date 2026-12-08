@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .guest_arch import ARM64_32, GuestArch
+from .linux_build import (EXPAT_DIR, EXPAT_SOURCES, GAME_FLAGS, KCP_DIR, MBEDTLS_DIR, MONOCYPHER_DIR, MONOCYPHER_SOURCES, NO_BUILTIN_WCS_FLAGS, TOML_DIR, ZLIB_DEFINES, ZLIB_DIR, ZLIB_SOURCES, quote_path)
 from .linux_build import (DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES, GAME_DATA_FILES, LINUX_PROFILE, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
                           compile_launcher, configuration_defines, game_defines_and_includes, game_sources,
                           miniupnpc_sources, musl_math_sources, opus_cflags, opus_sources, pgo_mode, pgo_profile,
@@ -38,28 +39,13 @@ from .forge_build import forge_cflags, forge_source_flags, forge_sources
 from .linux_sysroot import download
 from .macos_toolchain import android_sdk, default_clang, java_home
 from .ninja_syntax import Writer
+from . import talking_timer_pack
 
 PORT_DIR = Path("port/android")
 GUEST_ARCH_SCRIPT = Path("tools/guest_arch.py")
 LINUX_DIR = Path("port/linux")
 BUILD = Path("build/android")
 THIRD_PARTY = BUILD / "third_party"
-# the TOML parser config.toml is read with (port/linux/src/port_config.c)
-TOML_DIR = Path("port/third_party/tomlc17")
-EXPAT_DIR = Path("port/third_party/expat")
-EXPAT_SOURCES = ("xmlparse.c", "xmlrole.c", "xmltok.c")
-KCP_DIR = Path("port/third_party/kcp")
-# internet play's DTLS with browsers (port/linux/src/posix_dtls.c, in the host)
-MBEDTLS_DIR = Path("port/third_party/mbedtls")
-MONOCYPHER_DIR = Path("port/third_party/monocypher")
-# the port's zlib (port/third_party/zlib/zlib_prefixed.h): what inflates the
-# maps, the menus' and the HUD's PNGs and the updates, data from anywhere,
-# instead of the game's own 1.1.3 (its inflate only, its names prefixed z_)
-ZLIB_DIR = Path("port/third_party/zlib")
-ZLIB_SOURCES = ("adler32.c", "crc32.c", "inffast.c", "inflate.c", "inftrees.c", "uncompr.c", "zutil.c")
-# (its names prefixed, and the one Z_PREFIX leaves, its error messages, which
-# the game's zlib names the same)
-ZLIB_DEFINES = ("-DZ_PREFIX", "-Dz_errmsg=z_port_errmsg")
 MUSL_VERSION = "1.2.5"
 MUSL_DIR = THIRD_PARTY / f"musl-{MUSL_VERSION}"
 MUSL_URL = f"https://musl.libc.org/releases/musl-{MUSL_VERSION}.tar.gz"
@@ -128,11 +114,7 @@ GUEST_CODE_FLAGS = [
     "-fwrapv",
     "-fno-delete-null-pointer-checks",
     "-fno-omit-frame-pointer",
-    *(f"-fno-builtin-{name}" for name in (
-        "wcslen", "wcsnlen", "wcschr", "wcsrchr", "wcscmp", "wcsncmp", "wcscpy",
-        "wcsncpy", "wcscat", "wcsncat", "wmemchr", "wmemcmp", "wmemcpy",
-        "wmemmove", "wmemset",
-    )),
+    *NO_BUILTIN_WCS_FLAGS,
 ]
 
 MUSL_DIRECTORIES = [
@@ -180,11 +162,6 @@ VARIADIC_PROTOTYPE_FILES = {
 HOST_LIBRARIES = ["SDL3", "GLESv3", "EGL", "log", "android", "m", "dl", "z"]
 
 
-def _quote(path: Any) -> str:
-    text = str(path).replace(os.sep, "/")
-    return f'"{text}"' if " " in text else text
-
-
 def _find_ndk() -> Optional[Path]:
     for variable in ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK"):
         if os.environ.get(variable) and Path(os.environ[variable]).is_dir():
@@ -216,7 +193,7 @@ def compiler_include(cc: str) -> str:
                                   check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError) as error:
         raise RuntimeError(f"{cc} -print-resource-dir failed ({error})") from error
-    return _quote(Path(resource) / "include")
+    return quote_path(Path(resource) / "include")
 
 
 def guest_abi_flags(arch: GuestArch, platform_defines: List[str]) -> List[str]:
@@ -552,17 +529,8 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
 
     # the game
     objects: List[Path] = []
-    game_flags = [
-        "-std=gnu89", "-D__STRICT_ANSI__", "-w",
-        "-Wno-error=incompatible-pointer-types",
-        "-Wno-error=incompatible-function-pointer-types",
-        "-Wno-error=int-conversion",
-        "-Wno-error=implicit-function-declaration",
-        "-Wno-error=implicit-int",
-        "-Wno-error=return-type",
-    ]
     game_cflags = " ".join([
-        guest_abi, guest_code, " ".join(game_flags), profile_flags,
+        guest_abi, guest_code, " ".join(GAME_FLAGS), profile_flags,
         f"-include {prefix_header}", f"-include {semantics_header}",
         f"-I{LINUX_DIR}/include",
         # the headers of the port's own game units (port/linux/game), for the
@@ -577,12 +545,12 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         if source.as_posix() in VARIADIC_PROTOTYPE_FILES:
             cflags += f" -include {PORT_DIR}/include/halo_android_variadic_prototypes.h"
         objects.append(guest_object(source, f"{cflags} {forge_source_flags(source)}"))
-    dynamic_lighting_objects = []
     for source in sorted(Path(config["game_sources"]).glob("*.c")):
+        # (upstream's dynamic lighting: neither image has it, both link
+        # dynamic_lighting_disabled.c, below)
         if source.name in DYNAMIC_LIGHTING_GAME_SOURCES:
-            dynamic_lighting_objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}"))
-        else:
-            objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}"))
+            continue
+        objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}"))
     # (Content Extended's Forge: tools/forge_build.py)
     for source in forge_sources():
         objects.append(guest_object(source, forge_cflags(game_cflags, ZLIB_DIR)))
@@ -606,8 +574,8 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         if (source.name.startswith("posix_") and source.name != "posix_server.c") or source.name in guest_host_only:
             continue
         if source.name in DYNAMIC_LIGHTING_PLATFORM_SOURCES:
-            dynamic_lighting_objects.append(guest_object(source, platform_cflags))
-        elif source.name == "updater.c" and updater_cflags:
+            continue
+        if source.name == "updater.c" and updater_cflags:
             objects.append(guest_object(source, f"{platform_cflags} {updater_cflags}"))
         else:
             objects.append(guest_object(source, f"{platform_cflags} {forge_source_flags(source)}"))
@@ -637,7 +605,7 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         objects.append(guest_object(source, " ".join([opus_cflags(guest_abi), *libc_includes])))
     # internet play's signatures, for public games' listings
     # (port/third_party/monocypher; p2p_crypto.c)
-    for name in ("monocypher.c", "monocypher-ed25519.c"):
+    for name in MONOCYPHER_SOURCES:
         objects.append(guest_object(MONOCYPHER_DIR / name, platform_cflags))
     for source in extra_sources:
         objects.append(guest_object(source, platform_cflags))
@@ -714,7 +682,8 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         link_implicit.append(Path("tools/guest_relocations.py"))
     relocations = build / "halo_guest.relocs"
     # (the OpenGL renderer's image: the dynamic lighting's hooks do nothing)
-    gl_objects = objects + [guest_object(PORT_DIR / "guest" / "dynamic_lighting_disabled.c", game_cflags)]
+    lighting_disabled = guest_object(PORT_DIR / "guest" / "dynamic_lighting_disabled.c", game_cflags)
+    gl_objects = objects + [lighting_disabled]
     n.build(outputs=image, rule=f"{prefix}_guest_link", inputs=gl_objects,
             implicit_outputs=[relocations] if relocatable else None, implicit=link_implicit,
             variables={"relocations": str(relocations)} if relocatable else None)
@@ -741,7 +710,9 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         # (its texture cache, xbox_textures_vk.c, takes the place of xbox_textures.c the same way)
         vk_image = build / "halo_guest_vk.elf"
         vk_objects = [obj for obj in objects if obj not in (gl_renderer_object, gl_textures_object, gl_post_object)]
-        vk_objects.extend(dynamic_lighting_objects)
+        # (upstream's dynamic lighting and Modern Dynamic Shadows are OpenGL's
+        # alone so far: the Vulkan image keeps stock lighting, as the GL ES one)
+        vk_objects.append(lighting_disabled)
         vk_objects.append(guest_object(PORT_DIR / "guest" / "xbox_textures_vk.c", platform_cflags))
         vk_objects.append(guest_object(PORT_DIR / "guest" / "d3d8_vk.c", platform_cflags))
         # the generators for glslang (port/android/VULKAN.md, phase 4): the originals stay in both images
@@ -1043,15 +1014,18 @@ def generate_android_build(n: Writer, sln: Any) -> None:
     # Include MCC's decoder notice in the APK as well as the release archive.
     staged_bcdec_license = assets_dir / "bcdec-LICENSE.txt"
     n.build(outputs=staged_bcdec_license, rule="android_copy", inputs=Path("port/third_party/bcdec/LICENSE"))
+    timer = talking_timer_pack.build(n, "android", assets_dir)
+    timer_notice = assets_dir / "talking-timer-voice-LICENSE.txt"
+    n.build(outputs=timer_notice, rule="android_copy", inputs=talking_timer_pack.NOTICE)
     staged_all = [libmain, staged_sdl, staged_image, staged_relocations, staged_vk_image, staged_vk_relocations,
-                  staged_brokers, staged_bcdec_license, *staged_data, *probe_staged]
+                  staged_brokers, staged_bcdec_license, timer, timer_notice, *staged_data, *probe_staged]
     n.build(outputs="android", rule="phony", inputs=staged_all)
 
     apk = PORT_DIR / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
     sdl_android_mouse_listener = SDL_DIR / SDL_ANDROID_MOUSE_LISTENER
     # (the JDK and SDK found now, so that Gradle needs neither in the shell
     # that runs ninja: tools/macos_toolchain.py)
-    gradle_environment = "".join(f"{name}={_quote(path)} " for name, path in
+    gradle_environment = "".join(f"{name}={quote_path(path)} " for name, path in
                                  (("JAVA_HOME", java_home()), ("ANDROID_HOME", android_sdk())) if path)
     # the build number configure.py was given (as the native updaters have
     # it: updater_defines), not the one of the shell that runs ninja, which

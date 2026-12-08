@@ -76,9 +76,26 @@ void xgpu_gl_state_invalidate(void);
 /* whether there is an OpenGL context (not with debug.null_renderer, a
 dedicated server's): textures are made only then */
 int xgpu_gl_ready(void);
+#ifndef HALO_GLES
+/* Return from a desktop feature pass to the device's scratch vertex array.
+   The next draw/clear binds its own targets and reapplies invalidated state. */
+void xgpu_gl_end_external_pass(void);
+/* Current D3D destination, depth attachment and viewport for a feature pass.
+   Returns its sample count, or zero if unavailable. Copy depth before sampling it. */
+int xgpu_gl_scene_target(unsigned int *framebuffer, int size[2],
+    unsigned int *depth_format, unsigned int *copy_source, int viewport[4], float pixel_center[2]);
+/* Borrow the two sampling views of the current multisampled depth buffer.
+   The caller must bind a different drawing framebuffer before sampling. */
+int xgpu_gl_scene_sample_views(unsigned int framebuffer, unsigned int *depth, unsigned int *stencil);
+
+#endif
 /* a texture about to be deleted: the binding shadows forget it, since GL
 may give its name to a new texture (call before glDeleteTextures) */
 void xgpu_gl_texture_deleted(unsigned int texture);
+
+GLuint xgpu_texture_name_new(void);
+void xgpu_texture_names_prepare(void);
+void xgpu_texture_names_dispose(void);
 
 /* a compiled shader, or a linked program of two, or 0 with the log
 written */
@@ -112,7 +129,7 @@ struct nv2a_vertex_lighting
 	/* 1 by the ambient and distant lights, 2 by the point lights too */
 	int lights;
 	unsigned long normal_instruction, normal_register;
-	/* (with the point lights only) */
+	/* ~0UL when the program has no recognized world position */
 	unsigned long position_instruction, position_register;
 };
 
@@ -126,25 +143,11 @@ header). Attributes whose bit is set in packed_attribute_mask are fed as
 NORMPACKED3 32-bit integers and unpacked in the shader. With lighting (else
 NULL), the normal and world position go to the pixel shader too, which
 lights the diffuse color for each pixel (nv2a_pixel_shader_key
-per_pixel_lighting). Returns a malloc'd string. */
+per_pixel_lighting). plasma_model adds optional light falloff/occlusion;
+FALSE emits the original translation. Android always omits the additions.
+Returns a malloc'd string. */
 char *nv2a_vertex_shader_to_glsl(const DWORD *instructions, unsigned long instruction_count,
-	unsigned long packed_attribute_mask, const struct nv2a_vertex_lighting *lighting);
-/* the same with the dynamic lighting's model variant (XGPU_PLASMA_MODEL_*;
-0: the stock text). Only the desktop OpenGL renderer has it
-(HALO_GL_DYNAMIC_LIGHTING); elsewhere plasma is ignored. */
-char *nv2a_vertex_shader_to_glsl_variant(const DWORD *instructions, unsigned long instruction_count,
-	unsigned long packed_attribute_mask, const struct nv2a_vertex_lighting *lighting, unsigned int plasma);
-#ifdef HALO_GL_DYNAMIC_LIGHTING
-/* the model variant's uniforms and samplers, for both stages
-(plasma_occlusion_gl.c: the samplers are on units XGPU_PLASMA_TEXTURE_UNIT
-and the next) */
-extern const char xgpu_plasma_model_declarations[];
-#define XGPU_PLASMA_TEXTURE_UNIT 6
-/* textures bound to consecutive units past the stages' (d3d8_gl.c): in one
-call on desktop GL; under ES each unit selected in turn, and the active unit
-left at 0, so that no upload binds over them */
-void xgpu_gl_bind_extra_textures(GLuint first_unit, GLenum target, const GLuint *textures, int count);
-#endif
+	unsigned long packed_attribute_mask, const struct nv2a_vertex_lighting *lighting, BOOL plasma_model);
 /* the fixed-function pipeline's vertex shader (the loading screen's draws):
 positions already in clip space. Returns a malloc'd string. */
 char *nv2a_fixed_function_glsl(void);
@@ -214,7 +217,9 @@ struct nv2a_pixel_shader_key
 	attenuation in place of the dot product. deko3d keeps it in a record's
 	second spare byte, as ce_meter_channels its first */
 	unsigned char mcc_bump_attenuation;
-	unsigned char ce_meter_padding[1];
+	/* Desktop prototype: 1 specular / 2 diffuse world attenuation, 3 model. */
+	unsigned char modern_shadow;
+	/* The procedural surface is needed only while a shield draw enables it. */
 };
 
 /* what a model lighting program's variant adds (plasma_model_shader.c):
@@ -267,6 +272,10 @@ struct xgpu_texture_description
 	BOOL hires_coverage; /* ... whose green is its coverage (a meter's) */
 	BOOL hires_point_threshold; /* ... whose red holds discrete segment data */
 	BOOL ce_meter_channels;
+	/* (xgpu_texture_get) the texture's own pixels, as they are: no palette,
+	replacement or channel change, and the cache in use */
+	BOOL direct;
+	BOOL base_opaque; /* uploaded 2D base level has full alpha at every texel */
 };
 
 void xgpu_texture_describe(DWORD format_word, DWORD size_word, struct xgpu_texture_description *description);
@@ -280,6 +289,11 @@ from guest memory as needed; *target receives GL_TEXTURE_2D etc. */
 GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *target,
 	struct xgpu_texture_description *description);
 void xgpu_texture_cache_begin_frame(void);
+/* changes whenever a texture lookup might give something other than it
+gave for the same header (xbox_textures.c), as xgpu_texture_lookups_changed
+says it may */
+unsigned long xgpu_texture_lookup_serial(void);
+void xgpu_texture_lookups_changed(void);
 /* (debug.gpu_stats) a texture of this many bytes uploaded to GL (d3d8_gl.c) */
 void xgpu_statistics_texture_upload(unsigned long bytes);
 
@@ -290,7 +304,7 @@ xbox_textures_vk.c, xbox_textures_dk.c) */
 BOOL xgpu_mcc_texture_describe(DWORD const *resource, struct xgpu_texture_description *description);
 /* (OpenGL's: xbox_textures.c) */
 BOOL xgpu_mcc_texture_upload(GLuint texture, GLenum target,
-	struct xgpu_texture_description const *description, void const *pixels,
+	struct xgpu_texture_description *description, void const *pixels,
 	unsigned long bytes, D3DCOLOR const *palette);
 /* a header no texture stage may keep once its registration goes (each renderer's device) */
 void xgpu_mcc_texture_unbind(DWORD const *resource);
@@ -321,6 +335,12 @@ struct xgpu_render_target
 	since the texture last had its pixels (d3d8_gl.c,
 	render_target_multisample) */
 	GLuint multisample;
+#ifndef HALO_GLES
+	/* The renderbuffer name remains the framebuffer cache key when shadows
+	   move its pixels into a texture that can be sampled without a copy. */
+	GLuint sample_depth, sample_stencil;
+	BOOL sample_views_failed;
+#endif
 	int samples;
 	BOOL unresolved;
 	/* changes whenever the target is drawn into or cleared (d3d8_gl.c,
@@ -429,5 +449,16 @@ nits), or only the ring ring[0], ring[1] (its centre in the window), from
 radius ring[3] to ring[2]; ring[2] 0 for the whole rectangle. FALSE if its
 program does not build. */
 BOOL xgpu_post_fill(const GLint corners[4], const float color[3], const float ring[4]);
+#ifndef HALO_GLES
+/* blurs a shadow map scale (2 to 8) times the Xbox's 128 texels each way,
+width by height pixels, from source_texture into destination_texture's
+framebuffer destination, as the game's passes do (rasterizer_xbox_shadows.c),
+in two passes: across into a texture of its own, then down. A source
+source_width across, twice the width, is averaged down into the destination
+first, and blurred there. Its color only; FALSE if its program does not
+build. */
+BOOL xgpu_post_shadow_blur(GLuint source_texture, unsigned long source_width, GLuint destination_texture,
+	GLuint destination, unsigned long width, unsigned long height, long scale);
+#endif
 
 #endif

@@ -627,6 +627,23 @@ long halo_shadow_map_scale(void)
 	return shadow_scale;
 }
 
+/* ---------- upstream's OpenGL-renderer hooks (port/linux/src/d3d8_gl.c), as
+the stock game: this renderer draws one object shadow at a time at
+display.shadow_resolution (no batched or reused maps, no blur), has its own
+pipeline cache (no GL program cache) and no shader prepare pass. Its texture
+lookups are not cached by a serial (xgpu_texture_lookups_changed). */
+void halo_shadow_map_size(float diameter) { (void)diameter; }
+int halo_shadow_map_blur(const void *source, const void *destination) { (void)source; (void)destination; return FALSE; }
+void halo_shadow_map_select(long scale, long slot, const void *slotted) { (void)scale; (void)slot; (void)slotted; }
+long halo_shadow_map_slots(unsigned long bytes) { (void)bytes; return 0; }
+int halo_shadow_map_reuse(void) { return FALSE; }
+unsigned long halo_shadow_map_slots_freed(void) { return 0; }
+void render_prepare_map(char const *name) { (void)name; }
+void render_prepare_end(void) {}
+void program_cache_map_loaded(const char *map_name) { (void)map_name; }
+void program_cache_map_unloaded(void) {}
+void xgpu_texture_lookups_changed(void) {}
+
 /* display.shadow_resolution, if it has changed (halo_screen_commit, between
 frames): the maps are then described to the host at the new size, which
 makes them anew */
@@ -2893,7 +2910,7 @@ static char *gl_vertex_shader(const struct vertex_shader_object *program, unsign
 #ifdef HALO_GLES
 	xgpu_capabilities.shading_language = "310 es";
 #endif
-	text = nv2a_vertex_shader_to_glsl(program->instructions, program->instruction_count, mask, NULL);
+	text = nv2a_vertex_shader_to_glsl(program->instructions, program->instruction_count, mask, NULL, FALSE);
 #ifdef HALO_GLES
 	xgpu_capabilities.shading_language = saved;
 #endif

@@ -90,6 +90,7 @@ symbols in this file:
 #include "math/real_math.h"
 #include "bitmaps/bitmaps.h"
 #include "render/render.h"
+#include "modern_shadows.h" /* port: optional environmental replacement */
 #include "camera/camera_scripting.h"
 #include "editor/editor_stubs.h"
 #include "rasterizer/rasterizer.h"
@@ -111,6 +112,7 @@ symbols in this file:
 #include "tag_files/tag_files.h"
 #include "saved games/game_state.h"
 #include "rasterizer/rasterizer_console_vars.h"
+#include "model_detail.h" /* port: shared visible-model detail for the flashlight */
 #include "rasterizer/rasterizer_model_types.h"
 #include "network_replay.h" /* port: port/linux/game/network_replay_playback.c */
 #include "models/model_definitions.h"
@@ -313,6 +315,11 @@ static void interpolate_normal(
 static boolean render_object_shadow_begin(
 	struct object_render_data *data,
 	real level_of_detail);
+static void render_object_shadow_port_setup(
+	struct object_render_data *data,
+	real level_of_detail,
+	union real_rgb_color *shadow_color_out,
+	real *radius_out);
 static void shadow_volume_plane_pair(
 	real_vector3d const *normal,
 	real_point3d const *point,
@@ -348,18 +355,6 @@ extern short debug_rasterizer_light_count;
 /* ---------- globals */
 
 boolean render_shadows = TRUE;
-
-/* port: the volumes of the object shadows whose maps are drawn and kept,
-to be cast when every map is (rasterizer.h's deferred object shadows) */
-static struct
-{
-	real_point3d center;
-	real radius;
-	real_rectangle3d bounds;
-	real_plane3d planes[NUMBER_OF_SHADOW_VOLUME_PLANES];
-	short slot;
-} deferred_shadow_volumes[RASTERIZER_PORT_SHADOW_SLOTS];
-static short deferred_shadow_volume_count;
 
 static struct profile_section render_objects_section =
 	{ "render_objects", NONE, TRUE };
@@ -478,6 +473,196 @@ real_rgb_color const *shield_color_colors(long unit_index, real_rgb_color const 
 /* port: port/linux/game/overshield_effect.c */
 real const *overshield_effect_values(long unit_index, real const *values);
 
+
+/* port: the shadows drawn in batches, each batch's maps one after another
+and then their projections onto the level (rasterizer_xbox_shadows.c): the
+GPU goes back to the screen once a batch, not after each shadow's map. The
+batch's shadows whose maps are drawn and blurred, projections to draw: */
+static struct rasterizer_shadow_port_saved shadow_port_batch[RASTERIZER_SHADOW_PORT_BATCH];
+static long shadow_port_batch_count = 0;
+
+/* port: with display.shadow_map_reuse (halo_shadow_map_reuse), each
+object's blurred shadow map kept, in a slot of its own of the secondary
+map's textures (after the batch's), and reused the next frame where a new
+one would look the same: the blur leaves only a soft outline, which changes
+little from one frame to the next, and the projection, drawn each frame,
+follows the object to where it is now. A shadow smaller than
+SHADOW_PORT_REDRAW_PIXELS on the screen has its map drawn every other frame,
+the objects taking turns, half of them each frame; a larger one's each
+frame. A map is drawn again too when its size, the light's direction or the
+object's size changed, or the object was not drawn the frame before. The
+kept maps are in at most SHADOW_PORT_CACHE_BYTES of the GPU's memory
+(halo_shadow_map_slots): as many entries as fit at display.shadow_resolution,
+up to SHADOW_PORT_CACHE_SIZE; an object without one has its map drawn each
+frame. Off (the default), every map is drawn each frame. */
+#define SHADOW_PORT_CACHE_SIZE 128
+#define SHADOW_PORT_CACHE_BYTES (64UL << 20)
+#define SHADOW_PORT_REDRAW_PIXELS 160.f
+struct shadow_port_cached
+{
+	boolean used;
+	long object_index;
+	/* the frames (render.frame_index) its map was drawn and last projected */
+	long drawn;
+	long seen;
+	struct rasterizer_shadow_port_saved saved;
+};
+static struct shadow_port_cached shadow_port_cache[SHADOW_PORT_CACHE_SIZE];
+/* the entries used this frame (0 without the setting), and the renderer's
+count of the slots freed, whose maps the entries kept are then gone */
+static long shadow_port_cache_count = 0;
+static unsigned long shadow_port_cache_slots_freed = 0;
+/* the cache entry the map being drawn goes into, or NONE */
+static long shadow_port_drawing = NONE;
+
+static void render_object_shadows_port_project(
+	void)
+{
+	struct object_render_data data;
+	long index;
+
+	for (index = 0; index < shadow_port_batch_count; index++)
+	{
+		rasterizer_environment_shadow_port_project_begin(&shadow_port_batch[index]);
+		data.shadow_matrix = shadow_port_batch[index].matrix;
+		data.shadow_bounding_radius = shadow_port_batch[index].radius;
+		render_object_shadow_end(&data);
+	}
+	shadow_port_batch_count = 0;
+
+	return;
+}
+
+/* the cache entry of an object's shadow, or one to keep it in (not used
+this frame or the one before; found FALSE), or NONE */
+static long shadow_port_cache_find(
+	long object_index,
+	boolean *found)
+{
+	long index;
+	long free_index = NONE;
+
+	*found = FALSE;
+	for (index = 0; index < shadow_port_cache_count; index++)
+	{
+		struct shadow_port_cached *cached = &shadow_port_cache[index];
+
+		if (cached->used && cached->object_index == object_index)
+		{
+			*found = TRUE;
+			return index;
+		}
+		if (!cached->used)
+		{
+			if (free_index == NONE || shadow_port_cache[free_index].used)
+			{
+				free_index = index;
+			}
+		}
+		else if (cached->seen < render.frame_index - 1 &&
+			(free_index == NONE ||
+				(shadow_port_cache[free_index].used && cached->seen < shadow_port_cache[free_index].seen)))
+		{
+			free_index = index;
+		}
+	}
+
+	return free_index;
+}
+
+/* the object's shadow projected from its kept map, into the batch: FALSE
+where its map is drawn instead (shadow_port_drawing its cache entry) */
+static boolean render_object_shadow_port_reuse(
+	struct object_render_data *data,
+	real level_of_detail_pixels,
+	real level_of_detail)
+{
+	struct shadow_port_cached *cached;
+	struct rasterizer_shadow_port_saved *saved;
+	union real_rgb_color shadow_color;
+	real radius;
+	long index;
+	long frames;
+	long age;
+	boolean found;
+
+	shadow_port_drawing = NONE;
+	/* (without the blur, a batch of one, projected from the map drawn) */
+	if (rasterizer_environment_shadow_port_batch_size() < 2)
+	{
+		return FALSE;
+	}
+	index = shadow_port_cache_find(data->object_index, &found);
+	if (index == NONE)
+	{
+		return FALSE;
+	}
+	shadow_port_drawing = index;
+	if (!found)
+	{
+		return FALSE;
+	}
+	cached = &shadow_port_cache[index];
+	frames = level_of_detail_pixels >= SHADOW_PORT_REDRAW_PIXELS ? 1 : 2;
+	age = render.frame_index - cached->drawn;
+	/* (drawn on its turn, (frame + index) a multiple of frames, or once
+	frames old; this frame's again for another view) */
+	if (cached->seen < render.frame_index - 1 || cached->saved.scale != halo_shadow_map_scale() ||
+		age >= frames || age < 0 || (age > 0 && (render.frame_index + index) % frames == 0))
+	{
+		return FALSE;
+	}
+	render_object_shadow_port_setup(data, level_of_detail, &shadow_color, &radius);
+	if (dot_product3d(&data->shadow_matrix.up, &cached->saved.matrix.up) < 0.9995f ||
+		dot_product3d(&data->shadow_matrix.forward, &cached->saved.matrix.forward) < 0.9995f ||
+		radius > cached->saved.radius * 1.02f || radius < cached->saved.radius * 0.98f)
+	{
+		return FALSE;
+	}
+
+	cached->seen = render.frame_index;
+	saved = &shadow_port_batch[shadow_port_batch_count];
+	*saved = cached->saved;
+	saved->matrix.position = data->shadow_matrix.position;
+	saved->color = shadow_color;
+	shadow_port_batch_count++;
+	if (shadow_port_batch_count >= rasterizer_environment_shadow_port_batch_size())
+	{
+		render_object_shadows_port_project();
+	}
+
+	return TRUE;
+}
+
+/* the shadow begun's map drawn: into the batch, which is projected when full,
+and kept for the frames after (render_object_shadow_port_reuse) */
+static void render_object_shadow_port_map_done(
+	long object_index)
+{
+	struct shadow_port_cached *cached;
+
+	rasterizer_environment_shadow_port_map_done(
+		shadow_port_drawing != NONE ? RASTERIZER_SHADOW_PORT_BATCH + shadow_port_drawing : shadow_port_batch_count,
+		&shadow_port_batch[shadow_port_batch_count]);
+	if (shadow_port_drawing != NONE)
+	{
+		cached = &shadow_port_cache[shadow_port_drawing];
+		cached->used = TRUE;
+		cached->object_index = object_index;
+		cached->drawn = render.frame_index;
+		cached->seen = render.frame_index;
+		cached->saved = shadow_port_batch[shadow_port_batch_count];
+		shadow_port_drawing = NONE;
+	}
+	shadow_port_batch_count++;
+	if (shadow_port_batch_count >= rasterizer_environment_shadow_port_batch_size())
+	{
+		render_object_shadows_port_project();
+	}
+
+	return;
+}
+
 void render_object_shadows(
 	void)
 {
@@ -487,33 +672,32 @@ void render_object_shadows(
 	{
 		struct object_render_data data;
 
+		modern_shadows_sun_project();
+		modern_spots_project();
 		rasterizer_environment_shadows_begin();
 
 		data.shadow = TRUE;
-		deferred_shadow_volume_count = 0;
+		shadow_port_batch_count = 0;
 		/* port: display.shadow_limit's threshold for this frame */
 		port_shadow_limit_begin();
-		process_rendered_objects(&data);
-
-		/* port: the deferred shadows cast, the frame's target bound once for
-		all of them */
+		/* port: the kept maps' entries this frame (shadow_port_cache) */
+		if (shadow_port_cache_slots_freed != halo_shadow_map_slots_freed())
 		{
-			short index;
-
-			for (index = 0; index < deferred_shadow_volume_count; index++)
-			{
-				rasterizer_port_environment_shadow_cast_begin(deferred_shadow_volumes[index].slot);
-				structure_render_shadow(
-					&deferred_shadow_volumes[index].center,
-					deferred_shadow_volumes[index].radius,
-					&deferred_shadow_volumes[index].bounds,
-					NUMBER_OF_SHADOW_VOLUME_PLANES,
-					deferred_shadow_volumes[index].planes);
-				rasterizer_environment_shadow_end();
-			}
-			deferred_shadow_volume_count = 0;
-			rasterizer_port_environment_shadows_cast();
+			shadow_port_cache_slots_freed = halo_shadow_map_slots_freed();
+			csmemset(shadow_port_cache, 0, sizeof(shadow_port_cache));
 		}
+		shadow_port_cache_count = 0;
+		if (halo_shadow_map_reuse())
+		{
+			shadow_port_cache_count = halo_shadow_map_slots(SHADOW_PORT_CACHE_BYTES);
+			if (shadow_port_cache_count > SHADOW_PORT_CACHE_SIZE)
+			{
+				shadow_port_cache_count = SHADOW_PORT_CACHE_SIZE;
+			}
+		}
+		process_rendered_objects(&data);
+		render_object_shadows_port_project();
+		rasterizer_environment_shadow_port_batches_end();
 
 		rasterizer_environment_shadows_end();
 	}
@@ -600,6 +784,14 @@ static real object_get_level_of_detail_pixels(
 	object_get_bounding_sphere(object_index, &center, &radius);
 
 	return render_frustum_sphere_diameter_in_pixels(&render.frustum, &center, radius);
+}
+
+/* port: project exactly the mesh the object draws into its flashlight shadow. */
+void render_object_model_detail(long object_index, struct model const *model, short *level, short *rules)
+{
+	struct object_datum const *object = object_get(object_index);
+	*level = model_detail_level(model, object_get_level_of_detail_pixels(object_index));
+	*rules = model_detail_rules(model, &object->object.bounding_sphere_center, object->object.bounding_sphere_radius);
 }
 
 static void render_object_list(
@@ -947,9 +1139,14 @@ static void interpolate_normal(
 	return;
 }
 
-static boolean render_object_shadow_begin(
+/* port: the shadow's matrix (into data), its color and its object's radius,
+for its map drawn (render_object_shadow_begin) or reused
+(render_object_shadow_port_reuse) */
+static void render_object_shadow_port_setup(
 	struct object_render_data *data,
-	real level_of_detail)
+	real level_of_detail,
+	union real_rgb_color *shadow_color_out,
+	real *radius_out)
 {
 	real_point3d center;
 	real radius;
@@ -992,6 +1189,20 @@ static boolean render_object_shadow_begin(
 	shadow_color.green = shadow_color.green * shadow_intensity + (1.f - shadow_intensity);
 	shadow_color.blue = shadow_color.blue * shadow_intensity + (1.f - shadow_intensity);
 
+	*shadow_color_out = shadow_color;
+	*radius_out = radius;
+
+	return;
+}
+
+static boolean render_object_shadow_begin(
+	struct object_render_data *data,
+	real level_of_detail)
+{
+	union real_rgb_color shadow_color;
+	real radius;
+
+	render_object_shadow_port_setup(data, level_of_detail, &shadow_color, &radius);
 	/* port: the shadow begin sets this only when it draws a shadow, but it
 	returns TRUE either way and the end reads the value. Unset, it was what the
 	stack held: a negative number on 32-bit ARM, which
@@ -1095,22 +1306,6 @@ static void render_object_shadow_end(
 		data->shadow_matrix.position.z;
 	shadow_volume_bounds.z1 = shadow_volume_bounds.z1 * data->shadow_bounding_radius +
 		data->shadow_matrix.position.z;
-
-	/* port: a deferred shadow's map is finished and kept, and its volume
-	cast with the others (render_object_shadows) */
-	if (rasterizer_port_environment_shadow_deferred() &&
-		deferred_shadow_volume_count < RASTERIZER_PORT_SHADOW_SLOTS)
-	{
-		short index = deferred_shadow_volume_count++;
-
-		deferred_shadow_volumes[index].slot = rasterizer_port_environment_shadow_finish();
-		deferred_shadow_volumes[index].center = data->shadow_matrix.position;
-		deferred_shadow_volumes[index].radius = data->shadow_bounding_radius * 4.f;
-		deferred_shadow_volumes[index].bounds = shadow_volume_bounds;
-		csmemcpy(deferred_shadow_volumes[index].planes, shadow_volume_planes, sizeof(shadow_volume_planes));
-		rasterizer_environment_shadow_end();
-		return;
-	}
 
 	structure_render_shadow(
 		&data->shadow_matrix.position,
@@ -1381,10 +1576,35 @@ static void render_object(
 				size_fraction = PIN(size_fraction, 0.f, 1.f);
 				darkness_fraction = PIN(darkness_fraction, 0.f, 1.f);
 
-				if (render_object_shadow_begin(data, darkness_fraction * size_fraction))
+				/* port: a complete Modern projection owns this object before
+				   either a cached or newly drawn stock map is submitted. */
+				if (modern_shadows_enabled())
+				{
+					union real_rgb_color color;
+					real radius;
+
+					if (shadow_port_batch_count)
+						render_object_shadows_port_project();
+					render_object_shadow_port_setup(data, darkness_fraction * size_fraction,
+						&color, &radius);
+					if (modern_shadows_environment(data->object_index, &data->shadow_matrix,
+						(float const *)&color, radius))
+						return;
+				}
+
+				/* port: the shadow's maps drawn at the size its object is
+				drawn at on the screen (halo_shadow_map_size,
+				port/linux/src/d3d8_gl.c), up to display.shadow_resolution */
+				halo_shadow_map_size(level_of_detail_pixels);
+				/* port: or projected from its map of the frame before
+				(render_object_shadow_port_reuse) */
+				if (!render_object_shadow_port_reuse(data, level_of_detail_pixels,
+					darkness_fraction * size_fraction) &&
+					render_object_shadow_begin(data, darkness_fraction * size_fraction))
 				{
 					render_object_list(data, NULL, data->object_index);
-					render_object_shadow_end(data);
+					/* port: projected with its batch (render_object_shadows) */
+					render_object_shadow_port_map_done(data->object_index);
 				}
 			}
 		}

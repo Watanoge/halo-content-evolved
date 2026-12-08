@@ -757,6 +757,9 @@ static void network_game_server_start_late_joiner(
 	struct network_game_server_client_machine *machine);
 static void network_game_server_hold_map_fetcher_players(
 	struct network_game_server *server);
+/* port: the gametype's auto team balance, a player at a time */
+static boolean network_game_server_balance_teams_step(
+	struct network_game_server *server);
 static void network_game_server_restore_held_players(
 	struct network_game_server *server);
 static void network_game_server_discard_held_players(
@@ -2777,6 +2780,16 @@ boolean network_game_server_start_network_game(
 				}
 			}
 		}
+		/* port: with players held, the players who start are evened as the
+		lobby's are: the held could be most of one team, leaving it almost
+		empty. The held join the smaller team when they come
+		(network_game_server_add_player_to_game). */
+		if (network_game_server_held_player_count > 0)
+		{
+			while (network_game_server_balance_teams_step(server))
+			{
+			}
+		}
 		if (network_game_server_send_game_settings_to_all_machines(server, &server->game, sizeof(server->game)) &&
 			((message = create_network_game_message(
 				_message_server_begin_game,
@@ -3948,6 +3961,48 @@ static void network_game_server_hold_map_fetcher_players(
 			network_event("holding a player on machine #%d until the map is downloaded",
 				player.machine_index);
 	}
+}
+
+/* port: the gametype's auto team balance (game_variant_options): with the
+teams more than a player apart, the bigger team's last player is moved to
+the other. TRUE if one was moved. */
+static boolean network_game_server_balance_teams_step(
+	struct network_game_server *server)
+{
+	short count[2] = { 0, 0 };
+	long last[2] = { NONE, NONE };
+	short bigger;
+	long index;
+
+	/* port: not in Firefight; never a bot the server's owner put on a team
+	(sv_bot_add red|blue: it stays where it was put, and the two rules fought
+	over it until the game started) */
+	if (!server->game.variant.universal_variant.teams ||
+		server->game.variant.game_engine_index == game_engine_firefight ||
+		!server->game.variant_options.auto_team_balance)
+		return FALSE;
+	for (index = 0; index < MAXIMUM_NETWORK_PLAYER_COUNT; index++)
+	{
+		struct network_player *player = &server->game.players[index];
+
+		if (network_player_is_valid(player) && VALID_INDEX(player->team_index, 2))
+		{
+			count[(long)player->team_index]++;
+			if (!bots_machine_is_bot(player->machine_index) ||
+				bots_bot_team_asked(BOTS_INDEX(player->machine_index)) == NONE)
+			{
+				last[(long)player->team_index] = index;
+			}
+		}
+	}
+	if (ABS(count[0] - count[1]) <= 1)
+		return FALSE;
+	bigger = count[0] > count[1] ? 0 : 1;
+	/* (nobody on the bigger team it may move: as it is) */
+	if (last[bigger] == NONE)
+		return FALSE;
+	server->game.players[last[bigger]].team_index = 1 - bigger;
+	return TRUE;
 }
 
 static void network_game_server_restore_held_players(
@@ -6230,45 +6285,10 @@ static boolean network_game_server_idle_pregame_tasks(
 	{
 		long itr;
 
-		/* port: the gametype's auto team balance (game_variant_options):
-		the lobby's teams kept within a player of each other, the bigger
-		team's last player moved; port: never a bot the server's owner put on
-		a team (sv_bot_add red|blue: it stays where it was put, and the two
-		rules fought over it until the game started); not in Firefight */
-		if (server->game.variant.universal_variant.teams &&
-			server->game.variant.game_engine_index != game_engine_firefight &&
-			server->game.variant_options.auto_team_balance)
-		{
-			for (;;)
-			{
-				short count[2] = { 0, 0 };
-				long last[2] = { NONE, NONE };
-				short bigger;
-
-				for (itr = 0; itr < MAXIMUM_NETWORK_PLAYER_COUNT; itr++)
-				{
-					struct network_player *player = &server->game.players[itr];
-
-					if (network_player_is_valid(player) && VALID_INDEX(player->team_index, 2))
-					{
-						count[(long)player->team_index]++;
-						if (!bots_machine_is_bot(player->machine_index) ||
-							bots_bot_team_asked(BOTS_INDEX(player->machine_index)) == NONE)
-						{
-							last[(long)player->team_index] = itr;
-						}
-					}
-				}
-				if (ABS(count[0] - count[1]) <= 1)
-					break;
-				bigger = count[0] > count[1] ? 0 : 1;
-				/* (nobody on the bigger team it may move: as it is) */
-				if (last[bigger] == NONE)
-					break;
-				server->game.players[last[bigger]].team_index = 1 - bigger;
-				network_game_server_send_game_data_pregame(server);
-			}
-		}
+		/* port: the gametype's auto team balance: the lobby's teams kept
+		within a player of each other */
+		while (network_game_server_balance_teams_step(server))
+			network_game_server_send_game_data_pregame(server);
 
 		/* send the lobby changes collected since the last settings update */
 		network_game_server_flush_game_data_pregame(server);

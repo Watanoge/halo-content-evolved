@@ -437,6 +437,23 @@ long halo_shadow_map_scale(void)
 	return 1;
 }
 
+/* ---------- upstream's OpenGL-renderer hooks (port/linux/src/d3d8_gl.c), as
+the stock game: this renderer draws one object shadow at a time at
+display.shadow_resolution (no batched or reused maps, no blur), has its own
+pipeline cache (no GL program cache) and no shader prepare pass. Its texture
+lookups are not cached by a serial (xgpu_texture_lookups_changed). */
+void halo_shadow_map_size(float diameter) { (void)diameter; }
+int halo_shadow_map_blur(const void *source, const void *destination) { (void)source; (void)destination; return FALSE; }
+void halo_shadow_map_select(long scale, long slot, const void *slotted) { (void)scale; (void)slot; (void)slotted; }
+long halo_shadow_map_slots(unsigned long bytes) { (void)bytes; return 0; }
+int halo_shadow_map_reuse(void) { return FALSE; }
+unsigned long halo_shadow_map_slots_freed(void) { return 0; }
+void render_prepare_map(char const *name) { (void)name; }
+void render_prepare_end(void) {}
+void program_cache_map_loaded(const char *map_name) { (void)map_name; }
+void program_cache_map_unloaded(void) {}
+void xgpu_texture_lookups_changed(void) {}
+
 void halo_screen_anti_alias(short x0, short y0, short x1, short y1)
 {
 	(void)x0; (void)y0; (void)x1; (void)y1;

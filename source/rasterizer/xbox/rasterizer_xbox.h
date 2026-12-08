@@ -93,6 +93,10 @@ void rasterizer_set_target_as_texture(
 	short stage,
 	short target,
 	short maximum_mipmap_level);
+/* port: the shadow maps' surfaces (rasterizer_xbox_shadows.c's blur) */
+void rasterizer_shadow_surfaces(
+	D3DSurface **primary,
+	D3DSurface **secondary);
 void SetRenderStateSmart(
 	D3DRENDERSTATETYPE state,
 	unsigned long value);
@@ -121,11 +125,6 @@ void rasterizer_set_vertex_shader_permutation(
 	short permutation_index);
 void rasterizer_water_set_visibility_for_window(
 	boolean visibility);
-
-/* port: a deferred object shadow's own map put behind the shadow secondary
-target, NONE the game's own (rasterizer_xbox.c); FALSE if it cannot be made */
-boolean rasterizer_port_shadow_slot_select(
-	short slot);
 
 /* port: the draws that follow rasterized only inside the screen's rectangle
 of a box (its eight corners, by their bits: one a draw changes nothing

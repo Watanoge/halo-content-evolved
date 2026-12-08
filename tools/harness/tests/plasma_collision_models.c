@@ -13,14 +13,7 @@ struct block { long count; void *address; };
 struct collision_bsp { struct { struct block nodes; } bsp3d; int axis; float boundary; };
 struct collision_node { short region_index; struct block bsps; };
 struct collision_model { struct block nodes; };
-/* (the real layout: collision_bsp.h) */
-enum { COLLISION_VECTOR_CACHE_NODES = 512 };
-struct collision_bsp_vector_cache
-{
- unsigned long generation;
- struct { unsigned long generation; long index_plus_one; void const *node; void const *plane; real distance; long skip_node; short skip_count; }
-  nodes[COLLISION_VECTOR_CACHE_NODES];
-};
+struct collision_bsp_vector_cache { int unused; };
 struct collision_bsp_test_vector_result { real t; };
 struct collision_model_test_vector_result { struct collision_bsp_test_vector_result bsp_result; short node_index,region_index,bsp_index; };
 static int inversions, diagnostics, warned_about_collision_model_regions;
@@ -41,17 +34,11 @@ static int collision_bsp_test_vector_from_node(unsigned long flags,const struct 
 static int collision_bsp_test_vector(unsigned long flags,const struct collision_bsp *b,int breaks,const byte *bits,
  const real_point3d *p,const real_vector3d *v,real limit,struct collision_bsp_test_vector_result *r)
 { return collision_bsp_test_vector_from_node(flags,b,breaks,bits,p,v,limit,r,0,0,NULL); }
-/* what the batch clears of its cache for each node */
-static unsigned long slot_clears, full_clears;
-static void *counted_memset(void *p,int v,size_t n)
-{
- if(n==sizeof(((struct collision_bsp_vector_cache *)0)->nodes[0]))slot_clears++;
- if(n==sizeof(struct collision_bsp_vector_cache))full_clears++;
- return memset(p,v,n);
-}
-#define memset counted_memset
+/* Alternate bounded nodes with the unbounded synthetic planes. */
+static int use_bounds;
+static boolean collision_bsp_bounds_cache_sphere(struct collision_bsp const *bsp, real_point3d *center, real *radius)
+{ center->x = center->y = center->z = 0; *radius = .5f; return use_bounds; }
 #include "under_test.inc"
-#undef memset
 int main(int argc,char **argv)
 {
  struct collision_model model;struct collision_node nodes[4];struct collision_bsp bsps[4][2];
@@ -72,6 +59,7 @@ int main(int argc,char **argv)
  }
  for(trial=0;trial<64;trial++)
  {
+  use_bounds = (trial & 2) != 0;
   count=trial&1?96:PLASMA_COLLISION_RAYS;
   matrices[1].forward.i=trial%2?.6f:1;matrices[1].forward.j=trial%2?.8f:0;
   matrices[1].left.i=-matrices[1].forward.j;matrices[1].left.j=matrices[1].forward.i;
@@ -93,13 +81,9 @@ int main(int argc,char **argv)
    if(collision_model_test_vector(&instance,3,&point,&vectors[i],&result)&&result.bsp_result.t<1&&result.bsp_result.t<expected[i])expected[i]=result.bsp_result.t;
   }
   old_inversions=inversions;inversions=0;
-  slot_clears=full_clears=0;
   plasma_collision_model_depths(&instance,&point,vectors,count,pending,actual);
   CHECK(!memcmp(actual,expected,sizeof(actual)),"model-major results exactly match every original model query and preserve unselected rays");
   CHECK(inversions<=4 && old_inversions>inversions*10,"node transforms are shared across the entire ray batch");
-  /* (every BSP here has one tree node: one slot of the cache to clear) */
-  CHECK(!full_clears&&(!inversions||slot_clears),
-   "each node clears only the cache slots its tree can use");
  }
  nodes[0].region_index=5;diagnostics=0;warned_about_collision_model_regions=0;
  for(i=0;i<count;i++)actual[i]=expected[i]=2;

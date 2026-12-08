@@ -2608,3 +2608,6 @@ static boolean first_person_weapon_first_person(
 
 	return director_get_perspective(local_player_index)==_director_perspective_first_person;
 }
+
+/* port: read-only access to private poses for optional shadow casting. */
+#include "modern_shadows_first_person.inl"

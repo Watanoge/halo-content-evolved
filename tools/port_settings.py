@@ -175,11 +175,10 @@ SCREENS = {
     "video_settings": {
         "screen": "video_settings_screen",
         "header": ("header_profile_video_settings", f"{PE}/video_settings/header_profile_video_settings"),
-        # a 28px step (the other screens' 30 would take the desktop's ten
-        # rows into the help: Graphics' is 27). each platform packs its own
-        # rows, so a row hidden on this machine does not leave a gap
-        "spacing": 28,
-        # (below the desktop's last row, 353: its two lines clear of the
+        # Fit the desktop's eleven rows above the help and pack each
+        # platform's rows so hidden settings leave no gaps.
+        "spacing": 25,
+        # (below the desktop's last row, 351: its two lines clear of the
         # buttons, 414)
         "help_top": 358, "help_height": 54,
         "platform_places": True,
@@ -264,6 +263,11 @@ SCREENS = {
             # (port/switch/guest/d3d8_dk.c's dynamic_resolution)
             ("DYNAMIC RESOLUTION:", "display.dynamic_resolution", ON_OFF,
              "Draw one step lower while the frame rate would\nfall under 55, and back up once it fits again.", "switch"),
+            # (switched to on the way back to the main menu, and back from the
+            # Xbox's with Y: port/linux/game/menu_switch.c)
+            ("MAIN MENU:", "display.menus", [("PC", "pc"), ("XBOX", "xbox")],
+             "PC: Custom Edition's. Xbox: the original's, without\nthe server browser, internet play or these settings.",
+             None),
             # (Graphics', with the HUD's rows: Video Setup's own has no room
             # left above its help on the desktop. The game's own counter, main.c's main_framerate_render, which
             # display.show_fps turns on: port/linux/game/frame_rate_display.c)
@@ -288,12 +292,8 @@ SCREENS = {
              [("OFF", "0"), ("2X", "2"), ("4X", "4"), ("8X", "8"), ("16X", "16")],
              "Keep floors and walls sharp at a grazing angle,\nwhich the Xbox did not. Off: as the Xbox.",
              "desktop android web"),
-            ("SHADOW RESOLUTION:", "display.shadow_resolution",
-             [("128", "128"), ("256", "256"), ("512", "512"), ("1024", "1024")],
-             "The size objects' shadows are drawn at: 128 as on\nthe Xbox; larger for smoother, as soft, edges.",
-             "desktop android web ps5"),
-            # (neither is the Switch's: its deko3d renderer draws the Xbox's
-            # shadow maps and lights each vertex, port/switch/guest/d3d8_dk.c)
+            # (not the Switch's: its deko3d renderer lights each vertex,
+            # port/switch/guest/d3d8_dk.c)
             ("PER-PIXEL LIGHTING:", "display.per_pixel_lighting", ON_OFF,
              "Light models for each pixel, without the facets\nof the Xbox's lighting for each vertex.",
              "desktop android web ps5"),
@@ -402,6 +402,10 @@ SCREENS = {
              "Join the game of an invite link copied before\nswitching to the game.", "desktop android switch"),
             ("CHECK FOR UPDATES:", "update.auto", ON_OFF,
              "Look for a new version when the game starts.", "desktop android switch"),
+            # (Discord's status, p2p_discord.c: the desktop's alone)
+            ("SHOW SERVER IN DISCORD:", "discord.show_server", ON_OFF,
+             "Show the server you play on, its players and its\ninvite in your Discord status. OFF hides them.",
+             "desktop"),
             ("PLAYER NAMES:", "display.player_names",
              [("ALL", "all"), ("ALLIES", "allies"), ("ENEMIES", "enemies"), ("NONE", "none")],
              "In multiplayer, whose names are drawn above their\nheads.", None),
@@ -455,15 +459,16 @@ SCREENS = {
     },
     "controller_appearance": {
         "screen": "controller_appearance_screen", "spacing": 30,
+        "long_labels": ["adaptive_triggers", "trigger_strength", "lightbar"],
         "header": ("header_profile_controller_setting", f"{PE}/controller_edit/header_profile_controller_setting"),
         "same_place": ["hud_button_style_xbox", "hud_button_style_ps", "hud_button_style_switch", "detected_button_style"],
         "rows": [
-            ("MENU GLYPHS:", "display.menu_button_glyphs", ON_OFF,
-             "Use the selected keyboard/controller style in\nexisting PC-menu face-button legends.", None),
-            ("KEYBOARD GLYPHS:", "display.keyboard_glyphs", ON_OFF,
-             "Opt in to automatic keyboard/mouse keycaps.\nRequires Auto Button Detection.", None),
             ("AUTO BUTTON DETECTION:", "input.auto_button_detection", ON_OFF,
              "Detect controller artwork and, with Keyboard\nGlyphs enabled, follow keyboard/mouse activity.", None),
+            ("KEYBOARD GLYPHS:", "display.keyboard_glyphs", ON_OFF,
+             "Opt in to automatic keyboard/mouse keycaps.\nRequires Auto Button Detection.", None),
+            ("MENU GLYPHS:", "display.menu_button_glyphs", ON_OFF,
+             "Use dark gems for Xbox and PlayStation, gems for\nSwitch, or keycaps for keyboard menu controls.", None),
             ("BUTTON STYLE:", "display.hud_button_style", XBOX_BUTTON_STYLES + PS_BUTTON_STYLES + SWITCH_BUTTON_STYLES + [("KEYBOARD", "keyboard")],
              "Manual style when auto detection is off. Keyboard\nuses current bindings; controllers need High-Res HUD.", None),
             ("BUTTON STYLE:", "display.hud_button_style_xbox", XBOX_BUTTON_STYLES,
@@ -477,6 +482,13 @@ SCREENS = {
             ("BUMPER STYLE:", "display.hud_bumper_style",
              [("ORIGINAL XBOX", "original"), ("MODERN XBOX", "modern")],
              "Original: black/white buttons. Modern: LB/RB.\nKept when automatic detection is on.", None),
+            ("DUALSENSE ADAPTIVE TRIGGERS:", "input.adaptive_triggers", ON_OFF,
+             "Feel weapon, grenade and zoom effects on the\nDualSense triggers.", "desktop"),
+            ("DUALSENSE TRIGGER STRENGTH:", "input.trigger_strength",
+             [("LIGHT", "light"), ("NORMAL", "normal"), ("STRONG", "strong")],
+             "Choose how much resistance you feel when\nadaptive triggers are on.", "desktop"),
+            ("DUALSENSE LIGHTBAR STYLE:", "input.lightbar", [("OFF", "off"), ("PLAYER COLOR", "player_color")],
+             "Use your team or armor color for the lightbar\nand your player number for the player lights.", "desktop"),
         ],
     },
     "controller_remapping": {
@@ -629,26 +641,30 @@ SCREENS["gamepad_setup/dead_zones"] = {
 _video = SCREENS["video_settings"]
 _graphics = {"display.widescreen_loading", "display.show_fps", "display.high_res_hud",
              "display.high_res_text", "display.anti_aliasing",
-             "display.anisotropic_filtering", "display.shadow_resolution", "display.per_pixel_lighting",
+             "display.anisotropic_filtering", "display.per_pixel_lighting",
              "display.model_detail"}
 # (the visual modifiers: a screen of their own, Extra Effects)
 _shield_lighting = {"display.shield_glow", "display.shield_glow_intensity"}
-_shield_rows = [row for row in _video["rows"] if row[1] == "display.shield_glow"]
-_intensity_rows = [row for row in _video["rows"] if row[1] == "display.shield_glow_intensity"]
 _extra_effects = {"display.overshield_effect", "display.hdr", "display.hdr_output", "display.hdr_tone_mapping",
                   "display.hdr_paper_white", "display.hdr_peak_brightness"}
 # (each platform's rows packed: the Switch has none of the renderer's rows
 # between the text and the model detail, which left it gaps; the two
 # anti-aliasing rows land in the same place, each its platforms' next)
 SCREENS["video_settings/graphics"] = {
-    "screen": "graphics_settings_screen", "header": _video["header"], "spacing": 27,
-    "platform_places": True,
+    "screen": "graphics_settings_screen", "header": _video["header"], "spacing": 28,
+    "platform_places": True, "help_top": 358, "help_height": 54,
     "rows": [row for row in _video["rows"] if row[1] in _graphics],
+    "categories": [
+        ("DYNAMIC LIGHTING:", "video_settings/dynamic_lighting",
+         "Added light from projectiles, weapons and\nenergy shields. Added lights default to off.", "desktop web"),
+        ("SHADOWS:", "video_settings/shadows", "Choose the shadow system and shadow map size."),
+    ],
 }
+_shield_rows = [row for row in _video["rows"] if row[1] in {"display.shield_glow", "display.shield_glow_intensity"}]
 SCREENS["video_settings/extra_effects"] = {
     "screen": "extra_effects_settings_screen", "header": _video["header"], "spacing": 30,
     "platform_places": True,
-    "rows": [row for row in _video["rows"] if row[1] in _extra_effects],
+    "rows": [row for row in _video["rows"] if row[1] in _extra_effects and row not in _shield_rows],
     # (shown only with an HDR display: menu_functions.c's
     # hdr_calibration_row_show)
     "categories": [
@@ -672,32 +688,55 @@ SCREENS["video_settings/hdr_calibration"] = {
 }
 _video["rows"] = [row for row in _video["rows"] if row[1] not in _graphics | _extra_effects | _shield_lighting]
 _video["categories"] = [
-    ("GRAPHICS:", "video_settings/graphics", "The HUD, text, anti-aliasing, shadows,\nlighting and HDR."),
+    ("GRAPHICS:", "video_settings/graphics", "The HUD, model detail, anti-aliasing,\ndynamic lighting and shadows."),
     ("FOV AND VIEWMODELS:", "video_settings/fov_viewmodels",
-     "The field of view and the first-person\nweapon. Their defaults keep the stock view."),
+     "The field of view, the reticle and the\nfirst-person weapon."),
     ("PERFORMANCE:", "video_settings/performance",
      "How fast the console runs the game: a steadier\nframe rate, or a cooler console.", "switch"),
-    # (hidden in an image without the feature, Android's OpenGL one:
-    # menu_functions.c's dynamic_lighting_row_show)
-    ("DYNAMIC LIGHTING:", "video_settings/dynamic_lighting",
-     "Added light from projectiles, weapons and\nenergy shields. Added lights default to off."),
     # (with the shield glow's rows moved, the Switch and the PS5 have none of
     # its rows left: the overshield and HDR are the OpenGL renderer's)
     ("EXTRA EFFECTS:", "video_settings/extra_effects",
      "Visual modifiers the stock game does not\nhave, such as HDR and overshields.", "desktop android web"),
 ]
+SCREENS["video_settings/shadows"] = {
+    "screen": "shadow_settings_screen", "header": _video["header"], "title": "SHADOWS", "spacing": 30,
+    "inputs": ["port shadow rows"], "help_font": "ui\\small_ui",
+    "rows": [
+        ("SHADOW MODE:", "display.modern_shadows",
+         [("CLASSIC", "off"), ("MODERN HARD", "hard"), ("MODERN SOFT", "soft")],
+         "Choose Classic, Hard or Soft shadows.\nApplies on next map load.", "desktop"),
+        ("SHADOW RESOLUTION:", "display.shadow_resolution",
+         [(str(size), str(size)) for size in (128, 256, 512, 1024, 2048, 4096)],
+         "Shadow map size. For Modern shadows, use 2048 on\nmid-range or faster GPUs and 1024 on lower-end GPUs.", None),
+        ("SUN SHADOWS:", "display.environment_sun", ON_OFF,
+         "Use the outdoor sky light to cast shadows\nwith the selected Modern shadow mode.", "desktop"),
+        ("DISTANT SUN SHADOWS:", "display.environment_distant_sun", ON_OFF,
+         "Extend Sun Shadows into the distance and\ntoward scoped targets. Applies on next map load.", "desktop"),
+        ("SUN COLOUR TINT:", "display.sun_colour_tint", ON_OFF,
+         "On adds the sky's sunlight colour. Off keeps\nthe map's baked lighting and casts sun shadows.", "desktop"),
+        ("SUN SHADOW DETAIL RANGE:", "display.sun_shadow_detail_range",
+         [(str(radius), str(radius)) for radius in (4, 8, 12, 16, 20)],
+         "Near sun shadow range in world units. Distant Sun\nShadows extend coverage. Applies on next map load.", "desktop"),
+        ("NEAR SHADOW FILTER:", "display.near_shadow_filter",
+         [("DEFAULT", "default"), ("CHEAPER", "cheaper")],
+         "Default blends detail. Cheaper saves GPU memory\nwith a sharper transition. Applies on next map load.", "desktop"),
+        ("FIXTURE SHADOWS:", "lighting.fixture_shadows", ON_OFF,
+         "Cast shadows from light fixtures, emissive\nsurfaces and the flashlight beam.", "desktop"),
+        ("FLASHLIGHT BUDGET:", "display.flashlight_extra_slot",
+         [("SHARED", "false"), ("EXTRA SLOT", "true")],
+         "Shared uses one of eight slots while lit.\nExtra allows eight other shadowed lights.", "desktop"),
+    ],
+}
 SCREENS["video_settings/dynamic_lighting"] = {
     "screen": "dynamic_lighting_settings_screen", "header": _video["header"], "spacing": 26,
     "help_top": 370, "help_height": 40,
-    "rows": _intensity_rows + [
+    "rows": [
         ("PROJECTILE LIGHTS:", "display.plasma_lighting", ON_OFF,
          "Plasma, grenades, rockets and flame streams cast\nsoft light on nearby surfaces and models.", None),
         ("MUZZLE FLASH LIGHTS:", "display.muzzle_lighting", ON_OFF,
          "Weapon flashes light nearby surfaces, including\nWarthog and Scorpion guns. Stock effects remain.", None),
         ("WEAPON GLOW:", "lighting.weapon_glow", ON_OFF,
          "Swords, plasma charge, fuel rods, Needler and AR\nscreens cast light on nearby surfaces.", None),
-        ("PLASMA PRONG LIGHTING:", "display.plasma_prong_lighting", ON_OFF,
-         "Short, soft spill from plasma-weapon prongs.", None),
         ("SHIELD EMITTERS:", "lighting.shield_emitters", ON_OFF,
          "Jackal and stationary shields cast light\non nearby surfaces.", None),
         ("VEHICLE LIGHTS:", "display.vehicle_lighting", ON_OFF,
@@ -705,14 +744,14 @@ SCREENS["video_settings/dynamic_lighting"] = {
         ("WORLD EMITTERS:", "display.world_lighting", ON_OFF,
          "Visible powerups and teleporters cast soft light.\nStock effects and gameplay remain unchanged.", None),
         ("LIGHT OCCLUSION:", "display.plasma_occlusion", ON_OFF,
-         "Block added light behind walls and vehicles.\nOff traces no rays, so light can pass through them.", None),
-    ] + _shield_rows + [
-        # (the phone's: lighting_config.c's lighting_budget. Last, so that
-        # the other platforms' rows are where they were)
-        ("OCCLUDED LIGHTS:", "display.occlusion_lights", [("8", "8"), ("6", "6"), ("4", "4")],
-         "How many lights trace occlusion a frame. Fewer\nare faster on a slower phone.", "android"),
-    ],
+         "Block projectile and emitter light behind walls.\nMuzzle and vehicle lights always use blocking.", None),
+    ] + _shield_rows,
 }
+# Android builds omit this renderer. Keep both the entry and its controls
+# unavailable; existing configuration values cannot activate its inert hooks.
+SCREENS["video_settings/dynamic_lighting"]["rows"] = [
+    (*row[:4], row[4] or "desktop web") for row in SCREENS["video_settings/dynamic_lighting"]["rows"]
+]
 # the Switch's clocks (port/switch/host/host_sdl2.c)
 SCREENS["video_settings/performance"] = {
     "screen": "performance_settings_screen", "header": _video["header"], "spacing": 30,
@@ -726,6 +765,9 @@ SCREENS["video_settings/fov_viewmodels"] = {
     "rows": [
         ("FOV:", "display.fov", [("DEFAULT", "0")] + [(str(n), str(n)) for n in range(80, 151, 5)],
          "On foot, horizontal at 16:9, in degrees.\nDefault keeps the stock view.", None),
+        ("RETICLE:", "display.reticle_scale",
+         [("MATCH FOV", "0")] + [(f"{n}%", f"{n / 100:g}") for n in range(50, 201, 10)],
+         "The reticle's size, in percent of the stock\nreticle. Match FOV: it follows the view.", None),
         ("VIEWMODEL FOV:", "display.viewmodel_fov", [("DEFAULT", "0")] + [(str(n), str(n)) for n in range(80, 151, 5)],
          "The weapon and hands, horizontal at 16:9.\nDefault keeps the weapon's stock view.", None),
         ("VIEWMODELS:", "display.viewmodel_visible", ON_OFF,
@@ -786,7 +828,7 @@ _network["categories"] = [
     ("MAP SHARING:", "network_setup/map_sharing",
      "Download CE maps or MCC Workshop maps.\nManage sharing and downloaded MCC copies."),
     ("MULTIPLAYER HUD:", "network_setup/multiplayer_hud",
-     "Players' names above their heads, the\nscoreboard, the text chat and the match clock."),
+     "Players' names above their heads, the\nscoreboard, the text chat, the match clock and\nthe talking timer."),
     ("STREAMER MODE:", "network_setup/streamer_mode",
      "Hide offensive words in names and text from\nother players, maps and mods, as stars."),
     ("SERVER BROWSER:", "network_setup/server_browser",
@@ -812,6 +854,8 @@ SCREENS["network_setup/map_sharing"] = {
         ("UPLOAD LIMIT:", "network.map_seed_upload",
          [(f"{kb} KB/S" if kb < 1024 else f"{kb // 1024} MB/S", str(kb)) for kb in SEED_UPLOADS],
          "The most you send of maps to other players, so\nthat the game keeps the rest of your upload.", None),
+        ("COMPRESS TRANSFERS:", "network.map_share_compress", ON_OFF,
+         "Compress shared CE and MCC map transfers to\nreduce download size and transfer time.", None),
     ],
 }
 SCREENS["network_setup/mcc_downloads"] = {
@@ -1193,6 +1237,10 @@ SCREENS["network_setup/multiplayer_hud"] = {
          "The text chat's colors: COLORS, names in their\nteam's color; WHITE, as Custom Edition.", None),
         ("MATCH TIMER:", "display.match_timer", ON_OFF,
          "Draw a clock at the bottom right in multiplayer,\ncounting up from the start of the game.", None),
+        ("TALKING TIMER:", "audio.talking_timer", ON_OFF,
+         "Call the game clock aloud in multiplayer: the\nseconds left, a countdown, and each new minute.", None),
+        ("TIMER VOLUME:", "audio.timer_volume", VOLUMES,
+         "The talking timer's voice: 8 plays it as\nrecorded, 10 is 25% louder.", None),
     ],
 }
 
@@ -1445,14 +1493,18 @@ def _setting_screen(folder: str, spec: dict) -> list:
         wide = setting in WIDE_SETTINGS
         bumper_style = setting == "display.hud_bumper_style"
         controller_style = setting.startswith("display.hud_button_style")
+        spinner_x = 240 if controller_style or bumper_style else 286 if wide else 320
+        label_width = 300
+        if key in spec.get("long_labels", ()):
+            label_width, spinner_x = 346, 350
         # Dynamic captions retain their help index without a string list that
         # would overwrite the player number during the engine's text update.
         extra += _widget(row, [("width", 512), ("height", 28), ("flags", "pass_unhandled_to_focused_child"),
                                ("bitmap", "bitmaps/option_bkds"), ("color", "#FF2896FF"), ("platform", platform)],
                          [f'<child{attributes([("widget", f"{base}/{key}_label")])}/>',
-                          f'<child{attributes([("widget", f"{base}/{key}_spinner"), ("x", 240 if controller_style or bumper_style else 286 if wide else 320), ("y", 1)])}/>'])
+                          f'<child{attributes([("widget", f"{base}/{key}_spinner"), ("x", spinner_x), ("y", 1)])}/>'])
         extra += _widget(f"{base}/{key}_label",
-                         [("type", "text"), ("controller", 1), ("width", 300), ("height", 22),
+                         [("type", "text"), ("controller", 1), ("width", label_width), ("height", 22),
                           ("string_list", None if controller_style else f"{base}/labels"),
                           ("string_index", index), ("font", "ui\\large_ui"),
                           ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4)], [])
@@ -2666,7 +2718,7 @@ AIM_ASSIST_HELP = [
     "Disable mouse aim assist for mouse/keyboard players.\\nController and touch aim assist are unchanged.",
 ]
 # the host's shield effects, for every player of a network game
-# (network_shield_effects.c): their words, then their helps
+# (network_host_policy.c): their words, then their helps
 SHIELD_EFFECTS = ['STOCK', 'GLOW', 'LIGHT SHOW', 'OVERSHIELD', 'GLOW+OVERSHIELD', 'SHOW+OVERSHIELD',
                   "PLAYERS' OWN"]
 # whether the host lets each player see over their shoulder

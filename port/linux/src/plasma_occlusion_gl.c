@@ -1,130 +1,131 @@
-/* The dynamic lighting's model variant under the desktop OpenGL renderer
-   (d3d8_gl.c): from GulchCE's plasma_occlusion_gl.c, with the draw's choice as
-   the Vulkan renderer's (d3d8_vk.c plasma_draw_prepare).
-
-   A draw of a model lighting program with both point lights, with a light of
-   the feature's in one of them, uses a pair of shaders of its own: the
-   selected lights' squared falloff, and their visibility fields (3D textures,
-   plasma_occlusion.c, written straight to their GL textures:
-   xbox_textures.c halo_field_texture_write). The fields are bound to units
-   XGPU_PLASMA_TEXTURE_UNIT and the next, which the game's four texture stages
-   never use, with a sampler of their own (xgpu_gl_bind_extra_textures: GL
-   4.4's multi-bind on desktop, so the active unit never changes; under WebGL
-   the active unit is left at 0 again). Every other draw's shaders are as they
-   were.
-
-   The Linux, Windows and web builds have it (HALO_GL_DYNAMIC_LIGHTING);
-   Android's OpenGL ES image links dynamic_lighting_disabled.c. */
-#ifdef HALO_GL_DYNAMIC_LIGHTING
-
-#include "xgpu.h"
-#include "plasma_model_shader.h"
+/* Additional model samplers use units 6/7; the game's four texture stages
+   and their cached bindings are not changed. */
 #include "plasma_occlusion.h"
-#include "plasma_occlusion_gl.h"
-
+#include "xgpu.h"
+#include <stdio.h>
 #include <string.h>
 
-const char xgpu_plasma_model_declarations[] =
-	/* (precisions spelled out: an ES vertex shader has no default for
-	sampler3D, and desktop GLSL takes and ignores them) */
-	"uniform highp vec4 plasma_model_parameters;\n"
-	"uniform highp vec4 plasma_occ_transform[2];\n"
-	"uniform highp sampler3D plasma_occ_texture0;\n"
-	"uniform highp sampler3D plasma_occ_texture1;\n";
+static int model_bindings_known;
 
-/* the draw at hand's: its variant (XGPU_PLASMA_MODEL_*; 0 for stock), the
-lights selected (x, y) and the fields they have (z, w), the fields' boxes, and
-their textures */
-static struct
+static GLenum model_upload_restore_unit(void)
 {
-	unsigned int bits;
-	float parameters[4], transforms[2][4];
-	GLuint textures[2];
-} plasma_draw;
+#ifdef HALO_GLES
+	GLint active;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+	return active;
+#else
+	/* Desktop material draws use named multi-bind, not the active unit.
+	   Leave subsequent uploads on unit zero, outside our cached mask units,
+	   instead of synchronizing the GL worker to recover irrelevant state. */
+	return GL_TEXTURE0;
+#endif
+}
 
-unsigned int plasma_gl_draw_prepare(BOOL immediate, unsigned long lights, BOOL failed)
+void plasma_occlusion_model_initialize(unsigned long program, struct plasma_occlusion_uniforms *uniforms)
 {
-	unsigned int mask;
 	int slot;
-
-	plasma_draw.bits = 0;
-	if (immediate || lights != 2 || failed)
-		return 0;
-	mask = plasma_model_lighting_mask();
-	if (!mask)
-		return 0;
-	memset(&plasma_draw, 0, sizeof(plasma_draw));
-	/* (the samplers are always declared: a slot without a field reads 1,
-	plasma_model_emit_visibility, and its unit has a texture all the same) */
-	plasma_draw.bits = XGPU_PLASMA_MODEL_FALLOFF | XGPU_PLASMA_MODEL_OCCLUSION;
+	char name[40];
+	uniforms->known = 0;
+	uniforms->enabled = glGetUniformLocation(program, "plasma_occ_enabled");
+	if (uniforms->enabled < 0) return;
 	for (slot = 0; slot < 2; slot++)
 	{
-		const DWORD *field;
+		snprintf(name, sizeof(name), "plasma_occ_transform%d", slot);
+		uniforms->transform[slot] = glGetUniformLocation(program, name);
+		snprintf(name, sizeof(name), "plasma_occ_texture%d", slot);
+		glUniform1i(glGetUniformLocation(program, name), 6 + slot);
+	}
+}
 
-		plasma_draw.parameters[slot] = (mask & (1u << slot)) ? 1.0f : 0.0f;
-		field = (const DWORD *)plasma_occlusion_model_texture(slot, plasma_draw.transforms[slot]);
-		if (field)
+/* Each model mask is immutable for its view. Resolve/decode/upload a resource
+   once, rather than asking the texture cache again for every material draw.
+   Discard the table at every view boundary, including map reset. */
+static GLuint model_texture_get(DWORD const *resource)
+{
+	static struct { DWORD const *resource; GLuint texture; } resolved[16];
+	static unsigned long view;
+	static int count;
+	unsigned long current = plasma_occlusion_view_serial();
+	GLuint texture;
+	GLenum active;
+	GLenum target;
+	struct xgpu_texture_description description;
+	int i;
+	if (view != current) { view = current; count = 0; model_bindings_known = 0; }
+	for (i = 0; i < count; i++)
+		if (resolved[i].resource == resource) return resolved[i].texture;
+	/* A cache miss can upload and bind a texture. Confine that side effect
+	   to our units; ordinary material draws need no active-unit query. */
+	active = model_upload_restore_unit();
+	glActiveTexture(GL_TEXTURE0 + 6);
+	texture = xgpu_texture_get(resource, NULL, &target, &description);
+	glActiveTexture(active);
+	model_bindings_known = 0;
+	if (texture && count < 16)
+	{
+		resolved[count].resource = resource;
+		resolved[count++].texture = texture;
+	}
+	return texture;
+}
+
+static void model_bind_textures(const GLuint textures[2], GLuint sampler)
+{
+	static GLuint bound[2], bound_sampler;
+	static unsigned long view;
+	unsigned long current = plasma_occlusion_view_serial();
+	GLenum active;
+	int slot;
+	if (view != current) { view = current; model_bindings_known = 0; }
+	if (sampler && model_bindings_known && bound_sampler == sampler &&
+		!memcmp(bound, textures, sizeof(bound))) return;
+	/* Only this module owns units 6/7. Reset at every view (including map
+	   cleanup), and after any resource upload that may change their bindings.
+	   Desktop multi-bind leaves the active unit and stock stages untouched. */
+#ifndef HALO_GLES
+	if (sampler)
+	{
+		glBindTextures(6, 2, textures);
+		if (!model_bindings_known || bound_sampler != sampler)
+			for (slot = 0; slot < 2; slot++) glBindSampler(6 + slot, sampler);
+	}
+	else
+#endif
+	{
+		active = model_upload_restore_unit();
+		for (slot = 0; slot < 2; slot++)
 		{
-			GLuint texture = xgpu_field_texture(field);
-
-			if (texture)
+			glActiveTexture(GL_TEXTURE0 + 6 + slot);
+			glBindTexture(GL_TEXTURE_3D, textures[slot]);
+			glBindSampler(6 + slot, sampler);
+			if (!sampler)
 			{
-				plasma_draw.textures[slot] = texture;
-				plasma_draw.parameters[2 + slot] = 1.0f;
+				glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+				glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+				glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
 			}
 		}
+		glActiveTexture(active);
 	}
-	return plasma_draw.bits;
+	memcpy(bound, textures, sizeof(bound));
+	bound_sampler = sampler;
+	model_bindings_known = 1;
 }
 
-void plasma_gl_draw_cancel(void)
+void plasma_occlusion_bind_model(struct plasma_occlusion_uniforms *uniforms, unsigned int light_mask)
 {
-	plasma_draw.bits = 0;
-}
-
-void plasma_gl_program_initialize(GLuint program, struct plasma_gl_uniforms *uniforms)
-{
+	GLenum active;
+	GLuint texture, textures[2];
+	DWORD const *resource;
 	int slot;
-
-	/* (the program is current: program_finish) */
-	uniforms->parameters = glGetUniformLocation(program, "plasma_model_parameters");
-	uniforms->transforms = glGetUniformLocation(program, "plasma_occ_transform");
-	memset(uniforms->last, 0xff, sizeof(uniforms->last));
-	for (slot = 0; slot < 2; slot++)
-	{
-		GLint location = glGetUniformLocation(program, slot ? "plasma_occ_texture1" : "plasma_occ_texture0");
-
-		if (location >= 0)
-			glUniform1i(location, XGPU_PLASMA_TEXTURE_UNIT + slot);
-	}
-}
-
-/* a 1x1x1 white volume, for a unit whose slot has no field (never read, but a
-sampler3D has to have a 3D texture on its unit) */
-static GLuint white_texture(void)
-{
-	static GLuint white;
-
-	if (!white)
-	{
-		static const unsigned char pixel[4] = { 255, 255, 255, 255 };
-
-		glGenTextures(1, &white);
-		glBindTexture(GL_TEXTURE_3D, white);
-		xgpu_gl_state_invalidate();
-		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_BASE_LEVEL, 0);
-		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAX_LEVEL, 0);
-		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-		glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, 1, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
-	}
-	return white;
-}
-
-/* the fields' linear, clamped sampler, the context's for good */
-static GLuint field_sampler(void)
-{
-	static GLuint sampler;
-
+	float transform[4], enabled[2] = {0, 0};
+	/* Like the fallback texture, this immutable sampler belongs to the GL
+	   context, not a map or light. It never touches the game's four stages. */
+	static GLuint white, sampler;
+	if (uniforms->enabled < 0)
+		return;
 	if (!sampler)
 	{
 		glGenSamplers(1, &sampler);
@@ -137,56 +138,46 @@ static GLuint field_sampler(void)
 			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
 		}
 	}
-	return sampler;
-}
-
-/* what units XGPU_PLASMA_TEXTURE_UNIT and the next were last given (only
-this module binds them; a texture the cache deletes leaves its unit, so a name
-GL gives again is bound again: plasma_gl_texture_deleted) */
-static GLuint bound_textures[2], bound_sampler;
-
-void plasma_gl_texture_deleted(GLuint texture)
-{
-	int slot;
-
 	for (slot = 0; slot < 2; slot++)
 	{
-		if (bound_textures[slot] == texture)
-			bound_textures[slot] = 0;
+		/* The shader samples collision visibility only for selected lights.
+		   A stock light in the other slot must not request a ray field. */
+		resource = (light_mask & (1u << slot)) ? plasma_occlusion_model_texture(slot, transform) : NULL;
+		texture = 0;
+		if (resource)
+			texture = model_texture_get(resource);
+		if (texture)
+		{
+			enabled[slot] = 1;
+			if (!(uniforms->known & (1 << slot)) || memcmp(uniforms->last_transform[slot], transform, sizeof(transform)))
+			{
+				glUniform4fv(uniforms->transform[slot], 1, transform);
+				memcpy(uniforms->last_transform[slot], transform, sizeof(transform));
+				uniforms->known |= 1 << slot;
+			}
+		}
+		else
+		{
+			if (!white)
+			{
+				unsigned char pixel[4] = {255, 255, 255, 255};
+				active = model_upload_restore_unit();
+				glActiveTexture(GL_TEXTURE0 + 6);
+				glGenTextures(1, &white);
+				glBindTexture(GL_TEXTURE_3D, white);
+				glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, 1, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+				glActiveTexture(active);
+				model_bindings_known = 0;
+			}
+			texture = white;
+		}
+		textures[slot] = texture;
+	}
+	model_bind_textures(textures, sampler);
+	if (!(uniforms->known & 4) || memcmp(uniforms->last_enabled, enabled, sizeof(enabled)))
+	{
+		glUniform2f(uniforms->enabled, enabled[0], enabled[1]);
+		memcpy(uniforms->last_enabled, enabled, sizeof(enabled));
+		uniforms->known |= 4;
 	}
 }
-
-void plasma_gl_draw_bind(struct plasma_gl_uniforms *uniforms)
-{
-	GLuint textures[2], sampler;
-	int slot;
-
-	if (!plasma_draw.bits)
-		return;
-	for (slot = 0; slot < 2; slot++)
-		textures[slot] = plasma_draw.textures[slot] ? plasma_draw.textures[slot] : white_texture();
-	if (memcmp(bound_textures, textures, sizeof(textures)))
-	{
-		xgpu_gl_bind_extra_textures(XGPU_PLASMA_TEXTURE_UNIT, GL_TEXTURE_3D, textures, 2);
-		memcpy(bound_textures, textures, sizeof(textures));
-	}
-	sampler = field_sampler();
-	if (sampler != bound_sampler)
-	{
-		for (slot = 0; slot < 2; slot++)
-			glBindSampler(XGPU_PLASMA_TEXTURE_UNIT + slot, sampler);
-		bound_sampler = sampler;
-	}
-	if (uniforms->parameters >= 0 && memcmp(uniforms->last[0], plasma_draw.parameters, sizeof(plasma_draw.parameters)))
-	{
-		glUniform4fv(uniforms->parameters, 1, plasma_draw.parameters);
-		memcpy(uniforms->last[0], plasma_draw.parameters, sizeof(plasma_draw.parameters));
-	}
-	if (uniforms->transforms >= 0 && memcmp(&uniforms->last[1], plasma_draw.transforms, sizeof(plasma_draw.transforms)))
-	{
-		glUniform4fv(uniforms->transforms, 2, plasma_draw.transforms[0]);
-		memcpy(&uniforms->last[1], plasma_draw.transforms, sizeof(plasma_draw.transforms));
-	}
-}
-
-#endif

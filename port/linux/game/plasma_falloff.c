@@ -1,7 +1,6 @@
 /* Feature-owned attenuation for the existing additive world-light pass. */
 #include "cseries.h"
 #include <xtl.h>
-#include "bitmaps/bitmaps_inlines.h"
 #include "game/game_globals.h"
 #include "rasterizer/common/rasterizer_common.h"
 #include "rasterizer/xbox/rasterizer_xbox.h"
@@ -10,13 +9,12 @@
 #include "rasterizer/rasterizer_lights.h"
 #include "plasma_lighting.h"
 #include "plasma_occlusion.h"
+#include "modern_shadows.h"
 #include <stdlib.h>
 
 enum { PLASMA_FALLOFF_SIZE = 64 };
 static IDirect3DVolumeTexture8 *plasma_falloff_texture;
 static boolean plasma_falloff_bound;
-/* port: the texture could not be made: not tried again until the next map */
-static boolean plasma_falloff_failed;
 static int plasma_falloff_stage;
 static int plasma_falloff_filter;
 static unsigned long plasma_specular_tint = 0x00FFFFFFUL;
@@ -92,13 +90,8 @@ static boolean plasma_falloff_create(void)
 		}
 	}
 	free(pixels);
-	/* port: only the texture goes. plasma_falloff_dispose would also reset the
-	   occlusion fields in the middle of a view, and for every light after it. */
-	if (!success && plasma_falloff_texture)
-	{
-		D3DResource_Release((D3DResource *)plasma_falloff_texture);
-		plasma_falloff_texture = NULL;
-	}
+	if (!success)
+		plasma_falloff_dispose();
 	return success;
 }
 
@@ -106,23 +99,21 @@ static void plasma_falloff_bind(long rasterizer_index, int stage, int stock_filt
 {
 	D3DBaseTexture *occlusion;
 	if (!plasma_lighting_selected(rasterizer_index))
-		return;
-	if (!plasma_falloff_texture)
 	{
-		if (plasma_falloff_failed)
-			return;
-		if (!plasma_falloff_create())
-		{
-			plasma_falloff_failed = TRUE;
-			return; /* allocation failure leaves the stock pass intact */
-		}
+		/* Authored device lights keep their stock attenuation texture. */
+		if (modern_shadows_selected(rasterizer_index))
+			modern_shadows_world_begin(rasterizer_index, stage);
+		return;
 	}
+	if (!plasma_falloff_texture && !plasma_falloff_create())
+		return; /* allocation failure leaves the stock pass intact */
 	occlusion = plasma_occlusion_texture(rasterizer_index, stage == 1);
 	D3DDevice_SetTexture(stage, occlusion ? occlusion : (D3DBaseTexture *)plasma_falloff_texture);
 	D3DDevice_SetTextureState_Deferred(stage, D3DTSS_MINFILTER, D3DTEXF_LINEAR);
 	plasma_falloff_stage = stage;
 	plasma_falloff_filter = stock_filter;
 	plasma_falloff_bound = TRUE;
+	modern_shadows_world_begin(rasterizer_index, stage);
 }
 
 void plasma_falloff_begin(long rasterizer_index)
@@ -137,6 +128,7 @@ void plasma_falloff_specular_begin(long rasterizer_index)
 
 void plasma_falloff_end(void)
 {
+	modern_shadows_world_end();
 	plasma_specular_tint = 0x00FFFFFFUL;
 	if (!plasma_falloff_bound)
 		return;
@@ -147,10 +139,10 @@ void plasma_falloff_end(void)
 
 void plasma_falloff_dispose(void)
 {
+	modern_shadows_reset();
 	plasma_occlusion_reset();
 	plasma_falloff_end();
 	if (plasma_falloff_texture)
 		D3DResource_Release((D3DResource *)plasma_falloff_texture);
 	plasma_falloff_texture = NULL;
-	plasma_falloff_failed = FALSE;
 }

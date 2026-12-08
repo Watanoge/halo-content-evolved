@@ -118,6 +118,10 @@ def copy_notices(platform, dist):
     its brokers.txt, beside the build in dist (tools/release.py's zips too)."""
     # OpenCE's own licence, the AGPL, which asks each copy to carry its text
     shutil.copy2(ROOT / "LICENSE", dist / "LICENSE.txt")
+    # DualSense effect packing and SDL's PS5 output format/palette.
+    for name in ("TriggerEffectGenerator", "SDL"):
+        shutil.copy2(ROOT / f"port/third_party/dualsense/{name}-LICENSE.txt",
+                     dist / f"dualsense-{name}-LICENSE.txt")
     if platform != "web":
         # internet play's DTLS with browsers, and the Linux self-updater's TLS
         # (port/third_party/mbedtls), whose Apache license asks the same
@@ -152,6 +156,9 @@ def copy_notices(platform, dist):
     # (port/assets/icons/lucide, drawn into the menus' bitmaps), whose ISC
     # license asks copies to carry its notice
     shutil.copy2(ROOT / "port/assets/icons/lucide/LICENSE", dist / "lucide-LICENSE.txt")
+    # the talking timer's voice, shipped with every build: CC BY 4.0 asks
+    # copies to credit its creator
+    shutil.copy2(ROOT / "port/assets/sound/talking_timer/LICENSE", dist / "talking-timer-voice-LICENSE.txt")
     # the controllers of Gamepad Setup's button-layout overlay
     # (port/assets/menus/controllers, AL2009man's Gamepad Asset Pack, drawn
     # into the menus' bitmaps), whose MIT license asks copies to carry its
@@ -177,6 +184,10 @@ def copy_notices(platform, dist):
         # the dedicated server's examples: init.txt's commands and gametype
         # files (docs/dedicated_server.md, "Files")
         shutil.copy2(ROOT / "deploy/init.txt.example", dist / "init.txt.example")
+        # (the talking timer's voice, built beside the game: tools/talking_timer_pack.py)
+        timer = ROOT / "build" / ("windows" if platform == "windows" else "linux") / "talking-timer.bin"
+        if timer.exists():
+            shutil.copy2(timer, dist)
         shutil.copytree(ROOT / "deploy/gametypes", dist / "gametypes")
     if platform in ("linux", "linux_arm64", "linux_x86_64"):
         # halo --server's script, and the ways to deploy a server

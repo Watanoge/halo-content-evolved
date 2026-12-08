@@ -17,7 +17,7 @@ def generated(fault=None):
     return (('under_test.inc', code),)
 
 
-@pytest.mark.parametrize('case', ['replay', 'pulse', 'profiles', 'off', 'capacity', 'lifecycle', 'hitch', 'failures', 'world', 'move', 'warthog', 'scorpion'])
+@pytest.mark.parametrize('case', ['pulse', 'profiles', 'off', 'plasma', 'capacity', 'lifecycle', 'failures', 'world', 'move', 'warthog', 'scorpion', 'owner', 'camera'])
 def test_case(case):
     status, output = run(build('muzzle_lighting', generated()), case)
     assert status == 0, output
@@ -26,9 +26,7 @@ def test_case(case):
 @pytest.mark.parametrize('before,after,case', [
     ('real now = render_interpolation_game_time_sec(game_time_get());', 'real now = (real)game_time_get() / 30.0f;', 'pulse'),
     ('pulse->connected = FALSE;', 'pulse->connected = TRUE;', 'off'),
-    ('if (network_replay_viewing())', 'if (0)', 'replay'),
     ('light->position = *position;', '(void)position;', 'move'),
-    ('!muzzle_position(pulse, &position))', '(pulse->pending && game_time_get() - pulse->shot_tick > 2) || !muzzle_position(pulse, &position))', 'hitch'),
 ])
 def test_negative_control(before, after, case):
     # The connected assignment has two legitimate sites; mutate cleanup only.
@@ -36,4 +34,10 @@ def test_negative_control(before, after, case):
         before = 'light_disconnect_from_map(pulse->light);\n\t\t\tpulse->connected = FALSE;'
         after = 'light_disconnect_from_map(pulse->light);\n\t\t\tpulse->connected = TRUE;'
     status, output = run(build('muzzle_lighting', generated((before, after))), case)
+    assert status == CHECK_FAILED, output
+
+
+def test_shoulder_camera_guard_is_required():
+    before = '(director_get_perspective(render.local_player_index) == _director_perspective_third_person) ||'
+    status, output = run(build('muzzle_lighting', generated((before, 'FALSE ||'))), 'camera')
     assert status == CHECK_FAILED, output

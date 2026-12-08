@@ -617,6 +617,25 @@ void SDL_WarpMouseInWindow(SDL_Window *window, float x, float y)
 	host_sdl_warp_mouse_in_window(WINDOW(window), x, y);
 }
 
+/* (sdl_platform.c asks whether a touch screen drives the menus: a desktop
+guest's never does, so no touch device is listed and no host call is needed) */
+SDL_TouchID *SDL_GetTouchDevices(int *count)
+{
+	SDL_TouchID *none = malloc(sizeof(*none));
+
+	if (none)
+		none[0] = 0;
+	if (count)
+		*count = 0;
+	return none;
+}
+
+SDL_TouchDeviceType SDL_GetTouchDeviceType(SDL_TouchID touch)
+{
+	(void)touch;
+	return SDL_TOUCH_DEVICE_INVALID;
+}
+
 /* ---------- text input (Steam's on-screen keyboard, sdl_platform.c) */
 
 bool SDL_HasScreenKeyboardSupport(void)

@@ -957,6 +957,31 @@ vertex. A batch longer than the buffer goes in more than one, at a quad's end
 #define DECAL_IMMEDIATE_MASK ((1UL << 0) | (1UL << 4) | (1UL << 9))
 static float decal_immediate_vertices[DECAL_IMMEDIATE_VERTICES][12];
 
+/* port: Only reject a clipped decal when its entire mesh is outside one
+   side of the rasterizer camera. A mark crossing the edge still draws. */
+static boolean decal_outside_window(
+	struct decal_vertex const *vertices,
+	short count)
+{
+	struct render_frustum const *frustum = &global_window_parameters.frustum;
+	short side;
+
+	if (!frustum->projection_valid || global_window_parameters.camera.mirrored)
+		return FALSE;
+	for (side = 0; side < 4; ++side)
+	{
+		real_plane3d const *plane = &frustum->world_planes[side];
+		short i;
+
+		for (i = 0; i < count; ++i)
+			if (!(plane3d_distance_to_point(plane, &vertices[i].position) > 0.01f))
+				break;
+		if (i == count)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static void rasterizer_decals_draw_batch(
 	void)
 {
@@ -968,14 +993,19 @@ static void rasterizer_decals_draw_batch(
 	decal_statistics.batches++;
 	for (batch_index = 0; batch_index < decal_batch_count; batch_index++)
 	{
+		struct decal_vertex const *vertices = decal_batch[batch_index].vertices;
 		byte const *color = decal_batch[batch_index].color;
+		short vertex_count = decal_batch[batch_index].vertex_count;
 		real red = color[0] / 255.0f, green = color[1] / 255.0f, blue = color[2] / 255.0f, alpha = color[3] / 255.0f;
 		short vertex_index;
 
-		decal_statistics.vertices += decal_batch[batch_index].vertex_count;
-		for (vertex_index = 0; vertex_index < decal_batch[batch_index].vertex_count; vertex_index++)
+		/* (port: a decal wholly off one side of the view is not sent) */
+		if (vertex_count <= 0 || decal_outside_window(vertices, vertex_count))
+			continue;
+		decal_statistics.vertices += vertex_count;
+		for (vertex_index = 0; vertex_index < vertex_count; vertex_index++)
 		{
-			struct decal_vertex const *vertex = &decal_batch[batch_index].vertices[vertex_index];
+			struct decal_vertex const *vertex = &vertices[vertex_index];
 			float *out;
 
 			if (count == DECAL_IMMEDIATE_VERTICES)

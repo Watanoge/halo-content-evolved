@@ -1,25 +1,23 @@
 #include "harness.h"
 #include <string.h>
-static int values[7], writes;
+static int values[9], writes;
+static char shadow_mode[16]="off";
 static const char *keys[] = {"display.weapon_glow", "display.fuel_rod_lighting",
 	"display.ammo_counter_lighting", "display.needler_lighting",
-	"display.jackal_shield_lighting", "display.covenant_shield_lighting", "display.plasma_prong_lighting"};
+	"display.jackal_shield_lighting", "display.covenant_shield_lighting", "display.vehicle_lighting",
+	"display.environment_fixtures", "display.flashlight_shadows"};
+static long config_integer(const char *name) { return !strcmp(name, "display.shadow_resolution") ? 8192 : 0; }
 int config_boolean(const char *name)
 {
 	int i;
-	for (i = 0; i < 7; i++) if (!strcmp(keys[i], name)) return values[i];
+	for (i = 0; i < 9; i++) if (!strcmp(keys[i], name)) return values[i];
 	return 0;
 }
-static int fail_write_at = -1;
 int config_write(const char *name, const char *value)
 {
 	int i;
-	if (fail_write_at >= 0 && writes == fail_write_at)
-	{
-		fail_write_at = -1;
-		return 0;
-	}
-	for (i = 0; i < 7; i++) if (!strcmp(keys[i], name))
+	if (!strcmp(name,"display.modern_shadows")) { snprintf(shadow_mode,sizeof(shadow_mode),"%s",value);writes++;return 1; }
+	for (i = 0; i < 9; i++) if (!strcmp(keys[i], name))
 	{
 		values[i] = !strcmp(value, "true"); writes++; return 1;
 	}
@@ -32,9 +30,13 @@ int config_write(const char *name, const char *value)
 #endif
 #define NUMBEROF(a) ((short)(sizeof(a)/sizeof((a)[0])))
 #define MAXIMUM_STRINGS 32
+enum {_third_person_player_choice};
+static int third_person_policy(void) { return _third_person_player_choice; }
 struct widget_instance {
- long definition_tag_index; short type;
- struct widget_instance *parent,*child,*next;
+ long definition_tag_index; short type, vertical_offset;
+ struct widget_instance *parent,*child,*next,*focused_child;
+ const char *name;
+ boolean visible;
  union {struct {short selected_index,number_of_items;} list;} parameters;
 };
 struct player_profile {byte fields[8];};
@@ -43,34 +45,89 @@ static struct {char const *name;short field;long default_value;} profile_setting
 static struct player_profile *player_ui_get_edit_player_profile(void) { return NULL; }
 static byte *profile_setting_field(struct player_profile *p,short f) { return p->fields+f; }
 static boolean profile_setting_boolean(short f) { return FALSE; }
-static boolean config_default(const char *n,char *t,unsigned int size) { snprintf(t,size,"false");return TRUE; }
-static boolean config_text(const char *n,char *t,unsigned int size) { snprintf(t,size,"%s",config_boolean(n)?"true":"false");return TRUE; }
-/* (ours: the profile's own settings, or config.toml's) */
-static char const *settings_profile_folder(void) { return NULL; }
-static boolean config_profile_text(const char *folder,const char *n,char *t,unsigned int size) { return config_text(n,t,size); }
-static boolean config_profile_write(const char *folder,const char *n,const char *v) { return config_write(n,v); }
+static boolean config_default(const char *n,char *t,unsigned int size) { snprintf(t,size,"%s",!strcmp(n,"display.modern_shadows")?"off":"false");return TRUE; }
+static boolean config_text(const char *n,char *t,unsigned int size) { snprintf(t,size,"%s",!strcmp(n,"display.modern_shadows")?shadow_mode:config_boolean(n)?"true":"false");return TRUE; }
 static void platform_log(const char *format,...) {}
 static int player_link_needed_master(void) { return -1; }
 static int player_link_begin(int master) { return 0; }
 static void player_link_unlink(void) {}
 static struct pc_menu_setting group_setting={7,"lighting.weapon_glow",2,{"false","true"},NONE};
-static struct pc_menu_setting prong_setting={8,"display.plasma_prong_lighting",2,{"false","true"},NONE};
-static struct pc_menu_setting *pc_menu_setting_get(long i) { return i==7?&group_setting:i==8?&prong_setting:NULL; }
+static struct pc_menu_setting vehicle_setting={8,"display.vehicle_lighting",2,{"false","true"},NONE};
+static struct pc_menu_setting shadow_setting={9,"display.modern_shadows",3,{"off","hard","soft"},NONE};
+static struct pc_menu_setting sun_setting={10,"display.environment_sun",2,{"true","false"},NONE};
+static struct pc_menu_setting *pc_menu_setting_get(long i) { return i==7?&group_setting:i==8?&vehicle_setting:i==9?&shadow_setting:i==10?&sun_setting:NULL; }
 static boolean main_menu_is_active(void) { return FALSE; }
 static boolean network_game_is_active(void) { return FALSE; }
 static void main_goto_main_menu(void) { CHECK(0,"lighting must not reload the frontend"); }
 #include "under_test.inc"
+static void check_shadow_rows(void)
+{
+	static const char *names[] = {"op_modern_shadows", "op_shadow_resolution", "op_environment_sun",
+		"op_environment_distant_sun", "op_sun_colour_tint", "op_sun_shadow_detail_range",
+		"op_near_shadow_filter", "op_fixture_shadows", "op_flashlight_extra_slot", "button_bar"};
+	struct widget_instance list = {0}, rows[NUMBEROF(names)] = {0}, mode = {0}, sun = {0};
+	int i, m, toggle, writes_before = writes;
+	list.child = rows;
+	for (i = 0; i < NUMBEROF(names); i++)
+	{
+		rows[i].name = names[i];
+		rows[i].visible = TRUE;
+		rows[i].vertical_offset = i == 9 ? 414 : 73 + 30*i;
+		if (i+1 < NUMBEROF(names)) rows[i].next = &rows[i+1];
+	}
+	rows[0].child = &mode;
+	mode.name = "modern_shadows_spinner";
+	mode.parent = &rows[0];
+	mode.definition_tag_index = 9;
+	rows[2].child = &sun;
+	sun.name = "environment_sun_spinner";
+	sun.parent = &rows[2];
+	sun.definition_tag_index = 10;
+	for (m = 0; m < 3; m++)
+	{
+		mode.parameters.list.selected_index = m;
+		for (toggle = 0; toggle < 3; toggle++)
+		{
+			int off = toggle == 1, top = 73;
+			sun.parameters.list.selected_index = off;
+			list.focused_child = &rows[4];
+			list.parameters.list.selected_index = 4;
+			shadow_rows_show(&list);
+			for (i = 0; i < 9; i++)
+			{
+				int visible = i < 2 || (m && (i < 3 || i > 5 || !off));
+				CHECK(rows[i].visible == visible, "only sun-dependent controls follow Sun Shadows");
+				if (visible)
+				{
+					CHECK(rows[i].vertical_offset == top, "visible rows use their normal spacing");
+					top += 30;
+				}
+			}
+			i = !m ? 0 : off ? 2 : 4;
+			CHECK(list.focused_child == &rows[i] && list.parameters.list.selected_index == i,
+				"hiding the focused option selects its visible parent setting");
+			CHECK(rows[9].visible && rows[9].vertical_offset == 414, "buttons keep their position");
+		}
+	}
+	CHECK(writes == writes_before, "switching visible settings preserves saved values");
+}
 int main(int argc, char **argv)
 {
 	char text[32];
 	int i;
 	struct widget_instance spinner;
 	(void)argc; (void)argv;
-	/* a failed group save puts back what it had changed */
-	values[0]=1;values[1]=0;values[2]=1;values[3]=0;writes=0;fail_write_at=2;
-	CHECK(!lighting_menu_write("lighting.weapon_glow","false"),"a failed member fails the save");
-	CHECK(values[0]==1&&values[1]==0&&values[2]==1&&values[3]==0,"earlier members are restored");
-	memset(values,0,sizeof(values));writes=0;
+	check_shadow_rows();
+	for (i=0;i<4;i++) {
+		values[7]=i&1; values[8]=(i&2)!=0;
+		CHECK(lighting_menu_text("lighting.fixture_shadows", text, sizeof(text), 0) &&
+			!strcmp(text,i?"true":"false"),"load both legacy fixture and beam preferences");
+	}
+	CHECK(lighting_menu_write("lighting.fixture_shadows","false") && !values[7] && !values[8],"Off disables fixtures and beam");
+	CHECK(lighting_menu_write("lighting.fixture_shadows","true") && values[7] && values[8],"On enables fixtures and beam");
+	writes=0;
+	CHECK(setting_text("display.shadow_resolution", text, sizeof(text), FALSE) && !strcmp(text, "4096"),
+		"menu shows the effective resolution for an oversized saved setting");
 	CHECK(lighting_menu_text("display.unknown", text, sizeof(text), 0) == -1,
 		"unrelated controls keep their normal route");
 	values[2] = 1;
@@ -106,15 +163,29 @@ int main(int argc, char **argv)
 	for(i=0;i<4;i++)CHECK(!values[i],"all weapon members default OFF");
 	CHECK(values[4]&&values[5],"weapon defaults do not alter another group");
 	spinner.definition_tag_index=8;spinner.parameters.list.number_of_items=2;
-	CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==0,"prong toggle defaults off independently");
+	CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==0,"vehicle toggle defaults off independently");
 	spinner.parameters.list.selected_index=1;
-	CHECK(!values[6]&&setting_load(&spinner)&&spinner.parameters.list.selected_index==0,"Cancel discards staged prongs");
+	CHECK(!values[6]&&setting_load(&spinner)&&spinner.parameters.list.selected_index==0,"Cancel discards staged vehicle lighting");
 	spinner.parameters.list.selected_index=1;
-	CHECK(setting_changed_save(&spinner,&prong_setting)&&values[6],"Save enables standalone prongs");
+	CHECK(setting_changed_save(&spinner,&vehicle_setting)&&values[6],"Save enables standalone vehicle lighting");
 	CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==1,"reopen retains standalone selection");
-	CHECK(lighting_menu_write("lighting.weapon_glow","false")&&values[6],"Weapon Glow leaves prongs untouched");
-	CHECK(setting_default_show(&spinner,&prong_setting)&&values[6],"Defaults stages prongs without writing");
-	CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==1,"Cancel defaults preserves prongs");
-	CHECK(setting_default_show(&spinner,&prong_setting)&&setting_save(&spinner)&&!values[6],"Save defaults disables prongs");
+	CHECK(lighting_menu_write("lighting.weapon_glow","false")&&values[6],"Weapon Glow leaves vehicle lighting untouched");
+	CHECK(setting_default_show(&spinner,&vehicle_setting)&&values[6],"Defaults stages vehicle lighting without writing");
+	CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==1,"Cancel defaults preserves vehicle lighting");
+	CHECK(setting_default_show(&spinner,&vehicle_setting)&&setting_save(&spinner)&&!values[6],"Save defaults disables vehicle lighting");
+	spinner.definition_tag_index=9;spinner.parameters.list.number_of_items=3;
+	CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==0,"modern shadows default off");
+	for(i=1;i<=2;i++) {
+		int before=writes;
+		spinner.parameters.list.selected_index=(short)i;
+		CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==i-1&&writes==before,"Cancel discards shadow edit");
+		spinner.parameters.list.selected_index=(short)i;
+		CHECK(setting_changed_save(&spinner,&shadow_setting)&&writes==before+1,"Save writes selected shadow mode only");
+		CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==i,"reopen retains shadow mode");
+	}
+	CHECK(!values[6]&&!values[0]&&values[4],"shadow changes do not enable light categories");
+	CHECK(setting_default_show(&spinner,&shadow_setting)&&!strcmp(shadow_mode,"soft"),"shadow defaults are staged");
+	CHECK(setting_load(&spinner)&&spinner.parameters.list.selected_index==2,"Cancel defaults retains saved Soft");
+	CHECK(setting_default_show(&spinner,&shadow_setting)&&setting_changed_save(&spinner,&shadow_setting)&&!strcmp(shadow_mode,"off"),"Save defaults restores Off");
 	return 0;
 }

@@ -842,6 +842,18 @@ static int native_bridge_active(void)
 
 #define MAIN_STACK_SIZE (16 * 1024 * 1024)
 
+static void unpack_asset(const char *name)
+{
+	char path[600];
+	size_t size = 0;
+	void *data = SDL_LoadFile(name, &size);
+
+	snprintf(path, sizeof(path), "%s/%s", data_root, name);
+	if (!data || !SDL_SaveFile(path, data, size))
+		host_logf(HOST_LOG_ERROR, "cannot write %s: %s", path, SDL_GetError());
+	SDL_free(data);
+}
+
 /* the thread that runs the game: passes the display and its density, the
 time zone and the data and save folders to the guest through its
 environment, chooses the write tracking (page protection, or page hashes when
@@ -883,7 +895,7 @@ static void *game_main(void *unused)
 	each start, as a desktop update replaces the files beside its game */
 	{
 		static char const *const shipped[] = { "brokers.txt", "rank_icons.bin", "forge_markers.bin",
-			"tag_props.bin", "map_categories.txt" };
+			"tag_props.bin", "map_categories.txt", "talking-timer.bin", "talking-timer-voice-LICENSE.txt" };
 		size_t index;
 
 		for (index = 0; index < sizeof(shipped) / sizeof(shipped[0]); index++)

@@ -385,17 +385,17 @@ symbols in this file:
 #include "coop_scripts.h" /* port: port/linux/game/coop_scripts.c */
 #include "campaign_score.h" /* port: port/linux/game/campaign_score.c */
 #include "network_voice.h" /* port: port/linux/game/network_voice.c */
+#include "talking_timer.h" /* port: port/linux/game/talking_timer.c */
 #include "network_chat.h" /* port: port/linux/game/network_chat.c */
-#include "network_aim_assist.h" /* port: port/linux/game/network_aim_assist.c */
-#include "network_shield_effects.h" /* port: port/linux/game/network_shield_effects.c */
+#include "network_host_policy.h" /* port: port/linux/game/network_host_policy.c */
 #include "network_third_person.h" /* port: port/linux/game/network_third_person.c */
 #include "network_privacy.h" /* port: port/linux/game/network_privacy.c */
-#include "network_riding_map.h" /* port: port/linux/game/network_riding_map.c */
 #include "map_share.h" /* port: port/linux/game/map_share.c */
 #include "opence_features.h" /* port: OPENCE_ENABLE_FORGE */
 #if OPENCE_ENABLE_FORGE
 extern int forge_level_is_session(void); /* port/forge/src/forge_hooks.c */
 #endif
+#include "discord_presence.h" /* port: port/linux/game/discord_presence.c */
 #include "profile_sections.h" /* port: port/linux/include/profile_sections.h */
 #ifdef HALO_PROFILE
 #include "profile_trace.h" /* port: port/linux/src/profile_trace.c */
@@ -3300,6 +3300,7 @@ static void main_reset_map_private(
 		create_local_players();
 		game_time_start();
 		game_initial_pulse();
+		discord_presence_level_restarted(); /* port: time the new run of the same level */
 		ui_widgets_disable_pause_game(30);
 
 		main_globals.reset_map = FALSE;
@@ -4042,17 +4043,16 @@ static boolean main_loop_iteration(
 			server_update(main_globals.main_menu_scenario_loaded, main_globals.seconds_elapsed);
 			/* port: voice chat, in the lobby and in game (port/linux/game/network_voice.c) */
 			network_voice_update();
-			/* port: apply and replicate the host's mouse aim-assist policy. */
-			network_aim_assist_update();
-			/* port: the host's shield effects, for every machine (port/linux/game/network_shield_effects.c) */
-			network_shield_effects_update();
+			/* port: the talking timer (port/linux/game/talking_timer.c) */
+			talking_timer_update();
+			/* port: replicate host policies (aim assist, shield effects, riding)
+			(port/linux/game/network_host_policy.c) */
+			network_host_policy_update();
 			/* port: whether the host allows the view over the shoulder (port/linux/game/network_third_person.c) */
 			network_third_person_update();
 			/* port: whether the host's internet game is public, for its
 			players' friends (port/linux/game/network_privacy.c) */
 			network_privacy_update();
-			/* port: the map's riding choice, for every machine (port/linux/game/network_riding_map.c) */
-			network_riding_map_update();
 			/* port: map sharing, in the lobby and in game (port/linux/game/map_share.c) */
 			map_share_update();
 			/* port: the host's Tag Injector multiplayer weapons, shared with its
@@ -4096,6 +4096,8 @@ static boolean main_loop_iteration(
 			}
 			/* port: network games' text chat (port/linux/game/network_chat.c) */
 			network_chat_update();
+			/* port: what Discord shows is played (port/linux/game/discord_presence.c) */
+			discord_presence_update(main_globals.main_menu_scenario_loaded);
 			profile_scope_enter(main_network_start_frame_section)
 			connection = main_globals.connection;
 			if (connection==_game_connection_network_client)

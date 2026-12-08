@@ -672,14 +672,13 @@ void render_interpolation_frame_begin(void)
 	interpolation_drawing = TRUE;
 	interpolation_frame++;
 	interpolation_fraction = game_time_get_tick_fraction();
-	plasma_lighting_frame_begin();
 }
 
 void render_interpolation_frame_end(void)
 {
 	interpolation_rendering = FALSE;
-	interpolation_drawing = FALSE;
 	plasma_lighting_frame_end();
+	interpolation_drawing = FALSE;
 }
 
 real render_interpolation_fraction(void)

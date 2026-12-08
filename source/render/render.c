@@ -358,23 +358,21 @@ static void render_window(
 	else if (!bink_playback_in_progress())
 	{
 		build_sprite_prepare_for_window();
-		first_person_weapon_render_update();
-		/* port: before the first draw, so that the dynamic lighting's fields are
-		sent with no rendering to interrupt (plasma_occlusion_prepare_view). It
-		draws nothing, and the sky's queued lens flares go in after it */
-		lights_preprocess_scene();
 		halo_render_marker("sky");
 		render_sky();
-		{
-			extern void lights_submit_queued_lens_flares(void); /* port: object_lights.c */
-
-			lights_submit_queued_lens_flares();
-		}
+		first_person_weapon_render_update();
+		lights_preprocess_scene();
+		/* port: feature-owned depth maps after submission, before lighting.
+		The original Classic shadow passes remain unchanged. */
+		modern_shadows_prepare(rasterizer_target == _render_target_primary);
 		halo_render_marker("objects");
 		render_objects();
 		structure_render_preprocess();
+		/* port: identify world receivers without modifying model lighting. */
+		modern_shadows_environment_receivers(rasterizer_target == _render_target_primary);
 		halo_render_marker("lightmaps");
 		structure_render_lightmaps();
+		modern_shadows_environment_receivers(FALSE);
 		halo_render_marker("lens flare tests");
 		rasterizer_lens_flares_submit_occlusion_tests();
 		halo_render_marker("object shadows");

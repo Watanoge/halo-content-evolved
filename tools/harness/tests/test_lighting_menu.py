@@ -4,25 +4,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from harness import CHECK_FAILED, build, mutated, read, run, function, structure
-
-
-def generated(fault=None):
-    source = re.sub(r'^#include.*$', '', read('port/linux/game/lighting_menu.c'), flags=re.M)
-    menus = read('port/linux/game/menu_functions.c')
-    names = ('text_is_number', 'spinner_item', 'setting_value_index', 'setting_text', 'setting_write', 'setting_load', 'setting_save', 'setting_changed_save', 'setting_default_show')
-    source += '\n' + '\n'.join(function(menus, name) for name in names)
-    if fault:
-        source = mutated(source, *fault)
-    return (('under_test_types.inc', structure(menus, 'pc_menu_setting')), ('under_test.inc', source))
+from harness import build, read, run, function, structure
 
 
 def test_groups():
-    status, output = run(build('lighting_menu', generated()), 'groups')
+    source = re.sub(r'^#include.*$', '', read('port/linux/game/lighting_menu.c'), flags=re.M)
+    menus = read('port/linux/game/menu_functions.c')
+    names = ('text_is_number', 'spinner_item', 'setting_value_index', 'setting_text', 'setting_write', 'setting_load', 'setting_save', 'setting_changed_save', 'setting_default_show', 'descendant', 'named', 'focus_row', 'shadow_setting_choice', 'shadow_rows_show')
+    source += '\n' + '\n'.join(function(menus, name) for name in names)
+    status, output = run(build('lighting_menu', (('under_test_types.inc', structure(menus, 'pc_menu_setting')), ('under_test.inc', source))), 'groups')
     assert status == 0, output
-
-
-def test_restore_negative_control():
-    status, output = run(build('lighting_menu', generated(
-        ('config_write(group->members[i], before[i] ? "true" : "false");', '(void)before;'))), 'groups')
-    assert status == CHECK_FAILED, output

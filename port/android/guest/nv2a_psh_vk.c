@@ -544,8 +544,8 @@ static void model_lighting(struct xgpu_text *text, BOOL point_lights, unsigned i
 {
 	int light;
 
-	if (point_lights && plasma)
-		plasma_model_emit_pixel(text, plasma);
+	/* (the dynamic lighting's variant: never asked for here, nv2a_vsh_vk.c) */
+	plasma = 0;
 	xgpu_text_append(text, "layout(location = %d) in vec4 xWorldNormal;\n", VK_LOCATION_WORLD_NORMAL);
 	if (point_lights)
 		xgpu_text_append(text, "layout(location = %d) in vec3 xWorldPosition;\n", VK_LOCATION_WORLD_POSITION);

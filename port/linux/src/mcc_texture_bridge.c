@@ -125,6 +125,7 @@ static void *mcc_texture_register(void const *bitmap,unsigned long format,
     entry->next=mcc_gpu_textures[bucket];mcc_gpu_textures[bucket]=entry;
     bucket=mcc_texture_bucket(entry->header);
     entry->hardware_next=mcc_gpu_hardware[bucket];mcc_gpu_hardware[bucket]=entry;
+    xgpu_texture_lookups_changed();
     return entry->header;
 }
 
@@ -171,6 +172,7 @@ BOOL mcc_texture_bridge_source(DWORD const *resource,void const **pixels,unsigne
 void mcc_texture_bridge_dispose(void)
 {
     unsigned long bucket;
+    xgpu_texture_lookups_changed();
     memset(mcc_gpu_hardware,0,sizeof(mcc_gpu_hardware));
     for (bucket=0;bucket<MCC_TEXTURE_BUCKETS;bucket++) {
         struct mcc_gpu_texture *entry=mcc_gpu_textures[bucket];
@@ -188,7 +190,7 @@ unsigned long mcc_texture_bridge_prepare(void const *bitmap, unsigned long budge
 {
     struct mcc_gpu_texture *entry;
     for (entry=mcc_gpu_textures[mcc_texture_bucket(bitmap)];entry;entry=entry->next) {
-        struct xgpu_texture_description const *description=&entry->description;
+        struct xgpu_texture_description *description=&entry->description;
         unsigned long long estimate=0;
         unsigned long width,height,depth,level;
         if (entry->bitmap!=bitmap) continue;
