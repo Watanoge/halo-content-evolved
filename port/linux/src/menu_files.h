@@ -34,6 +34,13 @@ const char *menu_art_name(unsigned long data);
 menu_art_name's can be kept until it changes */
 unsigned long menu_art_serial(void);
 const unsigned char *menu_art_png(const char *name, unsigned long *size);
+/* art made here rather than read from its file: the Launchpad's (a name
+beginning "launchpad:"), or a PNG tinted for SPV3's theme. Its 8-bit RGBA
+pixels, malloc'd, for the caller to free; NULL to read the file as it is */
+unsigned char *menu_art_pixels(const char *name, unsigned long *width, unsigned long *height);
+/* a number that changes whenever menu_art_pixels' answers may change: what
+was made from them is made again */
+unsigned long menu_art_pixels_serial(void);
 #endif
 
 #endif

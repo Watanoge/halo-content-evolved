@@ -943,16 +943,30 @@ static struct
 	unsigned long levels;
 } menu_images[MAXIMUM_MENU_IMAGES];
 static long menu_image_count;
+static unsigned long menu_images_serial;
 
 static uint32_t menu_image(unsigned long data, unsigned long *levels)
 {
 	const char *name = menu_art_name(data);
 	const unsigned char *png;
-	unsigned long size = 0;
+	unsigned char *pixels;
+	unsigned long size = 0, width = 0, height = 0;
 	long index;
 
 	if (!name)
 		return 0;
+	/* (the Launchpad's art, or SPV3's tint, changed: all made again) */
+	if (menu_images_serial != menu_art_pixels_serial())
+	{
+		for (index = 0; index < menu_image_count; index++)
+		{
+			if (menu_images[index].id)
+				id_free[id_free_count++] = menu_images[index].id;
+			free(menu_images[index].name);
+		}
+		menu_image_count = 0;
+		menu_images_serial = menu_art_pixels_serial();
+	}
 	for (index = 0; index < menu_image_count; index++)
 	{
 		if (!strcmp(menu_images[index].name, name))
@@ -967,8 +981,16 @@ static uint32_t menu_image(unsigned long data, unsigned long *levels)
 	menu_images[menu_image_count].name = strdup(name);
 	if (!menu_images[menu_image_count].name)
 		return 0;
-	png = menu_art_png(name, &size);
-	menu_images[menu_image_count].id = png ? png_image(png, size, &menu_images[menu_image_count].levels) : 0;
+	pixels = menu_art_pixels(name, &width, &height);
+	if (pixels)
+	{
+		menu_images[menu_image_count].id = rgba_image(pixels, width, height, &menu_images[menu_image_count].levels);
+	}
+	else
+	{
+		png = menu_art_png(name, &size);
+		menu_images[menu_image_count].id = png ? png_image(png, size, &menu_images[menu_image_count].levels) : 0;
+	}
 	if (!menu_images[menu_image_count].id)
 		platform_log("menus: could not draw %s", name);
 	*levels = menu_images[menu_image_count].levels;

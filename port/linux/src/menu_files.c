@@ -1093,6 +1093,9 @@ static long art_count;
 #if defined(HALO_SWITCH) || defined(HALO_ANDROID) || defined(HALO_PS5) || defined(HALO_MACOS)
 /* changed whenever the art registered changes (menu_art_serial) */
 static unsigned long art_serial = 1;
+/* changed whenever art made here (the Launchpad's, SPV3's tinted) must be
+made again (menu_art_pixels_serial) */
+static unsigned long art_pixels_serial = 1;
 #endif
 /* a bit of 4096 for each bitmap's Data (art_filter_bit): a texture whose
 bit is clear is no menu's, found without searching the bitmaps, as the
@@ -1246,6 +1249,11 @@ void halo_menus_art_invalidate_themed(void)
 			art[index].levels = 0;
 		}
 	}
+#if defined(HALO_SWITCH) || defined(HALO_ANDROID) || defined(HALO_PS5) || defined(HALO_MACOS)
+	art_pixels_serial++;
+	/* (so each texture looks its art up again) */
+	art_serial++;
+#endif
 }
 
 void halo_menus_art_invalidate_launchpad(void)
@@ -1267,6 +1275,11 @@ void halo_menus_art_invalidate_launchpad(void)
 			art[index].levels = 0;
 		}
 	}
+#if defined(HALO_SWITCH) || defined(HALO_ANDROID) || defined(HALO_PS5) || defined(HALO_MACOS)
+	art_pixels_serial++;
+	/* (so each texture looks its art up again) */
+	art_serial++;
+#endif
 }
 
 unsigned int menu_art_texture(unsigned long data, unsigned long *levels)
@@ -1343,5 +1356,30 @@ const unsigned char *menu_art_png(const char *name, unsigned long *size)
 {
 	*size = 0;
 	return file_data(name, size);
+}
+
+unsigned long menu_art_pixels_serial(void)
+{
+	return art_pixels_serial;
+}
+
+unsigned char *menu_art_pixels(const char *name, unsigned long *width, unsigned long *height)
+{
+	*width = 0;
+	*height = 0;
+	if (!name)
+		return NULL;
+	if (strncmp(name, "launchpad:", 10) == 0)
+		return launchpad_art_render_rgba(name + 10, platform_data_root(), width, height);
+	if (launchpad_is_spv3_theme_active() && !menu_art_is_color_preserved(name))
+	{
+		unsigned long size = 0;
+		const unsigned char *png = file_data(name, &size);
+		unsigned char *pixels = png ? hud_hires_png_pixels(png, size, width, height) : NULL;
+
+		menu_art_apply_spv3_theme(pixels, *width, *height);
+		return pixels;
+	}
+	return NULL;
 }
 #endif
