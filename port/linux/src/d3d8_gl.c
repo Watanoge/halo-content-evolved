@@ -9190,6 +9190,62 @@ void halo_screen_tone_map(short x0, short y0, short x1, short y1)
 	xgpu_gl_state_invalidate();
 }
 
+void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
+	const struct xgpu_spv3_post_params *params)
+{
+	struct render_target_entry *target;
+	struct render_target_entry *depth;
+	struct xgpu_spv3_post_params local;
+	GLuint source, destination, depth_tex = 0;
+	GLint corners[4];
+	BOOL active;
+
+	if (!device.gl_ready || !params)
+		return;
+	local = *params;
+	local.time_sec = (float)(SDL_GetTicks() % 60000UL) * 0.001f;
+	local.reversed_depth = xgpu_reversed_depth ? 1 : 0;
+	active = (local.visr > 0.001f || local.visr_flare > 0.001f ||
+		local.thermal > 0.001f || local.reflex > 0.001f || local.sprint > 0.001f ||
+		local.bloom > 0.001f || local.lens_flare > 0.001f || local.lens_dirt > 0.001f ||
+		local.visor > 0.001f || local.film_grain > 0.001f || local.sharpening > 0.001f ||
+		local.mxao_level > 0 || local.dof_level > 0 || local.motion_blur_level > 0 ||
+		local.colorblind_mode > 0 || fabsf(local.gamma - 1.0f) > 0.005f);
+	if (!active)
+		return;
+	target = render_target_get(&device.back_buffer);
+	if (!target)
+		return;
+	corners[0] = scaled_pixel(x0, target->target.scale[0]);
+	corners[1] = scaled_pixel(y0, target->target.scale[1]);
+	corners[2] = scaled_pixel(x1, target->target.scale[0]);
+	corners[3] = scaled_pixel(y1, target->target.scale[1]);
+	if (local.gbuffer_enabled &&
+		(local.mxao_level > 0 || local.dof_level > 0 || local.motion_blur_level > 0))
+	{
+		depth = render_target_get(&device.depth_buffer);
+		if (depth && depth->target.depth && depth->target.texture &&
+			depth->target.gl_width == target->target.gl_width &&
+			depth->target.gl_height == target->target.gl_height)
+		{
+			if (depth->target.unresolved)
+				render_target_resolve(&depth->target);
+			depth_tex = depth->target.texture;
+		}
+	}
+	render_target_resolve(&target->target);
+	source = framebuffer_get(target->target.texture, 0);
+	destination = target->target.samples ? multisample_framebuffer(target->target.multisample, NULL) : source;
+	if (xgpu_post_spv3(source, target->target.texture, destination, target->target.format,
+		target->target.gl_width, target->target.gl_height, corners, depth_tex, &local) &&
+		target->target.samples)
+	{
+		target->target.unresolved = TRUE;
+	}
+	glBindVertexArray(device.vertex_array);
+	xgpu_gl_state_invalidate();
+}
+
 /* the blur of a shadow map larger than the Xbox's (rasterizer_shadow_convolve):
 source's map blurred into destination's, at the shadow being drawn's scale,
 in two passes of the port's (xgpu_post_shadow_blur) for the game's three

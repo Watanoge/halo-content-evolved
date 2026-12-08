@@ -173,6 +173,7 @@ their handlers open opens.
 #include "../src/community_net.h"
 #include "bots.h"
 #include "mcc_maps.h"
+#include "yelo_maps.h"
 #include "mcc_progress.h"
 #include "mcc_menu_text.h"
 #include "mcc_share.h"
@@ -207,6 +208,11 @@ their handlers open opens.
 #include "../src/posix.h"
 #endif
 #include "custom_campaigns.h"
+#include "launchpad_mode.h"
+#include "opensauce_hs.h"
+#include "spv3_coop.h"
+#include "spv3_maps.h"
+#include "../src/spv3_extractor.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -1365,6 +1371,8 @@ enum
 	MAP_KIND_FORGE,
 	MAP_KIND_MCC_SINGLEPLAYER,
 	MAP_KIND_MCC_MULTIPLAYER,
+	MAP_KIND_YELO_SINGLEPLAYER,
+	MAP_KIND_YELO_MULTIPLAYER,
 	NUMBER_OF_MAP_KINDS
 };
 
@@ -1392,12 +1400,17 @@ int forge_custom_map_is_forge_made(short index);
 static boolean map_kind_singleplayer(short kind)
 {
 	return kind == MAP_KIND_SINGLEPLAYER || kind == MAP_KIND_CUSTOM_SINGLEPLAYER || kind == MAP_KIND_DAILY ||
-		kind == MAP_KIND_MCC_SINGLEPLAYER;
+		kind == MAP_KIND_MCC_SINGLEPLAYER || kind == MAP_KIND_YELO_SINGLEPLAYER;
 }
 
 static boolean map_kind_mcc(short kind)
 {
 	return kind == MAP_KIND_MCC_SINGLEPLAYER || kind == MAP_KIND_MCC_MULTIPLAYER;
+}
+
+static boolean map_kind_yelo(short kind)
+{
+	return kind == MAP_KIND_YELO_SINGLEPLAYER || kind == MAP_KIND_YELO_MULTIPLAYER;
 }
 
 /* a kind listing the custom_maps maps, folders and all */
@@ -1434,6 +1447,10 @@ static boolean map_kind_allowed(short kind, boolean singleplayer, boolean forge_
 	them, vanilla: randomizer_mcc_tags_loaded) */
 	if (kind == MAP_KIND_FORGE)
 		return forge_maps;
+	/* (yelo_maps' maps are played as they are, launchpad's: never in Forge
+	or Firefight, which inject tags) */
+	if (map_kind_yelo(kind))
+		return !g_forge_session_enabled && !multiplayer_firefight_mode();
 	return kind != MAP_KIND_DAILY || (config_boolean("game.daily_challenge") && !multiplayer_firefight_mode());
 }
 
@@ -2623,6 +2640,94 @@ static boolean mcc_solo_choose(short controller)
 	return FALSE;
 }
 
+static struct
+{
+	short first, chosen;
+	boolean campaign;
+} yelo_solo_list;
+
+static struct yelo_map_browser yelo_solo_browsers[2];
+
+static void yelo_browser_focus(struct widget_instance *list, struct yelo_map_browser *browser,
+	short *first, short *chosen)
+{
+	*chosen = browser->chosen;
+	*first = map_kind_first(*chosen, browser->count);
+	if (browser->count)
+		map_kind_focus(list, *first, *chosen);
+	else
+		focus_row(list, 0);
+}
+
+static void yelo_solo_map_text(short row, wchar_t *text)
+{
+	yelo_map_browser_text(&yelo_solo_browsers[yelo_solo_list.campaign], row, text);
+}
+
+static void yelo_browser_description(struct widget_instance *description, struct yelo_map_browser *browser)
+{
+	short index = yelo_map_browser_index(browser, browser->chosen);
+	wchar_t text[ROW_TEXT_LENGTH];
+
+	visible_set(named(description, "mp_map_right_item", 0), TRUE);
+	map_description_show(description, NONE, index == NONE ? NONE : (short)(YELO_MAPS_FIRST_DISPLAY_INDEX + index));
+	if (index == NONE)
+	{
+		wchar_t const *help = browser->count ? L"Open folder to\r\nchoose a .yelo map." :
+			L"No .yelo maps found\r\nin this category.";
+
+		yelo_map_browser_text(browser, browser->chosen, text);
+		text_set(named(description, "mcc_folder_name", 0), text);
+		text_set_length(named(description, "mcc_folder_help", 0), help, MCC_FOLDER_HELP_LENGTH);
+		visible_set(named(description, "mcc_folder_name", 0), TRUE);
+		visible_set(named(description, "mcc_folder_help", 0), TRUE);
+	}
+}
+
+static boolean yelo_solo_folder_choose(struct widget_instance *list)
+{
+	struct yelo_map_browser *browser = &yelo_solo_browsers[yelo_solo_list.campaign];
+
+	if (!yelo_map_browser_enter(browser, yelo_solo_list.chosen))
+		return FALSE;
+	yelo_browser_focus(list, browser, &yelo_solo_list.first, &yelo_solo_list.chosen);
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	return TRUE;
+}
+
+static void yelo_solo_list_update(struct widget_instance *list)
+{
+	struct widget_instance *description = list->parameters.list.extended_description;
+	struct yelo_map_browser *browser = &yelo_solo_browsers[yelo_solo_list.campaign];
+	short row = map_kind_rows_update(list, &yelo_solo_list.first, browser->count, yelo_solo_map_text);
+
+	if (row != NONE)
+	{
+		yelo_solo_list.chosen = row;
+		yelo_map_browser_select(browser, row);
+	}
+	yelo_browser_description(description, browser);
+	profile_name_show(description);
+}
+
+static boolean yelo_solo_choose(short controller)
+{
+	short index = yelo_map_browser_index(&yelo_solo_browsers[yelo_solo_list.campaign], yelo_solo_list.chosen);
+	char const *level_name = yelo_maps_level_name(index);
+	struct player_profile profile;
+
+	if (!level_name || !campaign_profile(controller, &profile))
+		return campaign_fail();
+	if (yelo_maps_campaign(index))
+	{
+		main_set_map_name(level_name);
+		main_defer_map_map_change();
+		return TRUE;
+	}
+	campaign_start(level_name, main_get_difficulty(), controller, FALSE);
+	return FALSE;
+}
+
 /* New Game's list: SINGLEPLAYER's levels, the profile's reached, or
 MULTIPLAYER's maps, played alone to walk around (no game engine: a campaign
 game on the map); CUSTOM SINGLEPLAYER's maps played as the campaign's levels
@@ -2688,6 +2793,13 @@ static boolean mcc_solo_back(struct widget_instance *list, boolean *widget_delet
 		ui_play_audio_feedback_sound(SOUND_BACK);
 		return TRUE;
 	}
+	if (map_kind_yelo(level_list.kind) && yelo_map_browser_back(&yelo_solo_browsers[yelo_solo_list.campaign]))
+	{
+		yelo_browser_focus(list, &yelo_solo_browsers[yelo_solo_list.campaign],
+			&yelo_solo_list.first, &yelo_solo_list.chosen);
+		ui_play_audio_feedback_sound(SOUND_BACK);
+		return TRUE;
+	}
 	ui_play_audio_feedback_sound(SOUND_BACK);
 	/* (port: a custom kind's open folder, back to the folders) */
 	if (level_folder_back(list))
@@ -2697,10 +2809,32 @@ static boolean mcc_solo_back(struct widget_instance *list, boolean *widget_delet
 	return TRUE;
 }
 
+static short spv3_list_kind_current = 0;
+
+static boolean spv3_mode_active(void)
+{
+	return launchpad_active_title() == _launchpad_title_spv3;
+}
+
+static enum spv3_map_list_kind spv3_active_map_list_kind(short kind)
+{
+	return (kind & 1) ? _spv3_list_firefight : _spv3_list_campaign;
+}
+
+static void spv3_current_map_text(short map, wchar_t *text)
+{
+	wchar_t const *name = spv3_maps_name(
+		spv3_maps_display_index(spv3_active_map_list_kind(spv3_list_kind_current), map));
+
+	ustrncpy(text, name ? name : L"", ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
+}
 /* a map list's entries of a kind (the Map screen's difficulties aside).
 `category` is the custom folder open, or empty at the top. */
 static short map_kind_count(short kind, short multiplayer_map_count, char const *category)
 {
+	if (spv3_mode_active())
+		return spv3_maps_count(spv3_active_map_list_kind(kind));
 	switch (kind)
 	{
 	case MAP_KIND_SINGLEPLAYER:
@@ -2715,6 +2849,10 @@ static short map_kind_count(short kind, short multiplayer_map_count, char const 
 		return mcc_maps_type_count(TRUE);
 	case MAP_KIND_MCC_MULTIPLAYER:
 		return mcc_maps_type_count(FALSE);
+	case MAP_KIND_YELO_SINGLEPLAYER:
+		return yelo_maps_type_count(TRUE);
+	case MAP_KIND_YELO_MULTIPLAYER:
+		return yelo_maps_type_count(FALSE);
 	default:
 		return map_browse_count(map_kind_browse(kind), category);
 	}
@@ -2874,6 +3012,8 @@ static boolean daily_entry_begin(short chosen, char const **map_name, short *dif
 description (map_description_show) */
 static short map_kind_display_index(short kind, short entry)
 {
+	if (spv3_mode_active())
+		return spv3_maps_display_index(spv3_active_map_list_kind(kind), entry);
 	switch (kind)
 	{
 	case MAP_KIND_CUSTOM_SINGLEPLAYER:
@@ -2889,7 +3029,11 @@ static short map_kind_display_index(short kind, short entry)
 /* the level name of a Custom Edition kind's entry, or NULL */
 static char const *custom_map_level_name(short kind, short entry)
 {
-	return custom_edition_maps_level_name(map_kind_display_index(kind, entry));
+	short di = map_kind_display_index(kind, entry);
+
+	if (spv3_maps_is_display_index(di))
+		return spv3_maps_level_name(di);
+	return custom_edition_maps_level_name(di);
 }
 
 /* ---- the map lists' MANAGE MAP (and their X and Y): the Custom Edition
@@ -2947,6 +3091,8 @@ static boolean level_list_initialize(struct widget_instance *list, short control
 
 	mcc_maps_rescan();
 	mcc_solo_list.first = mcc_solo_list.chosen = 0;
+	yelo_maps_rescan();
+	yelo_solo_list.first = yelo_solo_list.chosen = 0;
 
 	if (!campaign_profile(controller, &profile))
 		return FALSE;
@@ -2977,7 +3123,7 @@ static boolean level_list_initialize(struct widget_instance *list, short control
 		&level_list.chosen);
 	map_kind_set(list, level_list.kind);
 	map_kind_focus(list, level_list.first, level_list.chosen);
-	/* MCC keeps its folder when the difficulty screen recreates this list. */
+	/* MCC and YELO keep their folders when the difficulty screen recreates this list. */
 	if (map_kind_mcc(mcc_kind))
 	{
 		level_list.kind = mcc_kind;
@@ -2986,6 +3132,15 @@ static boolean level_list_initialize(struct widget_instance *list, short control
 		map_kind_set(list, mcc_kind);
 		mcc_browser_focus(list, &mcc_solo_browsers[mcc_solo_list.campaign],
 			&mcc_solo_list.first, &mcc_solo_list.chosen);
+	}
+	else if (map_kind_yelo(mcc_kind))
+	{
+		level_list.kind = mcc_kind;
+		yelo_solo_list.campaign = mcc_kind == MAP_KIND_YELO_SINGLEPLAYER;
+		yelo_map_browser_open(&yelo_solo_browsers[yelo_solo_list.campaign], yelo_solo_list.campaign);
+		map_kind_set(list, mcc_kind);
+		yelo_browser_focus(list, &yelo_solo_browsers[yelo_solo_list.campaign],
+			&yelo_solo_list.first, &yelo_solo_list.chosen);
 	}
 	return TRUE;
 }
@@ -3058,6 +3213,17 @@ static void level_list_update(struct widget_instance *list)
 			if (chooser)
 				focus_row(list, 0);
 		}
+		else if (map_kind_yelo(kind))
+		{
+			boolean chooser = focused_row(list) == 0;
+
+			yelo_solo_list.campaign = kind == MAP_KIND_YELO_SINGLEPLAYER;
+			yelo_map_browser_open(&yelo_solo_browsers[yelo_solo_list.campaign], yelo_solo_list.campaign);
+			yelo_browser_focus(list, &yelo_solo_browsers[yelo_solo_list.campaign],
+				&yelo_solo_list.first, &yelo_solo_list.chosen);
+			if (chooser)
+				focus_row(list, 0);
+		}
 		level_list.kind = kind;
 		level_list.category[0] = 0;
 		level_list.first = level_list.chosen = 0;
@@ -3098,6 +3264,11 @@ static void level_list_update(struct widget_instance *list)
 			map_import_clamp(&mcc_solo_list.first, &mcc_solo_list.chosen, mcc_solo_browsers[mcc_solo_list.campaign].count);
 		}
 		mcc_solo_list_update(list);
+		return;
+	}
+	if (map_kind_yelo(kind))
+	{
+		yelo_solo_list_update(list);
 		return;
 	}
 	count = map_kind_count(kind, level_list.map_count, level_list.category);
@@ -3180,6 +3351,8 @@ static boolean level_choose(struct widget_instance *list, short controller)
 
 	if (map_kind_mcc(level_list.kind))
 		return mcc_solo_choose(controller);
+	if (map_kind_yelo(level_list.kind))
+		return yelo_solo_choose(controller);
 
 	if (custom)
 		flat = map_browse_flat(browse, level_list.category, level_list.chosen);
@@ -5057,6 +5230,13 @@ static boolean difficulty_start(struct widget_instance *widget, short difficulty
 	if (!campaign_profile(controller, &profile))
 		return campaign_fail();
 	randomizer_tag_profile_mcc = FALSE;
+	/* (a yelo_maps campaign level: played as it is, launchpad's: no
+	randomizer, tag profile or skulls) */
+	if (yelo_maps_level_campaign(map_name))
+	{
+		campaign_start(map_name, PIN(difficulty, 0, 3), controller, FALSE);
+		return TRUE;
+	}
 	/* (an MCC campaign level: no randomizer, but a campaign profile, chosen
 	on the TAG PROFILE screen (its campaign profiles alone), and the skulls'
 	screen with the skulls on: randomizer_mcc_tags_loaded) */
@@ -15729,6 +15909,8 @@ static void text_field_show(struct widget_instance *value, char const *text, boo
 
 /* ---- the menu */
 
+static short spv3_pending_mp_mode = 0;
+
 /* "mp type set mode": the item's (by its name) */
 static void multiplayer_mode_set(struct widget_instance *widget)
 {
@@ -15737,11 +15919,19 @@ static void multiplayer_mode_set(struct widget_instance *widget)
 	/* (an instance's name is cut to 31 characters:
 	"multiplayer_type_create_interne") */
 	multiplayer.mode =
-		strstr(name, "create_inter") ? _multiplayer_mode_host_internet :
+		(strstr(name, "create_inter") || (spv3_mode_active() && strstr(name, "coop_item"))) ?
+			_multiplayer_mode_host_internet :
 		strstr(name, "create_lan") ? _multiplayer_mode_host_lan :
 		strstr(name, "create_local") ? _multiplayer_mode_host_local :
 		strstr(name, "join_lan") ? _multiplayer_mode_lan :
 		strstr(name, "join_direct") ? _multiplayer_mode_direct_link : _multiplayer_mode_server_browser;
+	if (spv3_mode_active())
+	{
+		if (strstr(name, "create_lan"))
+			spv3_pending_mp_mode = 2;
+		else if (strstr(name, "create_inter"))
+			spv3_pending_mp_mode = 0;
+	}
 }
 
 /* player 1's profile for the controller's player in a network game */
@@ -15778,6 +15968,13 @@ static boolean multiplayer_host(struct widget_instance *widget, struct event_rec
 	return ui_widget_port_host(widget, event, widget_deleted);
 }
 
+static boolean spv3_coop_mp_open(struct widget_instance *widget, struct event_record *event, short controller,
+	boolean *widget_deleted)
+{
+	spv3_pending_mp_mode = 1;
+	return multiplayer_host(widget, event, controller, widget_deleted);
+}
+
 /* ---- the map list (the Map screen's): its chooser's SINGLEPLAYER levels,
 MULTIPLAYER maps, CUSTOM SINGLEPLAYER or CUSTOM MULTIPLAYER maps (the map
 lists', above). A level or Custom Edition campaign map chosen lists the
@@ -15795,6 +15992,7 @@ enum
 static struct
 {
 	short kind, step;
+	short spv3_filter; /* 0=campaign only, 1=firefight only, 2=both */
 	/* hosting over the network, which co-op needs */
 	boolean hosting;
 	/* the multiplayer maps (ui_widget_port_multiplayer_maps): the Xbox's,
@@ -15898,6 +16096,44 @@ static boolean map_folder_back(struct widget_instance *list)
 	return TRUE;
 }
 
+
+static short spv3_difficulty_row_to_engine(short row)
+{
+	switch (row)
+	{
+	case 0: return 1; /* Normal */
+	case 1: return 2; /* Heroic */
+	case 2: return 3; /* Legendary */
+	case 3: return 0; /* Noble (uses Easy slot in SPV3) */
+	default: return 1;
+	}
+}
+
+static short spv3_difficulty_engine_to_row(short difficulty)
+{
+	switch (difficulty)
+	{
+	case 1: return 0; /* Normal */
+	case 2: return 1; /* Heroic */
+	case 3: return 2; /* Legendary */
+	case 0: return 3; /* Noble */
+	default: return 0;
+	}
+}
+
+static void spv3_difficulty_text(short row, wchar_t *text)
+{
+	static wchar_t const * const names[4] = { L"Normal", L"Heroic", L"Legendary", L"Noble" };
+	ustrncpy(text, names[PIN(row, 0, 3)], ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
+}
+
+static wchar_t const *spv3_engine_difficulty_label(short difficulty)
+{
+	static wchar_t const * const labels[4] = { L"Noble", L"Normal", L"Heroic", L"Legendary" };
+	return labels[PIN(difficulty, 0, 3)];
+}
+
 static struct
 {
 	short first, chosen, step, level;
@@ -15906,6 +16142,36 @@ static struct
 } mcc_host_list;
 
 static struct mcc_map_browser mcc_host_browsers[2];
+
+static void lobby_browser_reset_for_mode_switch(void);
+
+static struct
+{
+	short first, chosen, step, level;
+	boolean multiplayer_only;
+	boolean campaign;
+} yelo_host_list;
+
+static struct yelo_map_browser yelo_host_browsers[2];
+
+void spv3_menu_reset_for_mode_switch(void)
+{
+	csmemset(&map_list, 0, sizeof(map_list));
+	csmemset(&mcc_host_list, 0, sizeof(mcc_host_list));
+	csmemset(&yelo_solo_list, 0, sizeof(yelo_solo_list));
+	csmemset(yelo_solo_browsers, 0, sizeof(yelo_solo_browsers));
+	csmemset(&yelo_host_list, 0, sizeof(yelo_host_list));
+	csmemset(yelo_host_browsers, 0, sizeof(yelo_host_browsers));
+	spv3_list_kind_current = 0;
+	multiplayer.mode = 0;
+	multiplayer.game_count = 0;
+	multiplayer.game_chosen = 0;
+	multiplayer.lobby_first = 0;
+	multiplayer.cooperative_maximum_players_set = FALSE;
+	spv3_pending_mp_mode = 0;
+	lobby_browser_reset_for_mode_switch();
+	halo_menus_art_invalidate_themed();
+}
 
 static void mcc_host_map_text(short row, wchar_t *text)
 {
@@ -15971,6 +16237,68 @@ static boolean mcc_host_list_choose(struct widget_instance *list, boolean *widge
 	return FALSE;
 }
 
+static void yelo_host_map_text(short row, wchar_t *text)
+{
+	yelo_map_browser_text(&yelo_host_browsers[yelo_host_list.campaign], row, text);
+}
+
+static void yelo_host_list_update(struct widget_instance *list)
+{
+	struct widget_instance *description = list->parameters.list.extended_description;
+	struct yelo_map_browser *browser = &yelo_host_browsers[yelo_host_list.campaign];
+	short count = yelo_host_list.step == MAP_STEP_DIFFICULTIES ? NUMBER_OF_GAME_DIFFICULTY_LEVELS :
+		browser->count;
+	short row = map_kind_rows_update(list, &yelo_host_list.first, count,
+		yelo_host_list.step == MAP_STEP_DIFFICULTIES ? map_difficulty_text : yelo_host_map_text);
+
+	if (row != NONE)
+	{
+		yelo_host_list.chosen = row;
+		if (yelo_host_list.step != MAP_STEP_DIFFICULTIES)
+			yelo_map_browser_select(browser, row);
+	}
+	if (yelo_host_list.step == MAP_STEP_DIFFICULTIES)
+		map_description_show(description, NONE, (short)(YELO_MAPS_FIRST_DISPLAY_INDEX + yelo_host_list.level));
+	else
+		yelo_browser_description(description, browser);
+	profile_name_show(description);
+}
+
+static boolean yelo_host_list_choose(struct widget_instance *list, boolean *widget_deleted)
+{
+	struct yelo_map_browser *browser = &yelo_host_browsers[yelo_host_list.campaign];
+	short index = yelo_host_list.step == MAP_STEP_DIFFICULTIES ? yelo_host_list.level :
+		yelo_map_browser_index(browser, yelo_host_list.chosen);
+	char const *level_name = yelo_maps_level_name(index);
+
+	if (yelo_host_list.step != MAP_STEP_DIFFICULTIES && yelo_map_browser_enter(browser, yelo_host_list.chosen))
+	{
+		yelo_browser_focus(list, browser, &yelo_host_list.first, &yelo_host_list.chosen);
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		return FALSE;
+	}
+	if (!level_name)
+		return campaign_fail();
+	if (yelo_host_list.step == MAP_STEP_DIFFICULTIES)
+	{
+		if (!ui_widget_port_yelo_cooperative_level_choose(level_name, yelo_host_list.chosen))
+			return campaign_fail();
+		return ui_widget_port_open(list, SERVER_SETUP_NAME, widget_deleted);
+	}
+	if (!yelo_maps_campaign(index))
+		return ui_widget_port_yelo_multiplayer_map_choose(level_name);
+	if (yelo_host_list.multiplayer_only)
+		return campaign_fail();
+	yelo_map_browser_select(browser, yelo_host_list.chosen);
+	yelo_host_list.level = index;
+	yelo_host_list.step = MAP_STEP_DIFFICULTIES;
+	yelo_host_list.chosen = (short)PIN(main_get_difficulty(), 0, NUMBER_OF_GAME_DIFFICULTY_LEVELS - 1);
+	yelo_host_list.first = 0;
+	map_kind_focus(list, 0, yelo_host_list.chosen);
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	return FALSE;
+}
+
 /* "mp level list initialize": on the multiplayer map used last */
 /* (the maps found: the list on the map used last) */
 static void map_list_open(struct widget_instance *list)
@@ -15982,9 +16310,30 @@ static void map_list_open(struct widget_instance *list)
 	map_list.maps_waiting = FALSE;
 	map_browse_forget();
 	map_import.importing = FALSE;
+	if (spv3_mode_active())
+	{
+		short pending = spv3_pending_mp_mode;
+		struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+
+		spv3_maps_scan();
+		map_list.spv3_filter = (pending >= 0 && pending <= 2) ? pending : 0;
+		map_list.kind = (map_list.spv3_filter == 1) ? 1 : 0;
+		map_list.step = MAP_STEP_MAPS;
+		map_kind_set(list, map_list.kind);
+		map_step_open(list, MAP_STEP_MAPS, 0);
+		if (kind_row)
+			kind_row->visible = (map_list.spv3_filter == 2);
+		if (map_list.spv3_filter != 2 && focused_row(list) == 0)
+			focus_row(list, 1);
+		spv3_pending_mp_mode = 0;
+		return;
+	}
 	mcc_maps_rescan();
 	csmemset(&mcc_host_list, 0, sizeof(mcc_host_list));
 	mcc_host_list.multiplayer_only = !map_list.hosting;
+	yelo_maps_rescan();
+	csmemset(&yelo_host_list, 0, sizeof(yelo_host_list));
+	yelo_host_list.multiplayer_only = !map_list.hosting;
 	map_list.map_count = ui_widget_port_multiplayer_maps(&names, &last_used);
 	daily_entries_forget();
 	/* (a Custom Edition map's kind, when it was one) */
@@ -16029,6 +16378,15 @@ static void map_list_open(struct widget_instance *list)
 		map_kind_set(list, mcc_kind);
 		mcc_browser_focus(list, &mcc_host_browsers[mcc_host_list.campaign],
 			&mcc_host_list.first, &mcc_host_list.chosen);
+	}
+	else if (map_kind_yelo(mcc_kind) && (map_list.hosting || mcc_kind == MAP_KIND_YELO_MULTIPLAYER))
+	{
+		map_list.kind = mcc_kind;
+		yelo_host_list.campaign = mcc_kind == MAP_KIND_YELO_SINGLEPLAYER;
+		yelo_map_browser_open(&yelo_host_browsers[yelo_host_list.campaign], yelo_host_list.campaign);
+		map_kind_set(list, mcc_kind);
+		yelo_browser_focus(list, &yelo_host_browsers[yelo_host_list.campaign],
+			&yelo_host_list.first, &yelo_host_list.chosen);
 	}
 }
 
@@ -16127,6 +16485,54 @@ static void map_list_update(struct widget_instance *list)
 	/* (port: a Custom Edition map's own New Game screen) */
 	boolean own_screen = custom_edition_menu_widget(list) && !strcmp(list->name, "select_screen_list_template");
 
+	if (spv3_mode_active())
+	{
+		struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+		struct widget_instance *spinner = named(list, "list_item_0_map_kind_spinner", 0);
+		boolean locked = (map_list.spv3_filter != 2);
+
+		if (locked)
+		{
+			if (kind_row)
+				kind_row->visible = FALSE;
+			if (focused_row(list) == 0)
+				focus_row(list, 1);
+			kind = map_list.spv3_filter;
+		}
+		else
+		{
+			if (kind_row)
+				kind_row->visible = TRUE;
+			kind = spinner ? (short)(spinner->parameters.list.selected_index & 1) : (short)(map_list.kind & 1);
+		}
+		if (kind != map_list.kind)
+		{
+			map_list.kind = kind;
+			map_list.step = MAP_STEP_MAPS;
+			map_list.first = map_list.chosen = 0;
+		}
+		spv3_list_kind_current = kind;
+		count = map_step_count();
+		entry = map_kind_rows_update(list, &map_list.first, count,
+			map_list.step == MAP_STEP_DIFFICULTIES ? spv3_difficulty_text : spv3_current_map_text);
+		if (entry != NONE)
+			map_list.chosen = entry;
+		visible_set(named(description, "mp_map_right_item", 0), map_list.chosen < count);
+		shown = map_list.step == MAP_STEP_DIFFICULTIES ? map_list.level : map_list.chosen;
+		if (map_list.step == MAP_STEP_DIFFICULTIES)
+		{
+			map_description_show(description, NONE,
+				(short)(SPV3_DIFFICULTY_DISPLAY_BASE + PIN(map_list.chosen, 0, 3)));
+		}
+		else
+		{
+			map_description_show(description, NONE,
+				map_list.chosen < count ? map_kind_display_index(kind, shown) : NONE);
+		}
+		profile_name_show(description);
+		return;
+	}
+
 	/* (port: the maps awaited from their scan) */
 	if (map_list.maps_waiting)
 	{
@@ -16162,6 +16568,19 @@ static void map_list_update(struct widget_instance *list)
 			if (chooser)
 				focus_row(list, 0);
 		}
+		else if (map_kind_yelo(kind))
+		{
+			boolean chooser = focused_row(list) == 0;
+
+			csmemset(&yelo_host_list, 0, sizeof(yelo_host_list));
+			yelo_host_list.multiplayer_only = !map_list.hosting;
+			yelo_host_list.campaign = kind == MAP_KIND_YELO_SINGLEPLAYER;
+			yelo_map_browser_open(&yelo_host_browsers[yelo_host_list.campaign], yelo_host_list.campaign);
+			yelo_browser_focus(list, &yelo_host_browsers[yelo_host_list.campaign],
+				&yelo_host_list.first, &yelo_host_list.chosen);
+			if (chooser)
+				focus_row(list, 0);
+		}
 		map_list.kind = kind;
 		map_list.step = MAP_STEP_MAPS;
 		map_list.category[0] = 0;
@@ -16189,6 +16608,11 @@ static void map_list_update(struct widget_instance *list)
 			map_import_clamp(&mcc_host_list.first, &mcc_host_list.chosen, mcc_host_browsers[mcc_host_list.campaign].count);
 		}
 		mcc_host_list_update(list);
+		return;
+	}
+	if (map_kind_yelo(kind))
+	{
+		yelo_host_list_update(list);
 		return;
 	}
 	count = map_step_count();
@@ -16306,8 +16730,28 @@ static boolean map_list_choose(struct widget_instance *list, boolean *widget_del
 	chosen = map_list.chosen;
 	browse = map_kind_browse(map_list.kind);
 
+	if (spv3_mode_active())
+	{
+		if (chosen >= map_step_count())
+			return campaign_fail();
+		if (map_list.step == MAP_STEP_DIFFICULTIES)
+		{
+			char const *map_name = custom_map_level_name(map_list.kind, map_list.level);
+			short difficulty = spv3_difficulty_row_to_engine(chosen);
+
+			if (!ui_widget_port_cooperative_level_choose(map_name, difficulty))
+				return campaign_fail();
+			return ui_widget_port_open(list, SERVER_SETUP_NAME, widget_deleted);
+		}
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		map_list.level = chosen;
+		map_step_open(list, MAP_STEP_DIFFICULTIES, spv3_difficulty_engine_to_row(main_get_difficulty()));
+		return FALSE;
+	}
 	if (map_kind_mcc(map_list.kind))
 		return mcc_host_list_choose(list, widget_deleted);
+	if (map_kind_yelo(map_list.kind))
+		return yelo_host_list_choose(list, widget_deleted);
 
 	if (chosen >= map_step_count())
 		return campaign_fail();
@@ -16384,6 +16828,21 @@ static boolean map_list_back(struct widget_instance *list, boolean *widget_delet
 	{
 		mcc_browser_focus(list, &mcc_host_browsers[mcc_host_list.campaign],
 			&mcc_host_list.first, &mcc_host_list.chosen);
+		ui_play_audio_feedback_sound(SOUND_BACK);
+		return TRUE;
+	}
+	if (map_kind_yelo(map_list.kind) && yelo_host_list.step == MAP_STEP_DIFFICULTIES)
+	{
+		yelo_host_list.step = MAP_STEP_MAPS;
+		yelo_browser_focus(list, &yelo_host_browsers[yelo_host_list.campaign],
+			&yelo_host_list.first, &yelo_host_list.chosen);
+		ui_play_audio_feedback_sound(SOUND_BACK);
+		return TRUE;
+	}
+	if (map_kind_yelo(map_list.kind) && yelo_map_browser_back(&yelo_host_browsers[yelo_host_list.campaign]))
+	{
+		yelo_browser_focus(list, &yelo_host_browsers[yelo_host_list.campaign],
+			&yelo_host_list.first, &yelo_host_list.chosen);
 		ui_play_audio_feedback_sound(SOUND_BACK);
 		return TRUE;
 	}
@@ -16592,6 +17051,109 @@ static void gametype_shown_forget(void)
 	gametype_shown.rules_valid = FALSE;
 }
 
+
+static boolean gametype_name_has_prefix_ci(wchar_t const *name, wchar_t const *prefix)
+{
+	size_t i;
+
+	if (!name || !prefix)
+		return FALSE;
+	for (i = 0; prefix[i] != 0; i++)
+	{
+		wchar_t a = name[i];
+		wchar_t b = prefix[i];
+		if (!a)
+			return FALSE;
+		if (a >= L'A' && a <= L'Z') a = (wchar_t)(a - L'A' + L'a');
+		if (b >= L'A' && b <= L'Z') b = (wchar_t)(b - L'A' + L'a');
+		if (a != b)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static boolean gametype_name_eq_ci(wchar_t const *a, wchar_t const *b)
+{
+	size_t i;
+
+	if (!a || !b)
+		return FALSE;
+	for (i = 0; a[i] != 0 && b[i] != 0; i++)
+	{
+		wchar_t ca = a[i];
+		wchar_t cb = b[i];
+		if (ca >= L'A' && ca <= L'Z') ca = (wchar_t)(ca - L'A' + L'a');
+		if (cb >= L'A' && cb <= L'Z') cb = (wchar_t)(cb - L'A' + L'a');
+		if (ca != cb)
+			return FALSE;
+	}
+	return a[i] == 0 && b[i] == 0;
+}
+
+static boolean spv3_gametype_allowed_for_active_mode(long profile_index)
+{
+	struct game_variant variant;
+	wchar_t name[MAX_GAMENAME];
+	boolean is_builtin = ((unsigned long)profile_index & PLAYLIST_READ_ONLY_BIT) != 0;
+
+	if (!playlist_profile_get(profile_index, &variant))
+		return FALSE;
+	if (!playlist_profile_get_display_name(profile_index, name))
+		name[0] = 0;
+	if (spv3_mode_active())
+	{
+		if (!is_builtin)
+		{
+			return gametype_name_has_prefix_ci(name, L"SPV3") ||
+				gametype_name_has_prefix_ci(name, L"[SPV3]");
+		}
+		return FALSE;
+	}
+	if (!is_builtin &&
+		(gametype_name_has_prefix_ci(name, L"[SPV3]") ||
+		gametype_name_has_prefix_ci(name, L"SPV3 ")))
+	{
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static short filter_gametypes_for_active_mode(long *indices, short count, short *last_io)
+{
+	boolean spv3 = spv3_mode_active();
+	long last_profile = (last_io && *last_io >= 0 && *last_io < count) ? indices[*last_io] : NONE;
+	short new_count = 0;
+	short new_last = 0;
+	short i;
+
+	for (i = 0; i < count; i++)
+	{
+		if (spv3_gametype_allowed_for_active_mode(indices[i]))
+		{
+			if (indices[i] == last_profile)
+				new_last = new_count;
+			indices[new_count++] = indices[i];
+		}
+	}
+	if (new_count == 0 && spv3)
+	{
+		for (i = 0; i < count; i++)
+		{
+			wchar_t name[MAX_GAMENAME];
+			if (playlist_profile_get_display_name(indices[i], name) && gametype_name_eq_ci(name, L"Slayer"))
+			{
+				indices[0] = indices[i];
+				new_count = 1;
+				new_last = 0;
+				break;
+			}
+		}
+	}
+	if (last_io)
+		*last_io = new_last;
+	return new_count;
+}
+
 static void gametype_bank_read(short bank)
 {
 	short index;
@@ -16601,9 +17163,24 @@ static void gametype_bank_read(short bank)
 	for (index = 0; index < multiplayer.gametype_count; index++)
 	{
 		if (gametype_bank(multiplayer.gametypes[index]) == bank &&
-			gametype_profile_matches_gamemode(multiplayer.gametypes[index]))
+			gametype_profile_matches_gamemode(multiplayer.gametypes[index]) &&
+			spv3_gametype_allowed_for_active_mode(multiplayer.gametypes[index]))
 		{
 			multiplayer.bank[multiplayer.bank_count++] = index;
+		}
+	}
+	if (spv3_mode_active() && multiplayer.bank_count == 0 && bank == GAMETYPE_BANK_STANDARD)
+	{
+		for (index = 0; index < multiplayer.gametype_count; index++)
+		{
+			wchar_t name[MAX_GAMENAME];
+			if (gametype_bank(multiplayer.gametypes[index]) == bank &&
+				playlist_profile_get_display_name(multiplayer.gametypes[index], name) &&
+				gametype_name_eq_ci(name, L"Slayer"))
+			{
+				multiplayer.bank[multiplayer.bank_count++] = index;
+				break;
+			}
 		}
 	}
 	multiplayer.gametype_first = 0;
@@ -17044,6 +17621,8 @@ static void gametype_list_show(struct widget_instance *list, short const *banks,
 		}
 	}
 	gametype_bank_read(initial_bank);
+	if (spv3_mode_active() && multiplayer.bank_count == 0)
+		gametype_bank_read(GAMETYPE_BANK_STANDARD);
 	for (index = 0; index < multiplayer.bank_count; index++)
 	{
 		if (multiplayer.bank[index] == last)
@@ -17625,9 +18204,14 @@ ui_widget_port_cooperative_level_choose). A Custom Edition map this machine
 has not is taken to be one: co-op is the only game with no game engine. */
 static boolean game_cooperative(struct network_game const *game)
 {
+	if (game && spv3_coop_is_spv3_map(game->map.name))
+		return !game->variant.game_engine_index;
 	if (game && mcc_level_name(game->map.name))
 		return !game->variant.game_engine_index &&
 			(mcc_maps_level_campaign(game->map.name) || mcc_maps_find(game->map.name) == NONE);
+	if (game && yelo_level_name(game->map.name))
+		return !game->variant.game_engine_index &&
+			(yelo_maps_level_campaign(game->map.name) || yelo_maps_find(game->map.name) == NONE);
 	return game && !game->variant.game_engine_index &&
 		(custom_edition_maps_level_campaign(game->map.name) ||
 		(custom_edition_level_name(game->map.name) && custom_edition_maps_display_index(game->map.name) == NONE));
@@ -18939,7 +19523,8 @@ static void browser_games_read(void)
 				game_from_peer(game) == (multiplayer.mode == _multiplayer_mode_direct_link) &&
 				(!BROWSER_FORGE_ONLY || network_game_client_port_advertised_version(index) == BROWSER_NETWORK_VERSION) &&
 				BROWSER_SHOWS_ENGINE(game->engine_type) &&
-				!BROWSER_OTHER_FORK(game->engine_type, network_game_client_port_advertised_signed(index)))
+				!BROWSER_OTHER_FORK(game->engine_type, network_game_client_port_advertised_signed(index)) &&
+				(!game->map_name[0] || spv3_coop_is_spv3_map(game->map_name) == spv3_mode_active()))
 			{
 				multiplayer.games[multiplayer.game_count++] = game;
 			}
@@ -19237,7 +19822,7 @@ static short campaign_level_of(char const *map_name)
 {
 	short level;
 
-	if (mcc_level_name(map_name))
+	if (mcc_level_name(map_name) || yelo_level_name(map_name))
 		return NONE;
 
 	/* (a Custom Edition map, custom_maps\a30, is never one; nor a Forge one) */
@@ -19273,11 +19858,30 @@ static byte advertised_game_kind(struct advertised_game *game)
 	return network_game_client_advertised_game_kind(global_network_game_client_get(), game);
 }
 
+static char const *browser_resolve_spv3_map(
+	char const *map,
+	char *resolved,
+	size_t size)
+{
+	if (!map || !map[0] || strchr(map, '\\') || strchr(map, '/'))
+		return map;
+	if (spv3_mode_active())
+	{
+		snprintf(resolved, size, SPV3_LEVEL_NAME_PREFIX "%s", map);
+		if (spv3_maps_find_display_index(resolved) != NONE ||
+			custom_edition_map_file_present(resolved))
+			return resolved;
+	}
+	return map;
+}
+
 /* a map's name as the menus show it (a campaign level's too, hosted as
 network co-op; its scenario's name, if not one of theirs), from its
 scenario's path or name */
 static void map_display_name(char const *map_name, wchar_t *text)
 {
+	char resolved_buf[128];
+	char const *resolved;
 	char const *const *names;
 	short index;
 	short count = ui_widget_port_xbox_multiplayer_maps(&names);
@@ -19296,6 +19900,37 @@ static void map_display_name(char const *map_name, wchar_t *text)
 		}
 		text[ROW_TEXT_LENGTH - 1] = 0;
 		return;
+	}
+	if (yelo_level_name(map_name))
+	{
+		short yelo_index = yelo_maps_find(map_name);
+
+		if (yelo_index != NONE)
+			ustrncpy(text, yelo_maps_name(yelo_index), ROW_TEXT_LENGTH - 1);
+		else
+		{
+			char const *stem = scenario_name(map_name);
+
+			for (index = 0; stem[index] && index < ROW_TEXT_LENGTH - 1; index++)
+				text[index] = (wchar_t)(unsigned char)stem[index];
+			text[index] = 0;
+		}
+		text[ROW_TEXT_LENGTH - 1] = 0;
+		return;
+	}
+
+	resolved = browser_resolve_spv3_map(map_name, resolved_buf, sizeof(resolved_buf));
+	if (spv3_coop_is_spv3_map(resolved))
+	{
+		short di = spv3_maps_find_display_index(resolved);
+		wchar_t const *name = di != NONE ? spv3_maps_name(di) : NULL;
+
+		if (name)
+		{
+			ustrncpy(text, name, ROW_TEXT_LENGTH - 1);
+			text[ROW_TEXT_LENGTH - 1] = 0;
+			return;
+		}
 	}
 
 	/* (a Custom Edition map's, if this machine has it: custom_edition_maps.c;
@@ -19592,6 +20227,12 @@ static boolean lobby_browser_seeks(struct p2p_listing const *game)
 advertisement's flag, or its listing's (the lobby's line, lobby_update) */
 static boolean lobby_joined_dedicated;
 
+static void lobby_browser_reset_for_mode_switch(void)
+{
+	csmemset(&lobby_browser, 0, sizeof(lobby_browser));
+	lobby_joined_dedicated = FALSE;
+}
+
 static void lobby_dedicated_set(struct advertised_game *game, boolean listed)
 {
 	void *client = global_network_game_client_get();
@@ -19768,11 +20409,14 @@ name cleaned (player_name_clean), and a game whose name has nothing left
 that names it left out; returns how many are left */
 static short lobby_browser_valid_games(struct p2p_listing *games, short count)
 {
+	boolean spv3 = spv3_mode_active();
 	short read;
 	short written = 0;
 
 	for (read = 0; read < count; read++)
 	{
+		char resolved_buf[128];
+		char const *resolved_map;
 		wchar_t name[P2P_LISTING_NAME_SIZE + 1];
 		short index;
 
@@ -19782,6 +20426,9 @@ static short lobby_browser_valid_games(struct p2p_listing *games, short count)
 			continue;
 		if (!BROWSER_SHOWS_ENGINE(games[read].engine_type) ||
 			BROWSER_OTHER_FORK(games[read].engine_type, games[read].modded))
+			continue;
+		resolved_map = browser_resolve_spv3_map(games[read].map, resolved_buf, sizeof(resolved_buf));
+		if (games[read].map[0] && spv3_coop_is_spv3_map(resolved_map) != spv3)
 			continue;
 		text_to_wide(games[read].name, name, NUMBEROF(name));
 		if (!player_name_clean(name, NUMBEROF(name)))
@@ -19802,10 +20449,15 @@ Edition map it has not can be downloaded as it joins, if map downloads are
 on (its host shares it, as hosts do unless they turned it off) */
 static int lobby_browser_map_state(char const *map)
 {
+	char resolved_buf[128];
+	char const *resolved;
 	char const *const *names;
 	short index;
 	short count;
 
+	resolved = browser_resolve_spv3_map(map, resolved_buf, sizeof(resolved_buf));
+	if (spv3_coop_is_spv3_map(resolved))
+		return custom_edition_map_file_present(resolved) ? P2P_LOBBY_MAP_INSTALLED : P2P_LOBBY_MAP_MISSING;
 	if (custom_edition_shared_level_name(map))
 	{
 		if (custom_edition_maps_display_index(map) != NONE)
@@ -22368,9 +23020,13 @@ static void lobby_map_show(struct widget_instance *description, char const *map_
 	short level = campaign_level_of(map_name);
 	struct widget_instance *widget;
 	short mcc_index = mcc_maps_find(map_name);
+	short yelo_index = yelo_maps_find(map_name);
 
-	if (mcc_index != NONE)
+	if (mcc_index != NONE || yelo_index != NONE)
 	{
+		short display = mcc_index != NONE ?
+			(short)(MCC_MAPS_FIRST_DISPLAY_INDEX + mcc_index) :
+			(short)(YELO_MAPS_FIRST_DISPLAY_INDEX + yelo_index);
 		visible_set(named(description, "lobby_map_pic", 0), TRUE);
 		visible_set(named(description, "lobby_map_name", 0), TRUE);
 		visible_set(named(description, "lobby_level_pic", 0), FALSE);
@@ -22378,9 +23034,9 @@ static void lobby_map_show(struct widget_instance *description, char const *map_
 		visible_set(named(description, "replay_level_right_pic", 0), FALSE);
 		visible_set(named(description, "replay_level_right_name", 0), FALSE);
 		if ((widget = named(description, "lobby_map_pic", 0)) != NULL)
-			widget->animation.current_frame_index = MCC_MAPS_FIRST_DISPLAY_INDEX + mcc_index;
+			widget->animation.current_frame_index = display;
 		if ((widget = named(description, "lobby_map_name", 0)) != NULL)
-			widget->parameters.text_box.string_list_index = MCC_MAPS_FIRST_DISPLAY_INDEX + mcc_index;
+			widget->parameters.text_box.string_list_index = display;
 		return;
 	}
 
@@ -22390,9 +23046,15 @@ static void lobby_map_show(struct widget_instance *description, char const *map_
 		if (!_stricmp(scenario_name(names[index]), scenario_name(map_name)))
 			map = index;
 	}
+	if (spv3_coop_is_spv3_map(map_name))
+	{
+		short di = spv3_maps_find_display_index(map_name);
+		if (di != NONE)
+			map = di;
+	}
 	/* (a Custom Edition map's picture and name, multiplayer or campaign, by
 	its display index, if this machine has it: custom_edition_maps.c) */
-	if (custom_edition_shared_level_name(map_name) && custom_edition_maps_display_index(map_name) != NONE)
+	else if (custom_edition_shared_level_name(map_name) && custom_edition_maps_display_index(map_name) != NONE)
 		map = custom_edition_maps_display_index(map_name);
 	/* (a network co-op game's level: its picture and name, sp_levels' and
 	map_list's, in the place of the map's) */
@@ -24083,6 +24745,7 @@ static void lobby_update(struct widget_instance *list)
 		countdown) */
 		wchar_t author[ROW_TEXT_LENGTH * 2];
 		boolean authored = lobby_author_line(game->map.name, author, NUMBEROF(author));
+		wchar_t const *mode_line = kind ? kind : engine_names[PIN(game->variant.game_engine_index, 0, 6)];
 
 		name[0] = 0;
 		if (dedicated)
@@ -24096,11 +24759,16 @@ static void lobby_update(struct widget_instance *list)
 			text_append(name, NUMBEROF(name), word);
 			text_append(name, NUMBEROF(name), L"\r\n");
 		}
+		if (!game->variant.game_engine_index && spv3_coop_is_spv3_map(game->map.name) &&
+			game->difficulty >= 0 && game->difficulty < 4)
+		{
+			mode_line = spv3_engine_difficulty_label(game->difficulty);
+		}
 		ustrncpy(gametype, game->variant.human_readable_game_description, NUMBEROF(gametype) - 1);
 		gametype[NUMBEROF(gametype) - 1] = 0;
 		usnprintf(text, NUMBEROF(text) - 1, L"%s%s%s%s (%s)\r\n%d of %d players\r\n%s", authored ? author : L"",
 			authored ? L"\r\n" : L"", name, gametype,
-			kind ? kind : engine_names[PIN(game->variant.game_engine_index, 0, 6)], lobby_player_count,
+			mode_line, lobby_player_count,
 			game->maximum_players,
 			checking ? L"Checking the map's files..." : seconds > 0 ? L"Starting in:" :
 				(game->machine_count < 2 && lobby_player_count < 2) || dedicated ? L"Waiting for players" : L"");
@@ -26729,6 +27397,7 @@ static void gametype_edit_read(void)
 	short last;
 
 	gametype_edit_gather(&last);
+	gametype_edit.count = filter_gametypes_for_active_mode(gametype_edit.gametypes, gametype_edit.count, &last);
 	gametype_edit.chosen = (short)MIN(gametype_edit.chosen, MAX(0, gametype_edit.count - 1));
 	gametype_edit.stale = FALSE;
 	gametype_shown_forget();
@@ -26742,6 +27411,7 @@ static boolean gametype_edit_list_initialize(struct widget_instance *list)
 	gametype_edit.setup = FALSE;
 	gametype_edit.host_round = FALSE;
 	gametype_edit_gather(&last);
+	gametype_edit.count = filter_gametypes_for_active_mode(gametype_edit.gametypes, gametype_edit.count, &last);
 	gametype_edit.chosen = last;
 	gametype_edit.first = (short)MAX(0, MIN(last - GAMETYPE_EDIT_ROWS / 2, gametype_edit.count - GAMETYPE_EDIT_ROWS));
 	gametype_edit.stale = FALSE;
@@ -29213,6 +29883,548 @@ static void host_menu_data(char const *name, struct widget_instance *widget)
 		host_settings_update(widget);
 }
 
+
+/* (the platform layer's, Launchpad & Setup) */
+char const *platform_data_root(void);
+
+static struct
+{
+	struct spv3_extract_plan plan;
+	boolean found;
+	boolean need_rescan_on_done;
+	boolean spv3_only;
+	boolean open_as_spv3_only;
+	int confirm_delete; /* 0 = none, 1 = spv3, 2 = xbox */
+	char status_note[128];
+} lp_setup_ui;
+
+static void lp_format_bar(char *out, size_t cap, int pct)
+{
+	int filled = (pct * 24 + 50) / 100;
+	int i;
+	size_t pos = 0;
+
+	if (filled < 0) filled = 0;
+	if (filled > 24) filled = 24;
+	out[pos++] = '[';
+	for (i = 0; i < 24 && pos + 3 < cap; i++)
+		out[pos++] = (i < filled) ? '=' : '-';
+	out[pos++] = ']';
+	out[pos] = '\0';
+}
+
+static void lp_shorten_path(char const *path, char *out, size_t cap, size_t max_chars)
+{
+	size_t len;
+
+	if (!out || cap == 0)
+		return;
+	if (!path || !path[0])
+	{
+		snprintf(out, cap, "-");
+		return;
+	}
+	len = strlen(path);
+	if (len <= max_chars || max_chars < 12)
+	{
+		snprintf(out, cap, "%s", path);
+		return;
+	}
+	if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+		path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+	{
+		size_t tail = max_chars - 6;
+		snprintf(out, cap, "%c:%c...%s", path[0], path[2], path + (len - tail));
+	}
+	else
+	{
+		size_t tail = max_chars - 3;
+		snprintf(out, cap, "...%s", path + (len - tail));
+	}
+}
+
+static void lp_sync_button_bar(struct widget_instance *list)
+{
+	struct widget_instance *bar = named(list, "button_bar", 0);
+	boolean bar_focused;
+	struct widget_instance *child;
+
+	if (!bar)
+		return;
+	bar_focused = (list->focused_child == bar);
+	for (child = bar->child; child; child = child->next)
+	{
+		if (child->animation.number_of_sprite_frames == 2)
+			child->animation.current_frame_index = (bar_focused && child == bar->focused_child) ? 1 : 0;
+	}
+}
+
+static void launchpad_ui_update(struct widget_instance *list)
+{
+	static struct widget_instance *last_list = NULL;
+	static int settle_frames = 0;
+	static unsigned long last_probe = 0;
+	static int last_xbox = -1;
+	static int last_spv3 = -1;
+	unsigned long now = system_milliseconds();
+
+	if (list != last_list)
+	{
+		struct widget_instance *opence = named(list, "card_opence", 0);
+
+		last_list = list;
+		settle_frames = 8;
+		if (opence)
+		{
+			list->focused_child = opence;
+			list->parameters.list.selected_index = 1;
+		}
+	}
+	if (settle_frames > 0)
+	{
+		struct widget_instance *opence = named(list, "card_opence", 0);
+
+		settle_frames--;
+		if (opence)
+		{
+			list->focused_child = opence;
+			list->parameters.list.selected_index = 1;
+		}
+	}
+	lp_sync_button_bar(list);
+	if (!last_probe || now - last_probe > 1000)
+	{
+		char const *root = platform_data_root();
+		int xbox_now = platform_has_xbox_maps(root);
+		int spv3_now = platform_has_spv3_maps(root, NULL, 0);
+
+		last_probe = now | 1;
+		if (last_xbox >= 0 && (xbox_now != last_xbox || spv3_now != last_spv3))
+			halo_menus_art_invalidate_launchpad();
+		last_xbox = xbox_now;
+		last_spv3 = spv3_now;
+	}
+}
+
+static boolean lp_setup_open(void)
+{
+	spv3_extract_reset();
+	platform_extract_xbox_iso_reset();
+	memset(&lp_setup_ui.plan, 0, sizeof(lp_setup_ui.plan));
+	lp_setup_ui.found = FALSE;
+	lp_setup_ui.need_rescan_on_done = FALSE;
+	lp_setup_ui.spv3_only = lp_setup_ui.open_as_spv3_only;
+	lp_setup_ui.open_as_spv3_only = FALSE;
+	lp_setup_ui.confirm_delete = 0;
+	lp_setup_ui.status_note[0] = '\0';
+	return TRUE;
+}
+
+static boolean lp_setup_pick_xiso(void)
+{
+	struct platform_xiso_progress xp;
+	char picked[512];
+	char const *root = platform_data_root();
+
+	lp_setup_ui.confirm_delete = 0;
+	platform_extract_xbox_iso_poll(&xp);
+	if (xp.state == 1 || lp_setup_ui.spv3_only)
+		return TRUE;
+	if (!platform_pick_file("Xbox Disc Image", "iso;xiso", root, picked, sizeof(picked)))
+		return TRUE;
+	platform_extract_xbox_iso_reset();
+	if (platform_extract_xbox_iso_start(picked, root))
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "Extracting Xbox .ISO...");
+	else
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "Could not start Xbox .ISO extraction.");
+	return TRUE;
+}
+
+static boolean lp_setup_pick_spv3_zip(void)
+{
+	struct spv3_extract_progress p;
+	char picked[512];
+	char dst[512];
+
+	lp_setup_ui.confirm_delete = 0;
+	spv3_extract_poll(&p);
+	if (p.state == SPV3_EXTRACT_RUNNING)
+		return TRUE;
+	if (!platform_pick_file("SPV3 Archive", "zip", platform_data_root(), picked, sizeof(picked)))
+		return TRUE;
+	spv3_extract_set_source_dir(picked);
+	spv3_extract_default_dest_dir(dst, sizeof(dst));
+	lp_setup_ui.found = TRUE;
+	lp_setup_ui.status_note[0] = '\0';
+	spv3_extract_probe(picked, dst, &lp_setup_ui.plan);
+	return TRUE;
+}
+
+static boolean lp_setup_pick_spv3_folder(void)
+{
+	struct spv3_extract_progress p;
+	char picked[512];
+	char dst[512];
+
+	lp_setup_ui.confirm_delete = 0;
+	spv3_extract_poll(&p);
+	if (p.state == SPV3_EXTRACT_RUNNING)
+		return TRUE;
+	if (!platform_pick_folder(platform_data_root(), picked, sizeof(picked)))
+		return TRUE;
+	spv3_extract_set_source_dir(picked);
+	spv3_extract_default_dest_dir(dst, sizeof(dst));
+	lp_setup_ui.found = TRUE;
+	lp_setup_ui.status_note[0] = '\0';
+	spv3_extract_probe(picked, dst, &lp_setup_ui.plan);
+	return TRUE;
+}
+
+static boolean lp_setup_start(void)
+{
+	struct spv3_extract_progress p;
+	char const *root = platform_data_root();
+
+	lp_setup_ui.confirm_delete = 0;
+	spv3_extract_poll(&p);
+	if (p.state == SPV3_EXTRACT_RUNNING)
+	{
+		spv3_extract_cancel();
+		return TRUE;
+	}
+	if (platform_has_spv3_maps(root, NULL, 0))
+		return TRUE;
+	if (lp_setup_ui.plan.valid && !lp_setup_ui.plan.insufficient_space &&
+		(lp_setup_ui.plan.source_is_existing || lp_setup_ui.plan.remaining_count > 0))
+	{
+		lp_setup_ui.need_rescan_on_done = TRUE;
+		spv3_extract_start(&lp_setup_ui.plan);
+	}
+	return TRUE;
+}
+
+static boolean lp_setup_delete_spv3(void)
+{
+	struct spv3_extract_progress p;
+	struct platform_xiso_progress xp;
+	char const *root = platform_data_root();
+
+	spv3_extract_poll(&p);
+	platform_extract_xbox_iso_poll(&xp);
+	if (lp_setup_ui.spv3_only || p.state == SPV3_EXTRACT_RUNNING || xp.state == 1)
+		return TRUE;
+	if (!platform_has_spv3_maps(root, NULL, 0))
+		return TRUE;
+	if (lp_setup_ui.confirm_delete != 1)
+	{
+		lp_setup_ui.confirm_delete = 1;
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+			"Click CONFIRM DELETE again to remove/unlink SPV3.");
+		return TRUE;
+	}
+	lp_setup_ui.confirm_delete = 0;
+	if (platform_delete_spv3_maps(root, lp_setup_ui.status_note, (int)sizeof(lp_setup_ui.status_note)))
+	{
+		memset(&lp_setup_ui.plan, 0, sizeof(lp_setup_ui.plan));
+		lp_setup_ui.found = FALSE;
+		launchpad_art_clear_cached_sources();
+		halo_menus_art_invalidate_launchpad();
+	}
+	return TRUE;
+}
+
+static boolean lp_setup_delete_xbox(void)
+{
+	struct spv3_extract_progress p;
+	struct platform_xiso_progress xp;
+	char const *root = platform_data_root();
+
+	spv3_extract_poll(&p);
+	platform_extract_xbox_iso_poll(&xp);
+	if (lp_setup_ui.spv3_only || p.state == SPV3_EXTRACT_RUNNING || xp.state == 1)
+		return TRUE;
+	if (!platform_has_xbox_maps(root))
+		return TRUE;
+	if (lp_setup_ui.confirm_delete != 2)
+	{
+		lp_setup_ui.confirm_delete = 2;
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+			"Click CONFIRM DELETE again to remove extracted Xbox maps/.");
+		return TRUE;
+	}
+	lp_setup_ui.confirm_delete = 0;
+	if (platform_delete_xbox_maps(root, lp_setup_ui.status_note, (int)sizeof(lp_setup_ui.status_note)))
+		halo_menus_art_invalidate_launchpad();
+	return TRUE;
+}
+
+static boolean lp_setup_back(struct widget_instance *widget, boolean *widget_deleted)
+{
+	struct spv3_extract_progress p;
+
+	lp_setup_ui.confirm_delete = 0;
+	spv3_extract_poll(&p);
+	if (p.state == SPV3_EXTRACT_RUNNING)
+	{
+		spv3_extract_cancel();
+		return TRUE;
+	}
+	halo_menus_art_invalidate_launchpad();
+	ui_widget_port_go_back(widget);
+	*widget_deleted = TRUE;
+	return TRUE;
+}
+
+static void lp_setup_update(struct widget_instance *screen)
+{
+	struct spv3_extract_progress sp;
+	struct platform_xiso_progress xp;
+	struct widget_instance *title = named(screen, "title", 0);
+	struct widget_instance *action_bar = named(screen, "action_bar", 0);
+	struct widget_instance *button_bar = named(screen, "button_bar", 0);
+	struct widget_instance *list = named(screen, "list", 0);
+	struct widget_instance *action = named(screen, "action", 0);
+	struct widget_instance *del_xbox = named(screen, "delete_xbox", 0);
+	struct widget_instance *del_spv3 = named(screen, "delete_spv3", 0);
+	struct widget_instance *pick_zip = named(screen, "pick_spv3_zip", 0);
+	struct widget_instance *pick_dir = named(screen, "pick_spv3_dir", 0);
+	struct widget_instance *done_setup_btn = named(screen, "done_setup", 0);
+	struct widget_instance *done_btn = named(screen, "done", 0);
+	boolean busy;
+	char const *root = platform_data_root();
+	int xbox_ok = platform_has_xbox_maps(root);
+	int spv3_ok = platform_has_spv3_maps(root, NULL, 0);
+
+	spv3_extract_poll(&sp);
+	platform_extract_xbox_iso_poll(&xp);
+	busy = (sp.state == SPV3_EXTRACT_RUNNING || xp.state == 1);
+	if (sp.state == SPV3_EXTRACT_DONE && lp_setup_ui.need_rescan_on_done)
+	{
+		lp_setup_ui.need_rescan_on_done = FALSE;
+		halo_menus_art_invalidate_launchpad();
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+			lp_setup_ui.plan.source_is_existing ? "Existing SPV3 folder linked!" : "SPV3 extracted cleanly!");
+	}
+	if (xp.state == 2)
+	{
+		halo_menus_art_invalidate_launchpad();
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "Xbox maps extracted cleanly!");
+	}
+	if (title)
+		text_set(title, lp_setup_ui.spv3_only ? L"SPV3 INSTALLER" : L"CONTENT SETUP");
+	if (action)
+	{
+		boolean action_ok = FALSE;
+		action->visible = lp_setup_ui.spv3_only && (!busy || (sp.state == SPV3_EXTRACT_RUNNING));
+		if (sp.state == SPV3_EXTRACT_RUNNING)
+		{
+			text_set(action, L"CANCEL");
+			action_ok = TRUE;
+		}
+		else if (spv3_ok)
+		{
+			text_set(action, L"EXTRACT");
+		}
+		else if (lp_setup_ui.plan.valid && lp_setup_ui.plan.source_is_existing)
+		{
+			text_set(action, L"LINK SPV3");
+			action_ok = TRUE;
+		}
+		else if (lp_setup_ui.plan.valid && !lp_setup_ui.plan.insufficient_space &&
+			lp_setup_ui.plan.remaining_count > 0)
+		{
+			text_set(action, L"EXTRACT");
+			action_ok = TRUE;
+		}
+		else
+		{
+			text_set(action, L"EXTRACT");
+		}
+		action->disabled = !action->visible || !action_ok;
+		action->alpha_modifier = action_ok ? 1.0f : 0.42f;
+	}
+	if (del_xbox)
+	{
+		del_xbox->visible = !busy && !lp_setup_ui.spv3_only;
+		del_xbox->disabled = !del_xbox->visible || !xbox_ok;
+		del_xbox->alpha_modifier = !del_xbox->disabled ? 1.0f : 0.42f;
+		text_set(del_xbox, lp_setup_ui.confirm_delete == 2 ? L"CONFIRM DEL" : L"DELETE XBOX");
+	}
+	if (del_spv3)
+	{
+		del_spv3->visible = !busy && !lp_setup_ui.spv3_only;
+		del_spv3->disabled = !del_spv3->visible || !spv3_ok;
+		del_spv3->alpha_modifier = !del_spv3->disabled ? 1.0f : 0.42f;
+		text_set(del_spv3, lp_setup_ui.confirm_delete == 1 ? L"CONFIRM DEL" : L"DELETE SPV3");
+	}
+	if (pick_zip)
+	{
+		pick_zip->visible = lp_setup_ui.spv3_only && !busy;
+		pick_zip->disabled = !pick_zip->visible;
+	}
+	if (pick_dir)
+	{
+		pick_dir->visible = lp_setup_ui.spv3_only && !busy;
+		pick_dir->disabled = !pick_dir->visible;
+	}
+	if (done_setup_btn)
+	{
+		done_setup_btn->visible = !lp_setup_ui.spv3_only && !busy;
+		done_setup_btn->disabled = !done_setup_btn->visible;
+		text_set(done_setup_btn, L"BACK");
+	}
+	if (done_btn)
+	{
+		done_btn->visible = lp_setup_ui.spv3_only && (sp.state != SPV3_EXTRACT_RUNNING);
+		done_btn->disabled = !done_btn->visible;
+		text_set(done_btn, L"BACK");
+	}
+
+	if (action_bar && (!action_bar->focused_child || !action_bar->focused_child->visible || action_bar->focused_child->disabled))
+	{
+		struct widget_instance *c;
+		action_bar->focused_child = NULL;
+		for (c = action_bar->child; c; c = c->next)
+		{
+			if (c->visible && !c->disabled)
+			{
+				action_bar->focused_child = c;
+				break;
+			}
+		}
+	}
+	if (button_bar && (!button_bar->focused_child || !button_bar->focused_child->visible || button_bar->focused_child->disabled))
+	{
+		if (pick_zip && pick_zip->visible && !pick_zip->disabled)
+			button_bar->focused_child = pick_zip;
+		else if (done_setup_btn && done_setup_btn->visible && !done_setup_btn->disabled)
+			button_bar->focused_child = done_setup_btn;
+		else if (done_btn && done_btn->visible && !done_btn->disabled)
+			button_bar->focused_child = done_btn;
+		else
+			button_bar->focused_child = NULL;
+	}
+	if (list && (!list->focused_child ||
+		(list->focused_child == action_bar && action_bar && !action_bar->focused_child) ||
+		(list->focused_child == button_bar && button_bar && !button_bar->focused_child)))
+	{
+		if (button_bar && button_bar->focused_child)
+			list->focused_child = button_bar;
+		else if (action_bar && action_bar->focused_child)
+			list->focused_child = action_bar;
+	}
+}
+
+static void lp_setup_text(struct widget_instance *widget)
+{
+	struct spv3_extract_progress sp;
+	struct platform_xiso_progress xp;
+	char buf[1024];
+	wchar_t wide[1024];
+	char src_short[80];
+	char dst_short[80];
+	char bar[32];
+	char spv3_dir[512];
+	char const *root = platform_data_root();
+	int xbox_ok = platform_has_xbox_maps(root);
+	int spv3_ok = platform_has_spv3_maps(root, spv3_dir, (int)sizeof(spv3_dir));
+
+	spv3_extract_poll(&sp);
+	platform_extract_xbox_iso_poll(&xp);
+	if (xp.state == 1)
+	{
+		int pct = xp.total ? (int)((xp.done * 100ULL) / xp.total) : 0;
+		lp_format_bar(bar, sizeof(bar), pct);
+		lp_shorten_path(xp.image, src_short, sizeof(src_short), 52);
+		snprintf(buf, sizeof(buf),
+			"EXTRACTING XBOX HALO MAPS (.ISO)\n"
+			"  Source:   %s\n"
+			"  Progress: %s %d%% (%llu / %llu MB)\n"
+			"  File:     %s",
+			src_short, bar, pct, xp.done >> 20, xp.total >> 20,
+			xp.current_file[0] ? xp.current_file : "-");
+	}
+	else if (sp.state == SPV3_EXTRACT_RUNNING || sp.state == SPV3_EXTRACT_ERROR)
+	{
+		int pct = sp.bytes_total ? (int)((sp.bytes_done * 100ULL) / sp.bytes_total) : 0;
+		lp_format_bar(bar, sizeof(bar), pct);
+		lp_shorten_path(sp.source_data_dir, src_short, sizeof(src_short), 52);
+		lp_shorten_path(sp.dest_spv3_dir, dst_short, sizeof(dst_short), 52);
+		snprintf(buf, sizeof(buf),
+			"SPV3 IMPORTER\n"
+			"  Source:   %s\n"
+			"  Target:   %s\n"
+			"  Progress: %s %d%% (%d/%d files, %.2f / %.2f GB)\n"
+			"  Status:   %s",
+			src_short, dst_short, bar, pct, sp.files_done, sp.files_total,
+			(double)sp.bytes_done / 1073741824.0, (double)sp.bytes_total / 1073741824.0,
+			sp.state == SPV3_EXTRACT_ERROR ? sp.error_message : sp.current_status);
+	}
+	else if (lp_setup_ui.spv3_only)
+	{
+		lp_shorten_path(root, dst_short, sizeof(dst_short), 48);
+		if (lp_setup_ui.plan.valid && lp_setup_ui.plan.source_is_existing)
+		{
+			lp_shorten_path(lp_setup_ui.plan.source_data_dir, src_short, sizeof(src_short), 48);
+			snprintf(buf, sizeof(buf),
+				"HALO SPV3: %s\n\n"
+				"SELECTED EXISTING SPV3 INSTALL:\n"
+				"  Folder: %s\n"
+				"  Maps:   %d .yelo + bitmaps/sounds/loc\n\n"
+				"Click LINK SPV3 to save paths.spv3 without copying files.\n%s",
+				spv3_ok ? "INSTALLED" : "READY TO LINK",
+				src_short, lp_setup_ui.plan.maps_count,
+				lp_setup_ui.status_note);
+		}
+		else if (lp_setup_ui.plan.valid)
+		{
+			lp_shorten_path(lp_setup_ui.plan.source_data_dir, src_short, sizeof(src_short), 48);
+			snprintf(buf, sizeof(buf),
+				"HALO SPV3: %s\n\n"
+				"SPV3 INSTALLER PLAN:\n"
+				"  Source:    %s\n"
+				"  Contents:  %d maps + %d shared + %d Bink + %d Lua\n"
+				"  Remaining: %d files (%.2f GB / %.1f GB free)\n\n%s",
+				spv3_ok ? "INSTALLED" : "READY TO EXTRACT",
+				src_short, lp_setup_ui.plan.maps_count, lp_setup_ui.plan.resources_count,
+				lp_setup_ui.plan.bink_count, lp_setup_ui.plan.lua_count,
+				lp_setup_ui.plan.remaining_count,
+				(double)lp_setup_ui.plan.remaining_bytes / 1073741824.0,
+				(double)lp_setup_ui.plan.disk_free_bytes / 1073741824.0,
+				lp_setup_ui.status_note);
+		}
+		else
+		{
+			lp_shorten_path(spv3_ok ? spv3_dir : "-", src_short, sizeof(src_short), 48);
+			snprintf(buf, sizeof(buf),
+				"HALO SPV3: %s (%s)\n\n"
+				"Pick your SPV3 .ZIP archive, unpacked SPV3 installer folder,\n"
+				"or an already-installed SPV3 directory.\n\n"
+				"EXTRACT unlocks once a valid SPV3 source is selected.\n%s",
+				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short,
+				lp_setup_ui.plan.error_message[0] ? lp_setup_ui.plan.error_message : lp_setup_ui.status_note);
+		}
+	}
+	else
+	{
+		lp_shorten_path(root, dst_short, sizeof(dst_short), 48);
+		lp_shorten_path(spv3_ok ? spv3_dir : "-", src_short, sizeof(src_short), 48);
+		snprintf(buf, sizeof(buf),
+			"DATA ROOT: %s\n"
+			"ORIGINAL XBOX: %s   |   CONTENT EVOLVED: %s\n"
+			"HALO SPV3: %s (%s)\n\n"
+			"Use DELETE XBOX / DELETE SPV3 below to remove or unlink installs,\n"
+			"or click BACK to return to the Launchpad.\n%s",
+			dst_short,
+			xbox_ok ? "READY" : "NOT INSTALLED",
+			xbox_ok ? "READY" : "NOT INSTALLED",
+			spv3_ok ? "READY" : "NOT INSTALLED", src_short,
+			lp_setup_ui.plan.error_message[0] ? lp_setup_ui.plan.error_message : lp_setup_ui.status_note);
+	}
+	mods_wide_text(buf, wide, NUMBEROF(wide));
+	text_set_length(widget, wide, NUMBEROF(wide));
+}
+
 /* ---------- public code */
 
 boolean pc_menu_event_function_invoke(
@@ -29420,6 +30632,10 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "join controller to mp game"))
 		{
 			return multiplayer_host(widget, event, controller, widget_deleted);
+		}
+		else if (!strcmp(name, "port spv3 coop mp"))
+		{
+			return spv3_coop_mp_open(widget, event, controller, widget_deleted);
 		}
 		else if (!strcmp(name, "mp level list initialize"))
 		{
@@ -30067,6 +31283,8 @@ boolean pc_menu_event_function_invoke(
 		{
 			if (map_kind_mcc(level_list.kind) && mcc_solo_folder_choose(widget))
 				return FALSE;
+			if (map_kind_yelo(level_list.kind) && yelo_solo_folder_choose(widget))
+				return FALSE;
 			return level_choose(widget, controller);
 		}
 		else if (!strcmp(name, "port mcc solo folder back"))
@@ -30300,6 +31518,66 @@ boolean pc_menu_event_function_invoke(
 			ui_widget_port_go_back(widget);
 			*widget_deleted = TRUE;
 		}
+		else if (!strcmp(name, "port launchpad xbox"))
+		{
+			ui_play_audio_feedback_sound(SOUND_FORWARD);
+			launchpad_select_title(_launchpad_title_xbox);
+		}
+		else if (!strcmp(name, "port launchpad opence"))
+		{
+			ui_play_audio_feedback_sound(SOUND_FORWARD);
+			launchpad_select_title(_launchpad_title_opence);
+		}
+		else if (!strcmp(name, "port launchpad spv3"))
+		{
+			if (platform_has_spv3_maps(platform_data_root(), NULL, 0))
+			{
+				ui_play_audio_feedback_sound(SOUND_FORWARD);
+				launchpad_select_title(_launchpad_title_spv3);
+			}
+			else
+			{
+				lp_setup_ui.open_as_spv3_only = TRUE;
+				return ui_widget_port_open(widget, "pc\\main_menu\\setup\\screen", widget_deleted);
+			}
+		}
+		else if (!strcmp(name, "port return to launchpad"))
+		{
+			ui_play_audio_feedback_sound(SOUND_BACK);
+			launchpad_return_to_screen();
+		}
+		else if (!strcmp(name, "port setup open"))
+		{
+			return lp_setup_open();
+		}
+		else if (!strcmp(name, "port setup pick xiso"))
+		{
+			return lp_setup_pick_xiso();
+		}
+		else if (!strcmp(name, "port setup pick spv3 zip"))
+		{
+			return lp_setup_pick_spv3_zip();
+		}
+		else if (!strcmp(name, "port setup pick spv3 folder"))
+		{
+			return lp_setup_pick_spv3_folder();
+		}
+		else if (!strcmp(name, "port setup start"))
+		{
+			return lp_setup_start();
+		}
+		else if (!strcmp(name, "port setup delete spv3"))
+		{
+			return lp_setup_delete_spv3();
+		}
+		else if (!strcmp(name, "port setup delete xbox"))
+		{
+			return lp_setup_delete_xbox();
+		}
+		else if (!strcmp(name, "port setup back"))
+		{
+			return lp_setup_back(widget, widget_deleted);
+		}
 		return TRUE;
 	}
 }
@@ -30524,6 +31802,12 @@ void pc_menu_game_data_function_invoke(
 		playlist_edit_description(widget);
 	else if (!strcmp(name, "mp type screen update"))
 		mp_type_screen_update(widget);
+	else if (!strcmp(name, "port launchpad update"))
+		launchpad_ui_update(widget);
+	else if (!strcmp(name, "port setup update"))
+		lp_setup_update(widget);
+	else if (!strcmp(name, "port setup text"))
+		lp_setup_text(widget);
 }
 
 /* port: a Custom Edition map's own New Game screen names Halo PC's functions

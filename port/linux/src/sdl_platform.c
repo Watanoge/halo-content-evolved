@@ -12,7 +12,10 @@ and the debug keyboard that the game's console reads.
 #include "platform.h"
 #include "sdl_platform.h"
 #include "gl.h"
+#include "launchpad_bridge.h"
 #include "port_config.h"
+#include "posix.h"
+#include "spv3_extractor.h"
 #include "p2p.h"
 #include "port_mods.h"
 #include "server_mode.h"
@@ -146,7 +149,28 @@ extern const unsigned long platform_menu_cursor_size;
 #endif
 
 #if !defined(HALO_ANDROID) && !defined(HALO_WEB)
-static BOOL data_find_image(const char *directory, char *path, int size);
+/* a disc image (.iso, .xiso) in the folder, its path in `path` (for the
+loading pictures the maps folder lacks: data_check_maps) */
+static BOOL data_find_image(const char *directory, char *path, int size)
+{
+	static const char *const patterns[] = { "*.iso", "*.xiso" };
+	int pattern;
+
+	for (pattern = 0; pattern < (int)(sizeof(patterns) / sizeof(patterns[0])); pattern++)
+	{
+		int count = 0;
+		char **files = SDL_GlobDirectory(directory, patterns[pattern], SDL_GLOB_CASEINSENSITIVE, &count);
+
+		if (files && count > 0)
+		{
+			snprintf(path, (size_t)size, "%s/%s", directory, files[0]);
+			SDL_free(files);
+			return TRUE;
+		}
+		SDL_free(files);
+	}
+	return FALSE;
+}
 
 /* the maps folder checked to hold the Xbox maps (platform_maps_folder_check).
 When it holds Halo PC's instead, or no ui.map, the player is told where each
@@ -340,127 +364,199 @@ BOOL platform_sdl_initialize(void)
 	return TRUE;
 }
 
-#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
-/* ---------- first start without game data (xbox_files.c; the web page
-imports it itself) */
+static volatile int lp_return_requested = 0;
 
-struct data_extraction
+void launchpad_request_return(void)
 {
-	pthread_mutex_t lock;
-	char image[1024];
-	char destination[1024];
-	char file[256];
-	unsigned long long done;
-	unsigned long long total;
-	BOOL finished;
-	BOOL succeeded;
-	char error[512];
-};
-
-static void data_extraction_progress(void *context, const char *file, unsigned long long done,
-	unsigned long long total)
-{
-	struct data_extraction *extraction = context;
-
-	pthread_mutex_lock(&extraction->lock);
-	snprintf(extraction->file, sizeof(extraction->file), "%s", file);
-	extraction->done = done;
-	extraction->total = total;
-	pthread_mutex_unlock(&extraction->lock);
+	lp_return_requested = 1;
 }
 
-static void *data_extraction_thread(void *context)
+int launchpad_consume_return_request(void)
 {
-	struct data_extraction *extraction = context;
-	BOOL succeeded = xiso_extract_maps(extraction->image, extraction->destination, data_extraction_progress,
-		extraction, extraction->error, sizeof(extraction->error)) != 0;
-
-	pthread_mutex_lock(&extraction->lock);
-	extraction->succeeded = succeeded;
-	extraction->finished = TRUE;
-	pthread_mutex_unlock(&extraction->lock);
-	return NULL;
+	if (!lp_return_requested)
+		return 0;
+	lp_return_requested = 0;
+	return 1;
 }
 
-/* copies the maps, showing how far it has got; closing the window quits */
-static BOOL data_extract(const char *image, const char *destination, char *error, int error_size)
+static int file_exists_nonempty_lp(const char *path)
 {
-	static struct data_extraction extraction;
-	SDL_Window *window;
-	SDL_Renderer *renderer = NULL;
-	pthread_t thread;
-	BOOL finished = FALSE;
+	struct posix_file_information info;
+	unsigned long long sz;
 
-	memset(&extraction, 0, sizeof(extraction));
-	pthread_mutex_init(&extraction.lock, NULL);
-	snprintf(extraction.image, sizeof(extraction.image), "%s", image);
-	snprintf(extraction.destination, sizeof(extraction.destination), "%s", destination);
-	if (pthread_create(&thread, NULL, data_extraction_thread, &extraction) != 0)
-	{
-		snprintf(error, (size_t)error_size, "Could not start the extraction.");
-		return FALSE;
-	}
-	/* (waited for through extraction.finished; the Windows port's threads
-	cannot be joined) */
-	pthread_detach(thread);
-	window = SDL_CreateWindow("Halo", 640, 150, 0);
-	if (window)
-	{
-		renderer = SDL_CreateRenderer(window, NULL);
-		if (renderer)
-			SDL_SetRenderVSync(renderer, 1);
-	}
-	while (!finished)
-	{
-		SDL_Event event;
-		char file[256];
-		unsigned long long done, total;
+	if (!path || !path[0])
+		return 0;
+	if (posix_stat(path, &info) != 0 || (info.flags & _posix_file_is_directory))
+		return 0;
+	sz = ((unsigned long long)info.size_high << 32) | (unsigned long long)info.size_low;
+	return sz > 0ULL;
+}
 
-		while (SDL_PollEvent(&event))
+int platform_has_xbox_maps(const char *data_root)
+{
+	char maps_dir[512];
+	char ui_map[512];
+
+	if (!data_root || !data_root[0])
+		return 0;
+	if (!posix_find_entry_case_insensitive(data_root, "maps", maps_dir, sizeof(maps_dir)))
+		return 0;
+	snprintf(ui_map, sizeof(ui_map), "%s/maps/ui.map", data_root);
+	if (file_exists_nonempty_lp(ui_map))
+		return 1;
+	(void)maps_dir;
+	return 0;
+}
+
+static int spv3_dir_valid_lp(const char *dir)
+{
+	char yelo[512];
+	char bmp[512];
+	char snd[512];
+	char loc[512];
+	const char *root = dir;
+	char with_maps[512];
+
+	if (!root || !root[0])
+		return 0;
+	snprintf(yelo, sizeof(yelo), "%s/ui.yelo", root);
+	if (!file_exists_nonempty_lp(yelo))
+	{
+		snprintf(with_maps, sizeof(with_maps), "%s/maps", root);
+		snprintf(yelo, sizeof(yelo), "%s/ui.yelo", with_maps);
+		if (!file_exists_nonempty_lp(yelo))
+			return 0;
+		root = with_maps;
+	}
+	snprintf(bmp, sizeof(bmp), "%s/bitmaps.map", root);
+	snprintf(snd, sizeof(snd), "%s/sounds.map", root);
+	snprintf(loc, sizeof(loc), "%s/loc.map", root);
+	return file_exists_nonempty_lp(bmp) && file_exists_nonempty_lp(snd) && file_exists_nonempty_lp(loc);
+}
+
+int platform_has_spv3_maps(const char *data_root, char *resolved_dir, int cap)
+{
+	const char *cfg = config_string("paths.spv3");
+	char candidate[512];
+
+	if (resolved_dir && cap > 0)
+		resolved_dir[0] = '\0';
+	if (cfg && cfg[0])
+	{
+		if (spv3_dir_valid_lp(cfg))
 		{
-			if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+			if (resolved_dir && cap > 0)
 			{
-				platform_log("extraction cancelled");
-				exit(EXIT_SUCCESS);
+				snprintf(candidate, sizeof(candidate), "%s/ui.yelo", cfg);
+				if (file_exists_nonempty_lp(candidate))
+					snprintf(resolved_dir, (size_t)cap, "%s", cfg);
+				else
+					snprintf(resolved_dir, (size_t)cap, "%s/maps", cfg);
 			}
+			return 1;
 		}
-		pthread_mutex_lock(&extraction.lock);
-		finished = extraction.finished;
-		snprintf(file, sizeof(file), "%s", extraction.file);
-		done = extraction.done;
-		total = extraction.total;
-		pthread_mutex_unlock(&extraction.lock);
-		if (renderer)
-		{
-			char line[320];
-			SDL_FRect bar = { 20.0f, 100.0f, 600.0f, 24.0f };
-			float fraction = total ? (float)((double)done / (double)total) : 0.0f;
-
-			SDL_SetRenderDrawColor(renderer, 12, 16, 20, 255);
-			SDL_RenderClear(renderer);
-			SDL_SetRenderDrawColor(renderer, 230, 230, 230, 255);
-			SDL_SetRenderScale(renderer, 2.0f, 2.0f);
-			SDL_RenderDebugText(renderer, 10.0f, 10.0f, "Extracting the maps folder...");
-			SDL_SetRenderScale(renderer, 1.0f, 1.0f);
-			snprintf(line, sizeof(line), "%s  (%llu of %llu MB)", file, done >> 20, total >> 20);
-			SDL_RenderDebugText(renderer, 20.0f, 70.0f, line);
-			SDL_SetRenderDrawColor(renderer, 60, 66, 72, 255);
-			SDL_RenderFillRect(renderer, &bar);
-			bar.w *= fraction;
-			SDL_SetRenderDrawColor(renderer, 90, 160, 90, 255);
-			SDL_RenderFillRect(renderer, &bar);
-			SDL_RenderPresent(renderer);
-		}
-		SDL_Delay(16);
 	}
-	if (renderer)
-		SDL_DestroyRenderer(renderer);
-	if (window)
-		SDL_DestroyWindow(window);
-	if (!extraction.succeeded)
-		snprintf(error, (size_t)error_size, "%s", extraction.error);
-	return extraction.succeeded;
+	if (data_root && data_root[0])
+	{
+		snprintf(candidate, sizeof(candidate), "%s/spv3_maps", data_root);
+		if (spv3_dir_valid_lp(candidate))
+		{
+			if (resolved_dir && cap > 0)
+				snprintf(resolved_dir, (size_t)cap, "%s", candidate);
+			return 1;
+		}
+	}
+	return 0;
 }
+
+static int lp_paths_equal_ci(const char *a, const char *b)
+{
+	if (!a || !b)
+		return 0;
+	for (;;)
+	{
+		char ca = *a++;
+		char cb = *b++;
+		if (ca == '\\') ca = '/';
+		if (cb == '\\') cb = '/';
+		while (ca == '/' && *a && (*a == '/' || *a == '\\')) a++;
+		while (cb == '/' && *b && (*b == '/' || *b == '\\')) b++;
+		if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
+		if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
+		if (ca != cb)
+			return 0;
+		if (!ca)
+			return 1;
+	}
+}
+
+int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_cap)
+{
+	const char *cfg = config_string("paths.spv3");
+	char local_spv3[512];
+	char found_entry[512];
+
+	if (note_out && note_cap > 0)
+		note_out[0] = '\0';
+	snprintf(local_spv3, sizeof(local_spv3), "%s/spv3_maps", data_root ? data_root : "");
+	if (cfg && cfg[0] && !lp_paths_equal_ci(cfg, local_spv3))
+	{
+		config_write("paths.spv3", "");
+		if (note_out && note_cap > 0)
+			snprintf(note_out, (size_t)note_cap, "Unlinked external SPV3 folder (files kept on disk).");
+		return 1;
+	}
+	if (data_root && data_root[0] &&
+		posix_find_entry_case_insensitive(data_root, "spv3_maps", found_entry, sizeof(found_entry)))
+	{
+		snprintf(local_spv3, sizeof(local_spv3), "%s/%s", data_root, found_entry);
+		if (!SDL_RemovePath(local_spv3))
+		{
+			if (note_out && note_cap > 0)
+				snprintf(note_out, (size_t)note_cap, "Could not delete spv3_maps/ (close active SPV3 maps first).");
+			return 0;
+		}
+		if (cfg && cfg[0])
+			config_write("paths.spv3", "");
+		if (note_out && note_cap > 0)
+			snprintf(note_out, (size_t)note_cap, "Deleted extracted spv3_maps/ folder.");
+		return 1;
+	}
+	if (cfg && cfg[0])
+	{
+		config_write("paths.spv3", "");
+		if (note_out && note_cap > 0)
+			snprintf(note_out, (size_t)note_cap, "Cleared stale SPV3 link.");
+		return 1;
+	}
+	return 0;
+}
+
+int platform_delete_xbox_maps(const char *data_root, char *note_out, int note_cap)
+{
+	char found_entry[512];
+	char maps_path[512];
+
+	if (note_out && note_cap > 0)
+		note_out[0] = '\0';
+	if (!data_root || !data_root[0])
+		return 0;
+	if (!posix_find_entry_case_insensitive(data_root, "maps", found_entry, sizeof(found_entry)))
+		return 0;
+	snprintf(maps_path, sizeof(maps_path), "%s/%s", data_root, found_entry);
+	if (!SDL_RemovePath(maps_path))
+	{
+		if (note_out && note_cap > 0)
+			snprintf(note_out, (size_t)note_cap, "Could not delete maps/ while Xbox maps are open in-game.");
+		return 0;
+	}
+	if (note_out && note_cap > 0)
+		snprintf(note_out, (size_t)note_cap, "Deleted extracted Xbox maps/ folder.");
+	return 1;
+}
+
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
+/* ---------- first start without game data & native file pickers (xbox_files.c) */
 
 struct data_image_choice
 {
@@ -477,8 +573,6 @@ static void SDLCALL data_image_chosen(void *userdata, const char * const *files,
 	(void)filter;
 	if (!files)
 	{
-		/* no dialog could be shown (SDL needs the desktop portal through
-		libdbus, or zenity) */
 		choice->failed = TRUE;
 		snprintf(choice->error, sizeof(choice->error), "%s",
 			*SDL_GetError() ? SDL_GetError() : "no desktop portal or zenity");
@@ -490,68 +584,156 @@ static void SDLCALL data_image_chosen(void *userdata, const char * const *files,
 	SDL_SetAtomicInt(&choice->done, 1);
 }
 
-/* a disc image in the folder the maps are extracted to (next to the
-executable), for systems where no file dialog can be shown */
-static BOOL data_find_image(const char *directory, char *path, int size)
+int platform_pick_file(const char *filter_name, const char *filter_ext,
+	const char *default_dir, char *out_path, unsigned long out_cap)
 {
-	static const char *const patterns[] = { "*.iso", "*.xiso" };
-	int pattern;
-
-	for (pattern = 0; pattern < (int)(sizeof(patterns) / sizeof(patterns[0])); pattern++)
-	{
-		int count = 0;
-		char **files = SDL_GlobDirectory(directory, patterns[pattern], SDL_GLOB_CASEINSENSITIVE, &count);
-
-		if (files && count > 0)
-		{
-			snprintf(path, (size_t)size, "%s/%s", directory, files[0]);
-			SDL_free(files);
-			return TRUE;
-		}
-		SDL_free(files);
-	}
-	return FALSE;
-}
-
-/* the disc image the player picks; FALSE if they pick none, with *failed
-set (and error written) when no dialog could be shown */
-static BOOL data_choose_image(char *path, int size, BOOL *failed, char *error, int error_size)
-{
-	static const SDL_DialogFileFilter filters[] =
-	{
-		{ "Xbox disc images", "iso;xiso" },
-		{ "All files", "*" },
-	};
+	SDL_DialogFileFilter filters[2];
 	static struct data_image_choice choice;
 
+	if (!out_path || !out_cap)
+		return 0;
+	out_path[0] = '\0';
+	filters[0].name = (filter_name && filter_name[0]) ? filter_name : "Files";
+	filters[0].pattern = (filter_ext && filter_ext[0]) ? filter_ext : "*";
+	filters[1].name = "All files";
+	filters[1].pattern = "*";
+
 	memset(&choice, 0, sizeof(choice));
-	SDL_ShowOpenFileDialog(data_image_chosen, &choice, NULL, filters, 2, NULL, false);
-	/* the dialog answers through events (and on some systems another
-	thread) */
+	SDL_ShowOpenFileDialog(data_image_chosen, &choice, platform_window,
+		filters, 2, (default_dir && default_dir[0]) ? default_dir : NULL, false);
 	while (!SDL_GetAtomicInt(&choice.done))
 	{
 		SDL_PumpEvents();
-		SDL_Delay(50);
+		SDL_Delay(25);
 	}
-	*failed = choice.failed;
-	if (choice.failed)
-		snprintf(error, (size_t)error_size, "%s", choice.error);
 	if (!choice.path[0])
-		return FALSE;
-	snprintf(path, (size_t)size, "%s", choice.path);
-	return TRUE;
+		return 0;
+	snprintf(out_path, (size_t)out_cap, "%s", choice.path);
+	return 1;
+}
+
+int platform_pick_folder(const char *default_dir, char *out_path, unsigned long out_cap)
+{
+	static struct data_image_choice choice;
+
+	if (!out_path || !out_cap)
+		return 0;
+	out_path[0] = '\0';
+	memset(&choice, 0, sizeof(choice));
+	SDL_ShowOpenFolderDialog(data_image_chosen, &choice, platform_window,
+		(default_dir && default_dir[0]) ? default_dir : NULL, false);
+	while (!SDL_GetAtomicInt(&choice.done))
+	{
+		SDL_PumpEvents();
+		SDL_Delay(25);
+	}
+	if (!choice.path[0])
+		return 0;
+	snprintf(out_path, (size_t)out_cap, "%s", choice.path);
+	return 1;
+}
+
+static struct
+{
+	pthread_mutex_t lock;
+	int thread_running;
+	struct platform_xiso_progress progress;
+} xiso_job = { PTHREAD_MUTEX_INITIALIZER };
+
+static void lp_xiso_progress_cb(void *context, const char *file, unsigned long long done,
+	unsigned long long total)
+{
+	(void)context;
+	pthread_mutex_lock(&xiso_job.lock);
+	snprintf(xiso_job.progress.current_file, sizeof(xiso_job.progress.current_file), "%s",
+		file ? file : "");
+	xiso_job.progress.done = done;
+	xiso_job.progress.total = total;
+	pthread_mutex_unlock(&xiso_job.lock);
+}
+
+static void *lp_xiso_worker(void *context)
+{
+	char image[512];
+	char dest[512];
+	char error[256] = "";
+	int ok;
+
+	(void)context;
+	pthread_mutex_lock(&xiso_job.lock);
+	snprintf(image, sizeof(image), "%s", xiso_job.progress.image);
+	snprintf(dest, sizeof(dest), "%s", xiso_job.progress.destination);
+	pthread_mutex_unlock(&xiso_job.lock);
+
+	ok = xiso_extract_maps(image, dest, lp_xiso_progress_cb, NULL, error, sizeof(error));
+
+	pthread_mutex_lock(&xiso_job.lock);
+	xiso_job.thread_running = 0;
+	if (ok)
+	{
+		xiso_job.progress.state = 2;
+	}
+	else
+	{
+		xiso_job.progress.state = 3;
+		snprintf(xiso_job.progress.error, sizeof(xiso_job.progress.error), "%s",
+			error[0] ? error : "Xbox .iso extraction failed");
+	}
+	pthread_mutex_unlock(&xiso_job.lock);
+	return NULL;
+}
+
+int platform_extract_xbox_iso_start(const char *iso_path, const char *destination)
+{
+	pthread_t thread;
+
+	if (!iso_path || !iso_path[0] || !destination || !destination[0])
+		return 0;
+	pthread_mutex_lock(&xiso_job.lock);
+	if (xiso_job.thread_running || xiso_job.progress.state == 1)
+	{
+		pthread_mutex_unlock(&xiso_job.lock);
+		return 0;
+	}
+	memset(&xiso_job.progress, 0, sizeof(xiso_job.progress));
+	xiso_job.progress.state = 1;
+	snprintf(xiso_job.progress.image, sizeof(xiso_job.progress.image), "%s", iso_path);
+	snprintf(xiso_job.progress.destination, sizeof(xiso_job.progress.destination), "%s", destination);
+	xiso_job.thread_running = 1;
+	if (pthread_create(&thread, NULL, lp_xiso_worker, NULL) != 0)
+	{
+		xiso_job.thread_running = 0;
+		xiso_job.progress.state = 3;
+		snprintf(xiso_job.progress.error, sizeof(xiso_job.progress.error),
+			"Could not start extraction thread");
+		pthread_mutex_unlock(&xiso_job.lock);
+		return 0;
+	}
+	pthread_detach(thread);
+	pthread_mutex_unlock(&xiso_job.lock);
+	return 1;
+}
+
+void platform_extract_xbox_iso_poll(struct platform_xiso_progress *out)
+{
+	if (!out)
+		return;
+	pthread_mutex_lock(&xiso_job.lock);
+	*out = xiso_job.progress;
+	pthread_mutex_unlock(&xiso_job.lock);
+}
+
+void platform_extract_xbox_iso_reset(void)
+{
+	pthread_mutex_lock(&xiso_job.lock);
+	if (!xiso_job.thread_running)
+		memset(&xiso_job.progress, 0, sizeof(xiso_job.progress));
+	pthread_mutex_unlock(&xiso_job.lock);
 }
 
 BOOL platform_offer_game_data(const char *destination)
 {
-	static const SDL_MessageBoxButtonData buttons[] =
-	{
-		{ SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Yes" },
-		{ SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "No" },
-	};
-	char message[2600];
-	char found[1024];
-	BOOL image_found;
+	int chosen = 0;
 
 	/* not for runs nobody is watching */
 	if (config_boolean("debug.hidden_window") || config_real("debug.exit_after") > 0.0 ||
@@ -559,69 +741,48 @@ BOOL platform_offer_game_data(const char *destination)
 	{
 		return FALSE;
 	}
-	image_found = data_find_image(destination, found, sizeof(found));
-	if (image_found)
+	if (!launchpad_pre_run(destination, &chosen))
 	{
-		snprintf(message, sizeof(message),
-			"Halo's game data (its maps folder) was not found.\n\n"
-			"Extract the maps folder from the Xbox disc image %s? "
-			"It is copied to %s/maps (about 2 GB).\n\n"
-			"(Or put the maps folder there yourself, or set paths.data in config.toml.)",
-			found, destination);
+		platform_log("launchpad closed before game data setup: quitting");
+		exit(EXIT_SUCCESS);
 	}
-	else
-	{
-		snprintf(message, sizeof(message),
-			"Halo's game data (its maps folder) was not found.\n\n"
-			"Extract the maps folder from an Xbox disc image (.iso) of Halo: Combat Evolved? "
-			"It is copied to %s/maps (about 2 GB).\n\n"
-			"(Or put the maps folder there yourself, or set paths.data in config.toml.)",
-			destination);
-	}
-	for (;;)
-	{
-		SDL_MessageBoxData question = { SDL_MESSAGEBOX_INFORMATION, NULL, "Halo", message, 2, buttons, NULL };
-		char image[1024];
-		char error[512];
-		int answer = 0;
-		BOOL failed = FALSE;
+	return TRUE;
+}
+#else
+int platform_pick_file(const char *filter_name, const char *filter_ext,
+	const char *default_dir, char *out_path, unsigned long out_cap)
+{
+	(void)filter_name;
+	(void)filter_ext;
+	(void)default_dir;
+	if (out_path && out_cap)
+		out_path[0] = '\0';
+	return 0;
+}
 
-		if (!SDL_ShowMessageBox(&question, &answer) || answer != 1)
-		{
-			platform_log("no game data: quitting");
-			exit(EXIT_SUCCESS);
-		}
-		if (image_found)
-		{
-			snprintf(image, sizeof(image), "%s", found);
-		}
-		else if (!data_choose_image(image, sizeof(image), &failed, error, sizeof(error)))
-		{
-			char explanation[1400];
+int platform_pick_folder(const char *default_dir, char *out_path, unsigned long out_cap)
+{
+	(void)default_dir;
+	if (out_path && out_cap)
+		out_path[0] = '\0';
+	return 0;
+}
 
-			/* no image picked: ask again */
-			if (!failed)
-				continue;
-			/* no dialog could be shown */
-			platform_log("no file dialog: %s", error);
-			snprintf(explanation, sizeof(explanation),
-				"No file dialog could be shown (%s).\n\n"
-				"Put the disc image (.iso) in %s and start Halo again, "
-				"or install zenity.",
-				error, destination);
-			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo", explanation, NULL);
-			exit(EXIT_SUCCESS);
-		}
-		platform_log("extracting the maps folder from %s to %s", image, destination);
-		if (data_extract(image, destination, error, sizeof(error)))
-		{
-			platform_log("extracted the maps folder");
-			return TRUE;
-		}
-		platform_log("extraction failed: %s", error);
-		image_found = FALSE;
-		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo", error, NULL);
-	}
+int platform_extract_xbox_iso_start(const char *iso_path, const char *destination)
+{
+	(void)iso_path;
+	(void)destination;
+	return 0;
+}
+
+void platform_extract_xbox_iso_poll(struct platform_xiso_progress *out)
+{
+	if (out)
+		memset(out, 0, sizeof(*out));
+}
+
+void platform_extract_xbox_iso_reset(void)
+{
 }
 #endif
 
@@ -2560,6 +2721,12 @@ void platform_pump_events(void)
 				platform_window_set_fullscreen(!platform_window_fullscreen());
 			}
 #endif
+			/* F9 returns to Launchpad anytime (client mode) */
+			if (event.key.down && !event.key.repeat && event.key.scancode == SDL_SCANCODE_F9 &&
+				!halo_server_mode())
+			{
+				launchpad_request_return();
+			}
 			break;
 		case SDL_EVENT_MOUSE_MOTION:
 #ifndef HALO_ANDROID

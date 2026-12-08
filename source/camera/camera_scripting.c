@@ -51,6 +51,8 @@ symbols in this file:
 #include "scenario/scenario_definitions.h"
 #include "tag_files/tag_groups.h"
 #include "custom_campaigns.h" /* port: port/linux/game/custom_campaigns.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
+#include <string.h>
 
 /* ---------- constants */
 
@@ -289,6 +291,8 @@ void scripted_camera_set(
 		&global_scenario_get()->cutscene_camera_points,
 		camera_point_index,
 		struct scenario_cutscene_camera_point);
+	if (spv3_coop_suppress_dead_camera() && strstr(camera_point->name, "dead_biped") != NULL)
+		return;
 	camera_time = (short)transition_time / TICKS_PER_SECOND;
 	/* port: a custom campaign's scripted cameras, logged while they are new
 	to the port (port/linux/game/custom_campaigns.c) */
@@ -315,7 +319,7 @@ void scripted_camera_set(
 		&camera_script_globals.up,
 		&camera_point->orientation);
 	if (camera_point->field_of_view != 0.f)
-		camera_script_globals.field_of_view = camera_point->field_of_view;
+		camera_script_globals.field_of_view = PIN(camera_point->field_of_view, 0.001f, _pi / 2.f);
 	else
 		camera_script_globals.field_of_view = 1.22173047f;
 	camera_script_globals.relative_object_index = relative_object_index;
@@ -350,7 +354,7 @@ void scripted_camera_set_camera_point_relative(
 	camera_script_globals.forward = *forward;
 	camera_script_globals.up = *up;
 	if (field_of_view != 0.f)
-		camera_script_globals.field_of_view = field_of_view;
+		camera_script_globals.field_of_view = PIN(field_of_view, 0.001f, _pi / 2.f);
 	else
 		camera_script_globals.field_of_view = 1.22173047f;
 	camera_script_globals.timer =
@@ -437,7 +441,7 @@ void scripted_camera_update(
 		result->timer = speed != 0.f
 			? camera_script_globals.timer / speed
 			: 0.f;
-		result->field_of_view = camera_script_globals.field_of_view;
+		result->field_of_view = PIN(camera_script_globals.field_of_view, 0.001f, _pi / 2.f);
 		result->forward = camera_script_globals.forward;
 		result->up = camera_script_globals.up;
 		if (camera_script_globals.relative_object_index != NONE)

@@ -360,6 +360,9 @@ static const struct config_setting config_settings[] =
 		"have no server browser, internet play or the port's settings screens.\n"
 		"Video Setup's MAIN MENU sets it, and Y (Tab) on the Xbox's main menu\n"
 		"sets \"pc\"; the menus switch at the main menu." },
+	{ "display.startup_screen", _config_string, "\"launchpad\"", "HALO_STARTUP_SCREEN", _environment_value, _platform_all,
+		"Initial frontend: \"launchpad\" (title selector), \"xbox\" (Original Xbox\n"
+		"menus), \"opence\" (Content Evolved PC menus), or \"spv3\" (SPV3 UI)." },
 	{ "display.menu_language", _config_string, "\"maps\"", "HALO_MENU_LANGUAGE", _environment_value, _platform_all,
 		"The PC menus' language: \"maps\" for the language of the Custom Edition\n"
 		"whose loc.map is in custom_maps (as that edition shows them; English\n"
@@ -1397,6 +1400,8 @@ static const struct config_setting config_settings[] =
 		"every map. A downloaded map's scripts may not change the player's\n"
 		"settings or other players' games (debug.txt names what they were\n"
 		"refused)." },
+	{ "game.lua_scripts", _config_boolean, "true", "HALO_LUA_SCRIPTS", _environment_value, _platform_all,
+		"Run sandboxed Chimera/Content Evolved Lua scripts for maps and mods." },
 
 	{ "game.maps.path", _config_string, "\"\"", "HALO_MAPS_PATH", _environment_value, _platform_all,
 		"The folder the game's maps are read from; empty for the maps folder in\n"
@@ -1437,11 +1442,22 @@ static const struct config_setting config_settings[] =
 	{ "paths.custom_maps", _config_string, "\"\"", "HALO_CUSTOM_MAPS_ROOT", _environment_value, _platform_desktop,
 		"The custom_maps folder (Custom Edition maps, and their bitmaps.map,\n"
 		"sounds.map and loc.map); empty for the one in the data folder." },
+	{ "paths.yelo_maps", _config_string, "\"\"", "HALO_YELO_MAPS_ROOT", _environment_value, _platform_desktop,
+		"The yelo_maps folder (OpenSauce .yelo maps); empty for the one in\n"
+		"the data folder." },
 	{ "paths.steam", _config_string, "\"\"", "HALO_STEAM_ROOT", _environment_value, _platform_desktop,
 		"A Steam folder (or Steam library) to check first for subscribed Halo CE\n"
 		"Workshop items. Empty uses automatic discovery: Windows registry, Linux\n"
 		"Steam/XDG hints, usual folders and their libraries. Windows paths use single\n"
 		"quotes: 'D:\\Steam'." },
+	{ "paths.spv3", _config_string, "\"\"", "HALO_SPV3_PATH", _environment_value, _platform_all,
+		"Folder holding SPV3 .yelo maps and bitmaps.map/sounds.map/loc.map\n"
+		"(an extracted spv3_maps/ library or an existing SPV3 install); empty\n"
+		"looks in spv3_maps next to the data root." },
+	{ "spv3.firefight_lives", _config_integer, "10", "HALO_SPV3_FIREFIGHT_LIVES", _environment_value, _platform_all,
+		"Shared team lives pool in SPV3 Firefight co-op (0 = unlimited)." },
+	{ "paths.lua_scripts", _config_string, "\"\"", "HALO_LUA_SCRIPTS_PATH", _environment_value, _platform_desktop,
+		"Optional folder holding Lua scripts (scripts/global, scripts/map)." },
 	{ "game.mcc_campaigns", _config_boolean, "true", "HALO_MCC_CAMPAIGNS", _environment_value, _platform_all,
 		"Use explicit MCC campaign manifests for mission discovery, ordering and\n"
 		"progression. Reopen the map list after changing this." },
@@ -2742,6 +2758,41 @@ static const struct config_setting config_settings[] =
 		"Sample every game thread this many times a second into profile.bin\n"
 		"(port/android/host/host_debug.c); 0 off." },
 #endif
+	{ "spv3.post_processing", _config_boolean, "true", "HALO_SPV3_POST_PROCESSING", _environment_value, _platform_all,
+		"Enable SPV3 full-screen GLSL post-processing effects (Bloom, MXAO,\n"
+		"DoF, Motion Blur, Lens Flare/Dirt, Visor, Sharpening, Colorblind)." },
+	{ "spv3.bloom", _config_boolean, "true", "HALO_SPV3_BLOOM", _environment_value, _platform_all,
+		"SPV3 bloom glow on bright emissives and highlights." },
+	{ "spv3.mxao", _config_string, "\"low\"", "HALO_SPV3_MXAO", _environment_value, _platform_all,
+		"SPV3 screen-space ambient occlusion: \"off\", \"low\" or \"high\"." },
+	{ "spv3.dof", _config_string, "\"off\"", "HALO_SPV3_DOF", _environment_value, _platform_all,
+		"SPV3 depth of field blur: \"off\", \"low\" or \"high\"." },
+	{ "spv3.motion_blur", _config_string, "\"off\"", "HALO_SPV3_MOTION_BLUR", _environment_value, _platform_all,
+		"SPV3 camera motion blur: \"off\", \"low\", \"mid\" or \"high\"." },
+	{ "spv3.lens_flare", _config_boolean, "true", "HALO_SPV3_LENS_FLARE", _environment_value, _platform_all,
+		"SPV3 procedural anamorphic/ghost lens flare from bright highlights." },
+	{ "spv3.lens_dirt", _config_boolean, "true", "HALO_SPV3_LENS_DIRT", _environment_value, _platform_all,
+		"SPV3 visor/lens dirt illuminated by bright blooms." },
+	{ "spv3.visor", _config_boolean, "true", "HALO_SPV3_VISOR", _environment_value, _platform_all,
+		"SPV3 HudV5 curved visor frame vignette overlay." },
+	{ "spv3.film_grain", _config_boolean, "false", "HALO_SPV3_FILM_GRAIN", _environment_value, _platform_all,
+		"SPV3 subtle cinema film grain overlay." },
+	{ "spv3.sharpening", _config_boolean, "true", "HALO_SPV3_SHARPENING", _environment_value, _platform_all,
+		"SPV3 contrast-adaptive sharpening (CAS)." },
+	{ "spv3.colorblind", _config_string, "\"off\"", "HALO_SPV3_COLORBLIND", _environment_value, _platform_all,
+		"SPV3 colorblind accessibility filter: \"off\", \"protanopia\",\n"
+		"\"deuteranopia\" or \"tritanopia\"." },
+	{ "spv3.gamma", _config_real, "1.0", "HALO_SPV3_GAMMA", _environment_value, _platform_all,
+		"SPV3 post-process output gamma correction (0.7 to 1.5; 1.0 neutral)." },
+	{ "spv3.gbuffer", _config_boolean, "true", "HALO_SPV3_GBUFFER", _environment_value, _platform_all,
+		"Expose the depth buffer to SPV3 depth-aware effects (MXAO, DoF,\n"
+		"Motion Blur)." },
+	{ "spv3.depth_fade", _config_boolean, "true", "HALO_SPV3_DEPTH_FADE", _environment_value, _platform_all,
+		"OpenSauce soft particle/effect depth fade." },
+	{ "spv3.customization_flags", _config_integer, "0", "HALO_SPV3_CUSTOMIZATION_FLAGS", _environment_value, _platform_all,
+		"Persisted SPV3 Customization menu selections bitfield." },
+	{ "spv3.skulls_mask", _config_integer, "0", "HALO_SPV3_SKULLS_MASK", _environment_value, _platform_all,
+		"Persisted SPV3 Skulls selection bitmask." },
 };
 
 #define NUMBER_OF_CONFIG_SETTINGS (sizeof(config_settings) / sizeof(config_settings[0]))
@@ -3688,6 +3739,7 @@ static const struct
 	{ "display.hud_button_style_switch", { "switch_classic", "switch_gems", "switch_modern", NULL }, NULL },
 	{ "server.listing", { "internet_public", "internet_private", "lan", NULL }, NULL },
 	{ "display.menus", { "pc", "xbox", NULL }, NULL },
+	{ "display.startup_screen", { "launchpad", "xbox", "opence", "spv3", NULL }, NULL },
 	{ "display.player_names", { "all", "allies", "enemies", "none", NULL }, NULL },
 	{ "display.scoreboard_team_layout", { "teams", "score", NULL }, NULL },
 	{ "display.chat_style", { "colors", "white", NULL }, NULL },

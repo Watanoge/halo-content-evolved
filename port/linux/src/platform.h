@@ -38,6 +38,11 @@ void platform_log(const char *format, ...) __attribute__((format(printf, 1, 2)))
 in the web build, the page offers it to be opened (a page may open a tab only
 when it is clicked) */
 void platform_open_url(const char *url);
+int platform_enum_host_files(const char *host_dir,
+	void (*callback)(const char *name, void *context), void *context);
+char *platform_read_host_file(const char *host_path, size_t max_bytes, size_t *out_size);
+void platform_free_host_buffer(void *buffer);
+void platform_translate_data_path(const char *xbox_path, char *host_path, unsigned long host_path_size);
 
 /* reports an SDK entry point the Linux port does not implement, once per
 name; the caller then behaves as a failing or empty call */
@@ -250,6 +255,7 @@ reserved at start-up when the game.custom_edition setting is on, else NULL
 void *halo_custom_edition_tag_cache(void);
 /* why it is NULL ("" when it is not), for debug.txt */
 const char *halo_custom_edition_tag_cache_problem(void);
+unsigned long halo_custom_edition_tag_cache_capacity(void);
 /* which textures hold their channels where Halo PC keeps them
 (xbox_textures.c; also declared for the game there) */
 void halo_custom_edition_texels_channels(const void *texels, unsigned char channel_order);

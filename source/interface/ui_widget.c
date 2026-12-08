@@ -702,6 +702,10 @@ struct widget_instance;
 #include "mcc_menu_preview.h" /* port: port/linux/game/mcc_menu_preview.c */
 #include "mcc_menu_text.h" /* port: port/linux/game/mcc_menu_text.c */
 #include "mcc_maps.h" /* port: port/linux/game/mcc_maps.h */
+#include "yelo_maps.h"
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
+#include "spv3_maps.h" /* port: port/linux/game/spv3_maps.h */
+extern boolean custom_edition_cache_tags_loaded(void);
 /* port: port/linux/game/menu_functions.c: a text's colour in place of its
 own (the server browser's pings) */
 boolean pc_menu_text_color(struct widget_instance *widget, real_argb_color *color);
@@ -1846,65 +1850,74 @@ void draw_bitmap_in_rect(
 			vertices[vertex_index].position = points[vertex_index];
 		}
 
-		csmemset(&parameters, 0, sizeof(parameters));
-		if (no_plasma)
 		{
-			parameters.map_texture_scale[0].j = 1.0f;
-			parameters.map_texture_scale[0].i = 1.0f;
-			parameters.map_scale[0].j = 1.0f;
-			parameters.map_scale[0].i = 1.0f;
-			parameters.map[0] = bitmap;
-		}
-		else
-		{
-			struct bitmap_data *plasma_bitmap = TAG_BLOCK_GET_ELEMENT(
-				&bitmap_group_get(
-					interface_get_tag_index(_interface_bitmap_iface_map3))->bitmaps,
-				0,
-				struct bitmap_data);
-			long time = system_milliseconds();
+			boolean ce_linear = custom_edition_cache_tags_loaded() && TEST_FLAG(bitmap->flags, 4);
+			real bitmap_scale_x = ce_linear ? (real)bitmap->width : 1.0f;
+			real bitmap_scale_y = ce_linear ? (real)bitmap->height : 1.0f;
 
-			map0_offset.x =
-				compute_offset_coordinate(time, 0.03215434f) * 311.0f;
-			map0_offset.y =
-				compute_offset_coordinate(time, 0.026795285f) * 311.0f;
-			map1_offset.x =
-				-compute_offset_coordinate(time, 0.035536603f);
-			map1_offset.x *= 201.0f;
-			map1_offset.y =
-				-compute_offset_coordinate(time, 0.031094525f);
-			map1_offset.y *= 201.0f;
+			csmemset(&parameters, 0, sizeof(parameters));
+			if (no_plasma)
+			{
+				parameters.map_texture_scale[0].j = bitmap_scale_y;
+				parameters.map_texture_scale[0].i = bitmap_scale_x;
+				parameters.map_scale[0].j = 1.0f;
+				parameters.map_scale[0].i = 1.0f;
+				parameters.map[0] = bitmap;
+			}
+			else
+			{
+				struct bitmap_data *plasma_bitmap = TAG_BLOCK_GET_ELEMENT(
+					&bitmap_group_get(
+						interface_get_tag_index(_interface_bitmap_iface_map3))->bitmaps,
+					0,
+					struct bitmap_data);
+				long time = system_milliseconds();
+				boolean plasma_linear = custom_edition_cache_tags_loaded() && TEST_FLAG(plasma_bitmap->flags, 4);
+				real plasma_w = plasma_linear ? (real)plasma_bitmap->width : 1.0f;
+				real plasma_h = plasma_linear ? (real)plasma_bitmap->height : 1.0f;
 
-			parameters.map[0] = plasma_bitmap;
-			parameters.map0_to_1_blend_function = 5;
-			parameters.map_scale[0].i = 1.0f;
-			parameters.map_scale[0].j = 1.0f;
-			parameters.map_wrapped[0] = TRUE;
-			parameters.map_anchor_screen[0] = TRUE;
-			parameters.map_texture_scale[0].i = 1.0f / 311.0f;
-			parameters.map_texture_scale[0].j = 1.0f / 311.0f;
-			parameters.map_tint[0] = &map_tint;
-			parameters.map_fade[0] = &map_fade;
-			parameters.map_offset[0] = &map0_offset;
-			parameters.map[1] = plasma_bitmap;
-			parameters.map1_to_2_blend_function = 0;
-			parameters.map_scale[1].i = 1.0f;
-			parameters.map_scale[1].j = 1.0f;
-			parameters.map_wrapped[1] = TRUE;
-			parameters.map_anchor_screen[1] = TRUE;
-			parameters.map_texture_scale[1].i = 1.0f / 201.0f;
-			parameters.map_texture_scale[1].j = 1.0f / 201.0f;
-			parameters.map_tint[1] = &map_tint;
-			parameters.map_fade[1] = &map_fade;
-			parameters.map_offset[1] = &map1_offset;
-			parameters.plasma_fade = plasma_fade;
-			parameters.map_fade[2] = NULL;
-			parameters.map_texture_scale[2].j = 1.0f;
-			parameters.map_texture_scale[2].i = 1.0f;
-			parameters.map_scale[2].j = 1.0f;
-			parameters.map_scale[2].i = 1.0f;
-			parameters.map[2] = bitmap;
-			parameters.doing_plasma_effect = TRUE;
+				map0_offset.x =
+					compute_offset_coordinate(time, 0.03215434f) * 311.0f;
+				map0_offset.y =
+					compute_offset_coordinate(time, 0.026795285f) * 311.0f;
+				map1_offset.x =
+					-compute_offset_coordinate(time, 0.035536603f);
+				map1_offset.x *= 201.0f;
+				map1_offset.y =
+					-compute_offset_coordinate(time, 0.031094525f);
+				map1_offset.y *= 201.0f;
+
+				parameters.map[0] = plasma_bitmap;
+				parameters.map0_to_1_blend_function = 5;
+				parameters.map_scale[0].i = 1.0f;
+				parameters.map_scale[0].j = 1.0f;
+				parameters.map_wrapped[0] = TRUE;
+				parameters.map_anchor_screen[0] = TRUE;
+				parameters.map_texture_scale[0].i = plasma_w / 311.0f;
+				parameters.map_texture_scale[0].j = plasma_h / 311.0f;
+				parameters.map_tint[0] = &map_tint;
+				parameters.map_fade[0] = &map_fade;
+				parameters.map_offset[0] = &map0_offset;
+				parameters.map[1] = plasma_bitmap;
+				parameters.map1_to_2_blend_function = 0;
+				parameters.map_scale[1].i = 1.0f;
+				parameters.map_scale[1].j = 1.0f;
+				parameters.map_wrapped[1] = TRUE;
+				parameters.map_anchor_screen[1] = TRUE;
+				parameters.map_texture_scale[1].i = plasma_w / 201.0f;
+				parameters.map_texture_scale[1].j = plasma_h / 201.0f;
+				parameters.map_tint[1] = &map_tint;
+				parameters.map_fade[1] = &map_fade;
+				parameters.map_offset[1] = &map1_offset;
+				parameters.plasma_fade = plasma_fade;
+				parameters.map_fade[2] = NULL;
+				parameters.map_texture_scale[2].j = bitmap_scale_y;
+				parameters.map_texture_scale[2].i = bitmap_scale_x;
+				parameters.map_scale[2].j = 1.0f;
+				parameters.map_scale[2].i = 1.0f;
+				parameters.map[2] = bitmap;
+				parameters.doing_plasma_effect = TRUE;
+			}
 		}
 
 		parameters.meter_parameters = NULL;
@@ -2033,6 +2046,39 @@ boolean ui_widget_port_mcc_cooperative_level_choose(char const *level_name, shor
 	return TRUE;
 }
 
+boolean ui_widget_port_yelo_multiplayer_map_choose(char const *level_name)
+{
+	short index = yelo_maps_find(level_name);
+	struct network_game_server *server = global_network_game_server_get();
+
+	if (index == NONE || yelo_maps_campaign(index))
+		return FALSE;
+	main_set_multiplayer_map_name(level_name);
+	game_engine_override_map_name(level_name);
+	if (server)
+		network_game_server_change_map_name(server, level_name);
+	saved_game_file_remember_last_used_multiplayer_map(level_name);
+	return TRUE;
+}
+
+boolean ui_widget_port_yelo_cooperative_level_choose(char const *level_name, short difficulty)
+{
+	struct network_game_server *server = global_network_game_server_get();
+	struct game_variant variant;
+
+	if (!server || !yelo_maps_level_campaign(level_name) ||
+		difficulty < 0 || difficulty >= NUMBER_OF_GAME_DIFFICULTY_LEVELS)
+		return FALSE;
+	csmemset(&variant, 0, sizeof(variant));
+	ustrcpy(variant.human_readable_game_description, L"Co-op");
+	main_set_difficulty(difficulty);
+	main_set_multiplayer_map_name(level_name);
+	network_game_server_port_set_cooperative(server, difficulty);
+	network_game_server_change_map_name(server, level_name);
+	network_game_server_change_game_variant(server, &variant);
+	return TRUE;
+}
+
 void widget_free(
 	void *ptr)
 {
@@ -2053,6 +2099,21 @@ boolean main_menu_is_active(
 	void)
 {
 	return we_are_at_the_main_menu;
+}
+
+long ui_widget_text_box_string_count(
+	long definition_tag_index)
+{
+	struct ui_widget_definition *definition;
+	struct string_list *str_list;
+
+	if (definition_tag_index == NONE)
+		return 0;
+	definition = ui_widget_definition_get(definition_tag_index);
+	if (!definition || definition->text_label_string_list.index == NONE)
+		return 0;
+	str_list = unicode_string_list_definition_get(definition->text_label_string_list.index);
+	return str_list ? str_list->strings.count : 0;
 }
 
 void ui_widget_load_progress_widget(
@@ -3622,7 +3683,10 @@ static void event_handler_dispatch(
 	if (TEST_FLAG(handler->flags, _event_handler_run_scenario_script_bit) &&
 		handler->script[0])
 	{
-		if (!hs_evaluate_by_name(handler->script))
+		/* port: SPV3 co-op intercepts client loadouts & manual pause-menu checkpoints */
+		if (spv3_coop_client_handle_widget_script(handler->script))
+			close_all = TRUE;
+		else if (!hs_evaluate_by_name(handler->script))
 			error(_error_silent, "failed to run ui widget event script '%s'", handler->script);
 	}
 	if (TEST_FLAG(handler->flags, _event_handler_run_function_bit) &&
@@ -5186,7 +5250,10 @@ static boolean ui_network_server_hosting_cooperative(
 	struct network_game *game = network_game_get_game();
 
 	return global_network_game_server_get() && game && !game->variant.game_engine_index &&
-		custom_edition_maps_level_campaign(game->map.name);
+		(custom_edition_maps_level_campaign(game->map.name) ||
+		spv3_coop_is_spv3_map(game->map.name) ||
+		mcc_maps_level_campaign(game->map.name) ||
+		yelo_maps_level_campaign(game->map.name));
 }
 
 void network_game_server_start_now(struct network_game_server *server);
@@ -6891,6 +6958,15 @@ static void ui_mouse_note_target(
 		}
 		return;
 	}
+	if (custom_edition_cache_tags_loaded())
+	{
+		if (bounds.x0 < 0 && bounds.x1 > 0)
+			bounds.x0 = 0;
+		if (bounds.y0 < 0 && bounds.y1 > 0)
+			bounds.y0 = 0;
+	}
+	icon_bounds = bounds;
+	target_label_bounds = bounds;
 	bounds.x0 += offset.x;
 	bounds.x1 += offset.x;
 	bounds.y0 += offset.y;
@@ -7002,6 +7078,53 @@ static void ui_mouse_note_target(
 	target->label_bounds = target_label_bounds;
 
 	return;
+}
+
+/* Splits vertically overlapping column_list item targets at the midpoint
+   between their vertical centers (needed for dense custom main menus such as
+   SPV3 where 34px-tall button bitmaps are spaced every 20px). */
+static void ui_mouse_split_overlapping_list_items(
+	void)
+{
+	long i, j;
+
+	for (i = 0; i < ui_mouse_target_count; i++)
+	{
+		struct ui_mouse_target *a = &ui_mouse_targets[i];
+
+		if (a->kind != _ui_mouse_target_item || !a->widget->parent ||
+			a->widget->parent->type != _ui_widget_type_column_list)
+		{
+			continue;
+		}
+		for (j = i + 1; j < ui_mouse_target_count; j++)
+		{
+			struct ui_mouse_target *b = &ui_mouse_targets[j];
+			struct ui_mouse_target *top;
+			struct ui_mouse_target *bot;
+			short mid;
+
+			if (b->kind != _ui_mouse_target_item || b->widget->parent != a->widget->parent)
+				continue;
+			if (a->bounds.x0 >= b->bounds.x1 || b->bounds.x0 >= a->bounds.x1)
+				continue;
+			if (a->split_y == b->split_y)
+				continue;
+			top = a->split_y < b->split_y ? a : b;
+			bot = a->split_y < b->split_y ? b : a;
+			if (top->bounds.y1 > bot->bounds.y0)
+			{
+				mid = (short)((top->split_y + bot->split_y) / 2);
+				top->bounds.y1 = mid;
+				bot->bounds.y0 = mid;
+			}
+		}
+	}
+	for (i = 0; i < ui_mouse_target_count; i++)
+	{
+		if (ui_mouse_targets[i].kind == _ui_mouse_target_item)
+			ui_mouse_targets[i].split_y = (short)((ui_mouse_targets[i].bounds.y0 + ui_mouse_targets[i].bounds.y1) / 2);
+	}
 }
 
 /* makes a setting row its value: an item whose only value child is a value
@@ -8106,11 +8229,16 @@ static void widget_instance_render_recursive(
 	/* port: MCC display indices never enter the CE provider. A failed MCC
 	 * preview retains the existing unknown frame in every menu style. */
 	mcc_picture_index = mcc_menu_preview_index(definition->background_bitmap.index, frame_index);
-	if (mcc_picture_index != NONE)
+	if (mcc_picture_index != NONE || yelo_maps_is_display_index(frame_index))
 	{
 		frame_index = 13;
 		custom_edition_picture = NULL;
 		tag_preview_picture_shown = NULL;
+	}
+	else if (spv3_maps_is_display_index(frame_index))
+	{
+		frame_index = spv3_maps_preview_frame(frame_index);
+		custom_edition_picture = NULL;
 	}
 	else
 	{
@@ -8633,6 +8761,7 @@ void render_ui_widgets(
 			row-tall). A finger's targets only: the mouse clicks the
 			labels and values where CE's menus have them */
 			ui_mouse_fit_button_targets();
+			ui_mouse_split_overlapping_list_items();
 			if (ui_mouse_pointer_is_touch)
 			{
 				ui_mouse_merge_setting_rows();

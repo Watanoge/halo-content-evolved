@@ -1680,8 +1680,17 @@ static boolean particle_system_type_check(
 		struct particle_system_type_particle_state *state =
 			(struct particle_system_type_particle_state *)type->particle_states.address + state_index;
 		struct bitmap_group *bitmap = tag_validate_tag_get(validation, state->bitmaps.index, 'bitm');
-		long sequence_index = state->sequence_index +
-			(type->complex_sprite_render_mode == _particle_system_type_complex_sprite_render_mode_rotational);
+		/* Rotational particle states use sequence_index + 1 when present and
+		fall back to sequence_index on 1-sequence bitmaps (particle_systems.c,
+		render_sprite.c). */
+		long sequence_index = state->sequence_index;
+
+		if (bitmap &&
+			type->complex_sprite_render_mode == _particle_system_type_complex_sprite_render_mode_rotational &&
+			state->sequence_index + 1 < bitmap->sequences.count)
+		{
+			sequence_index = state->sequence_index + 1;
+		}
 
 		loop_time += state->duration_lower_bound + state->transition_time_lower_bound;
 		if (!TEST_FLAG(type->flags, _particle_system_type_disabled_bit) &&

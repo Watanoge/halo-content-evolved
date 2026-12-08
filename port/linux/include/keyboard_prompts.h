@@ -7,6 +7,7 @@ void keyboard_prompt_keys(unsigned char const *keys, unsigned int count, int mou
 void keyboard_prompt_touch(void);
 /* Physical selection, also used while a menu's automatic choice is pending. */
 int keyboard_prompt_active(short port);
+int keyboard_prompt_auto_keyboard_active(short port);
 int keyboard_prompt_enabled(short port);
 
 #endif

@@ -353,6 +353,7 @@ static struct audio_choice audio_choices[AUDIO_CHOICES];
 static struct widget_instance audio_template;
 static struct widget_instance *ce_audio_list;
 static short audio_page;
+static short audio_start_y = 73;
 static struct widget_instance *audio_entry;
 
 static void audio_device_read(struct audio_choice *choice, short recording)
@@ -500,15 +501,24 @@ static boolean audio_build(struct widget_instance *list, short page, short focus
 	struct widget_instance *row, *last_old;
 	struct widget_instance *entry = NULL;
 	short choice, nth = 0;
+	short row_count = (short)(settings_rows_on_page(audio_rows, AUDIO_CHOICES, page) + (page == 0 ? 1 : 0));
+	short start_y = audio_start_y;
+	short pitch = AUDIO_ROW_PITCH;
 
 	if (!bar)
 		return FALSE;
+	if (start_y > 100 && bar->vertical_offset > start_y + 40 && row_count > 1)
+	{
+		short avail = (short)(bar->vertical_offset - start_y - 36);
+		if (pitch * (row_count - 1) > avail)
+			pitch = (short)MAX(18, avail / (row_count - 1));
+	}
 	last_old = bar->previous;
 	for (choice = 0; choice < AUDIO_CHOICES; choice++)
 	{
 		if (audio_rows[choice].page != page)
 			continue;
-		row = ui_widget_port_inject_row(&audio_template, bar, (short)(73 + AUDIO_ROW_PITCH * nth),
+		row = ui_widget_port_inject_row(&audio_template, bar, (short)(start_y + pitch * nth),
 			audio_rows[choice].label, audio_rows[choice].help, audio_choices[choice].shown,
 			audio_choices[choice].count);
 		if (!row)
@@ -517,7 +527,7 @@ static boolean audio_build(struct widget_instance *list, short page, short focus
 	}
 	if (page == 0)
 	{
-		row = ui_widget_port_inject_row(&audio_template, bar, (short)(73 + AUDIO_ROW_PITCH * nth),
+		row = ui_widget_port_inject_row(&audio_template, bar, (short)(start_y + pitch * nth),
 			audio_entry_label, audio_entry_help, settings_open_names, 2);
 		if (!row)
 			goto failed;
@@ -581,6 +591,7 @@ static boolean audio_inject(struct widget_instance *list)
 
 	if (!source || !bar)
 		return FALSE;
+	audio_start_y = (source->vertical_offset > 100) ? source->vertical_offset : 73;
 	audio_template = *source;
 	audio_choices_read();
 	audio_values_read(FALSE);
@@ -651,8 +662,8 @@ int platform_display_resolutions(long *widths, long *heights, int maximum);
 int platform_window_sizes(long *widths, long *heights, int maximum);
 
 #define VIDEO_MAX 64
-#define VIDEO_CHOICES 33
-#define VIDEO_ENTRIES 3
+#define VIDEO_CHOICES 47
+#define VIDEO_ENTRIES 5
 /* the distance between rows: eleven fit above the description at 26 (a guess, not seen on screen) */
 #define VIDEO_ROW_PITCH 26
 
@@ -661,7 +672,10 @@ enum
 	V_MODE, V_RESOLUTION, V_WINDOW, V_SCALING, V_VSYNC, V_FPS, V_SMOOTH, V_INSTANT,
 	V_SHOW_FPS, V_HUD, V_TEXT, V_WIDE, V_AA, V_TEXFILTER, V_SHADOW, V_PPL, V_MODEL,
 	V_FOV, V_RETICLE, V_VMFOV, V_VIEWMODELS, V_PASSENGER, V_ARMSHIELD, V_LEGS, V_SHIELDCOLOR,
-	V_OVERSHIELD, V_GLOW, V_GLOWINT, V_HDR, V_HDRDISPLAY, V_TONE, V_PAPER, V_PEAK
+	V_OVERSHIELD, V_GLOW, V_GLOWINT, V_HDR, V_HDRDISPLAY, V_TONE, V_PAPER, V_PEAK,
+	V_SPV3_POST, V_SPV3_BLOOM, V_SPV3_MXAO, V_SPV3_DOF, V_SPV3_MBLUR,
+	V_SPV3_FLARE, V_SPV3_DIRT, V_SPV3_VISOR, V_SPV3_SHARPEN,
+	V_SPV3_GRAIN, V_SPV3_GAMMA, V_SPV3_COLORBLIND, V_SPV3_GBUFFER, V_SPV3_DEPTH_FADE
 };
 
 static struct settings_row const video_rows[VIDEO_CHOICES] =
@@ -731,17 +745,55 @@ static struct settings_row const video_rows[VIDEO_CHOICES] =
 		L"With HDR Display, how bright white is, in nits.\r\nAuto: Windows' SDR content brightness.", 3 },
 	{ "display.hdr_peak_brightness", L"PEAK BRIGHTNESS:",
 		L"With HDR Display, your display's brightest, in\r\nnits. Auto: Windows' HDR calibration.", 3 },
+	{ "spv3.post_processing", L"POST-PROCESSING:",
+		L"Master toggle for SPV3 full-screen shaders\r\nand cinematic post-processing passes.", 4 },
+	{ "spv3.bloom", L"BLOOM:",
+		L"Soft glow around emissive weapon lights,\r\nplasma and bright highlights.", 4 },
+	{ "spv3.mxao", L"AMBIENT OCCLUSION:",
+		L"Screen-space contact shadows in corners\r\nand crevices (MXAO Low or High).", 4 },
+	{ "spv3.dof", L"DEPTH OF FIELD:",
+		L"Soft focus blur in the distance while\r\nkeeping weapons and aim crisp.", 4 },
+	{ "spv3.motion_blur", L"MOTION BLUR:",
+		L"Camera velocity blur when turning quickly\r\n(Low, Medium or High).", 4 },
+	{ "spv3.lens_flare", L"LENS FLARE:",
+		L"Dynamic procedural lens flare ghosts\r\nfrom bright scene highlights.", 4 },
+	{ "spv3.lens_dirt", L"LENS DIRT:",
+		L"Subtle visor smudges illuminated by bloom\r\nwhen looking toward bright lights.", 4 },
+	{ "spv3.visor", L"VISOR OVERLAY:",
+		L"HudV5 curved Spartan helmet visor edge\r\nvignette during gameplay.", 4 },
+	{ "spv3.sharpening", L"SHARPENING:",
+		L"Contrast-adaptive sharpening (CAS) for\r\ncrisper world and model detail.", 4 },
+	{ "spv3.film_grain", L"FILM GRAIN:",
+		L"Subtle cinema grain texture across the\r\n3D scene.", 5 },
+	{ "spv3.gamma", L"GAMMA:",
+		L"Output gamma balance for SPV3 shaders\r\n(1.0 keeps default brightness).", 5 },
+	{ "spv3.colorblind", L"COLORBLIND MODE:",
+		L"Daltonization filter for Protanopia,\r\nDeuteranopia or Tritanopia vision.", 5 },
+	{ "spv3.gbuffer", L"G-BUFFER DEPTH:",
+		L"Expose scene depth buffer to SPV3 depth\r\neffects (MXAO, DoF, Motion Blur).", 5 },
+	{ "spv3.depth_fade", L"EFFECT DEPTH FADE:",
+		L"OpenSauce soft blending where particles\r\nmeet geometry.", 5 },
 };
 
-/* the entry rows at the end of the main page, each opening the page after it (1 to 3) */
+/* the entry rows: indices 0..3 on main page (index 3 SPV3 only), index 4 on SPV3 Graphics (page 4) */
 static wchar_t const *const video_entry_labels[VIDEO_ENTRIES] =
-	{ L"GRAPHICS:", L"FOV AND VIEWMODELS:", L"EXTRA EFFECTS:" };
+{
+	L"GRAPHICS:", L"FOV AND VIEWMODELS:", L"EXTRA EFFECTS:",
+	L"SPV3 GRAPHICS:", L"COLOR & ADVANCED:"
+};
 static wchar_t const *const video_entry_helps[VIDEO_ENTRIES] =
 {
 	L"The HUD, text, anti-aliasing, shadows and\r\nlighting. Step it left or right to open.",
 	L"The field of view, the reticle and the\r\nfirst-person weapon. Step it to open.",
-	L"Visual modifiers the stock game does not have,\r\nsuch as the shield glow. Step it to open."
+	L"Visual modifiers the stock game does not have,\r\nsuch as the shield glow. Step it to open.",
+	L"SPV3 post-processing, MXAO, bloom, depth of\r\nfield and motion blur. Step it to open.",
+	L"SPV3 film grain, gamma, colorblind modes and\r\nOpenSauce depth options. Step it to open."
 };
+
+static boolean video_spv3_visible(void)
+{
+	return launchpad_is_spv3_theme_active() || opensauce_map_active();
+}
 
 struct video_choice
 {
@@ -758,6 +810,7 @@ static struct video_choice video_choices[VIDEO_CHOICES];
 static struct widget_instance video_template;
 static struct widget_instance *ce_video_list;
 static short video_page;
+static short video_start_y = 73;
 static struct widget_instance *video_entries[VIDEO_ENTRIES];
 
 static void video_choice_add(struct video_choice *choice, char const *shown, char const *real)
@@ -925,6 +978,22 @@ static void video_choices_read(void)
 	video_choice_number(&video_choices[V_PEAK], 6000);
 	video_choice_number(&video_choices[V_PEAK], 8000);
 	video_choice_number(&video_choices[V_PEAK], 10000);
+	video_choice_list(&video_choices[V_SPV3_POST], on_off);
+	video_choice_list(&video_choices[V_SPV3_BLOOM], on_off);
+	video_choice_list(&video_choices[V_SPV3_MXAO], "OFF:off;LOW:low;HIGH:high");
+	video_choice_list(&video_choices[V_SPV3_DOF], "OFF:off;LOW:low;HIGH:high");
+	video_choice_list(&video_choices[V_SPV3_MBLUR], "OFF:off;LOW:low;MEDIUM:mid;HIGH:high");
+	video_choice_list(&video_choices[V_SPV3_FLARE], on_off);
+	video_choice_list(&video_choices[V_SPV3_DIRT], on_off);
+	video_choice_list(&video_choices[V_SPV3_VISOR], on_off);
+	video_choice_list(&video_choices[V_SPV3_SHARPEN], on_off);
+	video_choice_list(&video_choices[V_SPV3_GRAIN], on_off);
+	video_choice_list(&video_choices[V_SPV3_GAMMA],
+		"0.8:0.8;0.9:0.9;1.0 (DEFAULT):1.0;1.1:1.1;1.2:1.2;1.3:1.3;1.4:1.4");
+	video_choice_list(&video_choices[V_SPV3_COLORBLIND],
+		"OFF:off;PROTANOPIA:protanopia;DEUTERANOPIA:deuteranopia;TRITANOPIA:tritanopia");
+	video_choice_list(&video_choices[V_SPV3_GBUFFER], on_off);
+	video_choice_list(&video_choices[V_SPV3_DEPTH_FADE], on_off);
 }
 
 /* the spinner of a choice on the page shown, else NULL */
@@ -949,7 +1018,9 @@ static void video_values_read(boolean defaults)
 		{
 			for (index = 0; index < video_choices[choice].count; index++)
 			{
-				if (!strcmp(text, video_choices[choice].real[index]))
+				if (!strcmp(text, video_choices[choice].real[index]) ||
+					(choice == V_SPV3_GAMMA && atof(text) > 0.0 &&
+						atof(text) == atof(video_choices[choice].real[index])))
 					found = index;
 			}
 		}
@@ -995,15 +1066,25 @@ static boolean video_build(struct widget_instance *list, short page, short focus
 	struct widget_instance *row, *last_old;
 	struct widget_instance *entries[NUMBEROF(video_entries)] = { NULL };
 	short choice, nth = 0, index;
+	short extra_entries = (page == 0) ? (video_spv3_visible() ? 4 : 3) : (page == 4 ? 1 : 0);
+	short row_count = (short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, page) + extra_entries);
+	short start_y = (video_start_y > 100 && row_count >= 12) ? (short)(video_start_y - 3) : video_start_y;
+	short pitch = (page == 0 && video_spv3_visible()) ? 24 : VIDEO_ROW_PITCH;
 
 	if (!bar)
 		return FALSE;
+	if (video_start_y > 100 && bar->vertical_offset > start_y + 40 && row_count > 1)
+	{
+		short avail = (short)(bar->vertical_offset - start_y - 32);
+		if (pitch * (row_count - 1) > avail)
+			pitch = (short)MAX(18, avail / (row_count - 1));
+	}
 	last_old = bar->previous;
 	for (choice = 0; choice < VIDEO_CHOICES; choice++)
 	{
 		if (video_rows[choice].page != page)
 			continue;
-		row = ui_widget_port_inject_row(&video_template, bar, (short)(73 + VIDEO_ROW_PITCH * nth),
+		row = ui_widget_port_inject_row(&video_template, bar, (short)(start_y + pitch * nth),
 			video_rows[choice].label, video_rows[choice].help, video_choices[choice].pointers,
 			video_choices[choice].count);
 		if (!row)
@@ -1012,15 +1093,26 @@ static boolean video_build(struct widget_instance *list, short page, short focus
 	}
 	if (page == 0)
 	{
-		for (index = 0; index < VIDEO_ENTRIES; index++)
+		short main_entries = video_spv3_visible() ? 4 : 3;
+
+		for (index = 0; index < main_entries; index++)
 		{
-			row = ui_widget_port_inject_row(&video_template, bar, (short)(73 + VIDEO_ROW_PITCH * nth),
+			row = ui_widget_port_inject_row(&video_template, bar, (short)(start_y + pitch * nth),
 				video_entry_labels[index], video_entry_helps[index], settings_open_names, 2);
 			if (!row)
 				goto failed;
 			entries[index] = row_spinner(row);
 			nth++;
 		}
+	}
+	else if (page == 4)
+	{
+		row = ui_widget_port_inject_row(&video_template, bar, (short)(start_y + pitch * nth),
+			video_entry_labels[4], video_entry_helps[4], settings_open_names, 2);
+		if (!row)
+			goto failed;
+		entries[4] = row_spinner(row);
+		nth++;
 	}
 	settings_replace_rows(list, last_old, focus, FALSE);
 	memcpy(video_entries, entries, sizeof(entries));
@@ -1036,11 +1128,13 @@ failed:
 /* each frame (the description's update): an entry row stepped opens its page */
 static void video_pages_update(struct widget_instance *list)
 {
+	short first = (video_page == 0) ? 0 : (video_page == 4) ? 4 : VIDEO_ENTRIES;
+	short last = (video_page == 0) ? 4 : (video_page == 4) ? 5 : 0;
 	short index;
 
-	if (list != ce_video_list || video_page != 0)
+	if (list != ce_video_list || first >= last)
 		return;
-	for (index = 0; index < VIDEO_ENTRIES; index++)
+	for (index = first; index < last; index++)
 	{
 		if (!video_entries[index])
 			continue;
@@ -1059,12 +1153,14 @@ static void video_pages_update(struct widget_instance *list)
 by way of pc_menu_network_open). FALSE for any other widget. */
 boolean pc_menu_video_open(struct widget_instance *widget)
 {
+	short first = (video_page == 0) ? 0 : (video_page == 4) ? 4 : VIDEO_ENTRIES;
+	short last = (video_page == 0) ? 4 : (video_page == 4) ? 5 : 0;
 	short index;
 
-	if (!widget || !widget->name || video_page != 0 || !video_entries[0] ||
+	if (!widget || !widget->name || first >= last ||
 		!settings_list(widget, "video_settings_screen", "video_options_menu"))
 		return FALSE;
-	for (index = 0; index < VIDEO_ENTRIES; index++)
+	for (index = first; index < last; index++)
 	{
 		if (video_entries[index] == widget)
 		{
@@ -1075,12 +1171,14 @@ boolean pc_menu_video_open(struct widget_instance *widget)
 	return FALSE;
 }
 
-/* back (the button, and B): from a submenu to the main page; FALSE on the main page, which the screen then
+/* back (the button, and B): from a submenu to its parent page; FALSE on the main page, which the screen then
 leaves as usual (called from pc_menu_network_back, which both back paths already call) */
 boolean pc_menu_video_back(struct widget_instance *widget)
 {
 	struct widget_instance *list;
 	short from = video_page;
+	short parent_page;
+	short parent_focus;
 
 	if (!widget || !widget->name || video_page == 0 || strcmp(screen_of(widget)->name, "video_settings_screen"))
 		return FALSE;
@@ -1088,17 +1186,22 @@ boolean pc_menu_video_back(struct widget_instance *widget)
 	if (!list)
 		return FALSE;
 	video_capture(list);
-	video_build(list, 0, (short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 0) + from - 1));
+	parent_page = (from == 5) ? 4 : 0;
+	parent_focus = (from == 5) ? settings_rows_on_page(video_rows, VIDEO_CHOICES, 4) :
+		(short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 0) + from - 1);
+	video_build(list, parent_page, parent_focus);
 	return TRUE;
 }
 
 static boolean video_inject(struct widget_instance *list)
 {
+	struct widget_instance *first = named(list, "op_resolution", 0);
 	struct widget_instance *source = named(list, "op_specular", 0);
 	struct widget_instance *bar = named(list, "video_button_bar", 0);
 
-	if (!named(list, "op_resolution", 0) || !source || !bar)
+	if (!first || !source || !bar)
 		return FALSE;
+	video_start_y = (first->vertical_offset > 100) ? first->vertical_offset : 73;
 	video_template = *source;
 	video_choices_read();
 	video_values_read(FALSE);
@@ -1109,6 +1212,7 @@ static void video_save(void)
 {
 	short choice;
 	boolean changed = FALSE;
+	boolean spv3_changed = FALSE;
 
 	for (choice = 0; choice < VIDEO_CHOICES; choice++)
 	{
@@ -1118,8 +1222,13 @@ static void video_save(void)
 			continue;
 		video_choices[choice].loaded = index;
 		setting_write(video_rows[choice].key, video_choices[choice].real[index]);
+		if (strncmp(video_rows[choice].key, "spv3.", 5) == 0 ||
+			!strcmp(video_rows[choice].key, "display.anti_aliasing"))
+			spv3_changed = TRUE;
 		changed = TRUE;
 	}
+	if (spv3_changed)
+		opensauce_hs_sync_spv3_config();
 	if (changed)
 		platform_display_apply();
 }
@@ -1147,11 +1256,14 @@ short pc_menu_video_function(struct widget_instance *widget, word function, bool
 		video_save();
 		if (video_page != 0)
 		{
-			/* port: a submenu's OK saves and returns to the main page. widget_deleted stops the OK
+			/* port: a submenu's OK saves and returns to its parent page. widget_deleted stops the OK
 			handler opening its own widget, as it is stopped when the screen is left. */
 			short from = video_page;
+			short parent_page = (from == 5) ? 4 : 0;
+			short parent_focus = (from == 5) ? settings_rows_on_page(video_rows, VIDEO_CHOICES, 4) :
+				(short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 0) + from - 1);
 
-			video_build(list, 0, (short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 0) + from - 1));
+			video_build(list, parent_page, parent_focus);
 			*widget_deleted = TRUE;
 			return TRUE;
 		}

@@ -554,6 +554,20 @@ struct data_array *hs_global_data;
 struct data_array *hs_thread_data;
 extern struct data_array *hs_syntax_data;
 extern short const hs_external_global_count;
+extern short const hs_external_global_opensauce_count;
+extern boolean opensauce_map_active(void);
+
+#define OPENSAUCE_EXTERNAL_DATUM_BASE 960
+
+static long hs_external_datum_index(
+	short global_designator)
+{
+	short raw = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+
+	if (raw < hs_external_global_count)
+		return raw;
+	return (long)(OPENSAUCE_EXTERNAL_DATUM_BASE + (raw - hs_external_global_count));
+}
 extern long const hs_function_table_count;
 extern short const hs_type_sizes[NUMBER_OF_HS_TYPES];
 boolean debug_scripting;
@@ -788,6 +802,15 @@ void hs_runtime_initialize_for_new_map(
 	/* port: select the MCC-owned array only after its cache was accepted. */
 	mcc_hs_threads_activate();
 	hs_console_state_reset(); /* port: text and snapshots belong to this map. */
+	if (opensauce_map_active())
+	{
+		short os_i;
+		for (os_i = 0; os_i < hs_external_global_opensauce_count; os_i++)
+		{
+			datum_new_at_index(hs_global_data,
+				DATUM_INDEX_NEW(OPENSAUCE_EXTERNAL_DATUM_BASE + os_i, 0xaced));
+		}
+	}
 	data_make_valid(hs_thread_data);
 	hs_runtime_globals.initialized = TRUE;
 	hs_runtime_globals.executing_thread_index = NONE;
@@ -1013,6 +1036,11 @@ void hs_runtime_dispose_from_old_map(
 		if (datum_try_and_get(hs_global_data, global_index))
 			datum_delete(hs_global_data, global_index);
 	}
+	for (global_index = 0; global_index < hs_external_global_opensauce_count; global_index++)
+	{
+		if (datum_try_and_get(hs_global_data, OPENSAUCE_EXTERNAL_DATUM_BASE + global_index))
+			datum_delete(hs_global_data, OPENSAUCE_EXTERNAL_DATUM_BASE + global_index);
+	}
 	hs_runtime_globals.initialized = FALSE;
 	hs_console_state_reset(); /* port: release the old map's console ownership. */
 
@@ -1177,6 +1205,160 @@ short hs_runtime_port_scenario_boolean(
 
 	/* (a boolean is its low byte, as the engine reads it: the global's value is a whole long) */
 	return (boolean)hs_global_evaluate(designator)!=FALSE;
+}
+
+/* port: read a scenario global by name (returns NONE if missing or external),
+   sign-extending HS shorts and normalizing booleans cleanly */
+long hs_runtime_port_scenario_global_get(
+	char const *name)
+{
+	short designator;
+	short type;
+	long val;
+
+	if (!hs_runtime_globals.initialized || !name || !name[0])
+		return NONE;
+	designator = hs_find_global_by_name(name);
+	if (designator==NONE || ((word)designator & 0x8000))
+		return NONE;
+	val = hs_global_evaluate(designator);
+	type = hs_global_get_type(designator);
+	if (type == _hs_type_short_integer)
+		return (long)(short)(val & 0xFFFF);
+	if (type == _hs_type_boolean)
+		return (val & 0xFF) ? 1 : 0;
+
+	return val;
+}
+
+/* port: wake a sleeping continuous/dormant scenario script thread by name */
+void hs_runtime_port_wake_script(
+	char const *script_name)
+{
+	short script_index;
+	long thread_index;
+
+	if (!hs_runtime_globals.initialized || !hs_thread_data || !hs_thread_data->valid || !script_name || !script_name[0])
+		return;
+	script_index = hs_find_script_by_name(script_name);
+	if (script_index==NONE)
+		return;
+	for (thread_index = data_next_index(hs_thread_data, NONE);
+		thread_index!=NONE;
+		thread_index = data_next_index(hs_thread_data, thread_index))
+	{
+		struct hs_thread_datum *thread = hs_thread_get(thread_index);
+
+		if (thread->type==_hs_thread_type_script && thread->script_index==script_index &&
+			(thread->sleep_until < 0 || thread->sleep_until > game_time_get()))
+		{
+			thread->sleep_until = 0;
+		}
+	}
+}
+
+/* port: update a scenario global by name */
+void hs_runtime_port_scenario_global_set(
+	char const *name,
+	long value)
+{
+	short designator;
+	long global_index;
+	struct hs_global_datum *global;
+
+	if (!hs_runtime_globals.initialized || !hs_global_data || !hs_global_data->valid || !name || !name[0])
+		return;
+	designator = hs_find_global_by_name(name);
+	if (designator==NONE || ((word)designator & 0x8000))
+		return;
+	global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(designator) + hs_external_global_count;
+	global = datum_try_and_get(hs_global_data, global_index);
+	if (global)
+	{
+		global->value = value;
+		hs_global_reconcile_write((word)designator);
+	}
+}
+
+/* port: suspend a scenario script thread indefinitely (used when co-op overrides solo respawn scripts) */
+void hs_runtime_port_sleep_script(
+	char const *script_name)
+{
+	short script_index;
+	long thread_index;
+
+	if (!hs_runtime_globals.initialized || !hs_thread_data || !hs_thread_data->valid || !script_name || !script_name[0])
+		return;
+	script_index = hs_find_script_by_name(script_name);
+	if (script_index==NONE)
+		return;
+	for (thread_index = data_next_index(hs_thread_data, NONE);
+		thread_index!=NONE;
+		thread_index = data_next_index(hs_thread_data, thread_index))
+	{
+		struct hs_thread_datum *thread = hs_thread_get(thread_index);
+
+		if (thread->type==_hs_thread_type_script && thread->script_index==script_index)
+		{
+			mcc_hs_release_thread(thread_index);
+			thread->stack = (struct hs_stack_frame *)thread->stack_data;
+			thread->sleep_until = NONE;
+		}
+	}
+}
+
+boolean hs_runtime_port_global_get(
+	char const *name,
+	short *out_type,
+	long *out_value)
+{
+	short designator;
+
+	if (!name || !name[0] || !hs_global_data)
+		return FALSE;
+	designator = hs_find_global_by_name(name);
+	if (designator == NONE)
+		return FALSE;
+	if (out_type)
+		*out_type = hs_global_get_type(designator);
+	if (out_value)
+		*out_value = hs_global_evaluate(designator);
+	return TRUE;
+}
+
+boolean hs_runtime_port_global_set(
+	char const *name,
+	short value_type,
+	long value,
+	boolean allow_external)
+{
+	short designator;
+	short actual_type;
+	long global_index;
+
+	if (!name || !name[0] || !hs_global_data)
+		return FALSE;
+	designator = hs_find_global_by_name(name);
+	if (designator == NONE)
+		return FALSE;
+	actual_type = hs_global_get_type(designator);
+	if (value_type != NONE && value_type != actual_type)
+		return FALSE;
+	if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL((word)designator))
+	{
+		if (!allow_external || !hs_external_global_settable_by_maps(HS_GLOBAL_DESIGNATOR_TO_INDEX(designator)))
+			return FALSE;
+		global_index = hs_external_datum_index(designator);
+	}
+	else
+	{
+		global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(designator) + hs_external_global_count;
+	}
+	if (actual_type == _hs_type_object_list)
+		return FALSE;
+	((struct hs_global_datum *)datum_get(hs_global_data, global_index))->value = value;
+	hs_global_reconcile_write(designator);
+	return TRUE;
 }
 
 char const *hs_runtime_get_executing_thread_name(
@@ -2559,7 +2741,7 @@ void hs_evaluate_set(
 			object_list_remove_reference(hs_global_evaluate((short)variable->data));
 
 		if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL(variable->data))
-			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX((short)variable->data);
+			global_index = hs_external_datum_index((short)variable->data);
 		else
 			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX((short)variable->data)+
 				hs_external_global_count;
@@ -3335,7 +3517,7 @@ static void hs_global_reconcile_read(
 
 		/* the general external/internal index test, repeated inside the external arm, is original (the debug build keeps it) */
 		if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL(global_designator))
-			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+			global_index = hs_external_datum_index(global_designator);
 		else
 			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator)+
 				hs_external_global_count;
@@ -3566,7 +3748,7 @@ static void hs_global_reconcile_write(
 
 		/* the general external/internal index test, repeated inside the external arm, is original (the debug build keeps it) */
 		if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL(global_designator))
-			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+			global_index = hs_external_datum_index(global_designator);
 		else
 			global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator)+
 				hs_external_global_count;
@@ -3751,7 +3933,7 @@ static long hs_global_evaluate(
 	hs_global_reconcile_read(global_designator);
 	if (HS_GLOBAL_DESIGNATOR_IS_EXTERNAL((word)global_designator))
 	{
-		global_index = HS_GLOBAL_DESIGNATOR_TO_INDEX(global_designator);
+		global_index = hs_external_datum_index(global_designator);
 	}
 	else
 	{

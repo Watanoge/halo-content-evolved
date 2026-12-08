@@ -321,6 +321,7 @@ symbols in this file:
 #include "units/vehicles.h"
 #include "networking/network_game_globals.h"
 #include "halo_firefight.h" /* port: firefight */
+#include "opensauce_transforms.h"
 
 /* ---------- constants */
 
@@ -4436,6 +4437,8 @@ void actors_update(
 			actor_update(iterator.index);
 		}
 	}
+
+	opensauce_transforms_update();
 
 	return;
 }

@@ -64,7 +64,7 @@ and upstream's MCC map support, ends by 0x40000000; at 0x3c000000 with
 	start-up when game.custom_edition is on (port/linux/src/xbox_memory.c):
 	the Android host places neither the window nor a moved image across it */
 #define HALO_GUEST_CUSTOM_EDITION_BASE 0x40440000u
-#define HALO_GUEST_CUSTOM_EDITION_END 0x41b40000u
+#define HALO_GUEST_CUSTOM_EDITION_END 0x44440000u /* (64 MB: OpenSauce maps; launchpad) */
 
 /* the Xbox contiguous memory window (port/linux/src/platform.h). The game
 data is linked to the addresses of the window, so the host looks for free

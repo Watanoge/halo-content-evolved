@@ -3,6 +3,7 @@
 #include "cseries.h"
 #include "keyboard_glyphs.h"
 #include "keyboard_prompts.h"
+#include "launchpad_mode.h"
 #include "halo_keyboard.h"
 #include "game/players.h"
 #include "render/render.h"
@@ -138,14 +139,70 @@ int keyboard_hud_prompt(short local_player, short icon, rectangle2d *cursor, pix
     return TRUE;
 }
 
+/* Internal shared implementation of HUD keyboard prompts. */
+static int keyboard_hud_prompt_impl(short local_player, short icon, rectangle2d *cursor, pixel32 color, int spv3_mode)
+{
+    extern int config_boolean(char const *name);
+    long player;
+    short port;
+    int action;
+    char label[64];
+    if (local_player < 0 || local_player >= 4) return FALSE;
+    player = local_player_get_player_index(local_player);
+    if (player == NONE) return FALSE;
+    port = player_get(player)->local_player_index;
+    if (spv3_mode && config_boolean("input.auto_button_detection"))
+    {
+        if (!keyboard_prompt_auto_keyboard_active(port))
+            return FALSE;
+    }
+    else if (!keyboard_prompt_enabled(port))
+    {
+        return FALSE;
+    }
+    if (icon == 28 || icon == 29 || icon == 31)
+    {
+        keyboard_glyph_draw(icon == 28 ? "Enter" : icon == 29 ? "Esc" : "Mouse", cursor, color, FALSE);
+        return TRUE;
+    }
+    if (icon == 30)
+    {
+        int direction;
+        for (direction = HALO_KEYBOARD_MOVE_FORWARD; direction <= HALO_KEYBOARD_STRAFE_RIGHT; direction++)
+        {
+            if (!halo_keyboard_binding_label(direction, 0, label, sizeof(label)) &&
+                !halo_keyboard_binding_label(direction, 1, label, sizeof(label))) strcpy(label, "Unbound");
+            keyboard_glyph_draw(label, cursor, color, FALSE);
+        }
+        return TRUE;
+    }
+    action = keyboard_hud_action(icon);
+    if (action < 0) return FALSE;
+    if (!halo_keyboard_binding_label(action, 0, label, sizeof(label)) &&
+        !halo_keyboard_binding_label(action, 1, label, sizeof(label)))
+        strcpy(label, "Unbound");
+    keyboard_glyph_draw(label, cursor, color, FALSE);
+    return TRUE;
+}
+
+int keyboard_hud_prompt_spv3(short local_player, short icon, rectangle2d *cursor, pixel32 color)
+{
+    return keyboard_hud_prompt_impl(local_player, icon, cursor, color, TRUE);
+}
+
 /* Inline HUD strings use the same semantic icon vocabulary as HUD tag
  * elements. Menu callers do not use this hook. The viewport owns the player. */
 int keyboard_hud_inline(short icon, rectangle2d *cursor)
 {
     real_argb_color color;
+    short local_player = render.local_player_index;
+
+    if (local_player < 0 || local_player >= 4)
+        local_player = 0;
     draw_string_get_color(&color);
-    return keyboard_hud_prompt(render.local_player_index, icon, cursor,
-        ((unsigned long)(color.alpha * 255.0f) << 24) | 0xffffffUL);
+    return keyboard_hud_prompt_impl(local_player, icon, cursor,
+        ((unsigned long)(color.alpha * 255.0f) << 24) | 0xffffffUL,
+        launchpad_is_spv3_theme_active());
 }
 
 /* The score hint is authored as plain BACK text (PC maps may use %s).

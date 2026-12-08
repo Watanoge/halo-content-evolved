@@ -60,6 +60,7 @@ symbols in this file:
 #include "hs/hs.h"
 #include "networking/network_server_manager.h"
 #include "network_votekick.h" /* port: port/linux/game/network_votekick.c */
+#include "ce_lua.h" /* port: port/linux/game/ce_lua.c */
 #include "input/input.h"
 #include "interface/terminal.h"
 #include "math/real_math.h"
@@ -264,6 +265,9 @@ static boolean console_process_command(
 			return TRUE;
 		}
 	}
+
+	if (ce_lua_on_console_command(command))
+		return TRUE;
 
 	return hs_compile_and_evaluate(command);
 }

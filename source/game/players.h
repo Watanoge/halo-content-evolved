@@ -388,6 +388,9 @@ boolean players_coop_waiting_to_start(
 /* port: the co-op host's bringto command: everyone comes to the host */
 boolean players_coop_bring_to_host(
 	void);
+void players_coop_color_unit(
+	long unit_index,
+	real_rgb_color const *color);
 /* port: network co-op: a script's switch_bsp that would switch the BSP back
 while players still stand in the volume another switched it for waits
 (hs.c's switch_bsp; `asks_again`: a continuous script's) */

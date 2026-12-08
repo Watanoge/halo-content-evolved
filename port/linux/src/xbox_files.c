@@ -164,6 +164,14 @@ const char *platform_data_root(void)
 			if (!has_maps(root))
 				platform_log("no maps/ folder found; set paths.data in config.toml to the folder that holds maps/");
 		}
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
+		if (*environment && !has_maps(root) && !halo_server_mode())
+		{
+			platform_offer_game_data(root);
+			if (!has_maps(root))
+				platform_log("no maps/ folder found; set paths.data in config.toml to the folder that holds maps/");
+		}
+#endif
 		trim_separators(root);
 		platform_log("data root: %s (the game's log: debug.txt there)", root);
 	}
@@ -413,6 +421,8 @@ static int translate_elsewhere(const char *cursor, char *resolved, unsigned long
 	static const char *const logs[] = { "debug.txt", "bans.txt", "cheaters.txt" };
 	const char *logs_folder = config_string("paths.logs");
 	const char *custom_maps = config_string("paths.custom_maps");
+	const char *yelo_maps = config_string("paths.yelo_maps");
+	const char *spv3_path = config_string("paths.spv3");
 	unsigned long index;
 
 	while (*cursor == '\\' || *cursor == '/')
@@ -436,6 +446,39 @@ static int translate_elsewhere(const char *cursor, char *resolved, unsigned long
 		snprintf(resolved, size, "%s", custom_maps);
 		trim_separators(resolved);
 		*rest = cursor + 11;
+		return 1;
+	}
+	if (yelo_maps[0] && names_match(cursor, "yelo_maps", 9) && (!cursor[9] || cursor[9] == '\\' ||
+		cursor[9] == '/'))
+	{
+		snprintf(resolved, size, "%s", yelo_maps);
+		trim_separators(resolved);
+		*rest = cursor + 9;
+		return 1;
+	}
+	if (spv3_path[0] && names_match(cursor, "spv3_maps", 9) && (!cursor[9] || cursor[9] == '\\' ||
+		cursor[9] == '/'))
+	{
+		char check[1024];
+		struct posix_file_information info;
+
+		snprintf(resolved, size, "%s", spv3_path);
+		trim_separators(resolved);
+		snprintf(check, sizeof(check), "%s/ui.yelo", resolved);
+		if (posix_stat(check, &info) != 0)
+		{
+			snprintf(check, sizeof(check), "%s/maps/ui.yelo", resolved);
+			if (posix_stat(check, &info) == 0)
+				snprintf(resolved, size, "%s/maps", spv3_path);
+			else if (posix_stat(resolved, &info) == 0 && (info.flags & _posix_file_is_directory))
+			{
+				snprintf(check, sizeof(check), "%s/maps", resolved);
+				if (posix_stat(check, &info) == 0 && (info.flags & _posix_file_is_directory))
+					snprintf(resolved, size, "%s/maps", spv3_path);
+			}
+			trim_separators(resolved);
+		}
+		*rest = cursor + 9;
 		return 1;
 	}
 	return 0;
@@ -561,6 +604,74 @@ void platform_translate_path(const char *xbox_path, char *host_path, unsigned lo
 		snprintf(resolved + length, sizeof(resolved) - length, "/%s", on_disk);
 	}
 	snprintf(host_path, host_path_size, "%s", resolved);
+}
+
+void platform_translate_data_path(const char *xbox_path, char *host_path, unsigned long host_path_size)
+{
+	platform_translate_path(xbox_path, host_path, host_path_size);
+}
+
+int platform_enum_host_files(const char *host_dir,
+	void (*callback)(const char *name, void *context), void *context)
+{
+	void *dir;
+	char name[512];
+
+	if (!host_dir || !host_dir[0] || !callback)
+		return 0;
+	dir = posix_directory_open(host_dir);
+	if (!dir)
+		return 0;
+	while (posix_directory_next(dir, name, (posix_ulong)sizeof(name)))
+	{
+		if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+			continue;
+		callback(name, context);
+	}
+	posix_directory_close(dir);
+	return 1;
+}
+
+char *platform_read_host_file(const char *host_path, size_t max_bytes, size_t *out_size)
+{
+	FILE *file;
+	long length;
+	char *buffer;
+	size_t read_bytes;
+
+	if (!host_path || !host_path[0] || max_bytes == 0)
+		return NULL;
+	file = fopen(host_path, "rb");
+	if (!file)
+		return NULL;
+	if (fseek(file, 0, SEEK_END) != 0)
+	{
+		fclose(file);
+		return NULL;
+	}
+	length = ftell(file);
+	if (length < 0 || (size_t)length > max_bytes || fseek(file, 0, SEEK_SET) != 0)
+	{
+		fclose(file);
+		return NULL;
+	}
+	buffer = malloc((size_t)length + 1);
+	if (!buffer)
+	{
+		fclose(file);
+		return NULL;
+	}
+	read_bytes = (length > 0) ? fread(buffer, 1, (size_t)length, file) : 0;
+	fclose(file);
+	buffer[read_bytes] = '\0';
+	if (out_size)
+		*out_size = read_bytes;
+	return buffer;
+}
+
+void platform_free_host_buffer(void *buffer)
+{
+	free(buffer);
 }
 
 /* ---------- the maps folder's maps */

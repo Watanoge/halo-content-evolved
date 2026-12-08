@@ -30,6 +30,8 @@ for the next main menu.
 #include "tag_files/tag_groups.h"
 #include "text/draw_string.h"
 #include "menu_switch.h"
+#include "custom_edition_cache.h"
+#include "launchpad_mode.h"
 
 /* ---------- constants */
 
@@ -52,9 +54,9 @@ static rectangle2d const menu_switch_line_bounds = { { 403, 64, 421, 320 } };
 static rectangle2d const menu_switch_click_bounds = { { 395, 56, 431, 260 } };
 
 #ifdef HALO_ANDROID
-static char const menu_switch_line[] = "Y: PC MENUS";
+static char const menu_switch_line[] = "Y: LAUNCHPAD";
 #else
-static char const menu_switch_line[] = "Y (TAB): PC MENUS";
+static char const menu_switch_line[] = "Y (TAB) / F9: LAUNCHPAD";
 #endif
 
 /* ---------- prototypes */
@@ -123,7 +125,9 @@ static boolean menu_switch_at_main_menu(
 static boolean menu_switch_line_shown(
 	long definition_tag_index)
 {
-	return !menu_switch.pc_menus && !menu_switch_pc_chosen() && menu_switch_at_main_menu(definition_tag_index);
+	return !menu_switch.pc_menus && !launchpad_is_at_screen() &&
+		launchpad_active_title() != _launchpad_title_spv3 &&
+		menu_switch_at_main_menu(definition_tag_index);
 }
 
 /* how much of the line is drawn, 0 to 1: all of it for its first seconds
@@ -159,11 +163,20 @@ static void menu_switch_choose_pc(
 boolean menu_switch_pc_for_map(
 	boolean main_menu)
 {
+	launchpad_mode_initialize();
+
 	/* A direct launch can start on a gameplay map. After that, only
-	loading ui.map commits the choice made in Video Setup. */
+	loading ui.map commits the title/menu style chosen at Launchpad. */
 	if (main_menu || !menu_switch.choice_initialized)
 	{
-		menu_switch.pc_menus = menu_tags_pc_chosen();
+		if (launchpad_is_at_screen())
+			menu_switch.pc_menus = TRUE;
+		else if (launchpad_active_title() == _launchpad_title_spv3 && custom_edition_spv3_ui_present())
+			menu_switch.pc_menus = FALSE;
+		else if (launchpad_active_title() == _launchpad_title_xbox)
+			menu_switch.pc_menus = FALSE;
+		else
+			menu_switch.pc_menus = TRUE;
 		menu_switch.choice_initialized = TRUE;
 	}
 	menu_switch.ui_loaded = main_menu;
@@ -172,7 +185,7 @@ boolean menu_switch_pc_for_map(
 	if (main_menu)
 	{
 		menu_switch.read_at = config_changes();
-		menu_switch.pc_chosen = menu_switch.pc_menus;
+		menu_switch.pc_chosen = menu_switch_pc_chosen();
 	}
 	return menu_switch.pc_menus;
 }
@@ -192,8 +205,7 @@ boolean menu_switch_update(
 		menu_switch.main_menu_focused = TRUE;
 		menu_switch.main_menu_since = system_milliseconds();
 	}
-	/* (Y pressed this frame, on any controller: the Xbox's main menu has no
-	use for it) */
+	/* (Y pressed this frame, on any controller: returns from Original Xbox to Launchpad) */
 	if (menu_switch_line_shown(definition_tag_index))
 	{
 		for (gamepad_index = 0; gamepad_index < MAXIMUM_GAMEPADS; gamepad_index++)
@@ -203,20 +215,27 @@ boolean menu_switch_update(
 
 			if (state && state->buttons[_gamepad_analog_button_y] == 1)
 			{
-				menu_switch_choose_pc();
-				break;
+				menu_switch.ui_loaded = FALSE;
+				launchpad_return_to_screen();
+				return TRUE;
 			}
 		}
 	}
-	if (menu_switch_pc_chosen() == menu_switch.pc_menus)
-		return FALSE;
-	platform_log("menus: the main menu switches to the %s menus",
-		menu_switch.pc_menus ? "Xbox's" : "PC version's");
-	menu_switch.ui_loaded = FALSE;
-	main_menu_unload();
-	main_goto_main_menu();
+	if (!launchpad_is_at_screen() && launchpad_active_title() != _launchpad_title_spv3 &&
+		menu_switch.read_at != config_changes())
+	{
+		boolean chosen = menu_switch_pc_chosen();
 
-	return TRUE;
+		if (chosen != menu_switch.pc_menus)
+		{
+			platform_log("menus: the main menu switches to the %s menus",
+				menu_switch.pc_menus ? "Xbox's" : "PC version's");
+			menu_switch.ui_loaded = FALSE;
+			launchpad_select_title(chosen ? _launchpad_title_opence : _launchpad_title_xbox);
+			return TRUE;
+		}
+	}
+	return FALSE;
 }
 
 void menu_switch_render(
@@ -229,7 +248,7 @@ void menu_switch_render(
 		return;
 	draw_string_set_draw_mode(tag_loaded(FONT_GROUP_TAG, "ui\\small_ui"), NONE, _menu_switch_text_left, 0, &color);
 	rasterizer_draw_string(&menu_switch_line_bounds, NULL, NULL, 0,
-		platform_menu_has_touchscreen() ? "PC MENUS" : menu_switch_line);
+		platform_menu_has_touchscreen() ? "LAUNCHPAD" : menu_switch_line);
 
 	return;
 }
@@ -245,7 +264,8 @@ boolean menu_switch_click(
 	{
 		return FALSE;
 	}
-	menu_switch_choose_pc();
+	menu_switch.ui_loaded = FALSE;
+	launchpad_return_to_screen();
 
 	return TRUE;
 }

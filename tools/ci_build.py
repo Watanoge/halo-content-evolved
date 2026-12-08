@@ -137,6 +137,9 @@ def copy_notices(platform, dist):
     shutil.copy2(ROOT / "port/third_party/expat/COPYING", dist / "expat-COPYING.txt")
     # MCC's texture decoder is distributed under bcdec's MIT option.
     shutil.copy2(ROOT / "port/third_party/bcdec/LICENSE", dist / "bcdec-LICENSE.txt")
+    # the sandboxed Lua 5.4.9 scripting runtime (port/third_party/lua54; ce_lua.c), whose MIT
+    # license asks copies to carry its notice
+    shutil.copy2(ROOT / "port/third_party/lua54/LICENSE", dist / "lua54-LICENSE.txt")
     # the Steam Workshop screen's Steam client (port/linux/src/steam_*.c), in
     # every build: Zstandard's decoder, whose BSD license asks binaries to
     # carry its notice (the LZMA SDK's decoder is public domain)

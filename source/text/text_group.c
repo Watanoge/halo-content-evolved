@@ -33,6 +33,8 @@ symbols in this file:
 #include "tag_files/tag_files.h"
 #include "custom_edition_maps.h"
 #include "mcc_maps.h" /* port: port/linux/game/mcc_maps.h */
+#include "yelo_maps.h"
+#include "spv3_maps.h" /* port: port/linux/game/spv3_maps.h */
 
 #define MULTIPLAYER_GAME_TEXT_TAG_NAME "ui\\multiplayer_game_text"
 #define FIRST_FALLBACK_MULTIPLAYER_GAME_TEXT_STRING 36
@@ -232,6 +234,24 @@ static wchar_t *fallback_string(long tag_index, short string_index)
 			return (wchar_t *)mcc_maps_name(mcc_index);
 		if (!csstrcasecmp(tag_name, LEVEL_DESCRIPTIONS_TAG_NAME) || !csstrcasecmp(tag_name, PC_LEVEL_DESCRIPTIONS_TAG_NAME))
 			return (wchar_t *)mcc_maps_description(mcc_index);
+	}
+	if (string_index >= YELO_MAPS_FIRST_DISPLAY_INDEX &&
+		string_index < YELO_MAPS_FIRST_DISPLAY_INDEX + YELO_MAPS_MAXIMUM)
+	{
+		short yelo_index = string_index - YELO_MAPS_FIRST_DISPLAY_INDEX;
+
+		if (!csstrcasecmp(tag_name, LEVEL_NAMES_TAG_NAME) || !csstrcasecmp(tag_name, PC_LEVEL_NAMES_TAG_NAME))
+			return (wchar_t *)yelo_maps_name(yelo_index);
+		if (!csstrcasecmp(tag_name, LEVEL_DESCRIPTIONS_TAG_NAME) || !csstrcasecmp(tag_name, PC_LEVEL_DESCRIPTIONS_TAG_NAME))
+			return (wchar_t *)yelo_maps_description(yelo_index);
+	}
+
+	if (spv3_maps_is_display_index(string_index))
+	{
+		if (!csstrcasecmp(tag_name, LEVEL_NAMES_TAG_NAME) || !csstrcasecmp(tag_name, PC_LEVEL_NAMES_TAG_NAME))
+			return spv3_maps_name(string_index);
+		if (!csstrcasecmp(tag_name, LEVEL_DESCRIPTIONS_TAG_NAME) || !csstrcasecmp(tag_name, PC_LEVEL_DESCRIPTIONS_TAG_NAME))
+			return spv3_maps_description(string_index);
 	}
 
 	/* (a Custom Edition map's name or description, by its display index) */

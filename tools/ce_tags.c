@@ -212,13 +212,13 @@ void *debug_realloc(void *pointer, unsigned int size, char const *file, long lin
 
 /* ---------- files */
 
-static int stdio_file_read(void *context, uint32_t offset, uint32_t size, void *buffer)
+static int stdio_file_read(void *context, uint64_t offset, uint32_t size, void *buffer)
 {
 	struct stdio_file *file = context;
 
 	if (offset > file->size || size > file->size - offset)
 		return 0;
-	return fseek(file->stream, (long)offset, SEEK_SET) == 0 && fread(buffer, 1, size, file->stream) == size;
+	return fseek(file->stream, (long)offset, SEEK_SET) == 0 && fread(buffer, 1, size, file->stream) == size; /* (offset < size, a long) */
 }
 
 static int stdio_file_open(struct stdio_file *file, char const *path)

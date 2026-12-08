@@ -295,6 +295,9 @@ def test_menus_are_well_formed():
                     if frame.get("map"):
                         assert "\\" in frame.get("map") and int(frame.get("index")) >= 0, where
                         continue
+                    if frame.get("png").startswith("launchpad:"):
+                        assert int(frame.get("width")) > 0 and int(frame.get("height")) > 0, where
+                        continue
                     assert frame.get("png") in listed, where
                     with (MENUS / frame.get("png")).open("rb") as png:
                         header = png.read(24)

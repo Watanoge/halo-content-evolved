@@ -5,18 +5,21 @@
 #include "mcc_scripts.h"
 #include "mcc_campaign.h"
 #include "mcc_game_speed.h"
+#include "custom_edition_cache.h"
 
 /* Once an if has selected a branch, its frame only forwards that branch's
- * result. MCC's deeply nested equipment selectors need not retain all those
- * forwarding frames. Keep script-call frames (lexical parameters) intact and
- * only elide identical result types, so native casts and sleep remain valid.
- * All live state stays in the checkpointed thread buffer. */
+ * result. Deeply nested selectors (MCC's equipment tables and Custom Edition /
+ * SPV3 maps such as SPV3 Firefight's 21-deep unlock_a_tier_1 / unlock_a_tier_2
+ * chains) need not retain all those forwarding frames. Keep script-call frames
+ * (lexical parameters) intact and only elide identical result types, so native
+ * casts and sleep remain valid. All live state stays in the checkpointed
+ * thread buffer. */
 static boolean mcc_hs_if_tail(short function, long thread_index, boolean initialize)
 {
     struct hs_thread_datum *thread;
     struct hs_syntax_node *call, *predicate, *condition, *branch;
     long *state, selected, *destination;
-    if (!mcc_cache_tags_loaded() || function != _hs_function_if || initialize) return FALSE;
+    if ((!mcc_cache_tags_loaded() && !custom_edition_cache_tags_loaded()) || function != _hs_function_if || initialize) return FALSE;
     thread = hs_thread_get(thread_index);
     state = (long *)thread->stack->data;
     if (state[1] != NONE) return FALSE;

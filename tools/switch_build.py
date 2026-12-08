@@ -33,7 +33,7 @@ from .android_build import (ANDROID_API, ANDROID_DEFINES, GUEST_CODE_FLAGS, MUSL
 from .guest_arch import ARM64_32
 from .forge_build import forge_cflags, forge_source_flags, forge_sources
 from .linux_build import (DYNAMIC_LIGHTING_DISABLED, DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES,
-                          LINUX_PROFILE, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
+                          LINUX_PROFILE, LUA_DEFINES, LUA_DIR, LUA_SOURCES, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
                           compile_launcher, game_defines_and_includes, game_sources, miniupnpc_sources,
                           musl_math_sources, opus_cflags, opus_sources, pgo_mode, pgo_profile,
                           profile_use_flags, updater_defines, xdk_headers)
@@ -549,6 +549,8 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
             continue
         objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}"))
     objects.append(guest_object(DYNAMIC_LIGHTING_DISABLED, game_cflags))
+    # (launchpad's SPV3 texture cache and post-processing are OpenGL's alone so far)
+    objects.append(guest_object(ANDROID_PORT_DIR / "guest" / "spv3_render_disabled.c", game_cflags))
     # (Content Extended's Forge: tools/forge_build.py)
     for source in forge_sources():
         objects.append(guest_object(source, forge_cflags(game_cflags, ZLIB_DIR)))
@@ -601,6 +603,12 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
     ])
     for source in musl_math_sources():
         objects.append(guest_object(source, musl_math_cflags))
+    # sandboxed Lua 5.4.9 runtime with 5.3 back-compat (ce_lua.c; launchpad's)
+    lua_cflags = " ".join([guest_abi, "-std=gnu99", *LUA_DEFINES, f"-I{LUA_DIR}", f"-include {ANDROID_PORT_DIR}/guest/lua_port_jmp.h", "-w", profile_flags,
+                           *libc_includes])
+    for name in LUA_SOURCES:
+        objects.append(guest_object(LUA_DIR / name, lua_cflags))
+    objects.append(guest_object(ANDROID_PORT_DIR / "guest" / "lua_port_jmp.c", lua_cflags))
 
     runtime_dir = ANDROID_PORT_DIR / "guest" / "runtime"
     runtime_internal_cflags = " ".join([

@@ -544,6 +544,7 @@ boolean custom_edition_sounds_decode_tags(
 				{
 					converted = FALSE;
 				}
+				mcc_loading_pulse();
 			}
 		}
 		mcc_loading_update(MCC_LOADING_AUDIO, ++sounds_done, sound_count);

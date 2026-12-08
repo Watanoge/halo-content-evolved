@@ -133,6 +133,7 @@ this list to generate the guest's entry points */
 	X(glUniform1iv) \
 	X(glUniform1f) \
 	X(glUniform4fv) \
+	X(glUniformMatrix4fv) \
 	X(glUniform2f) \
 	X(glGenQueries) \
 	X(glBeginQuery) \
@@ -401,6 +402,7 @@ pointers, sees the declarations without these aliases */
 #define glUniform1i halo_glUniform1i
 #define glUniform1iv halo_glUniform1iv
 #define glUniform1f halo_glUniform1f
+#define glUniformMatrix4fv halo_glUniformMatrix4fv
 #define glUniform4fv halo_glUniform4fv
 #define glUniform2f halo_glUniform2f
 #define glGenQueries halo_glGenQueries

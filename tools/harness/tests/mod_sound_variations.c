@@ -87,8 +87,8 @@ static int stb_vorbis_get_frame_short_interleaved(stb_vorbis *vorbis, int channe
 }
 static void stb_vorbis_close(stb_vorbis *vorbis) { (void)vorbis; }
 
-typedef int (*cache_file_read_proc)(void *context, uint32_t offset, uint32_t size, void *buffer);
-struct cache_file_source { void *context; cache_file_read_proc read; uint32_t size; };
+typedef int (*cache_file_read_proc)(void *context, uint64_t offset, uint32_t size, void *buffer);
+struct cache_file_source { void *context; cache_file_read_proc read; uint64_t size; };
 struct resource_map_item { uint32_t data_offset; uint32_t size; char const *name; };
 struct resource_map { struct cache_file_source *source; int type; int32_t item_count; struct resource_map_item *items;
 	char *names; };

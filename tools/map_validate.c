@@ -561,7 +561,7 @@ struct memory_file
 /* the folder resource maps are looked in, when not beside the map (--maps) */
 static char const *resource_maps_folder;
 
-static int memory_file_read(void *context, uint32_t offset, uint32_t size, void *buffer)
+static int memory_file_read(void *context, uint64_t offset, uint32_t size, void *buffer)
 {
 	struct memory_file const *file = context;
 

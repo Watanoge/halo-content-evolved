@@ -92,6 +92,7 @@ unsigned long platform_contiguous_size = 0x08000000UL;
 /* (the PS5's x32 guest: the base only, its size is fixed) */
 unsigned long platform_contiguous_base = 0x80000000UL;
 #endif
+static unsigned long custom_edition_tag_cache_size = 0;
 
 static int protection_to_host(DWORD protect)
 {
@@ -219,6 +220,7 @@ static void custom_edition_tag_cache_reserve(void)
 		if (result)
 		{
 			custom_edition_tag_cache = result;
+			custom_edition_tag_cache_size = CUSTOM_EDITION_TAG_CACHE_BYTES;
 			platform_custom_edition_shift = (unsigned long)result - CUSTOM_EDITION_TAG_CACHE_ADDRESS;
 			platform_log("the Custom Edition tag cache is at %p (debug.custom_edition_elsewhere), and its maps' "
 				"addresses are moved there", result);
@@ -231,6 +233,7 @@ static void custom_edition_tag_cache_reserve(void)
 	if (result == wanted)
 	{
 		custom_edition_tag_cache = result;
+		custom_edition_tag_cache_size = CUSTOM_EDITION_TAG_CACHE_BYTES;
 	}
 	else
 	{
@@ -241,12 +244,25 @@ static void custom_edition_tag_cache_reserve(void)
 			munmap(result, CUSTOM_EDITION_TAG_CACHE_BYTES);
 			error_number = EEXIST;
 		}
+		/* (the stock 23 MB, where OpenSauce's 64 MB do not fit: then only
+		Custom Edition's own size of maps loads, launchpad's) */
+		result = mmap(wanted, STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES, PROT_READ | PROT_WRITE,
+			MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+		if (result == wanted)
+		{
+			custom_edition_tag_cache = result;
+			custom_edition_tag_cache_size = STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES;
+			return;
+		}
+		if (result != MAP_FAILED)
+			munmap(result, STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES);
 		custom_edition_tag_cache_problem_describe(wanted, error_number);
 #if defined(HALO_ANDROID) || defined(HALO_MOVABLE_WINDOW)
 		result = custom_edition_tag_cache_elsewhere();
 		if (result)
 		{
 			custom_edition_tag_cache = result;
+			custom_edition_tag_cache_size = CUSTOM_EDITION_TAG_CACHE_BYTES;
 			platform_custom_edition_shift = (unsigned long)result - CUSTOM_EDITION_TAG_CACHE_ADDRESS;
 			platform_log("the Custom Edition tag cache's address %p is taken (%s): it is at %p, and its maps' addresses "
 				"are moved there", wanted, strerror(error_number), result);
@@ -297,6 +313,15 @@ void *halo_custom_edition_tag_cache(void)
 	return web_custom_edition_tag_cache();
 #else
 	return custom_edition_tag_cache;
+#endif
+}
+
+unsigned long halo_custom_edition_tag_cache_capacity(void)
+{
+#ifdef HALO_WEB
+	return web_custom_edition_tag_cache() ? STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES : 0;
+#else
+	return custom_edition_tag_cache_size;
 #endif
 }
 

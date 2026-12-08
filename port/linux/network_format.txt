@@ -154,6 +154,8 @@ enum _distributed_message_relayed_actions 15
 enum _distributed_message_shield_effects 91
 enum _distributed_message_skulls_outbreak_burst 161
 enum _distributed_message_skulls_state 160
+enum _distributed_message_spv3_coop 108
+enum _distributed_message_spv3_coop_request 109
 enum _distributed_message_structure_bsp 65
 enum _distributed_message_tag_share 163
 enum _distributed_message_third_person_policy 165

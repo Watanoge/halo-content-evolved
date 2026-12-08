@@ -80,6 +80,8 @@ a part file to open) it leaves for that thread.
 #include "network_extensions.h"
 #include "custom_edition_cache.h"
 #include "custom_edition_maps.h"
+#include "yelo_maps.h"
+#include "spv3_coop.h"
 #include "map_share.h"
 #include "tag_multiplayer.h"
 #include "mcc_share.h"
@@ -2100,6 +2102,14 @@ static boolean map_share_download_begin_unlocked(
 	{
 		return FALSE;
 	}
+	if (spv3_coop_is_spv3_map(level_name))
+	{
+		csmemset(download, 0, sizeof(*download));
+		download->state = _download_failed;
+		snprintf(download->message, sizeof(download->message),
+			"Install SPV3 with the Content Evolved Launchpad before joining SPV3 games.");
+		return FALSE;
+	}
 	if (download_active(download->state))
 	{
 		if (!csstrcmp(download->level_name, level_name) && download->version == version)
@@ -2258,7 +2268,11 @@ static boolean download_file_streams(
 static boolean download_file_create(
 	struct download_file *file)
 {
-	FILE *stream = fopen(file->part_path, "wb");
+	FILE *stream;
+
+	CreateDirectoryA(YELO_MAP_DIRECTORY, NULL);
+	CreateDirectoryA(CUSTOM_EDITION_MAP_DIRECTORY, NULL);
+	stream = fopen(file->part_path, "wb");
 
 	if (!stream)
 		return FALSE;
@@ -2366,11 +2380,15 @@ static void download_offered(
 		name and its hash's first digits) */
 		if (file->kind == _map_share_file_map)
 		{
-			snprintf(file->final_path, sizeof(file->final_path), "%s%s.map", CUSTOM_EDITION_MAP_DIRECTORY, name);
+			boolean is_yelo_level = yelo_level_name(download->level_name);
+			char const *dir = is_yelo_level ? YELO_MAP_DIRECTORY : CUSTOM_EDITION_MAP_DIRECTORY;
+			char const *ext = is_yelo_level ? ".yelo" : ".map";
+
+			snprintf(file->final_path, sizeof(file->final_path), "%s%s%s", dir, name, ext);
 			if (GetFileAttributesA(file->final_path) != (unsigned long)-1)
 			{
-				snprintf(file->final_path, sizeof(file->final_path), "%s%s_%s.map", CUSTOM_EDITION_MAP_DIRECTORY, name,
-					digits);
+				snprintf(file->final_path, sizeof(file->final_path), "%s%s_%s%s", dir, name,
+					digits, ext);
 			}
 		}
 		/* (the shared weapons in the Tag Injector's shared folder, by their
@@ -2624,6 +2642,7 @@ static void download_unfinish(
 		DeleteFileA(download->files[index].final_path);
 	}
 	custom_edition_maps_look_again();
+	yelo_maps_rescan();
 }
 
 /* ---------- downloaded maps
@@ -2795,7 +2814,10 @@ static void download_finish(
 		}
 	}
 	else
+	{
 		custom_edition_maps_look_again();
+		yelo_maps_rescan();
+	}
 	if (download->wanted != FLAG(_map_share_file_tags) &&
 		!custom_edition_cache_present(download->level_name, download->version, message, sizeof(message)))
 	{
@@ -4823,6 +4845,7 @@ static void host_request(
 	/* (the game's map alone, a Custom Edition map's, of the game's version
 	if it is asked for; or the game's shared weapons alone, whatever its map) */
 	if (!game || csstrcmp(game->map.name, request->level_name) ||
+		spv3_coop_is_spv3_map(request->level_name) ||
 		(request->wanted != FLAG(_map_share_file_tags) && (!custom_edition_shared_level_name(request->level_name) ||
 		!custom_edition_map_file_path(request->level_name, path) ||
 		(TEST_FLAG(request->wanted, _map_share_file_map) && !game->map.version))))

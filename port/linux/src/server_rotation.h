@@ -99,6 +99,7 @@ enum
 	/* an MCC map, mcc_maps\[package\]name: the MCC catalog's
 	(port/linux/game/mcc_maps.c), not a file in the maps folders */
 	_server_map_mcc,
+	_server_map_yelo,
 };
 
 struct server_entry

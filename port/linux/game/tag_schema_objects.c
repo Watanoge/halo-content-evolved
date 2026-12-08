@@ -569,7 +569,8 @@ static struct tag_schema_field const unit_fields[] =
 	TAG_SCHEMA_BLOCK(struct _unit_definition, huds, unit_hud_schema, MAXIMUM_HUDS_PER_UNIT),
 	TAG_SCHEMA_BLOCK(struct _unit_definition, dialogue_variants, unit_dialogue_variant_schema,
 		MAXIMUM_DIALOGUE_VARIANTS_PER_UNIT),
-	TAG_SCHEMA_ENUM(struct _unit_definition, grenade_type, NUMBER_OF_UNIT_GRENADE_TYPES, 0),
+	TAG_SCHEMA_ENUM(struct _unit_definition, grenade_type, NUMBER_OF_UNIT_GRENADE_TYPES,
+		FLAG(_tag_schema_opensauce_grenades_bit)),
 	TAG_SCHEMA_BLOCK(struct _unit_definition, powered_seats, unit_powered_seat_schema,
 		MAXIMUM_POWERED_SEATS_PER_UNIT),
 	TAG_SCHEMA_BLOCK(struct _unit_definition, initial_weapons, unit_initial_weapon_schema,
@@ -792,7 +793,8 @@ static struct tag_schema_field const weapon_definition_fields[] =
 static struct tag_schema_field const equipment_fields[] =
 {
 	TAG_SCHEMA_ENUM(struct _equipment_definition, powerup_type, NUMBER_OF_EQUIPMENT_POWERUP_TYPES, 0),
-	TAG_SCHEMA_ENUM(struct _equipment_definition, grenade_type, NUMBER_OF_UNIT_GRENADE_TYPES, 0),
+	TAG_SCHEMA_ENUM(struct _equipment_definition, grenade_type, NUMBER_OF_UNIT_GRENADE_TYPES,
+		FLAG(_tag_schema_opensauce_grenades_bit)),
 	TAG_SCHEMA_REFERENCE(struct _equipment_definition, pickup_sound, TAG_SCHEMA_GROUPS('snd!')),
 	TAG_SCHEMA_END
 };

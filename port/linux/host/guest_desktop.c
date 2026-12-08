@@ -995,6 +995,19 @@ void SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void *userdata, SDL
 		callback(userdata, files + 1, -1);
 }
 
+/* (a folder: the host has no folder dialog for the guest yet, so the choice is
+none: the Launchpad's SPV3 FOLDER, sdl_platform.c's platform_pick_folder) */
+void SDL_ShowOpenFolderDialog(SDL_DialogFileCallback callback, void *userdata, SDL_Window *window,
+	const char *default_location, bool allow_many)
+{
+	static const char *const none[1] = { NULL };
+
+	(void)window;
+	(void)default_location;
+	(void)allow_many;
+	callback(userdata, none, -1);
+}
+
 /* ---------- the self-updater (update.h): the host's posix_update.c */
 
 struct download_progress

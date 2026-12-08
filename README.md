@@ -65,7 +65,7 @@ and tools for bringing custom weapons, enemies, and maps into the game.
 - [Campaign upgrades](#campaign-upgrades): [daily challenge](#daily-challenge), [randomizer](#enemy-randomizer), [Tag Injector](#tag-injector), [skulls](#skulls), [multiplayer and co-op](#multiplayer-and-co-op), [settings](#gameplay-settings)
 - [Firefight](#firefight) · [Forge](#forge) · [Ranks and emblems](#ranks-and-emblems) · [Creator profile](#creator-profile)
 - [Download](#download) · [Install](#install): [Android](#android), [Nintendo Switch](#nintendo-switch), [PlayStation 5](#playstation-5), [updating](#updating)
-- [MCC maps](#mcc-maps) · [Graphics: Vulkan, Turnip and deko3d](#graphics-vulkan-turnip-and-deko3d)
+- [MCC maps](#mcc-maps) · [SPV3 and OpenSauce maps](#spv3-and-opensauce-maps) · [Graphics: Vulkan, Turnip and deko3d](#graphics-vulkan-turnip-and-deko3d)
 - [Multiplayer](#multiplayer) · [Controls](#controls) · [The OpenCE overlay](#the-opence-overlay)
 - [Reporting a problem](#reporting-a-problem)
 - [Building](#building) · [Credits](#credits)
@@ -722,6 +722,19 @@ and host-only downloads when both host and client opt in. Desktop Workshop
 discovery, Android package imports and browser imports keep package resources
 separate from Xbox and Custom Edition data. Retail game data is not distributed.
 See the [MCC reading guide](docs/reading/README.md) for setup, limits and evidence.
+
+## SPV3 and OpenSauce maps
+
+On desktop, the Launchpad opens before the game when there's nothing to play
+yet. Its three cards are Original Xbox, Content Evolved and Halo SPV3, and it
+installs SPV3 from the SPV3 installer (its `.zip` or its folder). OpenSauce
+(`.yelo`) maps can go in `custom_maps`, `yelo_maps` or `spv3_maps`. They are
+listed under YELO SINGLEPLAYER and YELO MULTIPLAYER, and play as they are: no
+Tag Injector, randomizer, Forge or this game's Firefight on them. SPV3's own campaign co-op,
+Firefight, settings and Lua scripts come with it. This code is from
+[OpenCE-Launcher](https://github.com/SutlabSol/OpenCE-Launcher). See
+[docs/launchpad_spv3.md](docs/launchpad_spv3.md) for what each platform
+supports.
 
 ## Graphics: Vulkan, Turnip and deko3d
 

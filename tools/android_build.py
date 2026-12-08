@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .guest_arch import ARM64_32, GuestArch
-from .linux_build import (EXPAT_DIR, EXPAT_SOURCES, GAME_FLAGS, KCP_DIR, MBEDTLS_DIR, MONOCYPHER_DIR, MONOCYPHER_SOURCES, NO_BUILTIN_WCS_FLAGS, TOML_DIR, ZLIB_DEFINES, ZLIB_DIR, ZLIB_SOURCES, quote_path)
+from .linux_build import (EXPAT_DIR, EXPAT_SOURCES, GAME_FLAGS, KCP_DIR, LUA_DEFINES, LUA_DIR, LUA_SOURCES, MBEDTLS_DIR, MONOCYPHER_DIR, MONOCYPHER_SOURCES, NO_BUILTIN_WCS_FLAGS, TOML_DIR, ZLIB_DEFINES, ZLIB_DIR, ZLIB_SOURCES, quote_path)
 from .linux_build import (DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES, GAME_DATA_FILES, LINUX_PROFILE, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
                           compile_launcher, configuration_defines, game_defines_and_includes, game_sources,
                           miniupnpc_sources, musl_math_sources, opus_cflags, opus_sources, pgo_mode, pgo_profile,
@@ -622,6 +622,13 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
     ])
     for source in musl_math_sources():
         objects.append(guest_object(source, musl_math_cflags))
+    # sandboxed Lua 5.4.9 runtime with 5.3 back-compat (ce_lua.c; launchpad's)
+    lua_cflags = " ".join([guest_abi, "-std=gnu99", *LUA_DEFINES, f"-I{LUA_DIR}", f"-include {PORT_DIR}/guest/lua_port_jmp.h", "-w", profile_flags,
+                           *libc_includes])
+    for name in LUA_SOURCES:
+        objects.append(guest_object(LUA_DIR / name, lua_cflags))
+    # (with the platform's defines: macOS's base register, HALO_MACOS)
+    objects.append(guest_object(PORT_DIR / "guest" / "lua_port_jmp.c", platform_cflags))
     runtime_internal_cflags = " ".join([
         guest_abi, "-std=c99", "-ffreestanding", "-fno-common", "-D_XOPEN_SOURCE=700", "-D_GNU_SOURCE",
         f"-I{PORT_DIR}/guest/runtime", f"-I{PORT_DIR}/include",
@@ -713,6 +720,9 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         # (upstream's dynamic lighting and Modern Dynamic Shadows are OpenGL's
         # alone so far: the Vulkan image keeps stock lighting, as the GL ES one)
         vk_objects.append(lighting_disabled)
+        # (launchpad's SPV3 texture cache and post-processing are OpenGL's alone
+        # so far: spv3_render_disabled.c answers for them)
+        vk_objects.append(guest_object(PORT_DIR / "guest" / "spv3_render_disabled.c", game_cflags))
         vk_objects.append(guest_object(PORT_DIR / "guest" / "xbox_textures_vk.c", platform_cflags))
         vk_objects.append(guest_object(PORT_DIR / "guest" / "d3d8_vk.c", platform_cflags))
         # the generators for glslang (port/android/VULKAN.md, phase 4): the originals stay in both images

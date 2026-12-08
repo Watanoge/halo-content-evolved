@@ -1213,6 +1213,46 @@ pixel32 bitmap_2d_get_pixel(
 
 		return bitmap_format_to_a8r8g8b8(bitmap->format, mipmap_address, offset);
 	}
+	else
+	{
+		extern int xgpu_spv3_texture_cpu_sample_info(
+			void const *bitmap,
+			void const **out_pixels,
+			unsigned long *out_bytes,
+			short *out_w,
+			short *out_h,
+			int *out_rgba16);
+		void const *cpu_pixels = NULL;
+		unsigned long cpu_bytes = 0;
+		short cpu_w = 0;
+		short cpu_h = 0;
+		int cpu_rgba16 = 0;
+
+		if (xgpu_spv3_texture_cpu_sample_info(bitmap, &cpu_pixels, &cpu_bytes, &cpu_w, &cpu_h, &cpu_rgba16))
+		{
+			if (cpu_rgba16 && cpu_w == 16 && cpu_h == 16 && cpu_bytes >= 256 * sizeof(pixel32))
+			{
+				short sx = (short)(fast_ftol(16.0f * point->x - 0.5f) & 15);
+				short sy = (short)(fast_ftol(16.0f * point->y - 0.5f) & 15);
+
+				return ((pixel32 const *)cpu_pixels)[sy * 16 + sx];
+			}
+			else if (cpu_w > 0 && cpu_h > 0 && cpu_bytes > 0)
+			{
+				struct bitmap_data sample = *bitmap;
+
+				sample.width = cpu_w;
+				sample.height = cpu_h;
+				sample.depth = 1;
+				sample.mipmap_count = 0;
+				sample.base_address = (void *)cpu_pixels;
+				sample.pixels_size = (long)cpu_bytes;
+				SET_FLAG(sample.flags, _bitmap_swizzled_bit, FALSE);
+				SET_FLAG(sample.flags, _bitmap_cached_bit, FALSE);
+				return bitmap_2d_get_pixel(&sample, point, 1.0f);
+			}
+		}
+	}
 
 	return (pixel32)NONE;
 }

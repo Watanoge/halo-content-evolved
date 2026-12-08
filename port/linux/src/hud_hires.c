@@ -767,6 +767,18 @@ void hud_hires_png_pixels_free(unsigned char *pixels)
 {
 	free(pixels);
 }
+unsigned char *hud_hires_png_decode(const unsigned char *data, unsigned long size,
+	unsigned long *png_width, unsigned long *png_height)
+{
+	return png_decode(data, size, png_width, png_height);
+}
+
+unsigned int hud_hires_rgba_texture(unsigned char *pixels, unsigned long width, unsigned long height,
+	unsigned long *levels)
+{
+	return png_pixels_texture(pixels, width, height, levels);
+}
+
 unsigned int hud_hires_png_texture(const void *png, unsigned long size, unsigned long *levels)
 {
 	unsigned long width = 0, height = 0;

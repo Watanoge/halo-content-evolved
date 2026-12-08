@@ -2633,6 +2633,166 @@ def _layout_overlays() -> list:
     return lines
 
 
+def _launchpad() -> list:
+    """Content Evolved unified Launchpad (Original Xbox, Content Evolved, Halo SPV3) & Content Setup."""
+    lines = []
+    for name, frames in [
+        ("launchpad/header", [("launchpad:header", 460, 54)]),
+        ("launchpad/xbox", [("launchpad:xbox_0", 526, 120), ("launchpad:xbox_1", 526, 120)]),
+        ("launchpad/opence", [("launchpad:opence_0", 526, 120), ("launchpad:opence_1", 526, 120)]),
+        ("launchpad/spv3", [("launchpad:spv3_0", 526, 120), ("launchpad:spv3_1", 526, 120)]),
+        ("launchpad/btn_setup", [("launchpad:btn_setup_0", 144, 26), ("launchpad:btn_setup_1", 144, 26)]),
+        ("launchpad/btn_quit", [("launchpad:btn_quit_0", 144, 26), ("launchpad:btn_quit_1", 144, 26)]),
+        ("launchpad/footer", [("launchpad:footer", 480, 18)]),
+    ]:
+        lines.append(f'\t<bitmap name="{name}">')
+        for png, w, h in frames:
+            lines.append(f'\t\t<frame png="{png}" width="{w}" height="{h}"/>')
+        lines.append("\t</bitmap>")
+
+    lp = "main_menu/launchpad"
+    lines += _widget(f"{lp}/screen", [("width", 640), ("height", 480),
+                                      ("flags", "pass_unhandled_to_focused_child")],
+                     ['<on event="created" run="main menu intialize" label="ring_loop"/>',
+                      f'<on event="b" open="{lp}/quit_screen"/>',
+                      f'<on event="back" open="{lp}/quit_screen"/>',
+                      f'<child widget="{lp}/header" x="90" y="4"/>',
+                      f'<child widget="{lp}/list"/>',
+                      f'<child widget="{lp}/footer" x="80" y="454"/>'])
+    lines += _widget(f"{lp}/header", [("controller", 1), ("width", 460), ("height", 54),
+                                      ("bitmap", "launchpad/header")], [])
+    lines += _widget(f"{lp}/footer", [("controller", 1), ("width", 480), ("height", 18),
+                                      ("bitmap", "launchpad/footer")], [])
+    lines += _widget(f"{lp}/list", [("type", "column_list"), ("width", 640), ("height", 480),
+                                    ("flags", "pass_unhandled_to_focused_child up_down_tabs_children")],
+                     ['<data input="port launchpad update"/>',
+                      f'<child widget="{lp}/card_xbox" x="57" y="58"/>',
+                      f'<child widget="{lp}/card_opence" x="57" y="176"/>',
+                      f'<child widget="{lp}/card_spv3" x="57" y="294"/>',
+                      f'<child widget="{lp}/button_bar" y="416"/>'])
+    for card, action, bmp in [("card_xbox", "port launchpad xbox", "launchpad/xbox"),
+                              ("card_opence", "port launchpad opence", "launchpad/opence"),
+                              ("card_spv3", "port launchpad spv3", "launchpad/spv3")]:
+        lines += _widget(f"{lp}/{card}", [("width", 526), ("height", 120), ("bitmap", bmp)],
+                         [f'<on event="a" run="{action}"/>',
+                          f'<on event="start" run="{action}"/>',
+                          '<on event="left_mouse" run="mouse emit accept event"/>'])
+    lines += _widget(f"{lp}/button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
+                                          ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
+                     [f'<child widget="{lp}/btn_setup" x="83" y="1"/>',
+                      f'<child widget="{lp}/btn_quit" x="413" y="1"/>'])
+    lines += _widget(f"{lp}/btn_setup", [("width", 144), ("height", 26), ("bitmap", "launchpad/btn_setup")],
+                     ['<on event="a" open="main_menu/setup/screen"/>',
+                      '<on event="start" open="main_menu/setup/screen"/>',
+                      '<on event="left_mouse" run="mouse emit accept event"/>'])
+    lines += _widget(f"{lp}/btn_quit", [("width", 144), ("height", 26), ("bitmap", "launchpad/btn_quit")],
+                     [f'<on event="a" open="{lp}/quit_screen"/>',
+                      f'<on event="start" open="{lp}/quit_screen"/>',
+                      '<on event="left_mouse" run="mouse emit accept event"/>'])
+
+    # 2-button quit modal on the Launchpad itself
+    lines += _widget(f"{lp}/quit_button_bar", [("type", "column_list"), ("width", 256), ("height", 20),
+                                               ("flags", "pass_unhandled_to_focused_child up_down_tabs_items left_right_tabs_items")],
+                     ['<child widget="common_button_back" x="128"/>',
+                      f'<child widget="{lp}/quit_button_ok"/>'])
+    lines += _widget(f"{lp}/quit_button_ok", [("type", "text"), ("width", 128), ("height", 24),
+                                              ("bitmap", "bitmaps/text_button_background"),
+                                              ("string_list", "strings/common_button_captions"),
+                                              ("string_index", 1), ("font", "ui\\small_ui"),
+                                              ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
+                     ['<on event="a" run="main menu quit game"/>',
+                      '<on event="start" run="main menu quit game"/>',
+                      '<on event="left_mouse" run="mouse emit accept event"/>'])
+    lines += _widget(f"{lp}/quit_screen", [("type", "text"), ("controller", 1), ("left", 180), ("top", 160),
+                                           ("width", 280), ("height", 160),
+                                           ("flags", "pass_unhandled_to_focused_child"),
+                                           ("bitmap", "bitmaps/alert_bkd"),
+                                           ("string_list", "main_menu/quit_select/header_quit_game_prompt"),
+                                           ("font", "ui\\large_ui"), ("color", "#FF2896FF"),
+                                           ("align", "center"), ("text_x", -10), ("text_y", 35)],
+                     [f'<child widget="{lp}/quit_button_bar" x="182" y="293"/>',
+                      '<child widget="error/header_are_you_sure" x="182" y="164"/>'])
+
+    # In-engine Content Setup & SPV3/Xbox Importer screen
+    st = "main_menu/setup"
+    lines += _widget(f"{st}/screen", [("width", 640), ("height", 480), ("bitmap", "bitmaps/gradient"),
+                                      ("flags", "pass_unhandled_to_focused_child pause_game")],
+                     ['<on event="created" run="port setup open"/>',
+                      '<on event="b" run="port setup back"/>',
+                      '<on event="back" run="port setup back"/>',
+                      '<data input="port setup update"/>',
+                      f'<child widget="{st}/title"/>',
+                      f'<child widget="{st}/description" x="32" y="84"/>',
+                      f'<child widget="{st}/list"/>'])
+    lines += _widget(f"{st}/list", [("type", "column_list"), ("width", 640), ("height", 480),
+                                    ("flags", "pass_unhandled_to_focused_child up_down_tabs_children")],
+                     [f'<child widget="{st}/action" x="256" y="376"/>',
+                      f'<child widget="{st}/button_bar" y="414"/>'])
+    lines += _widget(f"{st}/title", [("type", "text"), ("controller", 1), ("left", 35), ("top", 11),
+                                     ("width", 560), ("height", 59), ("text", "CONTENT SETUP & IMPORTER"),
+                                     ("font", "ui\\large_ui"), ("color", "#FFFFFFFF"), ("text_x", 13), ("text_y", 16)], [])
+    lines += _widget(f"{st}/description", [("type", "text"), ("controller", 1), ("width", 576), ("height", 280),
+                                           ("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
+                                           ("text_flags", "no_focus_test")],
+                     ['<data input="port setup text"/>'])
+    lines += _widget(f"{st}/button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
+                                          ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
+                     [f'<child widget="{st}/pick_xiso" x="24" y="1"/>',
+                      f'<child widget="{st}/pick_spv3_zip" x="180" y="1"/>',
+                      f'<child widget="{st}/pick_spv3_dir" x="336" y="1"/>',
+                      f'<child widget="{st}/done" x="492" y="1"/>'])
+    for name, text, run in [("pick_xiso", "XBOX .ISO", "port setup pick xiso"),
+                            ("pick_spv3_zip", "SPV3 .ZIP", "port setup pick spv3 zip"),
+                            ("pick_spv3_dir", "SPV3 FOLDER", "port setup pick spv3 folder"),
+                            ("action", "SPV3 READY", "port setup start"),
+                            ("done", "BACK", "port setup back")]:
+        lines += _widget(f"{st}/{name}", [("type", "text"), ("width", 128), ("height", 24),
+                                          ("bitmap", "bitmaps/text_button_background"), ("text", text),
+                                          ("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
+                                          ("align", "center"), ("text_y", 2)],
+                         [f'<on event="a" run="{run}"/>',
+                          f'<on event="start" run="{run}"/>',
+                          '<on event="left_mouse" run="mouse emit accept event"/>'])
+    return lines
+
+
+def _quit_select() -> list:
+    """Three-way Exit Modal: QUIT, LAUNCHPAD, BACK."""
+    qs = "main_menu/quit_select"
+    lines = []
+    lines += _widget(f"{qs}/quit_button_bar", [("type", "column_list"), ("width", 420), ("height", 24),
+                                               ("flags", "pass_unhandled_to_focused_child up_down_tabs_items left_right_tabs_items")],
+                     [f'<child widget="{qs}/quit_button_ok" x="0"/>',
+                      f'<child widget="{qs}/quit_button_launchpad" x="146"/>',
+                      '<child widget="common_button_back" x="292"/>'])
+    lines += _widget(f"{qs}/quit_button_ok", [("type", "text"), ("width", 128), ("height", 24),
+                                              ("bitmap", "bitmaps/text_button_background"),
+                                              ("text", "QUIT"), ("font", "ui\\small_ui"),
+                                              ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
+                     ['<on event="a" run="main menu quit game"/>',
+                      '<on event="start" run="main menu quit game"/>',
+                      '<on event="left_mouse" run="mouse emit accept event"/>'])
+    lines += _widget(f"{qs}/quit_button_launchpad", [("type", "text"), ("width", 128), ("height", 24),
+                                                     ("bitmap", "bitmaps/text_button_background"),
+                                                     ("text", "LAUNCHPAD"), ("font", "ui\\small_ui"),
+                                                     ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
+                     ['<on event="a" run="port return to launchpad"/>',
+                      '<on event="start" run="port return to launchpad"/>',
+                      '<on event="left_mouse" run="mouse emit accept event"/>'])
+    lines += _widget(f"{qs}/quit_screen", [("type", "text"), ("controller", 1), ("left", 78), ("top", 146),
+                                           ("width", 518), ("height", 304),
+                                           ("flags", "pass_unhandled_to_focused_child"),
+                                           ("bitmap", "bitmaps/alert_bkd"),
+                                           ("string_list", f"{qs}/header_quit_game_prompt"),
+                                           ("font", "ui\\large_ui"), ("color", "#FF2896FF"),
+                                           ("align", "center"), ("text_x", -17), ("text_y", 64)],
+                     ['<on event="b" back="true"/>',
+                      '<on event="back" back="true"/>',
+                      f'<child widget="{qs}/quit_button_bar" x="110" y="305"/>',
+                      '<child widget="error/header_are_you_sure" x="246" y="155"/>'])
+    return lines
+
+
 def settings_files() -> dict:
     """the files of the port's screens, by their names in ce/"""
     files = {}
@@ -2652,6 +2812,8 @@ def settings_files() -> dict:
     files[f"{PE}/controls_setup".replace("/", ".") + ".xml"] = _controls_screen()
     files["main_menu.difficulty_select.randomizer.xml"] = _randomizer_screen()
     files["main_menu.difficulty_select.skulls.xml"] = _skulls_screen()
+    files["main_menu.launchpad.xml"] = _launchpad()
+    files["main_menu.quit_select.xml"] = _quit_select()
     return {name: ['<?xml version="1.0" encoding="UTF-8"?>',
                    "<!-- The port's settings screen, in the PC version's style (tools/port_settings.py) -->",
                    "<menus>", *lines, "</menus>", ""] for name, lines in files.items()}
@@ -5892,7 +6054,9 @@ def _map_kind() -> list:
                       ["SINGLEPLAYER", "MULTIPLAYER", "CUSTOM SINGLEPLAYER", "CUSTOM MULTIPLAYER", "DAILY CHALLENGES",
                        # (Content Extended's saved Forge maps: port/forge's
                        # forge_hooks.c lists them, a build without Forge none)
-                       "FORGE MAPS", "MCC SINGLEPLAYER", "MCC MULTIPLAYER"])
+                       "FORGE MAPS", "MCC SINGLEPLAYER", "MCC MULTIPLAYER",
+                       # (OpenSauce maps of yelo_maps, launchpad's: played as they are)
+                       "YELO SINGLEPLAYER", "YELO MULTIPLAYER"])
     for name, top, height in (("name", 204, 54), ("help", 270, 124)):
         lines += _widget(f"main_menu/new_select/mcc_folder_{name}",
                          [("type", "text"), ("controller", 1), ("left", 417), ("top", top),
@@ -6443,7 +6607,7 @@ def _custom_campaign() -> list:
                     ("text_y", 2), ("text_flags", "no_focus_test")], [])
 
 
-REPLACED_FOLDERS = [f"{MT}/server_settings"]
+REPLACED_FOLDERS = [f"{MT}/server_settings", "main_menu/quit_select"]
 
 
 # ---------- the mods (port/linux/game/mods.c, docs/mods.md): the main menu's

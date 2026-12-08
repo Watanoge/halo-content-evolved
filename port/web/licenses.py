@@ -22,6 +22,7 @@ NOTICES = [
     ("tomlc17 (config.toml, mod.toml, load_order.toml)", "port/third_party/tomlc17/LICENSE"),
     ("musl (the maths functions)", "port/third_party/musl-math/COPYRIGHT"),
     ("bcdec (MCC texture decoding)", "port/third_party/bcdec/LICENSE"),
+    ("Lua 5.4.9 (sandboxed map/mod scripting)", "port/third_party/lua54/LICENSE"),
     ("stb_vorbis (Custom Edition, mod and MCC sounds)", "port/third_party/stb_vorbis/LICENSE"),
     ("jsmn (the server browser's lists of servers)", "port/third_party/jsmn/LICENSE"),
     ("Overpass (the menus' text and the page's)", "port/assets/fonts/Overpass-OFL.txt"),

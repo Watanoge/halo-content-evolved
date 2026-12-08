@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The port's settings screen, in the PC version's style (tools/port_settings.py) -->
+<menus>
+	<bitmap name="launchpad/header">
+		<frame png="launchpad:header" width="460" height="54"/>
+	</bitmap>
+	<bitmap name="launchpad/xbox">
+		<frame png="launchpad:xbox_0" width="526" height="120"/>
+		<frame png="launchpad:xbox_1" width="526" height="120"/>
+	</bitmap>
+	<bitmap name="launchpad/opence">
+		<frame png="launchpad:opence_0" width="526" height="120"/>
+		<frame png="launchpad:opence_1" width="526" height="120"/>
+	</bitmap>
+	<bitmap name="launchpad/spv3">
+		<frame png="launchpad:spv3_0" width="526" height="120"/>
+		<frame png="launchpad:spv3_1" width="526" height="120"/>
+	</bitmap>
+	<bitmap name="launchpad/btn_setup">
+		<frame png="launchpad:btn_setup_0" width="144" height="26"/>
+		<frame png="launchpad:btn_setup_1" width="144" height="26"/>
+	</bitmap>
+	<bitmap name="launchpad/btn_quit">
+		<frame png="launchpad:btn_quit_0" width="144" height="26"/>
+		<frame png="launchpad:btn_quit_1" width="144" height="26"/>
+	</bitmap>
+	<bitmap name="launchpad/footer">
+		<frame png="launchpad:footer" width="480" height="18"/>
+	</bitmap>
+	<widget name="main_menu/launchpad/screen" width="640" height="480" flags="pass_unhandled_to_focused_child">
+		<on event="created" run="main menu intialize" label="ring_loop"/>
+		<on event="b" open="main_menu/launchpad/quit_screen"/>
+		<on event="back" open="main_menu/launchpad/quit_screen"/>
+		<child widget="main_menu/launchpad/header" x="90" y="4"/>
+		<child widget="main_menu/launchpad/list"/>
+		<child widget="main_menu/launchpad/footer" x="80" y="454"/>
+	</widget>
+	<widget name="main_menu/launchpad/header" controller="1" width="460" height="54" bitmap="launchpad/header">
+	</widget>
+	<widget name="main_menu/launchpad/footer" controller="1" width="480" height="18" bitmap="launchpad/footer">
+	</widget>
+	<widget name="main_menu/launchpad/list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children">
+		<data input="port launchpad update"/>
+		<child widget="main_menu/launchpad/card_xbox" x="57" y="58"/>
+		<child widget="main_menu/launchpad/card_opence" x="57" y="176"/>
+		<child widget="main_menu/launchpad/card_spv3" x="57" y="294"/>
+		<child widget="main_menu/launchpad/button_bar" y="416"/>
+	</widget>
+	<widget name="main_menu/launchpad/card_xbox" width="526" height="120" bitmap="launchpad/xbox">
+		<on event="a" run="port launchpad xbox"/>
+		<on event="start" run="port launchpad xbox"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/launchpad/card_opence" width="526" height="120" bitmap="launchpad/opence">
+		<on event="a" run="port launchpad opence"/>
+		<on event="start" run="port launchpad opence"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/launchpad/card_spv3" width="526" height="120" bitmap="launchpad/spv3">
+		<on event="a" run="port launchpad spv3"/>
+		<on event="start" run="port launchpad spv3"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/launchpad/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/launchpad/btn_setup" x="83" y="1"/>
+		<child widget="main_menu/launchpad/btn_quit" x="413" y="1"/>
+	</widget>
+	<widget name="main_menu/launchpad/btn_setup" width="144" height="26" bitmap="launchpad/btn_setup">
+		<on event="a" open="main_menu/setup/screen"/>
+		<on event="start" open="main_menu/setup/screen"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/launchpad/btn_quit" width="144" height="26" bitmap="launchpad/btn_quit">
+		<on event="a" open="main_menu/launchpad/quit_screen"/>
+		<on event="start" open="main_menu/launchpad/quit_screen"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/launchpad/quit_button_bar" type="column_list" width="256" height="20" flags="pass_unhandled_to_focused_child up_down_tabs_items left_right_tabs_items">
+		<child widget="common_button_back" x="128"/>
+		<child widget="main_menu/launchpad/quit_button_ok"/>
+	</widget>
+	<widget name="main_menu/launchpad/quit_button_ok" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" string_list="strings/common_button_captions" string_index="1" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="main menu quit game"/>
+		<on event="start" run="main menu quit game"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/launchpad/quit_screen" type="text" controller="1" left="180" top="160" width="280" height="160" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/alert_bkd" string_list="main_menu/quit_select/header_quit_game_prompt" font="ui\large_ui" color="#FF2896FF" align="center" text_x="-10" text_y="35">
+		<child widget="main_menu/launchpad/quit_button_bar" x="182" y="293"/>
+		<child widget="error/header_are_you_sure" x="182" y="164"/>
+	</widget>
+	<widget name="main_menu/setup/screen" width="640" height="480" bitmap="bitmaps/gradient" flags="pass_unhandled_to_focused_child pause_game">
+		<on event="created" run="port setup open"/>
+		<on event="b" run="port setup back"/>
+		<on event="back" run="port setup back"/>
+		<data input="port setup update"/>
+		<child widget="main_menu/setup/title"/>
+		<child widget="main_menu/setup/description" x="32" y="84"/>
+		<child widget="main_menu/setup/list"/>
+	</widget>
+	<widget name="main_menu/setup/list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children">
+		<child widget="main_menu/setup/action_bar" y="376"/>
+		<child widget="main_menu/setup/button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/setup/title" type="text" controller="1" left="35" top="11" width="560" height="59" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
+	<widget name="main_menu/setup/description" type="text" controller="1" width="576" height="280" font="ui\small_ui" color="#FFFFFFFF" text_flags="no_focus_test">
+		<data input="port setup text"/>
+	</widget>
+	<widget name="main_menu/setup/action_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/delete_xbox" x="116" y="1"/>
+		<child widget="main_menu/setup/action" x="256" y="1"/>
+		<child widget="main_menu/setup/delete_spv3" x="396" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/pick_spv3_zip" x="88" y="1"/>
+		<child widget="main_menu/setup/pick_spv3_dir" x="256" y="1"/>
+		<child widget="main_menu/setup/done_setup" x="256" y="1"/>
+		<child widget="main_menu/setup/done" x="424" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/pick_spv3_zip" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3 .ZIP" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup pick spv3 zip"/>
+		<on event="start" run="port setup pick spv3 zip"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/pick_spv3_dir" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3 FOLDER" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup pick spv3 folder"/>
+		<on event="start" run="port setup pick spv3 folder"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/delete_xbox" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup delete xbox"/>
+		<on event="start" run="port setup delete xbox"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/action" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup start"/>
+		<on event="start" run="port setup start"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/delete_spv3" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup delete spv3"/>
+		<on event="start" run="port setup delete spv3"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/done_setup" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup back"/>
+		<on event="start" run="port setup back"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/done" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup back"/>
+		<on event="start" run="port setup back"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+</menus>

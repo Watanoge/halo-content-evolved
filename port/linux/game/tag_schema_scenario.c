@@ -71,7 +71,7 @@ enum
 	NUMBER_OF_CONVERSATION_PARTICIPANT_SELECTION_TYPES = 8,
 	NUMBER_OF_CONVERSATION_LINE_ADDRESS_TYPES = 3,
 	/* hs.c */
-	MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO = 19001,
+	MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO = 32767,
 	HS_SYNTAX_DATA_SIZE = 0x38 + MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO * 0x14,
 	HS_SYNTAX_DATA_SIGNATURE = 'd@t@',
 	/* hs.c: the map's globals share the 0x400 globals with the game's 443
@@ -110,7 +110,7 @@ enum
 	MAXIMUM_RECORDED_ANIMATIONS_PER_SCENARIO = 1024,
 	MAXIMUM_RECORDED_ANIMATION_EVENT_STREAM_SIZE = 0x200000,
 	/* hs_scenario_definitions.c */
-	MAXIMUM_HS_SCRIPTS_PER_SCENARIO = 512,
+	MAXIMUM_HS_SCRIPTS_PER_SCENARIO = 1024,
 	MAXIMUM_HS_REFERENCES_PER_SCENARIO = 256,
 	MAXIMUM_HS_SOURCE_FILES_PER_SCENARIO = 8,
 	MAXIMUM_HS_SOURCE_FILE_SIZE = 0x40000,
@@ -472,10 +472,15 @@ static boolean scenario_check_scripts(
 	char const *error = NULL;
 
 	/* (hs.c finds a header that is not its own damaged, and runs no
-	scripts) */
-	if (scenario->hs_syntax_data.size != HS_SYNTAX_DATA_SIZE ||
+	scripts; OpenSauce scenarios may allocate up to
+	MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO nodes) */
+	if (!nodes ||
+		scenario->hs_syntax_data.size < (long)sizeof(struct data_array) ||
 		nodes->signature != HS_SYNTAX_DATA_SIGNATURE ||
-		nodes->maximum_count != MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO ||
+		nodes->maximum_count <= 0 ||
+		nodes->maximum_count > MAXIMUM_HS_SYNTAX_NODES_PER_SCENARIO ||
+		scenario->hs_syntax_data.size !=
+			(long)(sizeof(struct data_array) + (size_t)nodes->maximum_count * sizeof(struct hs_syntax_node)) ||
 		nodes->size != sizeof(struct hs_syntax_node) ||
 		nodes->count < 0 || nodes->count > nodes->maximum_count)
 	{
@@ -1285,7 +1290,7 @@ static struct tag_schema_field const scenario_fields[] =
 	TAG_SCHEMA_BLOCK(struct scenario, scenery, scenery_schema, MAXIMUM_SCENERY_DATUMS_PER_SCENARIO),
 	TAG_SCHEMA_BLOCK(struct scenario, scenery_palette, scenery_palette_schema,
 		MAXIMUM_SCENARIO_OBJECT_PALETTE_ENTRIES_PER_BLOCK),
-	TAG_SCHEMA_BLOCK(struct scenario, bipeds, biped_schema, MAXIMUM_BIPED_DATUMS_PER_SCENARIO),
+	TAG_SCHEMA_TOOL_BLOCK(struct scenario, bipeds, biped_schema, MAXIMUM_BIPED_DATUMS_PER_SCENARIO),
 	TAG_SCHEMA_BLOCK(struct scenario, biped_palette, biped_palette_schema,
 		MAXIMUM_SCENARIO_OBJECT_PALETTE_ENTRIES_PER_BLOCK),
 	/* (the game places them as many as there are: object_types_place_all) */

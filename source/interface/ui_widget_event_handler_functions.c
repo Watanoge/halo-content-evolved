@@ -938,6 +938,7 @@ symbols in this file:
 #include "social.h" /* port: port/linux/game/social.c */
 #include "custom_campaigns.h" /* port: port/linux/game/custom_campaigns.c */
 #include "mcc_ui.h" /* port: port/linux/game/mcc_ui.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
 /* ---------- constants */
 
@@ -3498,6 +3499,7 @@ static boolean ui_widget_function_denied(
 	word function_index)
 {
 	extern boolean pc_menu_tag(long tag_index);
+	extern boolean launchpad_spv3_full_ui_active(void);
 	static short const main_menu_functions[] =
 	{
 		41, /* mp profile change name */
@@ -3516,6 +3518,8 @@ static boolean ui_widget_function_denied(
 	if (mcc_ui_trusted_action(widget, function_index))
 		return FALSE;
 	if (pc_menu_tag(widget->definition_tag_index))
+		return FALSE;
+	if (launchpad_spv3_full_ui_active() && main_menu_is_active())
 		return FALSE;
 	/* port: (a custom campaign's own menus, whose Halo PC functions are
 	given the port's: port/linux/game/menu_tags.c, custom_campaigns.c) */
@@ -4585,6 +4589,8 @@ static boolean player_profiles_list_initialize(
 
 	event_handler_functions.profile_index = NONE;
 	memset(cached_player_profile, NONE, 0x9C);
+	if (custom_edition_menu_widget(widget) && definition->type != 2)
+		return FALSE;
 	match_vassert("c:\\halo\\SOURCE\\interface\\ui_widget_event_handler_functions.c", 1686,
 		definition->type == 2,
 		"expected a spinner list widget for 'player settings list' widget");
@@ -6239,8 +6245,10 @@ boolean ui_widget_port_cooperative_level_choose(
 	struct game_variant variant;
 
 	/* (a campaign level, or a Custom Edition campaign map's:
-	port/linux/game/custom_edition_maps.c) */
-	if (!server || !map_name || !custom_edition_maps_level_campaign(map_name))
+	port/linux/game/custom_edition_maps.c, or an SPV3 map's:
+	port/linux/game/spv3_coop.c) */
+	if (!server || !map_name || (!custom_edition_maps_level_campaign(map_name) &&
+		!spv3_coop_is_spv3_map(map_name)))
 		return FALSE;
 	csmemset(&variant, 0, sizeof(variant));
 	ustrncpy(variant.human_readable_game_description, L"Co-op",

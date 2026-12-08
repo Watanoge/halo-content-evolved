@@ -11,6 +11,7 @@ type that carries no pointer, which covers all the platform layer reads.
 */
 
 /* before SDL: musl's alloca.h must come first */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -65,6 +66,13 @@ SDL_ThreadID SDL_GetCurrentThreadID(void)
 void SDL_free(void *memory)
 {
 	free(memory);
+}
+
+/* a file or an empty folder deleted (the Launchpad's Content Setup,
+sdl_platform.c's platform_delete_spv3_maps): the guest's own files */
+bool SDL_RemovePath(const char *path)
+{
+	return path && remove(path) == 0;
 }
 
 /* ---------- the clipboard (internet play's invite links, sdl_platform.c) */

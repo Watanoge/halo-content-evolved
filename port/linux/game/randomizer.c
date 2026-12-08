@@ -93,6 +93,7 @@ Tag Injector's stock HUDs; on a multiplayer map, the game mode's
 #include "halo_port_limits.h"
 void platform_log(char const *format, ...);
 #include "randomizer.h"
+#include "custom_edition_cache.h"
 #include "halo_firefight.h"
 #include "community.h"
 #include "coop_enemies.h"
@@ -2638,6 +2639,13 @@ game's Tag Injector share (its weapons swapped as on any map:
 tag_multiplayer_map_takes), else its game's mode's */
 void randomizer_custom_edition_tags_loaded(char const *scenario_name)
 {
+	/* (an OpenSauce or SPV3 map, launchpad's: played as it is for now, without
+	the Tag Injector's profiles, Forge, Firefight or the game modes' tags) */
+	if (custom_edition_cache_spv3_loaded())
+	{
+		randomizer_tags_unloaded();
+		return;
+	}
 	if (firefight_wanted())
 	{
 		randomizer_tags_loaded(scenario_name);

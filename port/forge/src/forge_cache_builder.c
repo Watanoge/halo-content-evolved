@@ -5213,7 +5213,7 @@ static uint32_t compute_ce_map_checksum(uint8_t const *map_bytes, uint32_t map_s
 	return crc;
 }
 
-static int forge_mem_source_read(void *context, uint32_t offset, uint32_t size, void *buffer)
+static int forge_mem_source_read(void *context, uint64_t offset, uint32_t size, void *buffer)
 {
 	struct forge_byte_buf const *buf = (struct forge_byte_buf const *)context;
 	if (!buf || !buf->data || (uint64_t)offset + size > buf->size)

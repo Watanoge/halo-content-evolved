@@ -81,6 +81,8 @@ enum tag_schema_field_flags
 	array of the game's: a Custom Edition map's tools went past it, and the
 	game takes the block as long as it is */
 	_tag_schema_tool_maximum_bit,
+	/* an OpenSauce map may define up to 4 grenade types (routed to mcc_grenades) */
+	_tag_schema_opensauce_grenades_bit,
 	NUMBER_OF_TAG_SCHEMA_FIELD_FLAGS
 };
 
@@ -98,7 +100,7 @@ enum
 
 	/* the largest tag cache a map's tags are checked in: a Custom Edition
 	map's (cache_file_formats.h, CUSTOM_EDITION_TAG_CACHE_BYTES) */
-	TAG_VALIDATE_MAXIMUM_TAG_CACHE_SIZE = 0x01700000,
+	TAG_VALIDATE_MAXIMUM_TAG_CACHE_SIZE = 0x04000000,
 	/* the file ranges a Custom Edition map's bitmap pixels and sound samples
 	may be in (tag_validate_custom_edition_tags) */
 	MAXIMUM_TAG_VALIDATE_FILE_RANGES = 4,
@@ -425,5 +427,13 @@ boolean tag_schema_unicode_string_end(
 
 void tag_validate_report(
 	char const *message);
+
+typedef void *(*tag_validate_room_proc)(
+	unsigned long size,
+	void *context);
+
+void tag_validate_set_room_proc(
+	tag_validate_room_proc proc,
+	void *context);
 
 #endif // __TAG_SCHEMA_H

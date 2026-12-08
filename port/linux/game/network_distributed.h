@@ -178,6 +178,9 @@ enum
 	It must stay dispatched before the MCC-only id filter (network_distributed_handle_message), which drops
 	ids from _distributed_message_mcc_grenades up outside MCC games */
 	_distributed_message_vehicle_riding_map = 107,
+	/* Mode-isolated SPV3 Co-op & Firefight state sync packets (SPV3 maps only). */
+	_distributed_message_spv3_coop = 108,
+	_distributed_message_spv3_coop_request = 109,
 
 	/* a modded co-op game's skulls to be found (port/linux/game/skulls.c):
 	the host's skulls dropped, taken, unlocked and lost, to every client,

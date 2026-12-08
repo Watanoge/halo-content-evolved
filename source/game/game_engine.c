@@ -610,6 +610,7 @@ struct network_game *network_game_server_get_game(struct network_game_server *se
 #include "opence_features.h"
 #include "social_extensions.h"
 #include "network_replay.h" /* port: port/linux/game/network_replay_playback.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 #include "touch_postgame.h" /* port: port/linux/game/touch_postgame.c */
 
 /* network_game_globals.c's */
@@ -1707,14 +1708,56 @@ static long select_players_to_display(
 	return MIN(maximum_count, player_count);
 }
 
+/* port: SPV3 Co-op ranked scoreboard comparator (Kills desc, Assists desc, Deaths asc) */
+static int __cdecl sort_spv3_coop_scores(
+	void const *a_ptr,
+	void const *b_ptr)
+{
+	struct statistic_buffer const *a = (struct statistic_buffer const *)a_ptr;
+	struct statistic_buffer const *b = (struct statistic_buffer const *)b_ptr;
+
+	if (a->kills != b->kills)
+		return a->kills > b->kills ? -1 : 1;
+	if (a->assists != b->assists)
+		return a->assists > b->assists ? -1 : 1;
+	if (a->deaths != b->deaths)
+		return a->deaths < b->deaths ? -1 : 1;
+	return DATUM_INDEX_TO_ABSOLUTE_INDEX(a->player_index) -
+		DATUM_INDEX_TO_ABSOLUTE_INDEX(b->player_index);
+}
+
+static wchar_t const *spv3_place_label(
+	struct statistic_buffer const *entry,
+	wchar_t *buf,
+	size_t max_chars)
+{
+	long place = (entry->place & 0x7F) + 1;
+	boolean tied = is_place_tied(entry);
+	wchar_t const *suffix = L"th";
+
+	if (place % 100 < 11 || place % 100 > 13)
+	{
+		switch (place % 10)
+		{
+		case 1: suffix = L"st"; break;
+		case 2: suffix = L"nd"; break;
+		case 3: suffix = L"rd"; break;
+		}
+	}
+	usnprintf(buf, max_chars, tied ? L"T-%ld%s" : L"%ld%s", place, suffix);
+	buf[max_chars - 1] = 0;
+	return buf;
+}
+
 /* port: network co-op's scoreboard list (game_engine_rasterize_scoreboard):
-the players in the game, as they joined */
+the players in the game, ranked by Kills in SPV3 Co-op else as they joined */
 static long populate_campaign_player_buffer(
 	struct statistic_buffer *statistic_buffer)
 {
 	struct data_iterator iterator;
 	struct player_datum *player;
 	long player_count = 0;
+	boolean spv3_scores = spv3_coop_scores_active();
 
 	data_iterator_new(&iterator, player_data);
 	while ((player = data_iterator_next(&iterator)) != NULL && player_count < MULTIPLAYER_MAXIMUM_PLAYERS)
@@ -1722,7 +1765,38 @@ static long populate_campaign_player_buffer(
 		if (player->quit_out_of_game)
 			continue;
 		csmemset(&statistic_buffer[player_count], 0, sizeof(*statistic_buffer));
-		statistic_buffer[player_count++].player_index = iterator.datum_index;
+		statistic_buffer[player_count].player_index = iterator.datum_index;
+		if (spv3_scores)
+		{
+			spv3_coop_scores_get_player(
+				iterator.datum_index,
+				&statistic_buffer[player_count].kills,
+				&statistic_buffer[player_count].assists,
+				&statistic_buffer[player_count].deaths);
+		}
+		player_count++;
+	}
+
+	if (spv3_scores && player_count > 0)
+	{
+		long i;
+
+		qsort(statistic_buffer, (size_t)player_count, sizeof(*statistic_buffer), sort_spv3_coop_scores);
+		for (i = 0; i < player_count; i++)
+		{
+			if (i > 0 &&
+				statistic_buffer[i].kills == statistic_buffer[i - 1].kills &&
+				statistic_buffer[i].assists == statistic_buffer[i - 1].assists &&
+				statistic_buffer[i].deaths == statistic_buffer[i - 1].deaths)
+			{
+				statistic_buffer[i - 1].place |= 0x80000000;
+				statistic_buffer[i].place = statistic_buffer[i - 1].place;
+			}
+			else
+			{
+				statistic_buffer[i].place = i;
+			}
+		}
 	}
 
 	return player_count;
@@ -1750,6 +1824,11 @@ enum
 	SCOREBOARD_SCORE_WIDTH = 95,
 	SCOREBOARD_PING_WIDTH = 40,
 	SCOREBOARD_COLUMN_WIDTH = SCOREBOARD_PLACE_WIDTH + SCOREBOARD_NAME_WIDTH + SCOREBOARD_SCORE_WIDTH + SCOREBOARD_PING_WIDTH,
+	SCOREBOARD_COOP_NAME_WIDTH = 165,
+	SCOREBOARD_COOP_STAT_WIDTH = 75,
+	SCOREBOARD_COOP_PING_WIDTH = 45,
+	SCOREBOARD_COOP_COLUMN_WIDTH = SCOREBOARD_PLACE_WIDTH + SCOREBOARD_COOP_NAME_WIDTH +
+		3 * SCOREBOARD_COOP_STAT_WIDTH + SCOREBOARD_COOP_PING_WIDTH,
 	SCOREBOARD_COLUMN_GAP = 40,
 	/* the rows a column has: as many as fit between 6 rows of the screen
 	from its top and 2 from its bottom (the motion sensor); the scoreboard
@@ -1940,6 +2019,50 @@ static void scoreboard_draw_row(
 	draw_string_set_tab_stops(NULL, 0);
 
 	return;
+}
+
+static void scoreboard_draw_coop_row(
+	wchar_t const *string,
+	boolean brighten,
+	real_argb_color const *row_color,
+	long row_index,
+	short top,
+	short left,
+	boolean tabs)
+{
+	rectangle2d bounds = render.camera.window_bounds;
+	long font_index = hud_get_font_index();
+	real_argb_color color = *row_color;
+	short tab_stops[6];
+	struct font_header *font;
+	long line_height;
+
+	if (font_index == NONE)
+		return;
+	offset_rectangle2d(&bounds, -render.camera.viewport_bounds.x0, -render.camera.viewport_bounds.y0);
+	font = font_definition_get(font_index);
+	line_height = font->leading_height + font->descending_height + font->ascending_height;
+	if (brighten)
+	{
+		color.red = MIN(color.red + 0.4f, 1.0f);
+		color.green = MIN(color.green + 0.4f, 1.0f);
+		color.blue = MIN(color.blue + 0.4f, 1.0f);
+	}
+	tab_stops[0] = left;
+	tab_stops[1] = (short)(left + SCOREBOARD_PLACE_WIDTH);
+	tab_stops[2] = (short)(tab_stops[1] + SCOREBOARD_COOP_NAME_WIDTH);
+	tab_stops[3] = (short)(tab_stops[2] + SCOREBOARD_COOP_STAT_WIDTH);
+	tab_stops[4] = (short)(tab_stops[3] + SCOREBOARD_COOP_STAT_WIDTH);
+	tab_stops[5] = (short)(tab_stops[4] + SCOREBOARD_COOP_STAT_WIDTH);
+	draw_string_set_tab_stops(tabs ? tab_stops : NULL, tabs ? 6 : 0);
+	bounds.x1 = (short)(bounds.x0 + (bounds.x1 - bounds.x0) / SCOREBOARD_SCALE);
+	if (!tabs)
+		bounds.x0 = left;
+	bounds.y0 = (short)(top + row_index * line_height);
+	bounds.y1 = (short)(bounds.y0 + line_height);
+	draw_string_set_draw_mode(font_index, NONE, 0, 0, &color);
+	rasterizer_draw_unicode_string(&bounds, NULL, NULL, 0, string);
+	draw_string_set_tab_stops(NULL, 0);
 }
 
 /* sdl_platform.c's: the wheel's and Page Up/Down's moves of the open
@@ -2197,9 +2320,11 @@ static void game_engine_rasterize_scoreboard(
 	boolean network = game_connection() == _game_connection_network_client ||
 		game_connection() == _game_connection_network_server;
 	boolean campaign = !game_engine;
+	boolean spv3_scores = campaign && spv3_coop_scores_active();
+	short col_width = spv3_scores ? SCOREBOARD_COOP_COLUMN_WIDTH : SCOREBOARD_COLUMN_WIDTH;
 	/* port: the campaign's score (game.campaign_score), each player's in
 	the score's column, the players in order of it */
-	boolean scored = campaign && campaign_score_enabled();
+	boolean scored = campaign && !spv3_scores && campaign_score_enabled();
 	/* (the rows over the players': the title and the columns' heading, and
 	the campaign's score's multipliers, a heading and their values, between) */
 	long head_rows = scored ? 4 : 2;
@@ -2278,7 +2403,7 @@ static void game_engine_rasterize_scoreboard(
 		scoreboard_pick.stick_moved = TRUE;
 		scoreboard_pick.a_down = TRUE;
 	}
-	extra_rows = (voting ? 1 : 0) + (network && (pointer_state >= 0 || picking) ? 1 : 0);
+	extra_rows = (voting ? 1 : 0) + (network && (pointer_state >= 0 || picking) ? 1 : 0) + (spv3_scores ? 1 : 0);
 	rows = (long)((bounds.y1 - SCOREBOARD_LAYOUT_TOP_ROWS * line_height) / SCOREBOARD_SCALE / line_height) - head_rows -
 		SCOREBOARD_BOTTOM_ROWS - extra_rows;
 	rows = MAX(rows, 1);
@@ -2319,7 +2444,7 @@ static void game_engine_rasterize_scoreboard(
 			scoreboard_widths.score);
 	}
 	team_columns = !firefight_active() && has_teams && scoreboard_team_columns() &&
-		width >= 2 * SCOREBOARD_COLUMN_WIDTH + SCOREBOARD_COLUMN_GAP;
+		width >= 2 * col_width + SCOREBOARD_COLUMN_GAP;
 	for (index = 0; index < ranked_count; index++)
 	{
 		struct player_datum *player = player_try_and_get(ranked[index].player_index);
@@ -2345,7 +2470,7 @@ static void game_engine_rasterize_scoreboard(
 	}
 	else
 	{
-		columns = list_counts[0] > rows && width >= 2 * SCOREBOARD_COLUMN_WIDTH + SCOREBOARD_COLUMN_GAP ? 2 : 1;
+		columns = list_counts[0] > rows && width >= 2 * col_width + SCOREBOARD_COLUMN_GAP ? 2 : 1;
 		total = list_counts[0];
 		page = rows * columns;
 	}
@@ -2471,7 +2596,7 @@ static void game_engine_rasterize_scoreboard(
 		scoreboard_pick.a_down = pick_a != 0;
 	}
 	{
-		short board_col_w = firefight_active() ? 530 : SCOREBOARD_COLUMN_WIDTH;
+		short board_col_w = firefight_active() ? 530 : col_width;
 		left = (short)(bounds.x0 + (width - (columns * board_col_w + (columns - 1) * SCOREBOARD_COLUMN_GAP)) / 2);
 	}
 	/* (centred on the rows shown: the title's, the heading's, the longest
@@ -2489,7 +2614,7 @@ static void game_engine_rasterize_scoreboard(
 		{
 			pixel32 background = scoreboard_background_color();
 			real padding = 0.5f * line_height * SCOREBOARD_SCALE;
-			short board_col_w = firefight_active() ? 530 : SCOREBOARD_COLUMN_WIDTH;
+			short board_col_w = firefight_active() ? 530 : col_width;
 			real block_width = (columns * board_col_w + (columns - 1) * SCOREBOARD_COLUMN_GAP) * SCOREBOARD_SCALE;
 			real block_left = bounds.x0 + (left - bounds.x0) * SCOREBOARD_SCALE;
 
@@ -2562,15 +2687,23 @@ static void game_engine_rasterize_scoreboard(
 	team_colors[1].green = 0.3f;
 	team_colors[1].blue = 0.6f;
 
-	/* (the level's title, its time at the other end of the row) */
-	if (scored)
+	if (spv3_scores)
+		spv3_coop_scores_format_title(title_string, NUMBEROF(title_string));
+	else if (scored)
 		campaign_score_level_title(title_string, NUMBEROF(title_string));
 	else if (campaign)
 		usprintf(title_string, L"Co-op");
 	else
 		game_engine_generate_title_string(title_string, player_index);
 	color.alpha = alpha;
-	color.red = color.green = color.blue = 0.7f;
+	if (spv3_scores)
+	{
+		color.red = 0.72f; color.green = 0.92f; color.blue = 1.0f;
+	}
+	else
+	{
+		color.red = color.green = color.blue = 0.7f;
+	}
 	scoreboard_draw_row(title_string, FALSE, &color, 0, top, left, FALSE);
 	/* port: the level's time, right at the end of the scoreboard's columns */
 	if (scored)
@@ -2636,20 +2769,26 @@ static void game_engine_rasterize_scoreboard(
 	else if (scored)
 		usprintf(score_string, L"Score");
 	/* port: bounded (the map's column names) */
-	if (firefight_active())
-	{
-		usnprintf(
-			row_string,
-			NUMBEROF(row_string),
-			L"\t%s\t%s\t%s\tKills\tAssists\tDeaths\tPing",
-			column_name[0] ? column_name : L"Place",
-			score_name[0] ? score_name : L"Player",
-			score_string[0] ? score_string : L"Score");
-	}
+	if (spv3_scores)
+		usnprintf(row_string, NUMBEROF(row_string), L"\tRank\tPlayer\tKills\tAssists\tDeaths\t%s",
+			network ? ping_name : L"");
 	else
 	{
-		usnprintf(row_string, NUMBEROF(row_string), L"\t%s\t%s\t%s\t%s", column_name, score_name, score_string,
-			network ? ping_name : L"");
+		if (firefight_active())
+		{
+			usnprintf(
+				row_string,
+				NUMBEROF(row_string),
+				L"\t%s\t%s\t%s\tKills\tAssists\tDeaths\tPing",
+				column_name[0] ? column_name : L"Place",
+				score_name[0] ? score_name : L"Player",
+				score_string[0] ? score_string : L"Score");
+		}
+		else
+		{
+			usnprintf(row_string, NUMBEROF(row_string), L"\t%s\t%s\t%s\t%s", column_name, score_name, score_string,
+				network ? ping_name : L"");
+		}
 	}
 	row_string[NUMBEROF(row_string) - 1] = 0;
 	{
@@ -2670,8 +2809,16 @@ static void game_engine_rasterize_scoreboard(
 				color.alpha = alpha;
 				color.red = color.green = color.blue = 0.5f;
 			}
-			scoreboard_draw_row(row_string, FALSE, &color, head_rows - 1, top,
-				(short)(left + column * (SCOREBOARD_COLUMN_WIDTH + SCOREBOARD_COLUMN_GAP)), TRUE);
+			if (spv3_scores)
+			{
+				scoreboard_draw_coop_row(row_string, FALSE, &color, head_rows - 1, top,
+					(short)(left + column * (col_width + SCOREBOARD_COLUMN_GAP)), TRUE);
+			}
+			else
+			{
+				scoreboard_draw_row(row_string, FALSE, &color, head_rows - 1, top,
+					(short)(left + column * (col_width + SCOREBOARD_COLUMN_GAP)), TRUE);
+			}
 		}
 	}
 
@@ -2747,6 +2894,97 @@ static void game_engine_rasterize_scoreboard(
 		/* port: with the latency meter on, a known ping is drawn on its own,
 		in the meter's colour for it (display.latency_meter) */
 		ping_colored = ping != NONE && latency_meter_shown();
+		if (spv3_scores)
+		{
+			wchar_t place_buf[16];
+			short row_left = (short)(left + column * (col_width + SCOREBOARD_COLUMN_GAP));
+			long coop_name_width = SCOREBOARD_COOP_NAME_WIDTH;
+
+			spv3_place_label(entry, place_buf, NUMBEROF(place_buf));
+			usnprintf(
+				row_string,
+				NUMBEROF(row_string),
+				L"\t%s\t%s\t%ld\t%ld\t%ld\t%s",
+				place_buf,
+				player->name,
+				entry->kills,
+				entry->assists,
+				entry->deaths,
+				ping_colored ? L"" : ping_string);
+			row_string[NUMBEROF(row_string) - 1] = 0;
+			row_color = &color;
+
+			if (player_index == entry->player_index)
+			{
+				rectangle2d hi;
+				long hi_alpha = (long)(68.0f * PIN(alpha, 0.0f, 1.0f));
+
+				scoreboard_rectangle(&hi, bounds.x0, top, line_height, row_left, col_width, 2 + row, 1);
+				draw_quad(&hi, ((pixel32)hi_alpha << 24) | 0x0048C8FF);
+			}
+			if (network && (network_voice_machine_speaking(player->network_player_data.machine_index) ||
+				network_voice_machine_muted(player->network_player_data.machine_index)))
+			{
+				rectangle2d icon, text, ink, cursor;
+				short size, middle, name_end;
+
+				text.x0 = (short)(row_left + SCOREBOARD_PLACE_WIDTH);
+				text.x1 = (short)(text.x0 + coop_name_width);
+				text.y0 = (short)(top + (2 + row) * line_height);
+				text.y1 = (short)(text.y0 + line_height);
+				draw_string_set_draw_mode(font_index, NONE, 0, 0, row_color);
+				draw_unicode_string_compute_bounds(&text, player->name, &ink, &cursor);
+				middle = (short)(top + (draw_unicode_string_capital_middle(&text, player->name) - top) * SCOREBOARD_SCALE);
+				scoreboard_rectangle(&icon, bounds.x0, top, line_height, text.x0, (short)coop_name_width, 2 + row, 1);
+				size = (short)((icon.y1 - icon.y0) * 2 / 3);
+				name_end = (short)(bounds.x0 + (MAX(ink.x1, text.x0) - bounds.x0) * SCOREBOARD_SCALE);
+				icon.x0 = (short)MIN(name_end + 4, icon.x1 - size);
+				icon.x1 = (short)(icon.x0 + size);
+				icon.y0 = (short)(middle - size / 2);
+				icon.y1 = (short)(icon.y0 + size);
+				network_voice_draw_icon(&icon, network_voice_machine_muted(player->network_player_data.machine_index), alpha);
+			}
+			if (pointer_state > 0 && player->local_player_index == NONE)
+			{
+				rectangle2d rectangle, menu_rectangle;
+
+				scoreboard_rectangle(&rectangle, bounds.x0, top, line_height, row_left, col_width, 2 + row, 1);
+				scoreboard_rectangle(&menu_rectangle, bounds.x0, top, line_height, scoreboard_menu.left,
+					SCOREBOARD_MENU_WIDTH, menu_first_row, menu_item_count);
+				if (scoreboard_point_in(&rectangle, pointer_x, pointer_y) &&
+					(scoreboard_menu.player_index == NONE || !scoreboard_point_in(&menu_rectangle, pointer_x, pointer_y)))
+				{
+					draw_quad(&rectangle, ((pixel32)(long)(80 * PIN(alpha, 0.0f, 1.0f)) << 24) | 0x00FFFFFF);
+				}
+				if (clicked && scoreboard_point_in(&rectangle, click_x, click_y))
+				{
+					scoreboard_menu.player_index = entry->player_index;
+					scoreboard_menu.row_index = 2 + row;
+					scoreboard_menu.left = (short)(row_left + SCOREBOARD_PLACE_WIDTH);
+					scoreboard_menu.ban_picked = FALSE;
+					clicked = FALSE;
+				}
+			}
+			scoreboard_draw_coop_row(
+				row_string,
+				player_index == entry->player_index,
+				row_color,
+				2 + row,
+				top,
+				row_left,
+				TRUE);
+			if (ping_colored)
+			{
+				real_argb_color ping_color;
+
+				latency_meter_color(ping, &ping_color);
+				ping_color.alpha = alpha;
+				usnprintf(row_string, NUMBEROF(row_string), L"\t\t\t\t\t\t%s", ping_string);
+				row_string[NUMBEROF(row_string) - 1] = 0;
+				scoreboard_draw_coop_row(row_string, FALSE, &ping_color, 2 + row, top, row_left, TRUE);
+			}
+			continue;
+		}
 		if (firefight_active())
 		{
 			usnprintf(

@@ -133,6 +133,7 @@ static int game_modes_kind(struct variant *v,int *o){(void)v;(void)o;return 0;}
 static char player_name_character_ascii(wchar_t c){return c>=32&&c<127?(char)c:'?';}
 static char const *tag_name_strip_path(char const *p){char const *s=strrchr(p,'\\');return s?s+1:p;}
 static wchar_t const *mcc_server_map_title(char const *p){return !strncmp(p,"mcc_maps\\",9)?title:NULL;}
+static boolean spv3_coop_is_spv3_map(char const *p){return !strncmp(p,"spv3_maps\\",10);}
 /* (this fork's listing also says whether the game is modded: randomizer,
 skulls, Tag Injector, Firefight) */
 enum {game_engine_firefight=9};
