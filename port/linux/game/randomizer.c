@@ -2729,6 +2729,9 @@ void randomizer_tags_loaded(char const *scenario_name)
 
 	randomizer_tags_unloaded();
 	extra_enemies = 1;
+	/* (an OpenSauce or SPV3 map: as randomizer_custom_edition_tags_loaded, played as it is) */
+	if (custom_edition_cache_spv3_loaded())
+		return;
 	if ((scen && scen->type == _scenario_type_main_menu) ||
 		(stripped && !_stricmp(stripped, "ui")) ||
 		(scenario_name && strstr(scenario_name, "levels\\ui\\")))

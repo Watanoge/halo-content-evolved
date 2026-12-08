@@ -67,6 +67,7 @@ has is not kept again.
 #include "network_distributed.h"
 #include "network_tag_table.h"
 #include "tag_import.h"
+#include "custom_edition_cache.h"
 
 void platform_log(char const *format, ...);
 
@@ -600,6 +601,10 @@ void skulls_level_loaded(long scenario_tag_index)
 		level_set = remote_on ? remote_set : skull_set_none();
 	else
 		level_set = config_set();
+	/* (SPV3's and other OpenSauce maps play as they are, with their own
+	skulls: none of the port's, for now) */
+	if (custom_edition_cache_spv3_loaded())
+		level_set = skull_set_none();
 	if (!skull_set_is_empty(&level_set))
 	{
 		char text[SKULLS_TEXT_LENGTH];
@@ -651,6 +656,8 @@ int skull_active(int skull)
 	them: a revert to before one was taken takes it back) */
 	struct skull_set set = skull_set_union(level_set, found_set());
 
+	if (custom_edition_cache_spv3_loaded())
+		return 0;
 	if (firefight_active() && firefight_40_skull_active(skull))
 		return 1;
 	if (!skull_set_has(&set, skull))
