@@ -57,12 +57,26 @@ The `config.toml` settings are `display.startup_screen`, `paths.yelo_maps`,
 | Windows | yes | Everything, GL. |
 | Linux | yes | Everything, GL. 32-bit `off_t` builds may not read resource maps over 2 GB. |
 | Web | yes | The tag cache is the stock 23 MB, so OpenSauce maps that need 64 MB refuse to load. No pre-engine Launchpad: it is a desktop SDL renderer screen. |
-| Android | yes | SPV3 post-processing and its direct texture upload work on GL ES only: the Vulkan image has stubs (`port/android/guest/spv3_render_disabled.c`), and `xgpu_spv3_texture_supported()` sends SPV3's bitmaps through the ordinary texture cache. No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
-| macOS | yes | Vulkan (MoltenVK), so no SPV3 post-processing. spv3a10 benchmarks at 60 fps (`debug.benchmark` `spv3_maps\spv3a10:60`). The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
+| Android | yes | SPV3 post-processing works on GL ES only (the Vulkan image's stub: `port/android/guest/spv3_render_disabled.c`). No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
+| macOS | yes | Vulkan (MoltenVK), so no SPV3 post-processing. spv3a10 benchmarks at 59 fps over 120 s (`debug.benchmark` `spv3_maps\spv3a10:120`), with no texture cache failures. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
 | Switch | yes | deko3d, so no SPV3 post-processing. Untested on device. |
 | PS5 | not built here | Shares the Android guest. Untested. |
 
 Notes for every platform:
+
+- SPV3's textures never go through the Xbox texture arena. Its levels draw
+  more in one frame than the arena's 256 MB holds, and whatever didn't fit
+  was drawn as the default bitmap: a green pause menu, red and green stripes
+  on models, and a frame rate that dropped as the arena thrashed. OpenGL
+  uses the launcher's direct-upload cache (`xbox_textures.c`, which takes
+  Halo PC's layout). Vulkan and deko3d register each bitmap in their own
+  cache (`spv3_render_disabled.c`; `xgpu_spv3_texture_supported()` returns
+  2). The texture cache hands over the pixels in the Xbox's layout, and the
+  renderer makes the image at its first draw, as it does for MCC's textures,
+  then frees the pixels. Budgets: 1 GB on macOS, 512 MB on Switch (1536
+  images), 384 MB on Android Vulkan, counted in compressed bytes. The least
+  recently drawn textures are evicted first; nothing drawn this frame is
+  evicted.
 
 - The 64 MB tag cache needs its address free. Where it isn't, the game falls
   back to the stock size, and OpenSauce maps then refuse to load.

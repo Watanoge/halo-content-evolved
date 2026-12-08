@@ -32,6 +32,7 @@ a time, and only the atlas's rows that changed are sent again.
 #include "embedded_assets.h"
 #include "hud_hires.h"
 #include "mcc_texture_bridge.h"
+#include "../../android/guest/spv3_texture_bridge.h"
 #include "menu_files.h"
 #include "text_hires.h"
 #include "../../linux/game/cache_file_formats.h"
@@ -509,6 +510,7 @@ float dk_texture_reach(unsigned long address)
 
 /* (Custom Edition channel orders, below) */
 static uint32_t custom_edition_texels_swizzle(unsigned long address);
+static uint32_t channel_order_swizzle(unsigned char channel_order);
 static unsigned char custom_edition_texels_order(unsigned long address);
 static int custom_edition_hud_meter_active;
 
@@ -741,6 +743,10 @@ struct texture_entry
 {
 	struct texture_entry *next;
 	DWORD data, format_word, size_word;
+	/* an OpenSauce map's (spv3_texture_bridge_source): its channel order is
+	this, not its address's, which is gone once its image is made */
+	BOOL own_order;
+	unsigned char channel_order;
 	unsigned long palette_hash;
 	/* the image the host makes of it, 0 until the first upload is sent */
 	uint32_t id;
@@ -1391,7 +1397,8 @@ static uint32_t texture_entry_result(struct texture_entry *entry, int *kind, str
 	xbox_textures.c: the pixel shader's t0.aaar, nv2a_psh_dk.c). Replacements and
 	sheets already in another order keep theirs. */
 	description->ce_meter_channels = custom_edition_hud_meter_active &&
-		custom_edition_texels_order(entry->address) == _custom_edition_channels_xbox;
+		(entry->own_order ? entry->channel_order : custom_edition_texels_order(entry->address)) ==
+			_custom_edition_channels_xbox;
 	return entry->id;
 }
 
@@ -1509,7 +1516,7 @@ registration does (xgpu_mcc_texture_forget). Its entries are kept apart from
 the cache's buckets, by the header's own address, and never dropped for being
 idle. As xbox_textures.c's xgpu_mcc_texture_get. */
 
-#define MCC_TEXTURE_BUCKETS 64
+#define MCC_TEXTURE_BUCKETS 1024
 
 struct mcc_texture
 {
@@ -1537,11 +1544,22 @@ static struct texture_entry *mcc_texture_entry(const DWORD *resource, const D3DC
 	long hud_asset;
 	struct xgpu_texture_description description;
 	struct mcc_texture **link, *mcc;
+	/* (an OpenSauce map's texture instead: spv3_render_disabled.c) */
+	BOOL spv3 = FALSE;
+	unsigned char channel_order = _custom_edition_channels_xbox;
 	struct texture_entry *entry;
 	unsigned long levels;
 
 	if (!mcc_texture_bridge_source(resource, &pixels, &bytes, &description, &hud_asset))
-		return NULL;
+	{
+		DWORD format_word, size_word;
+
+		if (!spv3_texture_bridge_source(resource, &pixels, &bytes, &format_word, &size_word, &channel_order))
+			return NULL;
+		xgpu_texture_describe(format_word, size_word, &description);
+		hud_asset = -1;
+		spv3 = TRUE;
+	}
 	hash = description.format == 0x0b ? palette_hash(palette) : 0;
 	link = mcc_texture_link(resource);
 	mcc = *link;
@@ -1569,18 +1587,28 @@ static struct texture_entry *mcc_texture_entry(const DWORD *resource, const D3DC
 		entry->placeholder_asset = -1;
 		/* (no sheet of the Xbox's to draw larger) */
 		entry->upscale_checked = TRUE;
+		entry->own_order = spv3;
+		entry->channel_order = channel_order;
 		*link = mcc;
 	}
 	entry = &mcc->entry;
 	/* (the description again each time: the registry marks a meter's after it is made) */
 	entry->description = description;
 	entry->override = hud_asset >= 0 && high_res_hud() && !hud_image_failed(hud_asset) ? hud_asset : -1;
+	/* (an OpenSauce map's pixels are let go once its image is made) */
+	if (spv3 && !pixels && !entry->generation)
+		return NULL;
 	if (!entry->generation || entry->palette_hash != hash)
 	{
 		entry->generation = 1;
 		entry->palette_hash = hash;
 		if (entry->override < 0 || !hud_image(entry->override, &levels))
-			upload(entry->id, entry->kind, &entry->description, (const unsigned char *)pixels, palette, 0);
+		{
+			upload(entry->id, entry->kind, &entry->description, (const unsigned char *)pixels, palette,
+				spv3 ? channel_order_swizzle(channel_order) : 0);
+			if (spv3)
+				spv3_texture_bridge_uploaded(resource);
+		}
 		else
 			/* (made when it is drawn without its replacement: the setting turned off) */
 			entry->generation = 0;
@@ -1846,7 +1874,14 @@ static unsigned char custom_edition_texels_order(unsigned long address)
 Xbox's order */
 static uint32_t custom_edition_texels_swizzle(unsigned long address)
 {
-	const unsigned char *sources = custom_edition_channel_sources[custom_edition_texels_order(address)];
+	return channel_order_swizzle(custom_edition_texels_order(address));
+}
+
+/* the swizzle of texels in channel_order, 0 for the Xbox's order */
+static uint32_t channel_order_swizzle(unsigned char channel_order)
+{
+	const unsigned char *sources = custom_edition_channel_sources[channel_order < NUMBER_OF_CUSTOM_EDITION_CHANNEL_ORDERS ?
+		channel_order : _custom_edition_channels_xbox];
 	uint32_t swizzle = (uint32_t)sources[0] | (uint32_t)sources[1] << 8 | (uint32_t)sources[2] << 16 |
 		(uint32_t)sources[3] << 24;
 

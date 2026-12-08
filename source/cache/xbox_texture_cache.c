@@ -1215,18 +1215,66 @@ static void *texture_cache_get_spv3_gpu(
 		}
 	}
 
-	header = xgpu_spv3_texture_upload_pc(
-		bitmap,
-		d3d_header.Format,
-		d3d_header.Size,
-		channel_order,
-		raw,
-		(unsigned long)bitmap->pixels_size,
-		cpu_ptr,
-		cpu_bytes,
-		cpu_w,
-		cpu_h,
-		cpu_rgba16);
+	/* port: Vulkan's and deko3d's make their images of the Xbox's layout
+	(port/android/guest/spv3_render_disabled.c): the pixels converted as the
+	arena's are when they arrive (custom_edition_bitmap_pixels_arrived), in a
+	copy, the sample above being of Halo PC's */
+	if (xgpu_spv3_texture_supported() == 2)
+	{
+		struct bitmap_data xbox_bitmap = *bitmap;
+		long xbox_size;
+		byte *xbox_pixels;
+
+		SET_FLAG(xbox_bitmap.flags, _bitmap_swizzled_bit, FALSE);
+		xbox_size = MAX(rasterizer_xbox_bitmap_get_pixel_data_size(&xbox_bitmap), bitmap->pixels_size);
+		xbox_pixels = match_malloc("c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c", 0, xbox_size);
+		if (!xbox_pixels)
+		{
+			match_free("c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c", 0, raw);
+			return NULL;
+		}
+		csmemcpy(xbox_pixels, raw, bitmap->pixels_size);
+		if (xbox_size > bitmap->pixels_size)
+		{
+			csmemset(xbox_pixels + bitmap->pixels_size, 0, xbox_size - bitmap->pixels_size);
+		}
+		xbox_bitmap.base_address = xbox_pixels;
+		/* (the header of the layout before the swizzle, as the arena's is made
+		before its pixels are read) */
+		texture_cache_initialize_hardware_format(&xbox_bitmap, &d3d_header);
+		if (custom_edition_bitmap_drawable(&xbox_bitmap))
+		{
+			rasterizer_xbox_bitmap_rebuild_hardware_format(&xbox_bitmap);
+		}
+		header = xgpu_spv3_texture_upload_pc(
+			bitmap,
+			d3d_header.Format,
+			d3d_header.Size,
+			channel_order,
+			xbox_pixels,
+			(unsigned long)xbox_size,
+			cpu_ptr,
+			cpu_bytes,
+			cpu_w,
+			cpu_h,
+			cpu_rgba16);
+		match_free("c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c", 0, xbox_pixels);
+	}
+	else
+	{
+		header = xgpu_spv3_texture_upload_pc(
+			bitmap,
+			d3d_header.Format,
+			d3d_header.Size,
+			channel_order,
+			raw,
+			(unsigned long)bitmap->pixels_size,
+			cpu_ptr,
+			cpu_bytes,
+			cpu_w,
+			cpu_h,
+			cpu_rgba16);
+	}
 	match_free("c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c", 0, raw);
 
 	return header;
@@ -1253,7 +1301,8 @@ void *_texture_cache_bitmap_get_hardware_format(
 			return hardware_format;
 	}
 
-	/* port: only a renderer with the direct-upload cache (OpenGL's) */
+	/* port: only a renderer with a direct-upload cache (OpenGL's; Vulkan's and
+	deko3d's, port/android/guest/spv3_render_disabled.c) */
 	if (xgpu_spv3_texture_supported() && custom_edition_cache_spv3_loaded() && !mcc_cache_tags_loaded() &&
 		TEST_FLAG(bitmap->flags, _bitmap_cached_bit) &&
 		bitmap->format != _bitmap_format_p8_bump &&

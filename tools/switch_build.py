@@ -549,8 +549,6 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
             continue
         objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}"))
     objects.append(guest_object(DYNAMIC_LIGHTING_DISABLED, game_cflags))
-    # (launchpad's SPV3 texture cache and post-processing are OpenGL's alone so far)
-    objects.append(guest_object(ANDROID_PORT_DIR / "guest" / "spv3_render_disabled.c", game_cflags))
     # (Content Extended's Forge: tools/forge_build.py)
     for source in forge_sources():
         objects.append(guest_object(source, forge_cflags(game_cflags, ZLIB_DIR)))
@@ -562,6 +560,9 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
         f"-I{ANDROID_PORT_DIR}/include", f"-I{TOML_DIR}", f"-I{EXPAT_DIR}", f"-I{KCP_DIR}", f"-I{MONOCYPHER_DIR}", f"-I{ZLIB_DIR}", "-Isource -Isource/cseries",
         f"-I{SDL_DIR}/include", f"-I{gl_include}", *libc_includes, f"-idirafter {XDK_INCLUDE}",
     ])
+    # (launchpad's SPV3 post-processing is OpenGL's alone so far; its texture
+    # cache keeps SPV3's bitmaps out of the Xbox arena: spv3_render_disabled.c)
+    objects.append(guest_object(ANDROID_PORT_DIR / "guest" / "spv3_render_disabled.c", platform_cflags))
     guest_host_only = {"memory_watch.c"}  # replaced by guest_memory_watch.c
     # the OpenGL renderer's device, texture cache and anti-aliasing passes:
     # the deko3d renderer's take their place, below

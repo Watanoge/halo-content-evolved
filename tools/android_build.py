@@ -720,9 +720,9 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         # (upstream's dynamic lighting and Modern Dynamic Shadows are OpenGL's
         # alone so far: the Vulkan image keeps stock lighting, as the GL ES one)
         vk_objects.append(lighting_disabled)
-        # (launchpad's SPV3 texture cache and post-processing are OpenGL's alone
-        # so far: spv3_render_disabled.c answers for them)
-        vk_objects.append(guest_object(PORT_DIR / "guest" / "spv3_render_disabled.c", game_cflags))
+        # (launchpad's SPV3 post-processing is OpenGL's alone so far; its texture
+        # cache, here, keeps SPV3's bitmaps out of the Xbox arena: spv3_render_disabled.c)
+        vk_objects.append(guest_object(PORT_DIR / "guest" / "spv3_render_disabled.c", platform_cflags))
         vk_objects.append(guest_object(PORT_DIR / "guest" / "xbox_textures_vk.c", platform_cflags))
         vk_objects.append(guest_object(PORT_DIR / "guest" / "d3d8_vk.c", platform_cflags))
         # the generators for glslang (port/android/VULKAN.md, phase 4): the originals stay in both images
