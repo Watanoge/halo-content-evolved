@@ -6,7 +6,14 @@ the community server's /reports/debug, with the player's words, this
 platform and build in its address; then halo.log, when there is one, to
 /reports/log, beside it in the account's folder on the server. The
 platforms' HTTPS layers send text alone, so the files' NUL bytes are left
-out. Cancelled (the popup's B), the request waited on is let go. */
+out. Cancelled (the popup's B), the request waited on is let go.
+
+Reports reviewed: once the account is signed in (and again every
+REPORT_UPDATES_EVERY), the server's /reports/updates is asked for this
+account's reports marked checked or fixed on its management page that were
+not told yet; each is said in the chat (a notice: what was reported, and
+whether its fix comes in the next version, with the developers' reply), and
+/reports/updates/seen told, so they are not said again. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,9 +22,11 @@ out. Cancelled (the popup's B), the request waited on is let go. */
 #include "cseries/cseries.h"
 
 #include "../src/community_net.h"
+#include "../src/server_json.h"
 #include "community.h"
 #include "debug_report.h"
 #include "social.h"
+#include "social_chat.h"
 
 /* (the most of a file sent: the server takes 8 MB of text) */
 #define DEBUG_REPORT_BYTES (4L * 1024L * 1024L)
@@ -270,4 +279,157 @@ short debug_report_status(
 	*done = debug_report.failed ? 0.0f : 1.0f;
 	snprintf(line, (size_t)line_size, "%s", debug_report.said);
 	return debug_report.failed ? _debug_report_failed : _debug_report_done;
+}
+
+/* ---------- reports reviewed (the server's /reports/updates) */
+
+/* (asked again this long after, while the game runs; a failed ask sooner) */
+#define REPORT_UPDATES_EVERY (30UL * 60UL * 1000UL)
+#define REPORT_UPDATES_RETRY (60UL * 1000UL)
+#define REPORT_UPDATES_MAXIMUM 10
+/* (a report's words said in its notice at most this long) */
+#define REPORT_UPDATES_REASON_SHOWN 70
+
+static struct
+{
+	int ticket;
+	int seen_ticket;
+	boolean asked;
+	unsigned long due_at;
+	char answer[8192];
+} report_updates;
+
+/* `text` cut to `maximum` characters (UTF-8 kept whole), "..." after when cut */
+static void report_updates_clip(
+	char const *text,
+	char *clipped,
+	size_t size,
+	size_t maximum)
+{
+	size_t length = strlen(text);
+
+	if (length <= maximum)
+	{
+		snprintf(clipped, size, "%s", text);
+		return;
+	}
+	while (maximum > 0 && ((unsigned char)text[maximum] & 0xC0) == 0x80)
+		maximum--;
+	snprintf(clipped, size, "%.*s...", (int)maximum, text);
+}
+
+/* the answer's reports said in the chat; their times kept in `seen` */
+static void report_updates_tell(
+	char const *answer)
+{
+	struct server_json_document document;
+	struct server_json seen;
+	int list;
+	int index;
+	int told = 0;
+
+	if (!server_json_parse(&document, answer, (int)strlen(answer), 16))
+		return;
+	list = server_json_member(&document, 0, "data");
+	list = list >= 0 ? server_json_member(&document, list, "updates") : -1;
+	server_json_begin(&seen);
+	server_json_object_begin(&seen, NULL);
+	server_json_array_begin(&seen, "at");
+	for (index = 0; list >= 0 && index < REPORT_UPDATES_MAXIMUM; index++)
+	{
+		int item = server_json_element(&document, list, index);
+		char at[40];
+		char status[16];
+		char reason[320];
+		char reply[220];
+		char fixed_in[32];
+		char clipped[REPORT_UPDATES_REASON_SHOWN + 8];
+		char line[256];
+		int token;
+
+		if (item < 0)
+			break;
+		at[0] = status[0] = reason[0] = reply[0] = fixed_in[0] = 0;
+		if ((token = server_json_member(&document, item, "at")) >= 0)
+			server_json_get_string(&document, token, at, sizeof(at));
+		if ((token = server_json_member(&document, item, "status")) >= 0)
+			server_json_get_string(&document, token, status, sizeof(status));
+		if ((token = server_json_member(&document, item, "reason")) >= 0)
+			server_json_get_string(&document, token, reason, sizeof(reason));
+		if ((token = server_json_member(&document, item, "reply")) >= 0 && !server_json_is_null(&document, token))
+			server_json_get_string(&document, token, reply, sizeof(reply));
+		if ((token = server_json_member(&document, item, "fixedIn")) >= 0 && !server_json_is_null(&document, token))
+			server_json_get_string(&document, token, fixed_in, sizeof(fixed_in));
+		if (!at[0])
+			continue;
+		report_updates_clip(reason, clipped, sizeof(clipped), REPORT_UPDATES_REASON_SHOWN);
+		if (!strcmp(status, "fixed"))
+		{
+			if (fixed_in[0])
+				snprintf(line, sizeof(line), "Your report \"%s\" was fixed in build %s.", clipped, fixed_in);
+			else
+				snprintf(line, sizeof(line), "Your report \"%s\" was fixed: the fix comes in the next version.", clipped);
+		}
+		else
+		{
+			snprintf(line, sizeof(line), "Your report \"%s\" was checked by the developers.", clipped);
+		}
+		social_chat_notice_text(line);
+		if (reply[0])
+		{
+			snprintf(line, sizeof(line), "Developers: %s", reply);
+			social_chat_notice_text(line);
+		}
+		platform_log("debug report: told of the report of %s (%s)", at, status);
+		server_json_string(&seen, NULL, at);
+		told++;
+	}
+	server_json_document_free(&document);
+	server_json_array_end(&seen);
+	server_json_object_end(&seen);
+	if (told)
+	{
+		if (report_updates.seen_ticket)
+			community_net_forget(report_updates.seen_ticket);
+		report_updates.seen_ticket = community_net_send("/reports/updates/seen", server_json_text(&seen), NULL);
+	}
+	server_json_free(&seen);
+}
+
+void debug_report_updates_tick(
+	boolean signed_in)
+{
+	unsigned long now = system_milliseconds();
+	int status = 0;
+
+	/* (the server told they were said: nothing to do with its answer) */
+	if (report_updates.seen_ticket)
+	{
+		char ignored[256];
+
+		if (community_net_poll(report_updates.seen_ticket, &status, ignored, sizeof(ignored)) != _community_net_waiting)
+			report_updates.seen_ticket = 0;
+	}
+	if (report_updates.ticket)
+	{
+		int result = community_net_poll(report_updates.ticket, &status, report_updates.answer,
+			sizeof(report_updates.answer));
+
+		if (result == _community_net_waiting)
+			return;
+		report_updates.ticket = 0;
+		if (result == _community_net_answered && status == 200)
+			report_updates_tell(report_updates.answer);
+		/* (refused, a server without it say: asked again in a while, not
+		each minute) */
+		report_updates.due_at = now + (result == _community_net_answered ? REPORT_UPDATES_EVERY : REPORT_UPDATES_RETRY);
+		return;
+	}
+	if (!signed_in || !community_net_enabled())
+		return;
+	if (report_updates.asked && (long)(now - report_updates.due_at) < 0)
+		return;
+	report_updates.ticket = community_net_send("/reports/updates", NULL, NULL);
+	report_updates.asked = TRUE;
+	report_updates.due_at = now + REPORT_UPDATES_RETRY;
 }

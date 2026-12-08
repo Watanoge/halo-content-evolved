@@ -49,4 +49,9 @@ short debug_report_status(
 	long line_size,
 	real *done);
 
+/* each frame (social_update's): the account's reports the developers
+reviewed, said in the chat once it is signed in (signed_in) */
+void debug_report_updates_tick(
+	boolean signed_in);
+
 #endif

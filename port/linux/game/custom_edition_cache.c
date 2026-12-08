@@ -1217,14 +1217,19 @@ boolean custom_edition_cache_source_loads(
 		message[0] = 0;
 	memset(files, 0, sizeof(files));
 	memset(maps, 0, sizeof(maps));
-	report = calloc(1, sizeof(*report));
+	/* (malloc, not calloc: free here is the game's debug allocator, which
+	refuses a block it did not hand out; Forge's SAVE MAP crashed on it) */
+	report = malloc(sizeof(*report));
 	tag_cache = malloc(CUSTOM_EDITION_TAG_CACHE_BYTES);
 	if (!report || !tag_cache)
 	{
-		free(report);
-		free(tag_cache);
+		if (report)
+			free(report);
+		if (tag_cache)
+			free(tag_cache);
 		return TRUE;
 	}
+	memset(report, 0, sizeof(*report));
 	for (type = _resource_map_bitmaps; type < NUMBER_OF_RESOURCE_MAP_TYPES; type++)
 	{
 		char resource_path[MAP_PATH_SIZE];

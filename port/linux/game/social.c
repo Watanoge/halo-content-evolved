@@ -70,6 +70,7 @@ the players and their records social_menu.c's.
 #include "campaign_score.h"
 #include "community.h"
 #include "custom_edition_cache.h"
+#include "debug_report.h"
 #include "halo_firefight.h"
 #include "mcc_cache.h"
 #include "network_privacy.h"
@@ -1966,6 +1967,8 @@ void social_update(
 		social_records_update(now);
 		social_presence_update(now);
 		social_sync_update(now);
+		/* (the player's problem reports the developers reviewed: debug_report.c) */
+		debug_report_updates_tick(social.account_known && social.code[0]);
 	}
 	social_creator_update(now);
 	social_chat_update();

@@ -243,6 +243,46 @@ int tag_pack_map_header(char const *leaf, long *file_length, long *tag_offset, l
 	return 1;
 }
 
+/* ---------- maps found cut short
+
+A map whose tags end before its header says (an interrupted copy or
+extraction) is left out of the packs written from it. It is remembered for
+the session, so pack_ready counts a pack written without it as ready, as it
+does for a map that is not there; else the pack was written again at each
+main menu and never counted ready (a randomized host could never be joined). */
+
+#define SHORT_MAPS 16
+static char short_maps[SHORT_MAPS][64];
+static int short_map_count;
+
+static void short_map_remember(char const *leaf)
+{
+	int index;
+
+	for (index = 0; index < short_map_count; index++)
+	{
+		if (!_stricmp(short_maps[index], leaf))
+			return;
+	}
+	if (short_map_count >= SHORT_MAPS)
+		return;
+	strncpy(short_maps[short_map_count], leaf, sizeof(short_maps[0]) - 1);
+	short_maps[short_map_count][sizeof(short_maps[0]) - 1] = 0;
+	short_map_count++;
+}
+
+static int short_map(char const *leaf)
+{
+	int index;
+
+	for (index = 0; index < short_map_count; index++)
+	{
+		if (!_stricmp(short_maps[index], leaf))
+			return 1;
+	}
+	return 0;
+}
+
 /* ---------- what a map's tags point at */
 
 static long locate(unsigned char const *blob, long blob_size, unsigned long address)
@@ -930,7 +970,8 @@ static void batch_map(char const *leaf)
 		!stream_take(&stream, tag_offset - MAP_HEADER_SIZE, NULL) ||
 		!stream_take(&stream, tag_size, blob))
 	{
-		platform_log("tag pack: %s.map ends early (a half-copied map?)", leaf);
+		platform_log("tag pack: %s.map ends early (a half-copied map?); the packs are written without it", leaf);
+		short_map_remember(leaf);
 		goto done;
 	}
 	stream_end(&stream);
@@ -1414,7 +1455,7 @@ static int pack_ready(long pack)
 		long file_length, tag_offset, tag_size;
 		char const *leaf = port_tag_packs_map(pack, level);
 
-		if (!tag_pack_map_header(leaf, &file_length, &tag_offset, &tag_size, NULL))
+		if (!tag_pack_map_header(leaf, &file_length, &tag_offset, &tag_size, NULL) || short_map(leaf))
 			continue;
 		for (index = 0; index < count && _stricmp(leaves[index], leaf); index++)
 			;
