@@ -63,6 +63,7 @@ static void object_list_delete(long list)
 {
 	data_delete_all(object_list_data);
 }
+static boolean spv3_coop_is_spv3_map(char const *name) { (void)name; return FALSE; }
 #include "followers.inc"
 #include "players.inc"
 static long player_index_from_unit_index(long unit)
@@ -108,7 +109,7 @@ static void unit_scripting_exit_vehicle(long unit)
 {
 	calls[player_index_from_unit_index(unit)]++;
 }
-static char *strlwr(char *p)
+static char *coop_strlwr(char *p)
 {
 	char *s = p;
 	while (*s)
@@ -118,6 +119,7 @@ static char *strlwr(char *p)
 	}
 	return p;
 }
+#define strlwr coop_strlwr
 static void vehicle_scripting_load_magic(long vehicle, char const *seat, long list)
 {
 	struct data_reference *r = datum_get(object_list_data, ref_head);

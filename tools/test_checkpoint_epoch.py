@@ -75,6 +75,7 @@ static struct {unsigned long heard;} distributed_round_trips[4];
 static int game_connection(void){return connection;}
 static int game_in_progress(void){return in_game;}
 static int mcc_cache_tags_loaded(void){return mcc;}
+static boolean spv3_coop_is_spv3_map(char const *map_name){(void)map_name;return FALSE;}
 static int network_connection_last_read_was_unreliable(void){return unreliable;}
 static unsigned long system_milliseconds(void){return 1000;}
 static void distributed_restore_checkpoint(void){resets++;}

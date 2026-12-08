@@ -74,7 +74,7 @@ union fake_object { struct object_datum object; struct scenery_datum scenery; };
 enum { _object_die_act_of_god_bit, _object_die_act_of_god_silent_bit };
 enum { MAXIMUM_FAKE_OBJECTS = 16, MAXIMUM_FAKE_NAMES = 4, MAXIMUM_FAKE_FUNCTIONS = 16 };
 
-struct data_array *object_header_data, *object_list_header_data, *object_list_data;
+struct data_array *object_header_data, *object_list_header_data, *object_list_data, *player_data;
 struct data_array *hs_thread_data, *hs_syntax_data, *hs_global_data;
 static union fake_object fake_objects[MAXIMUM_FAKE_OBJECTS];
 static long fake_names[MAXIMUM_FAKE_NAMES];
@@ -193,6 +193,18 @@ long mcc_script_cast(short actual_type, short desired_type, long value)
     CHECK(FALSE, "inactive MCC cast must not run");
     return value;
 }
+
+static long hs_external_datum_index(short d)
+{
+	return HS_GLOBAL_DESIGNATOR_TO_INDEX(d);
+}
+struct data_iterator { int unused; };
+struct player_datum { boolean quit_out_of_game; long unit_index; };
+static void data_iterator_new(struct data_iterator *it, struct data_array *data) { (void)it; (void)data; }
+static void *data_iterator_next(struct data_iterator *it) { (void)it; return NULL; }
+static long player_index_from_unit_index(long unit_index) { (void)unit_index; return NONE; }
+static boolean network_coop_active(void) { return FALSE; }
+static boolean spv3_coop_is_spv3_map(char const *name) { (void)name; return FALSE; }
 
 #include "under_test.inc"
 

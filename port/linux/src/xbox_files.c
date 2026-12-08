@@ -51,6 +51,62 @@ as it is spelt is not there in any spelling) */
 #define FILE_SYSTEM_HAS_CASE 1
 #endif
 
+FILE *platform_fopen64(const char *host_path, const char *mode)
+{
+#if defined(__GLIBC__) && !defined(__LP64__)
+	return fopen64(host_path, mode);
+#else
+	return fopen(host_path, mode);
+#endif
+}
+
+int platform_stream_seek64(FILE *stream, unsigned long long offset, int whence)
+{
+	if (!stream)
+		return 0;
+#if defined(_WIN32)
+	return _fseeki64(stream, (long long)offset, whence) == 0;
+#elif defined(__GLIBC__) && !defined(__LP64__)
+	return fseeko64(stream, (off64_t)offset, whence) == 0;
+#else
+	return fseeko(stream, (off_t)offset, whence) == 0;
+#endif
+}
+
+int platform_stream_size64(FILE *stream, unsigned long long *out_size)
+{
+	if (!stream || !out_size)
+		return 0;
+#if defined(_WIN32)
+	{
+		long long end_pos;
+		if (_fseeki64(stream, 0, SEEK_END) != 0 || (end_pos = _ftelli64(stream)) < 0 ||
+			_fseeki64(stream, 0, SEEK_SET) != 0)
+			return 0;
+		*out_size = (unsigned long long)end_pos;
+		return 1;
+	}
+#elif defined(__GLIBC__) && !defined(__LP64__)
+	{
+		off64_t end_pos;
+		if (fseeko64(stream, 0, SEEK_END) != 0 || (end_pos = ftello64(stream)) < 0 ||
+			fseeko64(stream, 0, SEEK_SET) != 0)
+			return 0;
+		*out_size = (unsigned long long)end_pos;
+		return 1;
+	}
+#else
+	{
+		off_t end_pos;
+		if (fseeko(stream, 0, SEEK_END) != 0 || (end_pos = ftello(stream)) < 0 ||
+			fseeko(stream, 0, SEEK_SET) != 0)
+			return 0;
+		*out_size = (unsigned long long)end_pos;
+		return 1;
+	}
+#endif
+}
+
 static BOOL directory_exists(const char *path)
 {
 	struct posix_file_information information;

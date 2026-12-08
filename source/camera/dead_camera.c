@@ -92,6 +92,22 @@ static struct dead_camera_constants const dead_camera_constants =
 
 /* ---------- public code */
 
+static boolean dead_camera_point_valid(
+	real_point3d const *p)
+{
+	return valid_real(p->x) && p->x>=-5000.f && p->x<=5000.f &&
+		valid_real(p->y) && p->y>=-5000.f && p->y<=5000.f &&
+		valid_real(p->z) && p->z>=-5000.f && p->z<=5000.f;
+}
+
+static void dead_camera_sanitize_point(
+	real_point3d *p)
+{
+	p->x = valid_real(p->x) ? PIN(p->x, -5000.f, 5000.f) : 0.f;
+	p->y = valid_real(p->y) ? PIN(p->y, -5000.f, 5000.f) : 0.f;
+	p->z = valid_real(p->z) ? PIN(p->z, -5000.f, 5000.f) : 0.f;
+}
+
 void dead_camera_new(
 	struct dead_camera *camera,
 	short local_player_index,
@@ -103,6 +119,8 @@ void dead_camera_new(
 
 	match_assert("c:\\halo\\SOURCE\\camera\\dead_camera.c", 23, camera);
 	camera->position = observer->position;
+	if (!dead_camera_point_valid(&camera->position))
+		dead_camera_sanitize_point(&camera->position);
 	camera->field_of_view = DEGREES_TO_RADIANS(70.f);
 	camera->distance = real_local_random_range(2.f, 6.f);
 	camera->facing.yaw = real_local_random_range(0.f, 2.f * _pi);
@@ -139,12 +157,15 @@ void dead_camera_update(
 	unit = camera->unit_index == NONE
 		? NULL
 		: object_try_and_get(camera->unit_index);
-	if (unit)
+	if (unit && dead_camera_point_valid(&unit->object.bounding_sphere_center))
 	{
 		result->position = unit->object.bounding_sphere_center;
+		camera->position = result->position;
 	}
 	else
 	{
+		if (!dead_camera_point_valid(&camera->position))
+			dead_camera_sanitize_point(&camera->position);
 		result->position = camera->position;
 	}
 

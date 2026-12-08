@@ -46,6 +46,7 @@ struct xgpu_texture_description {
 static unsigned long texture_lookup_serial = 1;
 static void xgpu_texture_lookups_changed(void) {texture_lookup_serial++;}
 static BOOL xgpu_mcc_texture_get(const DWORD *r,const D3DCOLOR *p,GLuint *t,GLenum *g,struct xgpu_texture_description *d) { return FALSE; }
+static BOOL xgpu_spv3_texture_get(const DWORD *r,GLuint *t,GLenum *g,struct xgpu_texture_description *d) { return FALSE; }
 static int android_texture_fixes=1;
 static unsigned long serial=1, generation=1, uploads, next_texture;
 static unsigned long memory_watch_serial(void) { return serial; }

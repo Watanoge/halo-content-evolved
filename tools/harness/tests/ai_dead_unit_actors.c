@@ -42,6 +42,7 @@ static void unit_died(long unit_index, boolean feigned)
 	deleted[units[unit_index].unit.actor_index] = TRUE;
 	units[unit_index].unit.actor_index = NONE;
 }
+static void opensauce_transforms_update(void) {}
 #include "under_test.inc"
 
 int main(int argc, char **argv)

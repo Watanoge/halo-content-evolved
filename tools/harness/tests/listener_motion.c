@@ -64,6 +64,7 @@ static struct
 
 struct scenario_cutscene_camera_point
 {
+	char name[32];
 	real_point3d position;
 	real_vector3d orientation;
 	real field_of_view;
@@ -75,6 +76,11 @@ static void vectors3d_from_euler_angles3d(real_vector3d *forward, real_vector3d 
 /* the cuts the scripts make, as the frames' interpolation hears them */
 static int interpolation_cuts;
 static void render_interpolation_cut(void) { interpolation_cuts++; }
+#ifndef _pi
+#define _pi 3.14159265f
+#endif
+#define PIN(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
+static boolean spv3_coop_suppress_dead_camera(void) { return FALSE; }
 
 #include "under_test.inc"
 

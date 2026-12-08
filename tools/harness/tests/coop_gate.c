@@ -22,7 +22,7 @@ static short object_list_count(long list){return list==NONE?0:headers[list].coun
 static int host=TRUE,waiting=TRUE,ignore_players,teleports,rollbacks,failures,bad_place,crowded,side_effects;
 static int player_count;
 struct data_iterator {int index;};
-struct player_datum {long unit_index;};
+struct player_datum {long unit_index; boolean quit_out_of_game;};
 static struct player_datum people[MAX_PLAYERS];
 static struct {real_point3d position;} objects[MAX_PLAYERS+1];
 static void *player_data;
@@ -45,6 +45,10 @@ static boolean player_teleport(long p,long anchor,real_point3d const *point){
  return TRUE;
 }
 static boolean hs_runtime_waiting_on_call(void){return waiting;}
+static boolean network_coop_active(void) { return FALSE; }
+static boolean spv3_coop_is_spv3_map(char const *name) { (void)name; return FALSE; }
+static void data_iterator_new(struct data_iterator *it, void *data) { (void)data; it->index = NONE; }
+static void *data_iterator_next(struct data_iterator *it) { it->index = data_next_index(player_data, it->index); return it->index == NONE ? NULL : &people[it->index]; }
 #include "players.inc"
 #include "gather.inc"
 /* The original volume implementation is compiled too, including ALL of an

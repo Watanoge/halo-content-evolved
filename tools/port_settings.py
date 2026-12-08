@@ -2726,30 +2726,40 @@ def _launchpad() -> list:
                       f'<child widget="{st}/list"/>'])
     lines += _widget(f"{st}/list", [("type", "column_list"), ("width", 640), ("height", 480),
                                     ("flags", "pass_unhandled_to_focused_child up_down_tabs_children")],
-                     [f'<child widget="{st}/action" x="256" y="376"/>',
+                     [f'<child widget="{st}/action_bar" y="376"/>',
                       f'<child widget="{st}/button_bar" y="414"/>'])
     lines += _widget(f"{st}/title", [("type", "text"), ("controller", 1), ("left", 35), ("top", 11),
-                                     ("width", 560), ("height", 59), ("text", "CONTENT SETUP & IMPORTER"),
+                                     ("width", 560), ("height", 59),
                                      ("font", "ui\\large_ui"), ("color", "#FFFFFFFF"), ("text_x", 13), ("text_y", 16)], [])
     lines += _widget(f"{st}/description", [("type", "text"), ("controller", 1), ("width", 576), ("height", 280),
                                            ("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
                                            ("text_flags", "no_focus_test")],
                      ['<data input="port setup text"/>'])
+    lines += _widget(f"{st}/action_bar", [("type", "column_list"), ("width", 640), ("height", 28),
+                                          ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
+                     [f'<child widget="{st}/delete_xbox" x="116" y="1"/>',
+                      f'<child widget="{st}/action" x="256" y="1"/>',
+                      f'<child widget="{st}/delete_spv3" x="396" y="1"/>'])
     lines += _widget(f"{st}/button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
                                           ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
-                     [f'<child widget="{st}/pick_xiso" x="24" y="1"/>',
-                      f'<child widget="{st}/pick_spv3_zip" x="180" y="1"/>',
-                      f'<child widget="{st}/pick_spv3_dir" x="336" y="1"/>',
-                      f'<child widget="{st}/done" x="492" y="1"/>'])
-    for name, text, run in [("pick_xiso", "XBOX .ISO", "port setup pick xiso"),
-                            ("pick_spv3_zip", "SPV3 .ZIP", "port setup pick spv3 zip"),
+                     [f'<child widget="{st}/pick_spv3_zip" x="88" y="1"/>',
+                      f'<child widget="{st}/pick_spv3_dir" x="256" y="1"/>',
+                      f'<child widget="{st}/done_setup" x="256" y="1"/>',
+                      f'<child widget="{st}/done" x="424" y="1"/>'])
+    for name, text, run in [("pick_spv3_zip", "SPV3 .ZIP", "port setup pick spv3 zip"),
                             ("pick_spv3_dir", "SPV3 FOLDER", "port setup pick spv3 folder"),
-                            ("action", "SPV3 READY", "port setup start"),
-                            ("done", "BACK", "port setup back")]:
-        lines += _widget(f"{st}/{name}", [("type", "text"), ("width", 128), ("height", 24),
-                                          ("bitmap", "bitmaps/text_button_background"), ("text", text),
-                                          ("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
-                                          ("align", "center"), ("text_y", 2)],
+                            ("delete_xbox", None, "port setup delete xbox"),
+                            ("action", None, "port setup start"),
+                            ("delete_spv3", None, "port setup delete spv3"),
+                            ("done_setup", None, "port setup back"),
+                            ("done", None, "port setup back")]:
+        attrs = [("type", "text"), ("width", 128), ("height", 24),
+                 ("bitmap", "bitmaps/text_button_background")]
+        if text is not None:
+            attrs.append(("text", text))
+        attrs += [("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
+                  ("align", "center"), ("text_y", 2)]
+        lines += _widget(f"{st}/{name}", attrs,
                          [f'<on event="a" run="{run}"/>',
                           f'<on event="start" run="{run}"/>',
                           '<on event="left_mouse" run="mouse emit accept event"/>'])

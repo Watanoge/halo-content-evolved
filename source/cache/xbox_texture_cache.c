@@ -127,6 +127,7 @@ symbols in this file:
 
 extern boolean mod_bitmaps_contain(struct bitmap_data const *bitmap);
 extern pixel32 bitmap_2d_get_pixel(struct bitmap_data *bitmap, union real_point2d const *point, real lod);
+extern int xgpu_spv3_texture_supported(void);
 extern void *xgpu_spv3_texture_find(void const *bitmap);
 extern void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD size_word,
 	unsigned char channel_order, void const *raw_pixels, unsigned long raw_bytes,
@@ -1252,7 +1253,8 @@ void *_texture_cache_bitmap_get_hardware_format(
 			return hardware_format;
 	}
 
-	if (custom_edition_cache_spv3_loaded() && !mcc_cache_tags_loaded() &&
+	/* port: only a renderer with the direct-upload cache (OpenGL's) */
+	if (xgpu_spv3_texture_supported() && custom_edition_cache_spv3_loaded() && !mcc_cache_tags_loaded() &&
 		TEST_FLAG(bitmap->flags, _bitmap_cached_bit) &&
 		bitmap->format != _bitmap_format_p8_bump &&
 		!mod_bitmaps_contain(bitmap))

@@ -65,8 +65,10 @@ symbols in this file:
 #include "objects/objects.h"
 #include "rasterizer/rasterizer_console_vars.h"
 #include "scenario/scenario.h"
+#include "tag_files/tag_files.h"
 #include "tag_files/tag_groups.h"
 #include "units/units.h"
+#include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
 
 /* ---------- constants */
 
@@ -430,6 +432,67 @@ static void cheat_objects_from_block(
 	return;
 }
 
+static boolean spv3_cheat_substr_ci(
+	char const *haystack,
+	char const *needle)
+{
+	size_t i;
+
+	if (!haystack || !needle || !*needle)
+		return FALSE;
+	for (; *haystack; haystack++)
+	{
+		for (i = 0; needle[i]; i++)
+		{
+			unsigned char a = (unsigned char)haystack[i];
+			unsigned char b = (unsigned char)needle[i];
+
+			if (!a)
+				return FALSE;
+			if (a >= 'A' && a <= 'Z')
+				a = (unsigned char)(a - 'A' + 'a');
+			if (b >= 'A' && b <= 'Z')
+				b = (unsigned char)(b - 'A' + 'a');
+			if (a != b)
+				break;
+		}
+		if (!needle[i])
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static boolean spv3_cheat_weapon_skip(
+	long tag_index)
+{
+	static char const *const skip_patterns[] =
+	{
+		"cheat_all_weapons",
+		"a_crash",
+		"\\crash",
+		"\\suicide\\",
+		"\\vehicles\\",
+		"_sprint",
+		"sprint_prototype",
+		"_cinematic",
+		"\\effects\\",
+		"\\ball\\",
+		"respawnball",
+		"\\bipeds\\"
+	};
+	char const *name = tag_get_name(tag_index);
+	size_t i;
+
+	if (!name)
+		return FALSE;
+	for (i = 0; i < NUMBEROF(skip_patterns); i++)
+	{
+		if (spv3_cheat_substr_ci(name, skip_patterns[i]))
+			return TRUE;
+	}
+	return FALSE;
+}
+
 void cheat_all_weapons(
 	void)
 {
@@ -451,6 +514,8 @@ void cheat_all_weapons(
 			tag_index!=NONE && reference_count<NUMBEROF(references);
 			tag_index = tag_iterator_next(&iterator))
 		{
+			if (custom_edition_cache_spv3_loaded() && spv3_cheat_weapon_skip(tag_index))
+				continue;
 			references[reference_count].index = tag_index;
 			reference_count++;
 		}

@@ -84,7 +84,9 @@ def test_drawn_by_it():
     assert 'scale *= custom_edition_hud_bitmap_scale(definition->indicator_bitmap.index);' in \
         read('source/interface/hud_unit.c')
     # (the message icons, and the screen effect's mask: the sniper scope's)
-    assert 'bitmap_scale = scale*custom_edition_hud_bitmap_scale(bitmap_group_index);' in         read('source/interface/hud_messaging.c')
+    hud_messaging = read('source/interface/hud_messaging.c')
+    assert 'real ce_scale = custom_edition_hud_bitmap_scale(bitmap_group_index);' in hud_messaging
+    assert 'bitmap_scale = scale * ce_scale;' in hud_messaging
     assert 'mcc_hud_mask_scale=custom_edition_hud_bitmap_scale(bitmap->tag_index);' in         read('port/linux/game/mcc_hud_draw.c')
     # (the scope's angle ticks, which cover the view from their item's placement: its scale and the bitmap's)
     assert 'inverse_scale = 1.0f / (scale*custom_edition_hud_bitmap_scale(' in read('source/interface/hud_weapon.c')

@@ -71,6 +71,7 @@ static void main_start_time(void){}
 static void cinematic_port_checkpoint(void){}
 static boolean game_state_write_to_file(void){return save_succeeds;}
 static void game_state_note_event(char const *note){(void)note;}
+static void ce_lua_vmem_note_checkpoint(void){}
 /* The unrelated state reset by the actual new-game lifecycle entry point. */
 static int coop_presentation,coop_events,host_devices,client_devices,client_names_differing[1];
 static int host_sent_transforms[1],host_sent_looks[1],host_sent_devices[1],host_player_structure_bsps[1],host_friendly_fire[1];

@@ -12,6 +12,9 @@ before). test_map_share_restart.py takes the constants and structures
 */
 
 #include "harness.h"
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#endif
 
 typedef unsigned short word;
 /* (a connection's socket: xnet.c's Winsock) */
@@ -196,6 +199,7 @@ static void custom_edition_maps_look_again(void)
 {
 	fake_looked_again++;
 }
+static void yelo_maps_rescan(void) {}
 
 static boolean custom_edition_cache_present(char const *level_name, unsigned long version, char *message, long size)
 {

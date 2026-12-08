@@ -17,6 +17,14 @@ SPV3's post-processing.
 /* (xgpu.h's, without the renderer's headers) */
 typedef unsigned long DWORD;
 
+/* (none here: the texture cache loads an OpenSauce map's bitmaps as it does
+any Custom Edition map's. Without this, the texture cache would read each
+bitmap from the map's file, uploading it to nothing, every time it was drawn) */
+int xgpu_spv3_texture_supported(void)
+{
+	return 0;
+}
+
 void *xgpu_spv3_texture_find(void const *bitmap)
 {
 	(void)bitmap;

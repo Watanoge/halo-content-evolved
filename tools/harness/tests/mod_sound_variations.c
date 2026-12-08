@@ -118,6 +118,12 @@ static real real_seed_random(unsigned long *seed)
 
 static unsigned long current_seed;
 static unsigned long *get_global_local_random_seed_address(void) { return &current_seed; }
+enum { MCC_LOADING_AUDIO = 0 };
+static void mcc_loading_pulse(void) {}
+static void mcc_loading_update(int stage, unsigned long done, unsigned long total)
+{
+	(void)stage; (void)done; (void)total;
+}
 
 #include "under_test.inc"
 

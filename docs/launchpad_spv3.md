@@ -43,6 +43,10 @@ The `config.toml` settings are `display.startup_screen`, `paths.yelo_maps`,
   - The randomizer and Tag Injector skip a map that loaded as SPV3.
   - The YELO map kinds can't be picked in Forge or Firefight
     (`map_kind_allowed`).
+- **No scoring or ranking on SPV3 and yelo maps.** They give no campaign
+  score, medals, XP, rank or records, and nothing is sent to the
+  leaderboards (`campaign_score_level`, `campaign_score_multiplayer`,
+  `firefight_stats_session_withheld`).
 - Our map lists, Server Setup, custom campaigns and map sharing take the
   launcher's yelo kinds and SPV3 refusals alongside our own.
 
@@ -53,8 +57,8 @@ The `config.toml` settings are `display.startup_screen`, `paths.yelo_maps`,
 | Windows | yes | Everything, GL. |
 | Linux | yes | Everything, GL. 32-bit `off_t` builds may not read resource maps over 2 GB. |
 | Web | yes | The tag cache is the stock 23 MB, so OpenSauce maps that need 64 MB refuse to load. No pre-engine Launchpad: it is a desktop SDL renderer screen. |
-| Android | yes | SPV3 post-processing and its texture cache work on GL ES only: the Vulkan image has stubs (`port/android/guest/spv3_render_disabled.c`). No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
-| macOS | yes | Vulkan (MoltenVK), so no SPV3 post-processing. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
+| Android | yes | SPV3 post-processing and its direct texture upload work on GL ES only: the Vulkan image has stubs (`port/android/guest/spv3_render_disabled.c`), and `xgpu_spv3_texture_supported()` sends SPV3's bitmaps through the ordinary texture cache. No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
+| macOS | yes | Vulkan (MoltenVK), so no SPV3 post-processing. spv3a10 benchmarks at 60 fps (`debug.benchmark` `spv3_maps\spv3a10:60`). The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
 | Switch | yes | deko3d, so no SPV3 post-processing. Untested on device. |
 | PS5 | not built here | Shares the Android guest. Untested. |
 

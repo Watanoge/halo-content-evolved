@@ -494,7 +494,9 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 {
 	const char *cfg = config_string("paths.spv3");
 	char local_spv3[512];
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
 	char found_entry[512];
+#endif
 
 	if (note_out && note_cap > 0)
 		note_out[0] = '\0';
@@ -506,6 +508,7 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 			snprintf(note_out, (size_t)note_cap, "Unlinked external SPV3 folder (files kept on disk).");
 		return 1;
 	}
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
 	if (data_root && data_root[0] &&
 		posix_find_entry_case_insensitive(data_root, "spv3_maps", found_entry, sizeof(found_entry)))
 	{
@@ -522,6 +525,14 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 			snprintf(note_out, (size_t)note_cap, "Deleted extracted spv3_maps/ folder.");
 		return 1;
 	}
+#else
+	if (data_root && data_root[0])
+	{
+		if (note_out && note_cap > 0)
+			snprintf(note_out, (size_t)note_cap, "Deleting map folders from Launchpad is desktop-only.");
+		return 0;
+	}
+#endif
 	if (cfg && cfg[0])
 	{
 		config_write("paths.spv3", "");
@@ -534,6 +545,7 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 
 int platform_delete_xbox_maps(const char *data_root, char *note_out, int note_cap)
 {
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
 	char found_entry[512];
 	char maps_path[512];
 
@@ -553,6 +565,12 @@ int platform_delete_xbox_maps(const char *data_root, char *note_out, int note_ca
 	if (note_out && note_cap > 0)
 		snprintf(note_out, (size_t)note_cap, "Deleted extracted Xbox maps/ folder.");
 	return 1;
+#else
+	(void)data_root;
+	if (note_out && note_cap > 0)
+		snprintf(note_out, (size_t)note_cap, "Deleting map folders from Launchpad is desktop-only.");
+	return 0;
+#endif
 }
 
 #if !defined(HALO_ANDROID) && !defined(HALO_WEB)

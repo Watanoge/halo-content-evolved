@@ -165,11 +165,7 @@ static unsigned long long read_le64(const unsigned char *p)
 
 static int spv3_fseek64(FILE *f, unsigned long long off, int whence)
 {
-#ifdef _WIN32
-	return _fseeki64(f, (__int64)off, whence) == 0;
-#else
-	return fseeko(f, (off_t)off, whence) == 0;
-#endif
+	return platform_stream_seek64(f, off, whence);
 }
 
 static int file_exists_nonempty(const char *path, unsigned long long *out_size)
@@ -384,7 +380,7 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 	memset(cd, 0, sizeof(*cd));
 	if (!file_exists_nonempty(zip_path, &fsize) || fsize < 22ULL)
 		return 0;
-	f = fopen(zip_path, "rb");
+	f = platform_fopen64(zip_path, "rb");
 	if (!f)
 		return 0;
 
@@ -1004,7 +1000,7 @@ int spv3_extract_probe(
 			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "data/manifest.bin not found inside .zip");
 			return 0;
 		}
-		f = fopen(out_plan->source_data_dir, "rb");
+		f = platform_fopen64(out_plan->source_data_dir, "rb");
 		if (!f || !spv3_zip_payload_offset(f, me->lfh_offset, &payload_off) ||
 			!spv3_fseek64(f, payload_off, SEEK_SET))
 		{
@@ -1049,7 +1045,7 @@ int spv3_extract_probe(
 				return 0;
 			}
 			memset(&zm, 0, sizeof(zm));
-			f = fopen(out_plan->source_data_dir, "rb");
+			f = platform_fopen64(out_plan->source_data_dir, "rb");
 			spv3_fseek64(f, payload_off, SEEK_SET);
 			zm.src.in = f;
 			zm.src.comp_remaining = me->comp_size;
@@ -1097,7 +1093,7 @@ int spv3_extract_probe(
 			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Out of memory reading manifest.bin");
 			return 0;
 		}
-		f = fopen(manifest_path, "rb");
+		f = platform_fopen64(manifest_path, "rb");
 		if (!f || fread(comp, 1, (size_t)mlen64, f) != (size_t)mlen64)
 		{
 			if (f) fclose(f);
@@ -1335,7 +1331,7 @@ static int spv3_extract_one_entry_from_zip(struct spv3_extract_plan const *plan,
 	struct spv3_zip_stream zs;
 	int ok = 0;
 
-	in = fopen(plan->source_data_dir, "rb");
+	in = platform_fopen64(plan->source_data_dir, "rb");
 	if (!in || !spv3_zip_payload_offset(in, e->zip_lfh_offset, &outer_payload_off) ||
 		!spv3_fseek64(in, outer_payload_off, SEEK_SET))
 	{
@@ -1383,7 +1379,7 @@ static int spv3_extract_one_entry_from_zip(struct spv3_extract_plan const *plan,
 		s2.inner_comp_remaining = (unsigned long long)comp_sz;
 	}
 
-	out = fopen(part_path, "wb");
+	out = platform_fopen64(part_path, "wb");
 	if (!out)
 	{
 		spv3_inflate_reader_close(s2.outer_z);
@@ -1473,7 +1469,7 @@ static int spv3_extract_one_entry(struct spv3_extract_plan const *plan, struct s
 	snprintf(src_path, sizeof(src_path), "%s/%s", plan->source_data_dir, e->uuid_bin);
 	if (!file_exists_nonempty(src_path, &file_size) || file_size < 30ULL)
 		return 0;
-	in = fopen(src_path, "rb");
+	in = platform_fopen64(src_path, "rb");
 	if (!in)
 		return 0;
 	if (fread(lfh, 1, 30, in) != 30 || read_le32(lfh) != SPV3_ZIP_LOCAL_SIG)
@@ -1494,7 +1490,7 @@ static int spv3_extract_one_entry(struct spv3_extract_plan const *plan, struct s
 		fclose(in);
 		return 0;
 	}
-	out = fopen(part_path, "wb");
+	out = platform_fopen64(part_path, "wb");
 	if (!out)
 	{
 		fclose(in);
@@ -1563,7 +1559,7 @@ static void spv3_write_installed_stamp(struct spv3_extract_plan const *plan)
 	FILE *f;
 
 	snprintf(stamp_path, sizeof(stamp_path), "%s/spv3_installed.txt", plan->dest_spv3_dir);
-	f = fopen(stamp_path, "w");
+	f = platform_fopen64(stamp_path, "w");
 	if (f)
 	{
 		fprintf(f, "SPV3 extracted=%d maps=%d resources=%d bink=%d lua=%d\n",

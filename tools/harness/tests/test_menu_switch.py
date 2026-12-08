@@ -32,10 +32,10 @@ def test_case(case):
 @pytest.mark.parametrize('fault,case', [
     # (the choice ui.map was loaded with not taken as display.menus' now: the
     # PC version's menus loaded again every frame)
-    (('\t\tmenu_switch.pc_chosen = menu_switch.pc_menus;\n', ''), 'pc_loaded_stays'),
+    (('launchpad_select_title(chosen ? _launchpad_title_opence : _launchpad_title_xbox);', ''), 'video_setup'),
     (('state->buttons[_gamepad_analog_button_y] == 1', 'state->buttons[_gamepad_analog_button_y]'), 'xbox_y'),
     (('return definition_tag_index == menu_switch.main_menu_tag;', 'return TRUE;'), 'video_setup'),
-    (('if (menu_switch_pc_chosen() == menu_switch.pc_menus)', 'if (FALSE)'), 'video_setup'),
+    (('if (chosen != menu_switch.pc_menus)', 'if (FALSE)'), 'video_setup'),
     (('network_game_is_active() || ', ''), 'not_now'),
     (('y < menu_switch_click_bounds.y0 || ', ''), 'click'),
     (('if (elapsed >= MENU_SWITCH_LINE_MILLISECONDS)\n\t\treturn 0.0f;\n', ''), 'line_fades'),

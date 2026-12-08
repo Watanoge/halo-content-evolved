@@ -176,8 +176,8 @@ struct cache_file_source
 
 struct cache_file_identity
 {
-	enum cache_file_format format;
 	uint64_t file_size;
+	enum cache_file_format format;
 
 	/* cache files */
 	int32_t version;
@@ -271,6 +271,7 @@ struct custom_edition_load_report
 	slots (or was not aligned), and was copied after the tags */
 	int32_t script_syntax_moved;
 };
+typedef char cache_file_identity_size_check[sizeof(struct cache_file_identity) == 144 ? 1 : -1];
 
 /* Where Halo PC keeps what a texture holds in other channels than this
 build reads it from (docs/custom_edition_caches.md). The renderer samples a

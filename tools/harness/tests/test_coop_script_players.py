@@ -10,9 +10,11 @@ def generated(fault=None):
     port = read('port/linux/game/coop_scripts.c')
     followers = function(port, 'players_following')
     if fault == 'forward':
-        followers = mutated(followers, 'players[player_count - 1] != unit_index', 'players[0] != unit_index')
+        followers = mutated(followers,
+                            '\tif (players[player_count - 1] != unit_index)\n\t\treturn 0;\n\tfor (position = player_count - named_players - 1;',
+                            '\tif (players[0] != unit_index)\n\t\treturn 0;\n\tfor (position = player_count - named_players - 1;')
     if fault == 'named':
-        followers = mutated(followers, 'player_count - NAMED_PLAYERS - 1', 'player_count - 2')
+        followers = mutated(followers, 'player_count - named_players - 1', 'player_count - 2')
     return (
         ('reference.inc', structure(read('source/objects/reference_lists.h'), 'data_reference') + '\n' +
          inline(read('source/objects/reference_lists.h'), 'reference_list_add')),

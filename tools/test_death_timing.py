@@ -28,6 +28,7 @@ PRELUDE = r'''
 #include <stdio.h>
 #include <string.h>
 #include <float.h>
+#include <math.h>
 typedef int boolean;
 typedef float real;
 typedef unsigned char byte;
@@ -39,6 +40,8 @@ typedef struct {real yaw,pitch;} real_euler_angles2d;
 #define NONE (-1)
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
+#define PIN(v,lo,hi) MAX((lo),MIN((hi),(v)))
+#define valid_real(v) isfinite(v)
 #define FLAG(b) (1u<<(b))
 #define TEST_FLAG(v,b) ((v)&FLAG(b))
 #define match_vassert(...) ((void)0)
@@ -246,7 +249,7 @@ def main():
     for name in ('main_lost_map', 'main_respawn', 'main_reset_map', 'main_revert_map', 'main_death_timer_expired',
                  'main_lost_map_private', 'main_respawn_private'):
         unit += function(main_source, name)
-    for name in ('player_has_allies', 'player_get_next_player_with_a_unit', 'dead_camera_update'):
+    for name in ('player_has_allies', 'player_get_next_player_with_a_unit', 'dead_camera_point_valid', 'dead_camera_sanitize_point', 'dead_camera_update'):
         unit += function(camera_source, name)
     unit += TESTS
     cc = shutil.which(args.cc) or args.cc

@@ -583,15 +583,20 @@ static void render_state_bitmap(
 		at their flags' scale, their offsets as they are */
 		{
 			real ce_scale = custom_edition_hud_bitmap_scale(bitmap_group_index);
+			boolean halved_interface = FALSE;
+
 			bitmap_scale = scale * ce_scale;
 			if (is_interface_bitmap && !clip && bitmap->width >= 128 &&
 				custom_edition_cache_tags_loaded() && ce_scale == 1.0f)
 			{
 				bitmap_scale *= 0.5f;
+				halved_interface = TRUE;
 			}
+			point.x = (short)(icon->offset.x * scale + cursor_bounds->x0);
+			point.y = (short)(cursor_bounds->y1 - icon->offset.y * scale);
+			if (halved_interface)
+				point.y -= (short)(bitmap->height * bitmap_scale * 0.5f + 0.5f);
 		}
-		point.x = (short)(icon->offset.x * scale + cursor_bounds->x0);
-		point.y = (short)(cursor_bounds->y1 - icon->offset.y * scale);
 		hud_draw_bitmap_direct(
 			bitmap,
 			_hud_corner_bottom_left,

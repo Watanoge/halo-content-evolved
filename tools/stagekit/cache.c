@@ -177,7 +177,7 @@ static void tags_finish(
 void cache_open(
 	void)
 {
-	tag_cache = mmap((void *)CUSTOM_EDITION_TAG_CACHE_ADDRESS, CUSTOM_EDITION_TAG_CACHE_BYTES,
+	tag_cache = mmap((void *)CUSTOM_EDITION_TAG_CACHE_ADDRESS, STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES,
 		PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
 	if (tag_cache != (unsigned char *)CUSTOM_EDITION_TAG_CACHE_ADDRESS)
 	{
@@ -196,7 +196,7 @@ void *cache_allocate(
 	void *result = tag_cache + tags_used;
 
 	tags_used = (tags_used + size + 3) & ~3UL;
-	if (tags_used > CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES)
+	if (tags_used > STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES)
 	{
 		fprintf(stderr, "stagekit: the tags do not fit\n");
 		exit(1);
@@ -231,7 +231,7 @@ void *cache_block_add(
 void *cache_bsp_allocate(
 	unsigned long size)
 {
-	void *result = tag_cache + CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES + bsp_used;
+	void *result = tag_cache + STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES + bsp_used;
 
 	bsp_used = (bsp_used + size + 3) & ~3UL;
 	if (bsp_used > BSP_BYTES)
@@ -340,7 +340,7 @@ void cache_write(
 	header.footer_signature = FOURCC('f', 'o', 'o', 't');
 	file = fopen(path, "wb");
 	if (!file || fwrite(&header, sizeof(header), 1, file) != 1 ||
-		fwrite(tag_cache + CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES, BSP_BYTES, 1, file) != 1 ||
+		fwrite(tag_cache + STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES, BSP_BYTES, 1, file) != 1 ||
 		fwrite(tag_cache, tags_used, 1, file) != 1 ||
 		fclose(file))
 	{
@@ -356,5 +356,5 @@ void cache_bsp_place(
 {
 	reference->file_offset = HEADER_BYTES;
 	reference->file_size = BSP_BYTES;
-	reference->base_address = tag_cache + CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES;
+	reference->base_address = tag_cache + STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES - BSP_BYTES;
 }

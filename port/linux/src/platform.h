@@ -15,6 +15,7 @@ against the SDK prototype it replaces.
 types (select, fd_set, timeval, ...) are then moved out of glibc's way while
 the SDK headers are read, exactly as game code sees them. */
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/select.h>
 #include <sys/time.h>
@@ -161,6 +162,10 @@ the window opens, or between frames), with `count` buttons (3 at most: Android's
 when it cannot ask */
 int platform_ask(const char *title, const char *text, const char *const *labels, int count, int default_index);
 const char *platform_save_root(void);
+/* 64-bit stream helpers for archives and resource maps >= 2 GiB (SPV3/CE) */
+FILE *platform_fopen64(const char *host_path, const char *mode);
+int platform_stream_seek64(FILE *stream, unsigned long long offset, int whence);
+int platform_stream_size64(FILE *stream, unsigned long long *out_size);
 
 /* ---------- contiguous ("physical") memory
 

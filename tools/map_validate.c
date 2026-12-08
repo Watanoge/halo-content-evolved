@@ -196,6 +196,18 @@ long csstrcmp(char const *s1, char const *s2)
 	return strcmp(s1, s2);
 }
 
+void *debug_realloc(void *pointer, unsigned int size, char const *file, long line)
+{
+	(void)file;
+	(void)line;
+	if (!size)
+	{
+		free(pointer);
+		return NULL;
+	}
+	return realloc(pointer, size);
+}
+
 /* ---------- code */
 
 /* the map's bytes as the game sees them (its tag data and bsps at their file

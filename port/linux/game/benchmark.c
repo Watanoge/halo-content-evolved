@@ -223,7 +223,13 @@ static void benchmark_read_settings(void)
 			continue;
 		}
 		stage->campaign = campaign_name(stage->map);
-		if (stage->campaign)
+		/* (a level named by its folder and file, a campaign level: spv3_maps\spv3a10) */
+		if (strchr(stage->map, '\\'))
+		{
+			stage->campaign = TRUE;
+			snprintf(stage->level, sizeof(stage->level), "%s", stage->map);
+		}
+		else if (stage->campaign)
 			snprintf(stage->level, sizeof(stage->level), "levels\\%s\\%s", stage->map, stage->map);
 		else if (custom_level(stage->map, stage->level, sizeof(stage->level), &stage->campaign))
 			platform_log("benchmark: %s is the Custom Edition map %s (%s)", stage->map, stage->level,

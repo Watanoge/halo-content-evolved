@@ -90,6 +90,7 @@ lobby) loads.
 #include "interface/ui_widget.h"
 #include "bitmaps/bitmap_group.h"
 #include "bitmaps/bitmap_group_lookup.h"
+#include "custom_edition_cache.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -372,6 +373,9 @@ static boolean campaign_score_level(
 
 	if (!game_in_progress())
 		return FALSE;
+	/* (SPV3's and other OpenSauce maps keep their own scoring, for now) */
+	if (custom_edition_cache_spv3_loaded())
+		return FALSE;
 	if (firefight_active())
 		return TRUE;
 	if (game_engine_running())
@@ -393,7 +397,8 @@ static boolean campaign_score_multiplayer(
 		changes = config_changes();
 		enabled = config_boolean("game.multiplayer_scoring") != 0;
 	}
-	return enabled && game_in_progress() && game_engine_running() && !firefight_active();
+	return enabled && game_in_progress() && game_engine_running() && !firefight_active() &&
+		!custom_edition_cache_spv3_loaded();
 }
 
 /* the difficulty, as an index of the tables */

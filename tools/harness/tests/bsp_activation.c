@@ -50,6 +50,7 @@ static void scenario_call_reconnect_to_structure_bsp_procs(void)
 }
 
 static void scenario_leaf_cache_clear(void) {}
+#define opensauce_bsp_sets_apply_bsp(index) ((void)0)
 #include "under_test.inc"
 
 int main(int argc, char **argv)

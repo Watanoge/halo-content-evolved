@@ -27,6 +27,9 @@ static void network_game_server_start_now(void *server) { started++; }
 static boolean load_screen(char const *name) { screen = name; loaded++; return TRUE; }
 #define ui_widget_load_by_name_or_tag(name, ...) load_screen(name)
 #define error(...) CHECK(FALSE, "screen load failed")
+static boolean spv3_coop_is_spv3_map(char const *name) { (void)name; return FALSE; }
+static boolean mcc_maps_level_campaign(char const *name) { (void)name; return FALSE; }
+static boolean yelo_maps_level_campaign(char const *name) { (void)name; return FALSE; }
 
 #include "under_test.inc"
 

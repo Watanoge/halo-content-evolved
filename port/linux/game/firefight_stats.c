@@ -43,6 +43,7 @@ and web-ready JSON exporter:
 #include "campaign_score.h"
 #include "campaign_medals.h"
 #include "interface/hud_messaging.h"
+#include "custom_edition_cache.h"
 
 /* ---------- constants */
 
@@ -2084,7 +2085,10 @@ boolean firefight_stats_session_withheld(void)
 {
 	extern int g_forge_session_enabled; /* port/forge/src/forge_runtime_tags.c */
 
-	return s_session_gives_no_xp || g_forge_session_enabled || network_replay_playing();
+	/* (nor SPV3's or another OpenSauce map's: no XP, ranks or records from
+	them, for now) */
+	return s_session_gives_no_xp || g_forge_session_enabled || network_replay_playing() ||
+		custom_edition_cache_spv3_loaded();
 }
 
 void firefight_stats_on_map_initialize(void)

@@ -27,6 +27,7 @@ typedef int SOCKET;
 #define _error_silent 0
 #define error(level, ...) ((void)0)
 #define server_event_map_share(machine_index, map, state, done, total) ((void)0)
+#define spv3_coop_is_spv3_map(level_name) 0
 #define _distributed_message_map_share_offer 0x40
 
 /* the fake world: a clock, the host's game and its machines, a catalog of one

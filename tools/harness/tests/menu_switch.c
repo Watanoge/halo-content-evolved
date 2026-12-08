@@ -26,9 +26,17 @@ static void draw_string_set_draw_mode(long font,short style,short justification,
 {(void)font;(void)style;(void)justification;(void)flags;line_alpha=color->alpha;}
 static void rasterizer_draw_string(rectangle2d const *bounds,rectangle2d const *clip,point2d *cursor,short height,char const *text)
 {(void)bounds;(void)clip;(void)cursor;(void)height;(void)text;lines_drawn++;}
+static char menus[8]="pc";
+enum launchpad_title { _launchpad_title_opence = 0, _launchpad_title_xbox = 1, _launchpad_title_spv3 = 2 };
+static boolean at_launchpad, returned_to_launchpad;
+static void launchpad_mode_initialize(void) {}
+static boolean launchpad_is_at_screen(void) { return at_launchpad; }
+static enum launchpad_title launchpad_active_title(void) { return !strcmp(menus, "xbox") ? _launchpad_title_xbox : _launchpad_title_opence; }
+static boolean custom_edition_spv3_ui_present(void) { return FALSE; }
+static void launchpad_return_to_screen(void) { at_launchpad = TRUE; returned_to_launchpad = TRUE; reloads++; }
+static void launchpad_select_title(enum launchpad_title title) { at_launchpad = FALSE; snprintf(menus, sizeof(menus), "%s", title == _launchpad_title_xbox ? "xbox" : "pc"); reloads++; }
 #include "under_test.inc"
 /* display.menus, as config.toml has it */
-static char menus[8]="pc";
 static unsigned long changes;
 static int touchscreen;
 int platform_menu_has_touchscreen(void){return touchscreen;}
@@ -44,7 +52,7 @@ static unsigned long now;
 unsigned long system_milliseconds(void){return now;}
 /* ui.map loaded with display.menus' menus (menu_tags.c), as at start-up */
 static void ui_load(char const *choice)
-{snprintf(menus,sizeof(menus),"%s",choice);menu_switch_pc_for_map(TRUE);reloads=0;}
+{at_launchpad=FALSE;returned_to_launchpad=FALSE;snprintf(menus,sizeof(menus),"%s",choice);menu_switch_pc_for_map(TRUE);reloads=0;}
 /* frames on the screen, as process_ui_widgets runs them: the reloads asked */
 static int frames(long tag,int count)
 {int index,asked=0;for(index=0;index<count;index++)asked+=menu_switch_update(tag);return asked;}
@@ -67,7 +75,7 @@ int main(int argc,char **argv)
   pads[0].buttons[_gamepad_analog_button_y]=1;
   CHECK(frames(SETTINGS_TAG,1)==0&&!strcmp(menus,"xbox"),"Y switched from another screen");
   CHECK(frames(MAIN_MENU_TAG,1)==1&&reloads==1,"Y on the main menu did not switch");
-  CHECK(!strcmp(menus,"pc"),"Y did not choose the PC version's menus");
+  CHECK(returned_to_launchpad,"Y did not return to Launchpad");
   pads[0].buttons[_gamepad_analog_button_y]=0;
   ui_load("pc");
   CHECK(frames(MAIN_MENU_TAG,3)==0,"the PC version's menus switched again");
@@ -87,7 +95,7 @@ int main(int argc,char **argv)
   menu_switch_render(MAIN_MENU_TAG);
   CHECK(lines_drawn==1 && line_alpha==1.0f, "the touch action timed out");
   CHECK(menu_switch_click(MAIN_MENU_TAG,100,410), "the visible touch action rejected a tap");
-  CHECK(frames(MAIN_MENU_TAG,1)==1, "the tap did not switch to the PC menus");
+  CHECK(returned_to_launchpad && reloads==1, "the tap did not return to Launchpad");
  } else CASE("video_setup") {
   /* (Video Setup's OK writes xbox; Settings stays open, its profile's
   changes not saved yet; the main menu has the focus again) */
@@ -137,7 +145,7 @@ int main(int argc,char **argv)
   menu_switch_render(MAIN_MENU_TAG);
   CHECK(lines_drawn==4,"the line shown again without leaving the main menu");
   pads[0].buttons[_gamepad_analog_button_y]=1;
-  CHECK(frames(MAIN_MENU_TAG,1)==1&&!strcmp(menus,"pc"),"Y did nothing once the line was gone");
+  CHECK(frames(MAIN_MENU_TAG,1)==1&&returned_to_launchpad,"Y did nothing once the line was gone");
  } else CASE("click") {
   ui_load("xbox");
   frames(MAIN_MENU_TAG,1);
@@ -145,8 +153,7 @@ int main(int argc,char **argv)
   CHECK(!menu_switch_click(SETTINGS_TAG,100,410),"a click on another screen took it");
   CHECK(!strcmp(menus,"xbox"),"a click elsewhere chose");
   CHECK(menu_switch_click(MAIN_MENU_TAG,100,410),"a click on the line did not take it");
-  CHECK(!strcmp(menus,"pc"),"a click on the line did not choose the PC version's menus");
-  CHECK(frames(MAIN_MENU_TAG,1)==1,"a click on the line did not switch");
+  CHECK(returned_to_launchpad && reloads==1,"a click on the line did not return to Launchpad");
   ui_load("pc");
   CHECK(!menu_switch_click(MAIN_MENU_TAG,100,410),"a click on the PC version's main menu took it");
  } else {

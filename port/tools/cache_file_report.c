@@ -19,6 +19,15 @@ every Custom Edition cache loaded and converted.
 
 /* ---------- headers */
 
+#ifndef _WIN32
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
+#endif
+
 #include "cache_file_formats.h"
 
 #include <inttypes.h>

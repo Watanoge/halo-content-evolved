@@ -184,8 +184,11 @@ boolean menu_switch_pc_for_map(
 	menu_switch.main_menu_focused = FALSE;
 	if (main_menu)
 	{
+		/* (display.menus as it is now: the menus switch only when it changes,
+		so the Launchpad's choice of title, Original Xbox's or Content
+		Evolved's, holds whatever else is written to config.toml) */
 		menu_switch.read_at = config_changes();
-		menu_switch.pc_chosen = menu_switch_pc_chosen();
+		menu_switch.pc_chosen = menu_tags_pc_chosen();
 	}
 	return menu_switch.pc_menus;
 }
@@ -224,9 +227,10 @@ boolean menu_switch_update(
 	if (!launchpad_is_at_screen() && launchpad_active_title() != _launchpad_title_spv3 &&
 		menu_switch.read_at != config_changes())
 	{
+		boolean before = menu_switch.pc_chosen;
 		boolean chosen = menu_switch_pc_chosen();
 
-		if (chosen != menu_switch.pc_menus)
+		if (chosen != before && chosen != menu_switch.pc_menus)
 		{
 			platform_log("menus: the main menu switches to the %s menus",
 				menu_switch.pc_menus ? "Xbox's" : "PC version's");

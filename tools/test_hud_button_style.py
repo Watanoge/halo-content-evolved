@@ -127,6 +127,7 @@ static pixel32 drawn_color;
 static int drawn_blend;
 /* Tutorial controls must depend on High-Res HUD, never High-Res Text. */
 static int config_boolean(char const *key) {assert(!strcmp(key,"display.high_res_hud"));return enabled;}
+static int launchpad_is_spv3_theme_active(void) {return 0;}
 static char const *config_string(char const *key) {(void)key;return gems==2?"menu_gems":gems?"gems":"classic";}
 static long ticks;
 static long game_time_get(void) {return ticks;}

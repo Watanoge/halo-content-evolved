@@ -1450,6 +1450,13 @@ static void spv3_gpu_texture_release(struct spv3_gpu_texture *entry)
 	free(entry);
 }
 
+/* (OpenGL's renderer has the direct-upload texture cache: the others, Vulkan
+and deko3d, answer 0, port/android/guest/spv3_render_disabled.c) */
+int xgpu_spv3_texture_supported(void)
+{
+	return 1;
+}
+
 void *xgpu_spv3_texture_find(void const *bitmap)
 {
 	struct spv3_gpu_texture *entry;

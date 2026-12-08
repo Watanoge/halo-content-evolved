@@ -84,7 +84,7 @@ def test_custom_edition_row():
                             .replace("\n", " ").split(",") if part.strip()]
     assert len(members) == choices
     rows = re.search(r"video_rows\[VIDEO_CHOICES\] =\s*\{(.*?)\n\};", source, re.S).group(1)
-    entries = re.findall(r'\{ "(display\.[a-z_]+)", L"([^"]*)",', rows)
+    entries = re.findall(r'\{ "((?:display|spv3)\.[a-z_]+)", L"([^"]*)",', rows)
     assert len(entries) == choices
     assert entries[members.index("V_RETICLE")] == ("display.reticle_scale", "RETICLE:")
     assert 'video_reticle_choices(&video_choices[V_RETICLE]);' in source

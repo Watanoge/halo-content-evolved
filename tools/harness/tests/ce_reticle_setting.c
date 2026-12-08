@@ -36,6 +36,8 @@ static int config_text(char const *key, char *out, unsigned int capacity)
 {
 	return setting_text(key, out, capacity, FALSE);
 }
+#define V_SPV3_GAMMA (-1)
+static void opensauce_hs_sync_spv3_config(void) {}
 #include "menu.inc"
 
 static void check_size(char const *value, wchar_t const *label, short count)

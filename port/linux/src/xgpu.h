@@ -298,6 +298,7 @@ void xgpu_texture_lookups_changed(void);
 void xgpu_statistics_texture_upload(unsigned long bytes);
 
 /* OpenSauce/.yelo GPU-resident direct-upload texture cache (xbox_textures.c) */
+int xgpu_spv3_texture_supported(void);
 void *xgpu_spv3_texture_find(void const *bitmap);
 void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD size_word,
 	unsigned char channel_order, void const *raw_pixels, unsigned long raw_bytes,
