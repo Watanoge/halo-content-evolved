@@ -2,6 +2,7 @@
    Cache values only until the settings generation changes; names and defaults
    remain owned by port_config.c. No map, object or host-policy state is cached. */
 #include "lighting_config.h"
+#include "modern_shadows.h"
 #include <string.h>
 
 int config_boolean(const char *name);
@@ -51,6 +52,8 @@ int lighting_config_boolean(const char *name)
    the fixture and flashlight rows were joined. Saving the row sets both. */
 int lighting_fixture_shadows_enabled(void)
 {
+	/* (where the renderer draws fixtures and the flashlight: modern_shadows.h) */
+	if (!(modern_shadows_renderer_available() & MODERN_SHADOWS_ENVIRONMENT)) return 0;
 	return lighting_config_boolean("display.environment_fixtures") ||
 		lighting_config_boolean("display.flashlight_shadows");
 }

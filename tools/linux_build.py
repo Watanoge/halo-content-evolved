@@ -44,9 +44,16 @@ DYNAMIC_LIGHTING_GAME_SOURCES = {
     "authored_emitter_lighting.c", "shield_glow.c", "lighting_config.c",
 }
 DYNAMIC_LIGHTING_PLATFORM_SOURCES = {"plasma_model_shader.c", "plasma_occlusion_gl.c"}
-# (of those, what the Vulkan and deko3d images take, and the define their game modules get)
+# (of those, what the Vulkan and deko3d images take, and the defines their game modules get: fields written
+# straight to the renderer's images, and Modern Dynamic Shadows, whose game half modern_shadows.c otherwise leaves
+# out of an OpenGL ES build)
 DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES = {"plasma_model_shader.c"}
-DYNAMIC_LIGHTING_FIELD_DEFINE = "-DHALO_FIELD_TEXTURE_WRITE=1"
+DYNAMIC_LIGHTING_FIELD_DEFINE = "-DHALO_FIELD_TEXTURE_WRITE=1 -DHALO_MODERN_SHADOWS=1"
+# Modern Dynamic Shadows' game half, compiled for each renderer: with the defines for the Vulkan and deko3d images,
+# without for the GL ES image; and the OpenGL renderer's half, whose place modern_shadows_vk.c and
+# modern_shadows_dk.c take in those images
+MODERN_SHADOWS_GAME_SOURCES = {"modern_shadows.c"}
+MODERN_SHADOWS_GL_SOURCE = "modern_shadows_gl.c"
 DYNAMIC_LIGHTING_DISABLED = Path("port/android/guest/dynamic_lighting_disabled.c")
 
 

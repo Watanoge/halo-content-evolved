@@ -38,6 +38,9 @@ those: a set of their own, so that every other pipeline keeps its layout. Read i
 #define VK_PLASMA_SET 1
 #define VK_PLASMA_BINDING_TEXTURE0 0
 #define VK_PLASMA_BINDING_TEXTURE1 1
+/* and Modern Dynamic Shadows' cubes (vk_commands.h's VK_COMMAND_SHADOW_RECEIVER), in the same set, for the receivers alone */
+#define VK_PLASMA_BINDING_SHADOW0 2
+#define VK_PLASMA_BINDING_SHADOW1 3
 
 /* the locations the vertex and pixel stages meet at: every vertex shader writes all nine and every pixel shader
 declares all nine, read or not, so that any vertex shader goes with any pixel shader */
@@ -126,7 +129,9 @@ struct vk_vertex_parameters
 #define VK_PIXEL_PARAMETERS_MODEL_LIGHTS 528
 #define VK_PIXEL_PARAMETERS_PLASMA_MODEL 720
 #define VK_PIXEL_PARAMETERS_PLASMA_OCC_TRANSFORM 736
-#define VK_PIXEL_PARAMETERS_SIZE 768
+#define VK_PIXEL_PARAMETERS_MODERN_LIGHTS 768
+#define VK_PIXEL_PARAMETERS_MODERN 800
+#define VK_PIXEL_PARAMETERS_SIZE 816
 
 struct vk_pixel_parameters
 {
@@ -147,6 +152,10 @@ struct vk_pixel_parameters
 	/* as the vertex parameters' */
 	float plasma_model[4];
 	float plasma_occ_transform[2][4];
+	/* a Modern Dynamic Shadows receiver's (zero otherwise): its two lights' position and radius, and x, y whether light 0,
+	1 has a cube, z 1 for the soft filter, w the world receivers' extent (modern_shadows_world_extent) */
+	float modern_lights[2][4];
+	float modern[4];
 };
 
 /* ---------- compile-time checks: the structures are the blocks, byte for byte */
@@ -171,6 +180,9 @@ VK_SHADERS_CHECK(pixel_parameters_plasma_model,
 	offsetof(struct vk_pixel_parameters, plasma_model) == VK_PIXEL_PARAMETERS_PLASMA_MODEL);
 VK_SHADERS_CHECK(pixel_parameters_plasma_transform,
 	offsetof(struct vk_pixel_parameters, plasma_occ_transform) == VK_PIXEL_PARAMETERS_PLASMA_OCC_TRANSFORM);
+VK_SHADERS_CHECK(pixel_parameters_modern_lights,
+	offsetof(struct vk_pixel_parameters, modern_lights) == VK_PIXEL_PARAMETERS_MODERN_LIGHTS);
+VK_SHADERS_CHECK(pixel_parameters_modern, offsetof(struct vk_pixel_parameters, modern) == VK_PIXEL_PARAMETERS_MODERN);
 VK_SHADERS_CHECK(pixel_parameters_c0, offsetof(struct vk_pixel_parameters, ps_c0) == VK_PIXEL_PARAMETERS_PS_C0);
 VK_SHADERS_CHECK(pixel_parameters_c1, offsetof(struct vk_pixel_parameters, ps_c1) == VK_PIXEL_PARAMETERS_PS_C1);
 VK_SHADERS_CHECK(pixel_parameters_final_c0,

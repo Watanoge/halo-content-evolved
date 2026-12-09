@@ -1328,9 +1328,10 @@ static const struct config_setting config_settings[] =
 		"Nearby sun shadows: default blends detail gradually. Cheaper skips the intermediate shadow map. Applies on the next map load." },
 	{ "display.sun_shadow_detail_range", _config_integer, "12", "HALO_SUN_SHADOW_DETAIL_RANGE", _environment_value, _platform_desktop,
 		"Detailed sun shadows extend to 4, 8, 12, 16 or 20 world units. Applies on the next map load." },
-	{ "display.modern_shadows", _config_string, "\"off\"", "HALO_MODERN_SHADOWS", _environment_value, _platform_desktop,
+	{ "display.modern_shadows", _config_string, "\"off\"", "HALO_MODERN_SHADOWS", _environment_value, _platform_all,
 		"Rendered shadows for up to eight enabled dynamic lights: \"off\",\n"
-		"\"hard\" or \"soft\". Changes apply on the next map load. Desktop only." },
+		"\"hard\" or \"soft\". Changes apply on the next map load. Sun, fixture and\n"
+		"flashlight shadows are the desktop OpenGL renderer's alone." },
 	{ "display.plasma_occlusion", _config_boolean, "false", "HALO_PLASMA_OCCLUSION", _environment_value, _platform_all,
 		"Collision-filtered projectile, Covenant emitter and Shield Glow visibility.\n"
 		"Off preserves unoccluded plasma lighting. At most eight occluded lights." },

@@ -40,6 +40,7 @@ Register values are clamped to [-1, 1] between stages, as on the hardware.
 #include "mcc_environment_shader.h"
 #include "vk_shaders.h"
 #include "plasma_model_shader.h"
+#include "modern_shadow_casters.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -540,7 +541,7 @@ nv2a_psh.c's model_lighting, as the OpenGL renderer computes it (its comment say
 programs make for each vertex, made for each pixel from the normal and world position the vertex shader hands on
 (VK_LOCATION_WORLD_*) and the constants in the pixel parameters' model_lights. */
 
-static void model_lighting(struct xgpu_text *text, BOOL point_lights, unsigned int plasma)
+static void model_lighting(struct xgpu_text *text, BOOL point_lights, unsigned int plasma, BOOL modern_shadow)
 {
 	int light;
 
@@ -574,6 +575,9 @@ static void model_lighting(struct xgpu_text *text, BOOL point_lights, unsigned i
 		else
 			xgpu_text_append(text,
 				"\t\tlight += max(1.0 - distance_squared * model_lights[%d].w, 0.0) * clamp(dot(l, n), 0.0, 1.0) *\n", first);
+		/* (Modern Dynamic Shadows' receiver: the light's cube, modern_shadow_casters.h) */
+		if (modern_shadow)
+			xgpu_text_append(text, "\t\t\tmodern_model(%d, xWorldPosition) *\n", light);
 		xgpu_text_append(text,
 			"\t\t\tclamp(dot(l, -model_lights[%d].xyz) * model_lights[%d].w + model_lights[%d].w, 0.0, 1.0) *\n"
 			"\t\t\tmodel_lights[%d].xyz;\n"
@@ -622,7 +626,23 @@ char *nv2a_vk_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 			"\tlayout(offset = %d) vec4 plasma_model_parameters;\n"
 			"\tlayout(offset = %d) vec4 plasma_occ_transform[2];\n",
 			VK_PIXEL_PARAMETERS_PLASMA_MODEL, VK_PIXEL_PARAMETERS_PLASMA_OCC_TRANSFORM);
+	/* Modern Dynamic Shadows' receivers (key->modern_shadow 1 or 2: the world's attenuation in that stage; 3: a model's
+	point lights), as nv2a_psh.c makes them for the OpenGL renderer */
+	if (key->modern_shadow)
+		xgpu_text_append(&text,
+			"\tlayout(offset = %d) vec4 modern_light;\n"
+			"\tlayout(offset = %d) vec4 modern_light_other;\n"
+			"\tlayout(offset = %d) vec4 modern_parameters;\n",
+			VK_PIXEL_PARAMETERS_MODERN_LIGHTS, VK_PIXEL_PARAMETERS_MODERN_LIGHTS + 16, VK_PIXEL_PARAMETERS_MODERN);
 	xgpu_text_append(&text, "};\n");
+	if (key->modern_shadow)
+	{
+		xgpu_text_append(&text,
+			"layout(set = %d, binding = %d) uniform samplerCube modern_depth;\n"
+			"layout(set = %d, binding = %d) uniform samplerCube modern_depth_other;\n",
+			VK_PLASMA_SET, VK_PLASMA_BINDING_SHADOW0, VK_PLASMA_SET, VK_PLASMA_BINDING_SHADOW1);
+		xgpu_text_append(&text, "%s", modern_shadow_receiver_glsl());
+	}
 	if (key->plasma_model & XGPU_PLASMA_MODEL_OCCLUSION)
 		xgpu_text_append(&text,
 			"layout(set = %d, binding = %d) uniform sampler3D plasma_occ_texture0;\n"
@@ -646,7 +666,7 @@ char *nv2a_vk_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 		xgpu_text_append(&text, "layout(set = %d, binding = %d) uniform %s tex%d;\n", VK_SHADER_SET,
 			VK_BINDING_TEXTURE0 + stage, sampler_declaration(key->sampler_type[stage]), stage);
 	if (key->per_pixel_lighting)
-		model_lighting(&text, key->per_pixel_lighting == 2, key->plasma_model);
+		model_lighting(&text, key->per_pixel_lighting == 2, key->plasma_model, key->modern_shadow == 3);
 	xgpu_text_append(&text,
 		"float signed_byte(float x)\n"
 		"{\n"
@@ -691,6 +711,10 @@ char *nv2a_vk_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 
 	for (stage = 0; stage < 4; stage++)
 		texture_stage(&text, key, stage);
+	/* Only this light's attenuation is shadowed, preserving baked light (nv2a_psh.c's) */
+	if (key->modern_shadow == 1 || key->modern_shadow == 2)
+		xgpu_text_append(&text, "\tt%d *= modern_world((xT%d.xyz-vec3(0.5))*modern_extent,t%d);\n",
+			key->modern_shadow, key->modern_shadow, key->modern_shadow);
 
 	/* the fog register: rgb is the fog color, alpha the fog factor */
 	if (key->fog_enable)

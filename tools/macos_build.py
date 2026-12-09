@@ -66,7 +66,7 @@ SHARED_HOST_FILES = ("host_arch.c", "host_common.c", "host_loader.c", "host_thre
 # host's own reads of a map are host_map_files_macos.c's)
 SHARED_RENDERER_FILES = ("host_vk.c", "host_vk_data.c", "host_vk_draw.c", "host_vk_post.c", "host_vk_present.c",
                          "host_vk_hud.c", "host_vk_profile.c", "host_vk_render.c", "host_vk_shaders.c",
-                         "host_vk_texture.c", "host_vk_visibility.c", "host_vk_passes.c")
+                         "host_vk_texture.c", "host_vk_visibility.c", "host_vk_passes.c", "host_vk_shadow.c")
 POSIX_FILES = ("posix_files.c", "posix_net.c", "posix_mcc_preview.c", "posix_mcc_share.c",
                # (the map lists' IMPORT's JSON reader: host_mcc_import.c)
                "server_json.c")

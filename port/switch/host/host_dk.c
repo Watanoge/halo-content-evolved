@@ -3719,6 +3719,9 @@ uint32_t host_dk_visibility(uint32_t index)
 	return count > 0xffffffffu ? 0xffffffffu : (uint32_t)count;
 }
 
+/* (Modern Dynamic Shadows' receivers' cubes: host_dk_shadow.inl) */
+static void shadow_receivers_apply(int stages_bound);
+
 /* the stages' textures bound for the next draw: the descriptor sets once a
 frame (frame_begin), the handles when they change */
 static int textures_apply(void)
@@ -3741,7 +3744,10 @@ static int textures_apply(void)
 	/* what was written since the last barrier is made visible to this draw */
 	textures_fence(0);
 	if (!tex.stages_dirty)
+	{
+		shadow_receivers_apply(0);
 		return 1;
+	}
 	for (stage = 0; stage < 4; stage++)
 	{
 		uint32_t id = tex.stage_id[stage];
@@ -3791,6 +3797,7 @@ static int textures_apply(void)
 		}
 		dkCmdBufBindTextures(dk.commands, DkStage_Vertex, DK_BINDING_PLASMA_TEXTURE0, fields, 2);
 	}
+	shadow_receivers_apply(1);
 	tex.stages_dirty = 0;
 	return 1;
 }
@@ -4579,6 +4586,8 @@ static void draw(const struct dk_command_draw *command)
 	command_done(event);
 }
 
+#include "host_dk_shadow.inl"
+
 /* runs size bytes of commands at commands (a guest address): one
 submission, which the guest numbers as this does (host_dk_retired) */
 /* one stream of the guest's, run: on the render thread (below), or on the
@@ -4676,6 +4685,16 @@ static void submit_run(const unsigned char *at, uint32_t size)
 				tex.plasma_sampler = sampler_slot(&fields->sampler);
 				tex.stages_dirty = 1;
 			}
+			break;
+		case DK_COMMAND_SHADOW_CUBE:
+			shadow_cube_receive((const struct dk_command_shadow_cube *)header, header->size);
+			break;
+		case DK_COMMAND_SHADOW_RECEIVER:
+			if (header->size >= sizeof(struct dk_command_shadow_receiver))
+				shadow_receiver_receive((const struct dk_command_shadow_receiver *)header);
+			break;
+		case DK_COMMAND_SHADOW_RESET:
+			shadow_reset_receive();
 			break;
 		case DK_COMMAND_TEXTURE_ROWS:
 			texture_rows_receive((const struct dk_command_texture_rows *)header);

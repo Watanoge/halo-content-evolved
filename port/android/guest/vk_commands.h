@@ -52,6 +52,9 @@ enum
 	VK_COMMAND_STATIC_FREE,
 	VK_COMMAND_DATA_PATCH,
 	VK_COMMAND_PLASMA_OCCLUSION,
+	VK_COMMAND_SHADOW_CUBE,
+	VK_COMMAND_SHADOW_RECEIVER,
+	VK_COMMAND_SHADOW_RESET,
 };
 
 /* a surface's kind, as the host makes its image */
@@ -344,7 +347,8 @@ struct vk_command_draw
 	uint32_t count;
 	/* (the visibility tests are VK_COMMAND_VISIBILITY_*: the host knows a draw is in one from them)
 	1: its shaders are a model variant with occlusion (XGPU_PLASMA_MODEL_OCCLUSION), which reads the images
-	VK_COMMAND_PLASMA_OCCLUSION named last; 0 for every other draw */
+	VK_COMMAND_PLASMA_OCCLUSION named last, or a Modern Dynamic Shadows receiver, which reads the cubes
+	VK_COMMAND_SHADOW_RECEIVER named last (both in VK_PLASMA_SET); 0 for every other draw */
 	uint32_t plasma_occlusion;
 };
 
@@ -357,6 +361,60 @@ struct vk_command_plasma_occlusion
 {
 	struct vk_command_header header;
 	uint32_t images[2];
+};
+
+/* ---------- Modern Dynamic Shadows (port/android/guest/modern_shadows_vk.c)
+
+A shadowed light's depth: a cube map of reversed depth around the light (modern_shadows_gl.c's), one for each of
+MODERN_SHADOW_LIGHTS slots, and beside it a second for the first-person view's receivers where the viewmodel casts too.
+The host owns the cubes: it makes them at the size a command asks for (making them again when the size changes), clears
+a face the first time nothing is drawn into it, and keeps them until VK_COMMAND_SHADOW_RESET. */
+
+#define VK_SHADOW_SLOTS 8
+
+/* a caster drawn into the faces of a slot's cubes: a mesh in a static buffer (vertices as struct modern_shadow_vertex,
+32 bytes each, then 16-bit indices), posed by matrices in the command's bones, its cutout tested against the alpha of an
+image (0: none, drawn opaque) at the coordinates uv_transform makes */
+struct vk_shadow_draw
+{
+	struct vk_data_ref mesh;
+	uint32_t index_offset, index_count;
+	uint32_t bone_base;
+	uint32_t alpha;
+	float uv_transform[8];
+	/* the faces it may touch (bit n: face n, +X -X +Y -Y +Z -Z), and the views it is drawn for (1 the world's cube, 2 the
+	viewmodel's, 3 both) */
+	uint32_t faces, views;
+};
+
+/* a slot's cubes drawn: size pixels a side; light is the position and the radius; bones the column-major 4x4 matrices
+every draw's bone_base counts from (bone_count of them); ground_bias non-zero for a settled grenade's light (the host biases its casters by half a raster subpixel of slope, 0 none);
+view_map 1 if the viewmodel's cube is drawn too (from the draws for view 2) */
+struct vk_command_shadow_cube
+{
+	struct vk_command_header header;
+	uint32_t slot, size;
+	float light[4];
+	float ground_bias;
+	uint32_t view_map;
+	struct vk_data_ref bones;
+	uint32_t bone_count;
+	uint32_t count;
+	struct vk_shadow_draw draws[];
+};
+
+/* the cubes the draws after this read (a draw's plasma_occlusion set binds them, VK_PLASMA_BINDING_SHADOW0 and 1): for each of
+two light slots, 0 for none, else 1 + the slot * 2 + 1 for the viewmodel's cube */
+struct vk_command_shadow_receiver
+{
+	struct vk_command_header header;
+	uint32_t cubes[2];
+};
+
+/* every cube let go (the map is left, or the shadows are turned off) */
+struct vk_command_shadow_reset
+{
+	struct vk_command_header header;
 };
 
 /* Vulkan's formats, the numbers the vertex input uses */

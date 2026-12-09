@@ -99,7 +99,11 @@ fail:
 static VkDeviceSize alignment(void)
 {
 	VkDeviceSize align = host_vk.properties.limits.minUniformBufferOffsetAlignment;
+	/* (data read as a storage buffer too: Modern Dynamic Shadows' bones) */
+	VkDeviceSize storage = host_vk.properties.limits.minStorageBufferOffsetAlignment;
 
+	if (storage > align)
+		align = storage;
 	return align > 256 ? align : 256;
 }
 
@@ -143,7 +147,8 @@ static struct ring_buffer *ring_place(struct host_vk_ring *ring, VkDeviceSize si
 	place = &ring->buffers[ring->count];
 	memset(place, 0, sizeof(*place));
 	if (!host_vk_buffer_make(buffer_size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-		VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &place->buffer, &place->memory, &mapped))
+		VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+		VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &place->buffer, &place->memory, &mapped))
 		return NULL;
 	place->mapped = mapped;
 	place->size = buffer_size;
@@ -284,7 +289,7 @@ memory is read then and never later), which draws name instead of putting the by
 and let go on the render thread (VK_COMMAND_STATIC_FREE, after the draws that name it): a slot goes back to the game's
 thread for another only once its buffer is destroyed, after the frames that may use it. */
 
-#define STATIC_LIMIT 4096
+#define STATIC_LIMIT 8192
 
 static struct
 {

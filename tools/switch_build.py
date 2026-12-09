@@ -33,7 +33,7 @@ from .android_build import (ANDROID_API, ANDROID_DEFINES, GUEST_CODE_FLAGS, MUSL
 from .guest_arch import ARM64_32
 from .forge_build import forge_cflags, forge_source_flags, forge_sources
 from .linux_build import (DYNAMIC_LIGHTING_FIELD_DEFINE, DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES,
-                          DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES,
+                          DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES, MODERN_SHADOWS_GAME_SOURCES, MODERN_SHADOWS_GL_SOURCE,
                           LINUX_PROFILE, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
                           compile_launcher, game_defines_and_includes, game_sources, miniupnpc_sources,
                           musl_math_sources, opus_cflags, opus_sources, pgo_mode, pgo_profile,
@@ -546,7 +546,7 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
     for source in sorted(Path(config["game_sources"]).glob("*.c")):
         # (upstream's dynamic lighting, its fields written straight to the
         # deko3d renderer's images: linux_build.DYNAMIC_LIGHTING_FIELD_DEFINE)
-        if source.name in DYNAMIC_LIGHTING_GAME_SOURCES:
+        if source.name in DYNAMIC_LIGHTING_GAME_SOURCES or source.name in MODERN_SHADOWS_GAME_SOURCES:
             objects.append(guest_object(
                 source, f"{game_cflags} {DYNAMIC_LIGHTING_FIELD_DEFINE} {forge_source_flags(source)}"))
             continue
@@ -565,7 +565,8 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
     guest_host_only = {"memory_watch.c"}  # replaced by guest_memory_watch.c
     # the OpenGL renderer's device, texture cache and anti-aliasing passes:
     # the deko3d renderer's take their place, below
-    opengl_only = {"d3d8_gl.c", "xbox_textures.c", "xgpu_post.c"}
+    # (and Modern Dynamic Shadows' OpenGL half: modern_shadows_dk.c, below)
+    opengl_only = {"d3d8_gl.c", "xbox_textures.c", "xgpu_post.c", MODERN_SHADOWS_GL_SOURCE}
     for source in sorted((LINUX_DIR / "src").glob("*.c")):
         # (posix_server.c is the guest's: the clock and files of hosting from the
         # menus, over the guest's own C library; the other posix_ files are the host's)
@@ -659,6 +660,8 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
     # the shader cache's guest half (DEKO3D.md, phase 5, step 4): the keys,
     # the key files, the import of the OpenGL records, the startup pass
     dk_objects.append(guest_object(PORT_DIR / "guest" / "dk_shaders.c", platform_cflags))
+    # Modern Dynamic Shadows' renderer half: the point lights' cubes, drawn by the host (host_dk_shadow.inl)
+    dk_objects.append(guest_object(PORT_DIR / "guest" / "modern_shadows_dk.c", platform_cflags))
     n.build(outputs=image, rule="switch_guest_link", inputs=dk_objects, implicit=[libguestc, linker_script])
 
     # ---------- the host, built with devkitA64

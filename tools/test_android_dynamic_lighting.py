@@ -41,6 +41,8 @@ def test_android_build_links_feature_modules_into_vulkan_image(monkeypatch, tmp_
     # (the game modules write their fields straight to the renderer's images)
     for name in android_build.DYNAMIC_LIGHTING_GAME_SOURCES:
         statement = android.split('/' + name[:-2] + '.o: ', 1)[1].split('\nbuild ', 1)[0]
+        # (ninja wraps a long statement with "$" and a newline)
+        statement = re.sub(r'\$\n\s*', '', statement)
         assert android_build.DYNAMIC_LIGHTING_FIELD_DEFINE in statement, name
     stub = 'port/android/guest/dynamic_lighting_disabled.c'
     assert stub in android and stub not in web
@@ -164,7 +166,9 @@ def test_dynamic_lighting_menu_and_config_on_every_platform():
     assert tint[4] == 'desktop'
     assert re.search(r'\{ "display\.sun_colour_tint", _config_boolean, "true", [^\n]*_platform_desktop,', config)
     for _, setting, _, _, platform in [*spec['rows'], shadow_rows[0]]:
-        assert platform == ('desktop' if setting == 'display.modern_shadows' else None)
+        # (Modern Dynamic Shadows on every renderer: the point lights' everywhere, the sun's and the rest the desktop
+        # OpenGL renderer's alone, which the menu hides elsewhere by modern_shadows_renderer_available)
+        assert platform is None
         groups = {
             'lighting.weapon_glow': ['display.weapon_glow', 'display.fuel_rod_lighting',
                                     'display.ammo_counter_lighting', 'display.needler_lighting'],
@@ -172,7 +176,7 @@ def test_dynamic_lighting_menu_and_config_on_every_platform():
         }
         for member in groups.get(setting, [setting]):
             declaration = re.search(r'\{ "' + re.escape(member) + r'",[^\n]+', config)[0]
-            assert ('_platform_desktop,' if member == 'display.modern_shadows' else '_platform_all,') in declaration
+            assert '_platform_all,' in declaration
             if member == 'display.modern_shadows':
                 assert r'\"off\"' in declaration
             else:

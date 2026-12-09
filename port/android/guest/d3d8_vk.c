@@ -33,6 +33,8 @@ host's Vulkan backend (port/android/host/host_vk.c).
 #include "vk_shaders.h"
 #include "plasma_model_shader.h"
 #include "plasma_occlusion.h"
+#include "modern_shadows.h"
+#include "cseries/errors.h"
 #include "vk_device.h"
 #include "hud_hires.h"
 #include "loading_widescreen.h"
@@ -786,6 +788,8 @@ struct vertex_shader_object
 	BOOL lighting_failed;
 	/* the dynamic lighting's model variant failed to compile: this program draws as stock from then on */
 	BOOL plasma_failed;
+	/* a Modern Dynamic Shadows receiver of its failed to compile: its draws receive no shadow from then on */
+	BOOL shadow_failed;
 	/* the fixed-function pipeline's (fixed_function_program): its GLSL is nv2a_vk_fixed_function_glsl's */
 	BOOL fixed_function;
 };
@@ -3155,6 +3159,52 @@ static struct
 } plasma_draw;
 static uint32_t plasma_images_told[2];
 
+/* ---------- Modern Dynamic Shadows' receivers (modern_shadows_vk.c)
+
+A draw lit by a light whose cube was drawn this view reads it: a model's point lights (nv2a_psh_vk.c's model_lighting, lit
+for each pixel whatever display.per_pixel_lighting says, as d3d8_gl.c does), or the world's attenuation in the stage the
+feature's falloff is bound to (modern_shadows_world_stage). As the model variant, its shaders are compiled in the
+background and the draw meanwhile receives no shadow. */
+
+int modern_shadows_vk_receiver(float lights[2][4], float parameters[4], uint32_t cubes[2]);
+
+static struct
+{
+	/* the key's modern_shadow this draw uses (0 for none) */
+	unsigned int variant;
+	float lights[2][4], parameters[4];
+	uint32_t cubes[2];
+} shadow_draw;
+static uint32_t shadow_cubes_told[2];
+
+static void shadow_draw_prepare(const struct vertex_shader_object *program, BOOL immediate)
+{
+	int stage = modern_shadows_world_stage();
+	unsigned int variant;
+
+	shadow_draw.variant = 0;
+	if (immediate || program->shadow_failed)
+		return;
+	if (stage == 1 || stage == 2)
+		variant = (unsigned int)stage;
+	else if (program->lighting.lights == 2 && !program->lighting_failed && modern_shadows_model_mask())
+		variant = 3;
+	else
+		return;
+	if (modern_shadows_vk_receiver(shadow_draw.lights, shadow_draw.parameters, shadow_draw.cubes))
+		shadow_draw.variant = variant;
+}
+
+static void shadow_variant_failed(struct vertex_shader_object *program)
+{
+	error(_error_silent, "modern shadows: receiver variant %u failed to compile for vertex shader %lu (the host's shader log says why): receivers off for this map; retaining "
+		"existing lighting", shadow_draw.variant, program->id);
+	program->shadow_failed = TRUE;
+	shadow_draw.variant = 0;
+	/* (the game's choice for the rest of the view: its falloff with collision visibility again, as d3d8_gl.c's) */
+	modern_shadows_cancel();
+}
+
 /* what the draw would use, if its shaders are ready: the slots selected, and the fields bound for them */
 static void plasma_draw_prepare(const struct vertex_shader_object *program, BOOL immediate)
 {
@@ -3217,7 +3267,7 @@ static uint64_t pixel_shader_hash(const struct nv2a_pixel_shader_key *key)
 /* the shaders a draw needs, as d3d8_gl.c's prepare_draw chooses them, asked for from the host (and sent when the host lacks
 them), and noted for the dump (debug.gpu_dump_shaders). FALSE if there is no program to draw with. The handles are 0 while a
 shader is queued or compiling (the draw is skipped). The key is made without binding anything. */
-static BOOL draw_shaders(BOOL immediate, struct nv2a_pixel_shader_key *key, unsigned long *mask_out, uint32_t *vertex,
+static BOOL draw_shaders_chosen(BOOL immediate, struct nv2a_pixel_shader_key *key, unsigned long *mask_out, uint32_t *vertex,
 	uint32_t *pixel)
 {
 	struct vertex_shader_object *program = device.fixed_function ? fixed_function_program() : current_program();
@@ -3240,6 +3290,29 @@ static BOOL draw_shaders(BOOL immediate, struct nv2a_pixel_shader_key *key, unsi
 	}
 	if (!device.video_ready)
 		return TRUE;
+	shadow_draw_prepare(program, immediate);
+	/* a model receiving Modern Dynamic Shadows: lit for each pixel, with the light's falloff variant too */
+	if (shadow_draw.variant == 3)
+	{
+		BOOL failed = FALSE;
+
+		key->per_pixel_lighting = (unsigned char)program->lighting.lights;
+		key->plasma_model = (unsigned char)plasma_draw.bits;
+		key->modern_shadow = 3;
+		*pixel = shader_handle(VK_SHADER_STAGE_PIXEL, pixel_shader_hash(key), NULL, 0, FALSE, 0, key, FALSE, &failed);
+		if (*pixel && !failed)
+			*vertex = shader_handle(VK_SHADER_STAGE_VERTEX, vertex_shader_hash(program, mask, TRUE, 0), program, mask, TRUE, 0,
+				NULL, FALSE, &failed);
+		if (*vertex && *pixel && !failed)
+			return TRUE;
+		if (failed)
+			shadow_variant_failed(program);
+		shadow_draw.variant = 0;
+		*vertex = *pixel = 0;
+		key->per_pixel_lighting = 0;
+		key->plasma_model = 0;
+		key->modern_shadow = 0;
+	}
 	/* lit for each pixel where the setting is on and the program is one the pixel shader can light: a pair of shaders of
 	their own, and the draw as the vertex shader lights it if either fails */
 	if (program->lighting.lights && !program->lighting_failed && per_pixel_lighting())
@@ -3299,6 +3372,38 @@ static BOOL draw_shaders(BOOL immediate, struct nv2a_pixel_shader_key *key, unsi
 		*pixel = shader_handle(VK_SHADER_STAGE_PIXEL, pixel_shader_hash(key), NULL, 0, FALSE, 0, key, TRUE, &failed);
 	}
 	return TRUE;
+}
+
+static BOOL draw_shaders(BOOL immediate, struct nv2a_pixel_shader_key *key, unsigned long *mask_out, uint32_t *vertex,
+	uint32_t *pixel)
+{
+	BOOL chosen;
+
+	shadow_draw.variant = 0;
+	chosen = draw_shaders_chosen(immediate, key, mask_out, vertex, pixel);
+	/* the world's attenuation receiving Modern Dynamic Shadows: the same draw with the pixel shader's variant, the stock
+	pixel shader until it is ready */
+	if (chosen && *vertex && *pixel && (shadow_draw.variant == 1 || shadow_draw.variant == 2))
+	{
+		struct vertex_shader_object *program = current_program();
+		BOOL failed = FALSE;
+		uint32_t handle;
+
+		key->modern_shadow = (unsigned char)shadow_draw.variant;
+		handle = shader_handle(VK_SHADER_STAGE_PIXEL, pixel_shader_hash(key), NULL, 0, FALSE, 0, key, FALSE, &failed);
+		if (handle && !failed)
+			*pixel = handle;
+		else
+		{
+			key->modern_shadow = 0;
+			if (failed && program)
+				shadow_variant_failed(program);
+			shadow_draw.variant = 0;
+		}
+	}
+	else if (shadow_draw.variant == 1 || shadow_draw.variant == 2)
+		shadow_draw.variant = 0;
+	return chosen;
 }
 
 /* at each Present: the first one writes every vertex shader with mask 0 as well, so that each has its immediate-mode
@@ -3689,6 +3794,11 @@ static void uniforms_make(struct vk_command_draw *draw, const float texture_scal
 	{
 		memcpy(pixel.plasma_model, plasma_draw.parameters, sizeof(pixel.plasma_model));
 		memcpy(pixel.plasma_occ_transform, plasma_draw.transforms, sizeof(pixel.plasma_occ_transform));
+	}
+	if (shadow_draw.variant)
+	{
+		memcpy(pixel.modern_lights, shadow_draw.lights, sizeof(pixel.modern_lights));
+		memcpy(pixel.modern, shadow_draw.parameters, sizeof(pixel.modern));
 	}
 	if (!puts_this_frame.pixel_valid || !words_equal(&puts_this_frame.pixel, &pixel, sizeof(pixel)))
 	{
@@ -4228,6 +4338,17 @@ static void draw_make(D3DPRIMITIVETYPE type, unsigned long count, BOOL immediate
 
 			memcpy(command->images, plasma_draw.images, sizeof(command->images));
 			memcpy(plasma_images_told, plasma_draw.images, sizeof(plasma_images_told));
+		}
+	}
+	if (shadow_draw.variant)
+	{
+		record.plasma_occlusion = 1;
+		if (memcmp(shadow_cubes_told, shadow_draw.cubes, sizeof(shadow_cubes_told)))
+		{
+			struct vk_command_shadow_receiver *command = stream_command(VK_COMMAND_SHADOW_RECEIVER, sizeof(*command));
+
+			memcpy(command->cubes, shadow_draw.cubes, sizeof(command->cubes));
+			memcpy(shadow_cubes_told, shadow_draw.cubes, sizeof(shadow_cubes_told));
 		}
 	}
 	raster_state_make(&record, targets_told.color.kind != VK_SURFACE_NONE, has_depth);

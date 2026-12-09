@@ -154,6 +154,8 @@ the stock shader to fall back on, so it never waits for this one, nor spends
 the map's first seconds' time on it. *unknown: the host did not know the key,
 and it was sent (again, if it was sent before: its compile failed) */
 uint32_t dk_shader_variant_for_draw(const void *key_data, int *unknown);
+/* the same, for a pixel key of Modern Dynamic Shadows' world receivers */
+uint32_t dk_shader_pixel_variant_for_draw(const void *key_data, int *unknown);
 
 /* uniform block bindings, per stage */
 #define DK_BINDING_VERTEX_CONSTANTS 0
@@ -165,6 +167,9 @@ uint32_t dk_shader_variant_for_draw(const void *key_data, int *unknown);
 #define DK_BINDING_TEXTURE1 1
 #define DK_BINDING_TEXTURE2 2
 #define DK_BINDING_TEXTURE3 3
+/* (Modern Dynamic Shadows' cubes, which a world receiver's pixel shader reads: modern_shadows_dk.c) */
+#define DK_BINDING_SHADOW0 4
+#define DK_BINDING_SHADOW1 5
 /* (the vertex stage's: the dynamic lighting's visibility fields, for its model
 variants with occlusion) */
 #define DK_BINDING_PLASMA_TEXTURE0 0
@@ -231,8 +236,13 @@ struct dk_pixel_parameters
 	float bump_matrix[4][4];
 	float bump_luminance[4][4];
 	float texture_scale[4][4];
+	/* Modern Dynamic Shadows' receivers, declared only by their shaders (zero otherwise): the lights of the two
+	cubes, position and radius; and x, y whether light 0, 1 has a cube, z 1 for the soft filter, w the world
+	receivers' extent (modern_shadow_casters.h) */
+	float modern_lights[2][4];
+	float modern[4];
 };
-typedef char dk_pixel_parameters_size_check[sizeof(struct dk_pixel_parameters) == 528 ? 1 : -1];
+typedef char dk_pixel_parameters_size_check[sizeof(struct dk_pixel_parameters) == 576 ? 1 : -1];
 
 /* GLSL for UAM for an NV2A vertex program (the instruction words after the
 program header). Attributes whose bit is set in packed_attribute_mask are

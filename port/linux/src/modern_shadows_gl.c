@@ -531,7 +531,7 @@ void modern_shadow_clear_draws(void)
 #include "modern_environment_gl.inl"
 #include "modern_spots_gl.inl"
 
-int modern_shadows_renderer_available(void) { return 1; }
+int modern_shadows_renderer_available(void) { return MODERN_SHADOWS_LIGHTS | MODERN_SHADOWS_ENVIRONMENT; }
 
 void modern_shadow_preload(int sunlight, int distant_sun, int fixtures, long sun_detail_range, int cheaper_filter)
 {

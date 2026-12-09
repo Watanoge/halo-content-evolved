@@ -2313,6 +2313,17 @@ static void submit_run(uint32_t commands, uint32_t size)
 			if (header->size >= sizeof(struct vk_command_plasma_occlusion))
 				host_vk_plasma_occlusion_command((const struct vk_command_plasma_occlusion *)header);
 			break;
+		case VK_COMMAND_SHADOW_CUBE:
+			if (header->size >= sizeof(struct vk_command_shadow_cube))
+				host_vk_shadow_cube_command((const struct vk_command_shadow_cube *)header, header->size);
+			break;
+		case VK_COMMAND_SHADOW_RECEIVER:
+			if (header->size >= sizeof(struct vk_command_shadow_receiver))
+				host_vk_shadow_receiver_command((const struct vk_command_shadow_receiver *)header);
+			break;
+		case VK_COMMAND_SHADOW_RESET:
+			host_vk_shadow_reset_command();
+			break;
 		case VK_COMMAND_DATA_PATCH:
 			if (header->size >= sizeof(struct vk_command_data_patch) &&
 				host_vk_data_patch_command((const struct vk_command_data_patch *)header, header->size))

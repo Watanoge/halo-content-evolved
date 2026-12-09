@@ -30,6 +30,7 @@ and presenting go there; a draw and a visibility test do nothing yet.
 #include "loading_widescreen.h"
 #include "plasma_model_shader.h"
 #include "plasma_occlusion.h"
+#include "modern_shadows.h"
 #include "../../linux/game/cache_file_formats.h"
 
 #include <math.h>
@@ -671,6 +672,8 @@ struct vertex_shader_object
 	means the first failed, and this program draws as stock from then on */
 	unsigned char plasma_sent[4];
 	BOOL plasma_failed;
+	/* Modern Dynamic Shadows' world receiver variants failed to compile for a draw of this program: stock from now on */
+	BOOL shadow_failed;
 };
 
 /* ---------- the device */
@@ -2791,7 +2794,7 @@ static unsigned long long constants_told;
 
 /* the state the uniform blocks above come from: when none of it has changed
 they need no converting (most draws share it with the draw before) */
-#define DRAW_UNIFORM_INPUT_COUNT (4 + 4 + 16 + 1 + 16 + 2 + 4 + 1 + 1 + 3 + 6 * D3DTSS_MAXSTAGES + 12)
+#define DRAW_UNIFORM_INPUT_COUNT (4 + 4 + 16 + 1 + 16 + 2 + 4 + 1 + 1 + 3 + 6 * D3DTSS_MAXSTAGES + 12 + 12)
 
 static DWORD draw_uniform_inputs[DRAW_UNIFORM_INPUT_COUNT];
 static BOOL draw_uniform_inputs_known;
@@ -3061,6 +3064,111 @@ static void plasma_images_send(void)
 	memcpy(plasma_images_told, plasma_draw.images, sizeof(plasma_images_told));
 }
 
+/* ---------- Modern Dynamic Shadows' receivers (modern_shadows_dk.c)
+
+A draw of the world's attenuation in stage 1 or 2 (modern_shadows_world_stage) reads the shadowed lights' cubes: the
+same draw with its pixel shader's variant (nv2a_psh_dk.c, key->modern_shadow), the stock one until that is compiled. A
+model's point lights are lit per vertex here, so no model receives (the OpenGL renderer's variant 3 is per pixel). */
+
+int modern_shadows_dk_receiver(float lights[2][4], float parameters[4], uint32_t cubes[2]);
+
+static struct
+{
+	/* the key's modern_shadow this draw uses (0 for none) */
+	unsigned int variant;
+	float lights[2][4], parameters[4];
+	uint32_t cubes[2];
+} shadow_draw;
+static uint32_t shadow_cubes_told[2];
+
+/* the variants' keys asked for and not known to the host, by their hash: asked for again and still not known is a
+compile that failed, and that key is not asked for again (each ask would send its GLSL to be compiled again) */
+#define SHADOW_KEYS 1024
+static struct
+{
+	uint64_t hash;
+	unsigned char state; /* 1 sent, 2 failed */
+} shadow_keys[SHADOW_KEYS];
+static unsigned int shadow_key_count;
+
+static unsigned char *shadow_key_state(const struct nv2a_pixel_shader_key *key)
+{
+	uint64_t hash = dk_shader_hash_mix(dk_shader_hash_init(), key, sizeof(*key));
+	unsigned int slot = (unsigned int)(hash % SHADOW_KEYS), probe;
+
+	for (probe = 0; probe < SHADOW_KEYS; probe++, slot = (slot + 1) % SHADOW_KEYS)
+	{
+		if (shadow_keys[slot].hash == hash && shadow_keys[slot].state)
+			return &shadow_keys[slot].state;
+		if (!shadow_keys[slot].state)
+		{
+			/* (full enough: no more are kept, and a key not kept is not asked for) */
+			if (shadow_key_count >= SHADOW_KEYS / 4 * 3)
+				return NULL;
+			shadow_keys[slot].hash = hash;
+			shadow_key_count++;
+			return &shadow_keys[slot].state;
+		}
+	}
+	return NULL;
+}
+
+/* the pixel shader of a draw that receives (in place of the stock one, *pixel), if its variant is ready */
+static void shadow_draw_choose(struct vertex_shader_object *program, BOOL immediate,
+	const struct nv2a_pixel_shader_key *stock, uint32_t *pixel)
+{
+	int stage = modern_shadows_world_stage();
+	struct nv2a_pixel_shader_key key;
+	unsigned char *state;
+	uint32_t handle;
+	int unknown = 0;
+
+	shadow_draw.variant = 0;
+	if (immediate || !program || program->shadow_failed || (stage != 1 && stage != 2) ||
+		!modern_shadows_dk_receiver(shadow_draw.lights, shadow_draw.parameters, shadow_draw.cubes))
+		return;
+	key = *stock;
+	key.modern_shadow = (unsigned char)stage;
+	state = shadow_key_state(&key);
+	if (!state || *state == 2)
+		return;
+	handle = dk_shader_pixel_variant_for_draw(&key, &unknown);
+	if (unknown)
+	{
+		if (*state == 1)
+		{
+			*state = 2;
+			platform_log("GPU: a modern shadow world receiver of vertex shader %lu failed to compile (refer to the "
+				"host's shader log); retaining existing lighting there", program->id);
+		}
+		else
+			*state = 1;
+		return;
+	}
+	if (!handle)
+		return;
+	shadow_draw.variant = (unsigned int)stage;
+	*pixel = handle;
+}
+
+/* the cubes the draw reads, told to the host when they change */
+static void shadow_cubes_send(void)
+{
+	struct dk_command_shadow_receiver *command;
+
+	if (!memcmp(shadow_cubes_told, shadow_draw.cubes, sizeof(shadow_cubes_told)))
+		return;
+	command = stream_command(DK_COMMAND_SHADOW_RECEIVER, sizeof(*command));
+	memcpy(command->cubes, shadow_draw.cubes, sizeof(command->cubes));
+	memcpy(shadow_cubes_told, shadow_draw.cubes, sizeof(shadow_cubes_told));
+}
+
+/* a SHADOW_RESET was sent: the host's cubes are gone, so the next receiver tells its cubes again */
+void d3d8_dk_shadow_cubes_forget(void)
+{
+	memset(shadow_cubes_told, 0, sizeof(shadow_cubes_told));
+}
+
 static void draw_parameters_send(float texture_scale[4][4])
 {
 	DWORD inputs[DRAW_UNIFORM_INPUT_COUNT];
@@ -3093,6 +3201,15 @@ static void draw_parameters_send(float texture_scale[4][4])
 	count += 4;
 	memcpy(&inputs[count], plasma_draw.transforms, 8 * sizeof(float));
 	count += 8;
+	/* (Modern Dynamic Shadows' receiver's; zero for any other draw) */
+	if (shadow_draw.variant)
+	{
+		memcpy(&inputs[count], shadow_draw.lights, 8 * sizeof(float));
+		memcpy(&inputs[count + 8], shadow_draw.parameters, 4 * sizeof(float));
+	}
+	else
+		memset(&inputs[count], 0, 12 * sizeof(DWORD));
+	count += 12;
 	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 	{
 		DWORD *state = D3D__TextureState[stage];
@@ -3151,6 +3268,11 @@ static void draw_parameters_send(float texture_scale[4][4])
 			pixel.bump_matrix[stage][3] = dword_to_float(state[D3DTSS_BUMPENVMAT11]);
 			pixel.bump_luminance[stage][0] = dword_to_float(state[D3DTSS_BUMPENVLSCALE]);
 			pixel.bump_luminance[stage][1] = dword_to_float(state[D3DTSS_BUMPENVLOFFSET]);
+		}
+		if (shadow_draw.variant)
+		{
+			memcpy(pixel.modern_lights, shadow_draw.lights, sizeof(pixel.modern_lights));
+			memcpy(pixel.modern, shadow_draw.parameters, sizeof(pixel.modern));
 		}
 		if (!parameters_known || !words_equal(&vertex, &vertex_parameters_told, sizeof(vertex)))
 		{
@@ -3502,9 +3624,11 @@ static BOOL draw_prepare(BOOL immediate)
 	pixel_shader = dk_shader_for_draw(DK_SHADER_STAGE_PIXEL, &pixel_key);
 	if (!vertex_shader || !pixel_shader)
 	{
+		shadow_draw.variant = 0;
 		stats.skipped_shader++;
 		return FALSE;
 	}
+	shadow_draw_choose(program, immediate, &pixel_key, &pixel_shader);
 	if (immediate)
 		stats.immediate_draws++;
 	else
@@ -3516,6 +3640,8 @@ static BOOL draw_prepare(BOOL immediate)
 	draw_textures_send(&textures);
 	if (plasma_draw.bits & XGPU_PLASMA_MODEL_OCCLUSION)
 		plasma_images_send();
+	if (shadow_draw.variant)
+		shadow_cubes_send();
 	return TRUE;
 }
 

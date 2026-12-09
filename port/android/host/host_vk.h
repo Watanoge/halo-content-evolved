@@ -420,6 +420,19 @@ void host_vk_pipeline_command(const struct vk_command_pipeline *command);
 VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, const struct vk_pipeline_state *state,
 	int plasma_occlusion);
 void host_vk_plasma_occlusion_command(const struct vk_command_plasma_occlusion *command);
+
+/* host_vk_draw.c's descriptor sets, samplers and dummy textures, for host_vk_shadow.c */
+VkDescriptorSet host_vk_set_allocate(struct host_vk_frame *frame, VkDescriptorSetLayout layout);
+VkSampler host_vk_sampler_get(const struct vk_sampler_state *state);
+int host_vk_dummies_ready(void);
+VkImageView host_vk_dummy_view(int which);
+
+/* host_vk_shadow.c: Modern Dynamic Shadows' cubes */
+void host_vk_shadow_cube_command(const struct vk_command_shadow_cube *light, uint32_t size);
+void host_vk_shadow_receiver_command(const struct vk_command_shadow_receiver *command);
+void host_vk_shadow_reset_command(void);
+VkImageView host_vk_shadow_receiver_view(int index);
+void host_vk_shadow_frame_reset(unsigned slot);
 /* the statistics line's part, and the services' tick (a frame): the cache is saved every five minutes if pipelines
 were made since */
 void host_vk_services_statistics(char *text, size_t size);
