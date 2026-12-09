@@ -769,6 +769,8 @@ void game_engine_render_nav_points(
 union real_rgb_color *game_engine_player_get_change_color(
 	union real_rgb_color *change_color,
 	long player_index);
+boolean game_engine_player_has_change_color(
+	long player_index);
 
 long find_netgame_flags(
 	union real_point3d const *position,

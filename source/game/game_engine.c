@@ -8110,6 +8110,53 @@ boolean game_engine_man_out(
 	return man_out;
 }
 
+/* port: the armor color index a player's unit wears outside team games: its
+profile's for a local player (firefight and campaign too), else the one the
+network gave it; NONE (a new or default profile's: no color chosen) or any
+index past the table when there is none */
+static long game_engine_player_color_index(
+	struct player_datum *player)
+{
+	long color_index = player->network_player_data.primary_color_index;
+	struct player_profile profile;
+
+	if (player->local_player_index != NONE &&
+		player->local_player_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS &&
+		(game_connection() == _game_connection_local || color_index < 0 || color_index >= (long)player_profile_number_of_available_primary_colors()))
+	{
+		long prof_idx = player_ui_get_active_player_profile_index(player->local_player_index);
+		if (prof_idx == NONE && player->local_player_index == 0)
+			prof_idx = player_ui_get_player1_last_used_profile_index();
+		if (prof_idx != NONE && player_profile_get(prof_idx, &profile))
+			color_index = profile.primary_color_index;
+	}
+
+	if (debug_player_color != NONE)
+		color_index = debug_player_color;
+	return color_index;
+}
+
+/* port: whether the player has a color of its own for its unit (a team's, a
+chosen armor color, Floodfection's green); with none, a campaign's or
+Firefight's unit keeps its tag's color: the Chief green, not the color table's
+first, white (a new or default profile on Android, 2026-12-08) */
+boolean game_engine_player_has_change_color(
+	long player_index)
+{
+	struct player_datum *player = player_get(player_index);
+	long color_index;
+	real_rgb_color probe;
+
+	if (global_variant.universal_variant.teams && !firefight_active())
+		return TRUE;
+	color_index = game_engine_player_color_index(player);
+	if (color_index >= 0 && color_index < (long)player_profile_number_of_available_primary_colors())
+		return TRUE;
+	probe.red = probe.green = probe.blue = -1.0f;
+	infection_change_color(player_index, &probe);
+	return probe.red != -1.0f || probe.green != -1.0f || probe.blue != -1.0f;
+}
+
 real_rgb_color *game_engine_player_get_change_color(
 	real_rgb_color *change_color,
 	long player_index)
@@ -8127,24 +8174,7 @@ real_rgb_color *game_engine_player_get_change_color(
 	}
 	else
 	{
-		long color_index = player->network_player_data.primary_color_index;
-		struct player_profile profile;
-
-		if (player->local_player_index != NONE &&
-			player->local_player_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS &&
-			(game_connection() == _game_connection_local || color_index < 0 || color_index >= (long)player_profile_number_of_available_primary_colors()))
-		{
-			long prof_idx = player_ui_get_active_player_profile_index(player->local_player_index);
-			if (prof_idx == NONE && player->local_player_index == 0)
-				prof_idx = player_ui_get_player1_last_used_profile_index();
-			if (prof_idx != NONE && player_profile_get(prof_idx, &profile))
-				color_index = profile.primary_color_index;
-		}
-
-		if (debug_player_color != NONE)
-			color_index = debug_player_color;
-
-		result = player_profile_get_rgb_color(color_index);
+		result = player_profile_get_rgb_color(game_engine_player_color_index(player));
 	}
 	/* port: Floodfection's zombies are green (port/linux/game/infection.c) */
 	infection_change_color(player_index, &result);

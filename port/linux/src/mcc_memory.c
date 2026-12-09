@@ -16,6 +16,15 @@ Edition's tag cache) */
 #include "guest_host.h"
 #endif
 
+/* The builds that hold 0x50000000 from startup (Windows, Linux, macOS): their
+MCC addresses never move (halo_port_window.h's PORT_MCC_IS_LINKED is 0 there),
+so a map's tags can only be at their base, and something else taking it in a
+long session left every MCC map refused (E4player's Linux report, build 154:
+"tag root outside cache" after the tags went elsewhere unmoved). */
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB) && !defined(HALO_MOVABLE_WINDOW)
+#define MCC_MEMORY_HOLD 1
+#endif
+
 /* How far a loaded MCC map's tags are from the base they were written for,
 and that base, while they are elsewhere (halo_port_window.h's
 PORT_MCC_IS_LINKED; port/linux/game/mcc_cache.c sets them); 0 otherwise */
@@ -28,7 +37,7 @@ and whether the host's (given back to it) */
 static void *mcc_elsewhere;
 static int mcc_elsewhere_host;
 
-static int mcc_ranges_cross(uint64_t first, uint64_t first_bytes, uint64_t second, uint64_t second_bytes)
+static __attribute__((unused)) int mcc_ranges_cross(uint64_t first, uint64_t first_bytes, uint64_t second, uint64_t second_bytes)
 {
     return first < second + second_bytes && second < first + first_bytes;
 }
@@ -40,6 +49,13 @@ is never taken for one still to move (halo_port_window.h). NULL if there is
 none. As custom_edition_tag_cache_elsewhere (xbox_memory.c) does. */
 void *mcc_memory_reserve_elsewhere(uint32_t linked, uint32_t size)
 {
+#ifdef MCC_MEMORY_HOLD
+    /* (their addresses would stay as they were written: never elsewhere) */
+    (void)linked;
+    (void)size;
+    errno = ENOTSUP;
+    return NULL;
+#else
     void *refused[8];
     int refused_count = 0, index;
     void *found = NULL;
@@ -85,6 +101,7 @@ void *mcc_memory_reserve_elsewhere(uint32_t linked, uint32_t size)
     if (found) mcc_elsewhere = found;
     else errno = ENOMEM;
     return found;
+#endif
 }
 #else
 void *mcc_memory_reserve_elsewhere(uint32_t linked, uint32_t size)
@@ -103,8 +120,8 @@ void *mcc_memory_reserve_elsewhere(uint32_t linked, uint32_t size)
 static void *mcc_web_window;
 #endif
 
-#ifdef HALO_WINDOWS
-/* Keep the linked MCC window out of the Windows heap/driver allocator's
+#ifdef MCC_MEMORY_HOLD
+/* Keep the linked MCC window out of the heap/driver allocators'
  * way before starting the renderer. Reserve address space, not committed
  * pages; unloading decommits the pages while retaining our reservation. */
 static void *mcc_window;
@@ -126,12 +143,18 @@ static void *mcc_window_hold(uint32_t address)
 
 /* The CE constructor (102) reads settings through SDL. Run alongside the
  * independent Xbox reservation (101), before that first delay-loaded call. */
+void mcc_memory_log_startup(void);
+
 __attribute__((constructor(101)))
 static void mcc_window_initialize(void)
 {
     mcc_window = mcc_window_hold(0x50000000u);
     if (!mcc_window)
         mcc_window_startup_error = errno;
+#ifndef HALO_WINDOWS
+    /* (the log is there already: Windows' waits for its console) */
+    mcc_memory_log_startup();
+#endif
 }
 
 /* Called after Windows has connected stderr to the console, pipe or halo.log.
@@ -191,7 +214,7 @@ void *mcc_memory_reserve(uint32_t address, uint32_t size)
         errno = EINVAL;
         return NULL;
     }
-#ifdef HALO_WINDOWS
+#ifdef MCC_MEMORY_HOLD
     if (mcc_window_active) {
         errno = EBUSY;
         return NULL;
@@ -247,7 +270,7 @@ void mcc_memory_release(void *allocation, uint32_t size)
 #elif defined(HALO_WEB)
     if (allocation && allocation == mcc_web_window && size == 0x04000000u)
         mcc_web_window = NULL;
-#elif defined(HALO_WINDOWS)
+#elif defined(MCC_MEMORY_HOLD)
     if (allocation && allocation == mcc_window && size == 0x04000000u && mcc_window_active) {
         if (mmap(allocation, size, PROT_NONE,
             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == allocation)

@@ -926,7 +926,8 @@ void players_set_local_player_unit(
 		real_rgb_color change_color = *game_engine_player_get_change_color(
 			&change_color_storage,
 			player_index);
-		players_coop_color_unit(unit_index, &change_color);
+		if (game_engine_player_has_change_color(player_index))
+			players_coop_color_unit(unit_index, &change_color);
 	}
 
 	return;
@@ -1591,7 +1592,11 @@ static void player_spawn(
 				unit_index = object_new(&placement_data);
 				/* port: firefight & campaign profile armor colors */
 				if (unit_index != NONE && (!game_engine_running() || network_coop_active() || firefight_active()))
-					players_coop_color_unit(unit_index, &change_color);
+				{
+					/* (no color chosen: the tag's, the Chief's green) */
+					if (game_engine_player_has_change_color(player_index))
+						players_coop_color_unit(unit_index, &change_color);
+				}
 				/* port: and in a multiplayer game, a biped that is not the
 				game's own (a campaign level's Spartan, a Forge map's team
 				biped) wears the player's colour too, not its tag's fixed

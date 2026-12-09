@@ -196,6 +196,36 @@ def test_custom_edition_refusals(importer, root):
     assert files(inbox) == ["still copying.map.part"]
 
 
+def test_a_folder_is_imported_and_taken_away(importer, root):
+    """A .zip unpacked into the inbox (a player's CMTversion1): its maps are a set named like the folder, and the
+    folder goes, so the import is not run again every 5 seconds saying "it is not a map file"."""
+    folder = root / "import/CMTversion1"
+    (folder / "maps").mkdir(parents=True)
+    (folder / "maps/a10.map").write_bytes(ce_map())
+    (folder / "maps/a30.map").write_bytes(ce_map())
+    (folder / "maps/a10.txt").write_bytes(b"The Pillar")
+    (folder / "readme.txt").write_bytes(b"hello")
+    report, _ = run(importer, root)
+    assert "Imported CMTversion1/a10, CMTversion1/a30." in report, report
+    assert files(root) == ["custom_maps/CMTversion1/a10.map", "custom_maps/CMTversion1/a10.txt",
+                           "custom_maps/CMTversion1/a30.map"]
+    assert list((root / "import").iterdir()) == []
+
+
+def test_a_folder_without_maps_is_said_once(importer, root):
+    (root / "import/stuff").mkdir()
+    (root / "import/stuff/notes.txt").write_bytes(b"hello")
+    report, _ = run(importer, root)
+    assert "stuff: the folder has no .map file" in report
+    assert list((root / "import").iterdir()) == []
+
+
+def test_a_zip_without_its_extension(importer, root):
+    zip_file(root / "import/Two Maps", {"x/alpha.map": ce_map(), "x/beta.map": ce_map()})
+    report, _ = run(importer, root)
+    assert files(root) == ["custom_maps/Two Maps/alpha.map", "custom_maps/Two Maps/beta.map"], report
+
+
 def test_a_path_out_of_the_folder_goes_nowhere(importer, root):
     # (a Custom Edition .zip's map is named for its file alone: "../" cannot place it outside custom_maps)
     zip_file(root / "import/maps.zip", {"../../escape.map": ce_map()})
