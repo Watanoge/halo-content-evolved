@@ -115,6 +115,7 @@ their handlers open opens.
 
 #include "cseries.h"
 #include "lighting_menu.h"
+#include "modern_shadows.h"
 #include "cseries/errors.h"
 #include "cutscene/cinematics.h"
 #include "input/input.h"
@@ -3915,17 +3916,17 @@ static char const *shadow_setting_choice(struct widget_instance *spinner)
 }
 
 /* Follow the pending choices so the menu updates before OK saves them.
-Where the image has no modern shadows (dynamic_lighting_disabled.c: macOS,
-Android, the Switch, whose renderers answer its hooks as stock), only the
-classic shadows' SHADOW RESOLUTION is shown: the mode and the sun's rows
-changed nothing there */
+Where the renderer has no modern shadows (modern_shadows_gl.c's GL ES half:
+the Vulkan, deko3d and GL ES images, which have dynamic lighting or not),
+only the classic shadows' SHADOW RESOLUTION is shown: the mode and the sun's
+rows changed nothing there */
 static void shadow_rows_show(struct widget_instance *list)
 {
 	struct widget_instance *mode = named(list, "modern_shadows_spinner", 0);
 	struct widget_instance *sun = named(list, "environment_sun_spinner", 0);
 	char const *mode_choice = shadow_setting_choice(mode);
 	char const *sun_choice = shadow_setting_choice(sun);
-	boolean available = lighting_menu_available() != 0;
+	boolean available = modern_shadows_renderer_available() != 0;
 	boolean modern = available && mode_choice && strcmp(mode_choice, "off");
 	boolean show_sun_options = modern && sun_choice && !strcmp(sun_choice, "true");
 	struct widget_instance *row;

@@ -656,7 +656,7 @@ SCREENS["video_settings/graphics"] = {
     "rows": [row for row in _video["rows"] if row[1] in _graphics],
     "categories": [
         ("DYNAMIC LIGHTING:", "video_settings/dynamic_lighting",
-         "Added light from projectiles, weapons and\nenergy shields. Added lights default to off.", "desktop web"),
+         "Added light from projectiles, weapons and\nenergy shields. Added lights default to off."),
         ("SHADOWS:", "video_settings/shadows", "Choose the shadow system and shadow map size."),
     ],
 }
@@ -747,11 +747,8 @@ SCREENS["video_settings/dynamic_lighting"] = {
          "Block projectile and emitter light behind walls.\nMuzzle and vehicle lights always use blocking.", None),
     ] + _shield_rows,
 }
-# Android builds omit this renderer. Keep both the entry and its controls
-# unavailable; existing configuration values cannot activate its inert hooks.
-SCREENS["video_settings/dynamic_lighting"]["rows"] = [
-    (*row[:4], row[4] or "desktop web") for row in SCREENS["video_settings/dynamic_lighting"]["rows"]
-]
+# (every platform's: the GL ES Android image, which has no dynamic lighting,
+# hides the entry, menu_functions.c's dynamic_lighting_row_show)
 # the Switch's clocks (port/switch/host/host_sdl2.c)
 SCREENS["video_settings/performance"] = {
     "screen": "performance_settings_screen", "header": _video["header"], "spacing": 30,

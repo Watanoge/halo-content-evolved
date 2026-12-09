@@ -1,4 +1,5 @@
-"""Android omits optional lighting code, even for old configs or host glow policy."""
+"""Upstream's dynamic lighting on Android: the Vulkan image has it (its
+fields written to the renderer's images), the GL ES image keeps the stub."""
 import io
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ from test_web_build import graph as web_graph
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_android_build_excludes_feature_modules(monkeypatch, tmp_path):
+def test_android_build_links_feature_modules_into_vulkan_image(monkeypatch, tmp_path):
     monkeypatch.chdir(ROOT)
     ndk = tmp_path / 'ndk'
     (ndk / 'toolchains/llvm/prebuilt/test-host').mkdir(parents=True)
@@ -32,8 +33,15 @@ def test_android_build_excludes_feature_modules(monkeypatch, tmp_path):
         for name in names:
             source = f'port/linux/{folder}/{name}'
             assert (ROOT / source).is_file()
-            assert source not in android, source
             assert source in web, source
+            if name in android_build.DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES or folder == 'game':
+                assert source in android, source
+            else:
+                assert source not in android, source
+    # (the game modules write their fields straight to the renderer's images)
+    for name in android_build.DYNAMIC_LIGHTING_GAME_SOURCES:
+        statement = android.split('/' + name[:-2] + '.o: ', 1)[1].split('\nbuild ', 1)[0]
+        assert android_build.DYNAMIC_LIGHTING_FIELD_DEFINE in statement, name
     stub = 'port/android/guest/dynamic_lighting_disabled.c'
     assert stub in android and stub not in web
     # Stock lighting, surface animation and network policy are still compiled.
@@ -140,13 +148,13 @@ int main(void)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_android_menu_and_default_config_exclude_dynamic_lighting():
+def test_dynamic_lighting_menu_and_config_on_every_platform():
     import port_settings
     config = (ROOT / 'port/linux/src/port_config.c').read_text()
     spec = port_settings.SCREENS['video_settings/dynamic_lighting']
     category = next(row for row in port_settings.SCREENS['video_settings/graphics']['categories']
                     if row[1] == 'video_settings/dynamic_lighting')
-    assert category[3] == 'desktop web'
+    assert len(category) == 3
     shadow_rows = port_settings.SCREENS['video_settings/shadows']['rows']
     assert shadow_rows[1][1] == 'display.shadow_resolution' and shadow_rows[1][4] is None
     assert shadow_rows[1][2][-1] == ('4096', '4096')
@@ -156,7 +164,7 @@ def test_android_menu_and_default_config_exclude_dynamic_lighting():
     assert tint[4] == 'desktop'
     assert re.search(r'\{ "display\.sun_colour_tint", _config_boolean, "true", [^\n]*_platform_desktop,', config)
     for _, setting, _, _, platform in [*spec['rows'], shadow_rows[0]]:
-        assert platform == ('desktop' if setting == 'display.modern_shadows' else 'desktop web')
+        assert platform == ('desktop' if setting == 'display.modern_shadows' else None)
         groups = {
             'lighting.weapon_glow': ['display.weapon_glow', 'display.fuel_rod_lighting',
                                     'display.ammo_counter_lighting', 'display.needler_lighting'],
@@ -164,7 +172,7 @@ def test_android_menu_and_default_config_exclude_dynamic_lighting():
         }
         for member in groups.get(setting, [setting]):
             declaration = re.search(r'\{ "' + re.escape(member) + r'",[^\n]+', config)[0]
-            assert '_platform_desktop,' in declaration
+            assert ('_platform_desktop,' if member == 'display.modern_shadows' else '_platform_all,') in declaration
             if member == 'display.modern_shadows':
                 assert r'\"off\"' in declaration
             else:
@@ -178,7 +186,7 @@ def test_android_menu_and_default_config_exclude_dynamic_lighting():
                 if child.get('widget', '').endswith('/op_dynamic_lighting'):
                     visible_on.update(child.get('platform', '').split())
             if name.endswith('graphics.xml'):
-                assert visible_on == {'desktop', 'web'}
+                assert visible_on == {'desktop', 'android', 'switch', 'ps5', 'web'}
                 assert any(c.get('widget', '').endswith('/op_shadows') for c in widgets.iter('child'))
             elif name.endswith('video_settings.xml'):
                 assert not any(c.get('widget', '').endswith(('/op_dynamic_lighting', '/op_shadows'))

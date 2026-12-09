@@ -32,7 +32,8 @@ from .android_build import (ANDROID_API, ANDROID_DEFINES, GUEST_CODE_FLAGS, MUSL
                             _musl_sources, _find_ndk, fetch_third_party, guest_abi_flags)
 from .guest_arch import ARM64_32
 from .forge_build import forge_cflags, forge_source_flags, forge_sources
-from .linux_build import (DYNAMIC_LIGHTING_DISABLED, DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES,
+from .linux_build import (DYNAMIC_LIGHTING_FIELD_DEFINE, DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES,
+                          DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES,
                           LINUX_PROFILE, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
                           compile_launcher, game_defines_and_includes, game_sources, miniupnpc_sources,
                           musl_math_sources, opus_cflags, opus_sources, pgo_mode, pgo_profile,
@@ -543,12 +544,13 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
             cflags += f" -include {ANDROID_PORT_DIR}/include/halo_android_variadic_prototypes.h"
         objects.append(guest_object(source, f"{cflags} {forge_source_flags(source)}"))
     for source in sorted(Path(config["game_sources"]).glob("*.c")):
-        # (upstream's dynamic lighting is the OpenGL renderer's alone so far:
-        # its hooks answered stock instead, linux_build.DYNAMIC_LIGHTING_DISABLED)
+        # (upstream's dynamic lighting, its fields written straight to the
+        # deko3d renderer's images: linux_build.DYNAMIC_LIGHTING_FIELD_DEFINE)
         if source.name in DYNAMIC_LIGHTING_GAME_SOURCES:
+            objects.append(guest_object(
+                source, f"{game_cflags} {DYNAMIC_LIGHTING_FIELD_DEFINE} {forge_source_flags(source)}"))
             continue
         objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}"))
-    objects.append(guest_object(DYNAMIC_LIGHTING_DISABLED, game_cflags))
     # (Content Extended's Forge: tools/forge_build.py)
     for source in forge_sources():
         objects.append(guest_object(source, forge_cflags(game_cflags, ZLIB_DIR)))
@@ -568,7 +570,8 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
         # (posix_server.c is the guest's: the clock and files of hosting from the
         # menus, over the guest's own C library; the other posix_ files are the host's)
         if (source.name.startswith("posix_") and source.name != "posix_server.c") or source.name in guest_host_only or source.name in opengl_only or \
-                source.name in DYNAMIC_LIGHTING_PLATFORM_SOURCES:
+                (source.name in DYNAMIC_LIGHTING_PLATFORM_SOURCES and
+                 source.name not in DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES):
             continue
         objects.append(guest_object(source, f"{platform_cflags} {forge_source_flags(source)}"))
     # (the tables here, the files' bytes the host's: embed_assets.py --host, embedded_assets.h)

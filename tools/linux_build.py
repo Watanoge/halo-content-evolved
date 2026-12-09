@@ -31,10 +31,12 @@ def xdk_headers() -> List[Path]:
 
 
 # The dynamic lighting's modules (upstream's, docs/reading/modern_dynamic_shadows.md):
-# the OpenGL builds (Linux, Windows, the web, Android's GL ES image) link them.
-# The Vulkan and deko3d images (Android's Vulkan one, macOS, the Switch) link
-# dynamic_lighting_disabled.c in their place until their renderers have the
-# lit model variant and the shadow maps: stock lighting there.
+# the desktop OpenGL builds (Linux, Windows, the web) link them. The Vulkan and
+# deko3d images (Android's Vulkan one, macOS, the Switch) link them too, with
+# DYNAMIC_LIGHTING_FIELD_DEFINE (their fields go straight to the renderer's
+# image, plasma_occlusion.c) and plasma_model_shader.c's model variant; Modern
+# Dynamic Shadows stay OpenGL's there (modern_shadows_gl.c's GLES half). Android's
+# GL ES image links dynamic_lighting_disabled.c in their place: stock lighting.
 DYNAMIC_LIGHTING_GAME_SOURCES = {
     "plasma_lighting.c", "plasma_falloff.c", "plasma_occlusion.c", "plasma_collision.c", "plasma_collision_scene.c",
     "plasma_collision_models.c", "projectile_lighting.c", "muzzle_lighting.c",
@@ -42,6 +44,9 @@ DYNAMIC_LIGHTING_GAME_SOURCES = {
     "authored_emitter_lighting.c", "shield_glow.c", "lighting_config.c",
 }
 DYNAMIC_LIGHTING_PLATFORM_SOURCES = {"plasma_model_shader.c", "plasma_occlusion_gl.c"}
+# (of those, what the Vulkan and deko3d images take, and the define their game modules get)
+DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES = {"plasma_model_shader.c"}
+DYNAMIC_LIGHTING_FIELD_DEFINE = "-DHALO_FIELD_TEXTURE_WRITE=1"
 DYNAMIC_LIGHTING_DISABLED = Path("port/android/guest/dynamic_lighting_disabled.c")
 
 

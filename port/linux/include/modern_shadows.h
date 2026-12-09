@@ -99,6 +99,9 @@ int modern_shadow_draw(int mesh, const float *matrices, int node_count,
 	const void *alpha_texture, const float uv_transform[8], int views);
 int modern_shadow_begin(int slot, const float position[3], float radius, int soft, int ground_grenade);
 int modern_shadow_end(void);
+/* whether this image's renderer draws Modern Dynamic Shadows: OpenGL's
+(modern_shadows_gl.c), not GL ES, Vulkan or deko3d */
+int modern_shadows_renderer_available(void);
 void modern_shadow_preload(int sunlight, int distant_sun, int fixtures, long sun_detail_range, int cheaper_filter);
 void modern_shadow_change_bsp(void);
 void modern_environment_invalidate_static(void);

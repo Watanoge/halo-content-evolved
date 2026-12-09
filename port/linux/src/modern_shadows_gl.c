@@ -531,6 +531,8 @@ void modern_shadow_clear_draws(void)
 #include "modern_environment_gl.inl"
 #include "modern_spots_gl.inl"
 
+int modern_shadows_renderer_available(void) { return 1; }
+
 void modern_shadow_preload(int sunlight, int distant_sun, int fixtures, long sun_detail_range, int cheaper_filter)
 {
 	GLint read_fbo, draw_fbo;
@@ -810,6 +812,7 @@ void modern_shadow_bind(struct modern_shadow_uniforms *uniforms)
 }
 
 #else
+int modern_shadows_renderer_available(void) { return 0; }
 void modern_shadow_preload(int sunlight, int distant_sun, int fixtures, long sun_detail_range, int cheaper_filter) { (void)sunlight; (void)distant_sun; (void)fixtures; (void)sun_detail_range; (void)cheaper_filter; }
 int modern_spot_mask(void) { return 0; }
 void modern_environment_model_clear(void) {}
