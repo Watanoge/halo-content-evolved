@@ -374,19 +374,22 @@ the samples go. */
 boolean custom_edition_sounds_decode(
 	byte *tag_cache,
 	unsigned long loaded_bytes,
+	long tag_count,
 	long decoded_offset,
-	unsigned long decoded_limit);
+	unsigned long decoded_limit,
+	void (*progress)(long done, long total));
 /* ... of the sound tags `tags` names alone (a flag for each of the first
 `tag_count` tags, by absolute index; NULL: every one): the sounds of the
 tags taken out as bundles (custom_edition_cache_bundle_open), not the
-whole map's. */
+whole map's. `progress` (or NULL) is told of each tag gone through. */
 boolean custom_edition_sounds_decode_tags(
 	byte *tag_cache,
 	unsigned long loaded_bytes,
 	long decoded_offset,
 	unsigned long decoded_limit,
 	byte const *tags,
-	long tag_count);
+	long tag_count,
+	void (*progress)(long done, long total));
 /* The samples `data` (`data_bytes` of them) of a sound permutation of
 `compression` (16-bit PCM, little-endian or `big_endian`; Xbox ADPCM; Ogg
 Vorbis), `channels` channels at `rate`, encoded as Xbox ADPCM at

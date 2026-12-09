@@ -289,6 +289,8 @@ struct pc_menu_setting
 	long value_count;
 	char const *values[MAXIMUM_STRINGS];
 	short loaded_index;
+	/* the value to show when the screen is gone back to, else NONE */
+	short kept_index;
 };
 
 /* ---------- globals */
@@ -376,7 +378,7 @@ static char const *const port_function_names[] =
 	"direct ip connect go", "direct ip edit field", "network settings edit a port", "network settings defaults",
 	"load game menu delete request", "load game menu delete finish",
 	"initialize sp level list solo", "dispose sp level list", "solo level set map", "set difficulty",
-	"port settings save", "port settings defaults", "controls binding slot",
+	"port settings save", "port settings defaults", "port settings keep", "controls binding slot",
 	"color picker menu initialize", "color picker menu dispose", "color picker select color",
 	"player profile list initialize", "player profile list dispose", "request del player profile",
 	"final del player profile",
@@ -528,6 +530,7 @@ static char const *const port_function_names[] =
 	/* (a custom campaign's main menu's BACK TO HALO: custom_campaign_patch) */
 	"port custom campaign back",
 	"port team red", "port team blue",
+	"port lan direct init", "port lan direct submit", "port lan direct dispose",
 };
 
 /* the PC version's game data functions that the Xbox's have not, from
@@ -1324,6 +1327,7 @@ static void setting_add(struct halo_menu_widget const *source, long definition_i
 	setting->definition_index = definition_index;
 	setting->setting = source->setting;
 	setting->loaded_index = NONE;
+	setting->kept_index = NONE;
 	setting->value_count = spinner_split(source, TRUE, setting->values);
 }
 

@@ -481,10 +481,12 @@ static boolean permutation_convert(
 boolean custom_edition_sounds_decode(
 	byte *tag_cache,
 	unsigned long loaded_bytes,
+	long tag_count,
 	long decoded_offset,
-	unsigned long decoded_limit)
+	unsigned long decoded_limit,
+	void (*progress)(long done, long total))
 {
-	return custom_edition_sounds_decode_tags(tag_cache, loaded_bytes, decoded_offset, decoded_limit, NULL, 0);
+	return custom_edition_sounds_decode_tags(tag_cache, loaded_bytes, decoded_offset, decoded_limit, NULL, tag_count, progress);
 }
 
 boolean custom_edition_sounds_decode_tags(
@@ -493,7 +495,8 @@ boolean custom_edition_sounds_decode_tags(
 	long decoded_offset,
 	unsigned long decoded_limit,
 	byte const *tags,
-	long tag_count)
+	long tag_count,
+	void (*progress)(long done, long total))
 {
 	struct sound_definition *sound;
 	int32_t tag_index = NONE;
@@ -561,6 +564,8 @@ boolean custom_edition_sounds_decode_tags(
 			sound->pitch_ranges.count = 0;
 			failed_count++;
 		}
+		if (progress && tag_count > 0)
+			progress(tag_index + 1, tag_count);
 	}
 	if (converted_count || failed_count)
 	{

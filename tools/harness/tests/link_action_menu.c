@@ -31,6 +31,7 @@ static char const *settings_profile_folder(void){return NULL;}
 static int config_profile_text(char const *folder,char const *name,char *text,unsigned int size){(void)folder;return config_text(name,text,size);}
 static int config_profile_write(char const *folder,char const *name,char const *value){(void)folder;return config_write(name,value);}
 static void platform_log(char const *format,...){(void)format;}
+#define ui_widget_port_going_back() FALSE
 /* player_link.c: the master a refusing server needs, and what OK does */
 static int needed_master=-1,begun=-1,begin_count,unlink_count;
 static int player_link_needed_master(void){return needed_master;}

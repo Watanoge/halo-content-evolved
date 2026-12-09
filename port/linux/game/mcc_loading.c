@@ -11,17 +11,12 @@
 #include "custom_edition_cache.h"
 #include "mcc_loading.h"
 #include "mcc_load_network.h"
-#include "interface/progress_bar.h"
-#include "../src/server_mode.h" /* port: halo_server_hosting */
-#include <xtl.h>
-#include "rasterizer/xbox/rasterizer_xbox.h"
+#include "map_loading.h"
+#include "modern_shadows.h"
 #include <string.h>
-
-int config_boolean(char const *name);
 
 static struct {
     int active, drawing, stage;
-    DWORD last_frame;
     real progress;
 } mcc_loading;
 
@@ -31,39 +26,26 @@ static real const mcc_loading_limits[] = {0.001f, 0.12f, 0.16f, 0.22f,
 
 void mcc_loading_pulse(void)
 {
-    DWORD now;
     if (mcc_loading.drawing) return;
     mcc_load_network_pulse();
-    if (!mcc_loading.active) return;
-    now = GetTickCount();
-    if ((DWORD)(now - mcc_loading.last_frame) < 50) return;
-    mcc_loading.last_frame = now;
-    mcc_loading.drawing = 1;
-    /* No frame/window setup, widgets, console commands or network dispatch.
-     * The MCC work pulse above only writes a bounded transport message.
-     * Present pumps platform window events through the existing device API. */
-    if (progress_bar_present_standalone(mcc_loading.progress))
-        mcc_loading.last_frame = GetTickCount();
-    mcc_loading.drawing = 0;
+    if (mcc_loading.active) {
+        mcc_loading.drawing = 1;
+        map_loading_conversion(mcc_loading.progress);
+        mcc_loading.drawing = 0;
+    }
 }
 
 int mcc_loading_begin(char const *name)
 {
     if (mcc_loading.active) return 0;
     mcc_load_network_begin(name);
-    if ((!mcc_level_name(name) && !custom_edition_level_name(name)) || !global_d3d_device ||
-        config_boolean("debug.null_renderer") || progress_bar_is_active()) return 0;
-    /* Hosting from the menus, the host's screen stays up: a Xbox or CE map's
-     * loading screen is drawn in the frame under it (render.c, interface.c),
-     * but this one presents on its own, with nothing over it. */
-    if (halo_server_hosting()) return 0;
+    if (!mcc_level_name(name) && !custom_edition_level_name(name)) return 0;
+    /* (hosting from the menus, map_loading_begin refuses) */
+    if (!map_loading_begin(FALSE, modern_shadows_requested_mode())) return 0;
     memset(&mcc_loading, 0, sizeof(mcc_loading));
     mcc_loading.active = 1;
     mcc_loading.stage = -1;
     mcc_loading.progress = mcc_loading_limits[0];
-    mcc_loading.last_frame = GetTickCount() - 50;
-    progress_bar_eachframe();
-    progress_bar_begin(FALSE);
     mcc_loading_stage(MCC_LOADING_RESOURCES);
     return 1;
 }
@@ -96,16 +78,8 @@ void mcc_loading_update(enum mcc_loading_stage stage, unsigned long done, unsign
     }
 }
 
-void mcc_loading_end(int success)
+void mcc_loading_end(void)
 {
     mcc_load_network_end();
-    if (!mcc_loading.active) return;
-    if (success) {
-        mcc_loading.progress = 1.f;
-        mcc_loading.last_frame = GetTickCount() - 50;
-        mcc_loading_pulse();
-    }
-    progress_bar_end();
-    progress_bar_eachframe();
     memset(&mcc_loading, 0, sizeof(mcc_loading));
 }

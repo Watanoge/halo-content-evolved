@@ -442,7 +442,8 @@ enum cache_file_status custom_edition_cache_convert(
 	uint8_t *tag_cache,
 	uint32_t loaded_bytes,
 	char const *map_name,
-	struct custom_edition_conversion_report *report);
+	struct custom_edition_conversion_report *report,
+	void (*progress)(int32_t done, int32_t total));
 
 /* What a widget's Halo PC function (an event handler's, from 102, or a game
 data input's, from 41) is in this build, for the map named `map_name`:
