@@ -5,7 +5,7 @@ heat drawn as words where the base game's weapon HUD has them (the top left),
 in place of its own HUD's meters, numbers and backgrounds, which a Custom
 Edition map's HUD often places wrong, breaks, or stretches badly. Its own
 crosshairs are still drawn. The default of a profile's weapons ("hud" setting
-"" or "universal": tag_injector_weapon_hud_mode) */
+"universal", or unset with its HUD never moved: tag_injector_weapon_hud_setting) */
 
 #ifndef __UNIVERSAL_HUD_H
 #define __UNIVERSAL_HUD_H

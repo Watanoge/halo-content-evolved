@@ -186,6 +186,12 @@ enum
 };
 short tag_injector_weapon_hud_mode(
 	long datum);
+/* a weapon tag's "hud" setting as it is played: its own when set, else
+"own" when the Tag Editor moved its HUD's parts ("hud." edits), else
+"universal" */
+char const *tag_injector_weapon_hud_setting(
+	long profile,
+	long tag);
 /* the weapon given the HUD its "hud" setting says now (the Tag Editor's
 row): a stock one the level has, else its own. FALSE when the stock HUD it
 names is not in the level (its own is drawn till the level loads again) */

@@ -109,6 +109,21 @@ void tag_campaign_level_unloaded(
 boolean tag_campaign_level_playing(
 	void);
 
+/* the level's campaign profile's PLAYER LOADOUT: the level's own starting
+weapons, RANDOM's (two of `pool`, the profile's weapons) or SET's two
+(`weapons`, NONE for none) */
+enum
+{
+	TAG_CAMPAIGN_LOADOUT_LEVEL,
+	TAG_CAMPAIGN_LOADOUT_RANDOM,
+	TAG_CAMPAIGN_LOADOUT_SET
+};
+short tag_campaign_player_loadout(
+	long *weapons,
+	long *pool,
+	short pool_size,
+	short *pool_count);
+
 /* randomizer.c's, as the level places them: the actor variant an actor of
 the level's (`original`, of the stock enemy `enemy` and its rank, NONE for
 none of them; an ally of the player's or not) is placed as; the weapon a

@@ -419,12 +419,13 @@ A tag's `enabled`, `faction`, `type` (an actor variant's), `class` (a
 weapon's), `custom_type`, `hud` (a weapon's) and `name` are its
 settings in the menu, and `failed` why the level last loaded could not play
 it (`"missing"`, `"unreadable"`, `"too large"`, `"unplayable"`,
-`"no memory"`, `"not holdable"`, `"bitmaps"` or `"models"`); one left out is its default (on, AUTO, its name, OWN,
-off, the last part of its path, and not failed). An actor variant's `hud`, which an earlier build gave
+`"no memory"`, `"not holdable"`, `"bitmaps"` or `"models"`); one left out is its default (on, AUTO, its name, UNIVERSAL,
+off, the last part of its path, and not failed). A weapon's `hud` left out is UNIVERSAL unless the
+Tag Editor has moved its HUD's parts (any `hud.` edit), when it is OWN: a HUD someone fixed is kept. An actor variant's `hud`, which an earlier build gave
 its weapons, is no longer read: its weapons' own tags have theirs. The values are the
 randomizer's names: `faction` `"covenant"`, `"flood"`, `"human"` or
 `"none"`; `type` one of `game.randomizer_type`'s (`"elite"`) or `"none"`;
-`class` `"precision"`, `"automatic"`, `"power"` or `"none"`; `hud` `"auto"`,
+`class` `"precision"`, `"automatic"`, `"power"` or `"none"`; `hud` `"universal"`, `"own"`, `"auto"`,
 `"assault_rifle"`, `"pistol"`, `"sniper_rifle"`, `"rocket_launcher"`,
 `"shotgun"`, `"flamethrower"`, `"plasma_rifle"`, `"plasma_pistol"` or
 `"needler"`.
@@ -706,6 +707,16 @@ hands (a biped chosen chooses the hands taken out of its map, the one whose
 path is most its own; hands are kept as `path#map`), and BIPED'S OWN or
 SPARTAN movement. A co-op game plays the host's for every player, read from
 its share's `campaign.toml` on every machine.
+
+**PLAYER LOADOUT** (`loadout`: `level`, `random` or `set`) is what the
+player starts the level with: the level's own starting weapons; RANDOM, two
+of the profile's weapons, each player's own, rolled again when the level is
+started again; or SET's **PRIMARY** and **SECONDARY** (`primary`,
+`secondary`: NONE, one of the campaign's, `stock:<key>`, given when the
+level has it, or a profile weapon by its path). It replaces the level's
+starting profile's weapons and keeps its grenades, as the randomizer's
+PLAYER LOADOUT does (`randomizer_player_loadout`); in co-op the host gives
+it.
 
 
 ## In multiplayer

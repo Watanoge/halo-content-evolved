@@ -83,7 +83,7 @@ struct skull_description const skull_descriptions[NUMBER_OF_SKULLS] =
 	{ "anger", "ANGER", "Enemies fire faster." },
 	{ "armistice", "ARMISTICE", "All enemies stop fighting each other." },
 	{ "assassins", "ASSASSINS", "All enemies are permanently cloaked." },
-	{ "bandanna", "BANDANNA", "Infinite ammo and grenades, never overheat." },
+	{ "bandanna", "BANDANNA", "Infinite ammo and grenades. You still reload." },
 	{ "black_eye", "BLACK EYE", "Your shield only recharges when you punch an enemy." },
 	{ "blind", "BLIND", "No HUD and no weapon on screen." },
 	{ "boom", "BOOM", "Explosions reach twice as far." },
@@ -115,7 +115,7 @@ struct skull_description const skull_descriptions[NUMBER_OF_SKULLS] =
 	{ "scarab", "SCARAB", "Human weapons fire rockets, Covenant fuel rods." },
 	{ "sputnik", "SPUTNIK", "Hits and blasts throw bodies, vehicles and weapons 3x as far." },
 	{ "streaking", "STREAKING", "Your shields drain over time. Kill to recharge." },
-	{ "swarm", "SWARM", "Hunters are much stronger." },
+	{ "swarm", "SWARM", "Hunters are much stronger, and pistols barely hurt them." },
 	{ "thats_just_wrong", "JUST... WRONG", "Enemies see and hear you from twice as far away." },
 	{ "thunderstorm", "THUNDERSTORM", "Enemies are promoted." },
 	{ "tough_luck", "TOUGH LUCK", "Enemies always go berserk, dive from grenades, and never flee." },
@@ -1920,6 +1920,18 @@ int skulls_object_is_hunter(long definition_index)
 		hunter_kind_count++;
 	}
 	return hunter;
+}
+
+int skulls_swarm_pistol_hit(long object_definition_index, long damage_definition_index)
+{
+	char const *name;
+
+	if (!skull_active(_skull_swarm) || damage_definition_index == NONE ||
+		!skulls_object_is_hunter(object_definition_index))
+		return FALSE;
+	name = tag_get_name(damage_definition_index);
+	/* (the magnum's, not the plasma pistol's: weapons\plasma pistol\) */
+	return name && !strncmp(name, "weapons\\pistol\\", 15);
 }
 
 /* a level's: no hunters known, Envy ready */

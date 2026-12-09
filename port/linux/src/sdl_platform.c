@@ -2332,11 +2332,16 @@ BOOL platform_scoreboard_pointer(BOOL offered, struct platform_ui_pointer *point
 	pthread_mutex_lock(&input_lock);
 	scoreboard_pointer_offered = offered;
 	active = scoreboard_pointer_active && offered;
-	*pointer = scoreboard_pointer;
-	scoreboard_pointer.moved = FALSE;
-	scoreboard_pointer.left_clicks = 0;
-	scoreboard_pointer.right_clicks = 0;
-	scoreboard_pointer.wheel_steps = 0;
+	memset(pointer, 0, sizeof(*pointer));
+	/* (the scoreboard's own clicks alone, not a Forge menu's) */
+	if (active && !forge_pointer_wanted)
+	{
+		*pointer = scoreboard_pointer;
+		scoreboard_pointer.moved = FALSE;
+		scoreboard_pointer.left_clicks = 0;
+		scoreboard_pointer.right_clicks = 0;
+		scoreboard_pointer.wheel_steps = 0;
+	}
 	pthread_mutex_unlock(&input_lock);
 	return active;
 }
@@ -2354,11 +2359,17 @@ BOOL platform_forge_pointer(BOOL wanted, struct platform_ui_pointer *pointer)
 		scoreboard_pointer_stop();
 	forge_pointer_wanted = wanted;
 	active = wanted && scoreboard_pointer_active;
-	*pointer = scoreboard_pointer;
-	scoreboard_pointer.moved = FALSE;
-	scoreboard_pointer.left_clicks = 0;
-	scoreboard_pointer.right_clicks = 0;
-	scoreboard_pointer.wheel_steps = 0;
+	memset(pointer, 0, sizeof(*pointer));
+	/* (only a Forge menu's own: Forge polls each frame, in every game, and
+	taking the clicks here left the scoreboard's pointer none to pick with) */
+	if (active)
+	{
+		*pointer = scoreboard_pointer;
+		scoreboard_pointer.moved = FALSE;
+		scoreboard_pointer.left_clicks = 0;
+		scoreboard_pointer.right_clicks = 0;
+		scoreboard_pointer.wheel_steps = 0;
+	}
 	pthread_mutex_unlock(&input_lock);
 	return active;
 }

@@ -4,8 +4,9 @@ The universal weapon HUD (universal_hud.h): a Tag Injector weapon's
 ammunition, battery and heat as words at the top left of the player's view,
 where the base game's weapon HUD has them, instead of its own HUD's meters,
 numbers, overlays and backgrounds. hud_weapon.c draws it in their place for a
-weapon whose profile's "hud" setting is UNIVERSAL (the default, "" or
-"universal": tag_injector_weapon_hud_mode); its crosshairs stay its own.
+weapon whose profile's "hud" setting is UNIVERSAL (the default:
+"universal", or unset on a weapon whose HUD the Tag Editor never moved:
+tag_injector_weapon_hud_setting); its crosshairs stay its own.
 
 	32 / 288          the magazine's rounds loaded, and those left to load
 	RELOAD            loaded at a quarter or less; RELOADING, NO AMMO

@@ -1369,6 +1369,12 @@ static void object_damage_body(
 	real maximum_body_vitality;
 	real inverse_maximum_body_vitality;
 	real actual_damage;
+	/* port: skull: Swarm, a pistol's shots a tenth as hurtful to a hunter,
+	and none of them a headshot kill (port/linux/game/skulls.c) */
+	boolean swarm_pistol = skulls_swarm_pistol_hit(object->definition_index, damage->definition_index);
+
+	if (swarm_pistol)
+		damage_amount *= 0.1f;
 
 	if (TEST_FLAG(damage_resistance->flags, _damage_resistance_only_hurt_while_occupied_bit) &&
 		object->object.type == _object_type_vehicle &&
@@ -1424,7 +1430,7 @@ static void object_damage_body(
 	{
 		/* port: skull: Leadhead, no headshots (port/linux/game/skulls_custom.c) */
 		if (damage_amount > 0.f && TEST_FLAG(damage_material->flags, _damage_material_head_bit) &&
-			!skull_active(_skull_leadhead))
+			!skull_active(_skull_leadhead) && !swarm_pistol)
 		{
 			/* port: SWAT's headshots, a shot of any weapon's (game_modes.c);
 			none on a Floodfection zombie, which has no shield to lose first

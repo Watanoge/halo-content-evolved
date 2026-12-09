@@ -546,6 +546,8 @@ int port_tag_profiles_tag_enabled(long profile, long tag);
 int port_tag_profiles_tag_set_enabled(long profile, long tag, int enabled);
 int port_tag_profiles_tag_set_option(long profile, long tag, char const *key, char const *value);
 char const *port_tag_profiles_tag_option(long profile, long tag, char const *key);
+long port_tag_profiles_tag_edit_count(long profile, long tag);
+char const *port_tag_profiles_tag_edit_key(long profile, long tag, long edit);
 unsigned long port_tag_profiles_tag_size(long profile, long tag);
 unsigned long port_tag_profiles_tag_signature(long profile, long tag);
 extern boolean tag_index_is_group(long tag_index, long group_tag);
@@ -1341,6 +1343,33 @@ static long bundle_entry(
 	return entry != NONE ? entry : port_tag_profiles_tag_find(bundle->profile, group_tag, name);
 }
 
+/* a weapon's "hud" setting as it is played: its own when set ("universal",
+"own", "auto" or a stock HUD's); unset, OWN for a tag whose HUD's parts the
+Tag Editor moved (its "hud." edits: someone fixed that HUD), else UNIVERSAL,
+the default */
+char const *tag_injector_weapon_hud_setting(
+	long profile,
+	long tag)
+{
+	char const *setting = tag == NONE ? "" : port_tag_profiles_tag_option(profile, tag, "hud");
+	long count;
+	long edit;
+
+	if (setting && setting[0])
+		return setting;
+	if (tag == NONE)
+		return "universal";
+	count = port_tag_profiles_tag_edit_count(profile, tag);
+	for (edit = 0; edit < count; edit++)
+	{
+		char const *key = port_tag_profiles_tag_edit_key(profile, tag, edit);
+
+		if (key && !strncmp(key, "hud.", 4))
+			return "own";
+	}
+	return "universal";
+}
+
 /* the stock HUD a "hud" setting chooses for a weapon of that path, or NONE
 for none: UNIVERSAL ("" or "universal": its own crosshairs, the rest drawn as
 words, universal_hud.c) and OWN ("own") draw its own. AUTO's is by the words
@@ -1389,7 +1418,7 @@ static short weapon_stock_hud(
 {
 	long profile = bundle->profile;
 	long weapon_tag = bundle_entry(bundle, bundle_index);
-	char const *setting = weapon_tag == NONE ? "" : port_tag_profiles_tag_option(profile, weapon_tag, "hud");
+	char const *setting = tag_injector_weapon_hud_setting(profile, weapon_tag);
 
 	return weapon_stock_hud_choose(setting, bundle_tag_name(&bundle->loaded, bundle_index),
 		(struct weapon_definition const *)bundle_tag_root(&bundle->loaded, bundle_index));
@@ -1404,12 +1433,12 @@ static short weapon_universal_stock_hud(
 	long bundle_index)
 {
 	long weapon_tag = bundle_entry(bundle, bundle_index);
-	char const *setting = weapon_tag == NONE ? "own" : port_tag_profiles_tag_option(bundle->profile, weapon_tag, "hud");
+	char const *setting = weapon_tag == NONE ? "own" : tag_injector_weapon_hud_setting(bundle->profile, weapon_tag);
 	struct weapon_definition const *weapon =
 		(struct weapon_definition const *)bundle_tag_root(&bundle->loaded, bundle_index);
 
 	if (weapon_tag == NONE || port_tag_profiles_tag_is_stock(bundle->profile, weapon_tag) ||
-		(setting[0] && strcmp(setting, "universal")))
+		strcmp(setting, "universal"))
 	{
 		return NONE;
 	}
@@ -5072,6 +5101,10 @@ char const *tag_injector_tag_setting(
 	long tag,
 	char const *key)
 {
+	/* (a weapon's HUD as it is played: unset is UNIVERSAL, or OWN when its
+	HUD was moved) */
+	if (key && !strcmp(key, "hud") && port_tag_profiles_tag_group(profile, tag) == 'weap')
+		return tag_injector_weapon_hud_setting(profile, tag);
 	return port_tag_profiles_tag_option(profile, tag, key);
 }
 
@@ -5238,10 +5271,10 @@ short tag_injector_weapon_hud_mode(
 			return weapon_hud_modes[index].mode;
 	}
 	tag = weapon_profile_tag(datum, &profile);
-	setting = tag == NONE ? "" : port_tag_profiles_tag_option(profile, tag, "hud");
+	setting = tag_injector_weapon_hud_setting(profile, tag);
 	if (tag == NONE || port_tag_profiles_tag_is_stock(profile, tag))
 		mode = _tag_injector_hud_level;
-	else if (!setting[0] || !strcmp(setting, "universal"))
+	else if (!strcmp(setting, "universal"))
 		mode = _tag_injector_hud_universal;
 	else if (!strcmp(setting, "own"))
 		mode = _tag_injector_hud_own;
@@ -5269,7 +5302,7 @@ boolean tag_injector_weapon_hud_apply(
 	if (!weapon || tag == NONE || original == NONE)
 		return TRUE;
 	reference = &weapon->weapon.interface_definition.hud_interface;
-	hud = weapon_stock_hud_choose(port_tag_profiles_tag_option(profile, tag, "hud"), tag_get_name(datum), weapon);
+	hud = weapon_stock_hud_choose(tag_injector_weapon_hud_setting(profile, tag), tag_get_name(datum), weapon);
 	if (hud != NONE)
 		hud_datum = tag_loaded(WEAPON_HUD_INTERFACE_GROUP_TAG, stock_huds[hud].tag);
 	/* (a stock HUD the level has not got: its own till the level loads

@@ -2935,6 +2935,27 @@ void randomizer_tags_loaded(char const *scenario_name)
 		tag_campaign_level_loaded(custom_profile, custom_roots, custom_root_tags, custom_root_count);
 		build_protected();
 		loaded = tag_campaign_level_playing();
+		/* (its PLAYER LOADOUT, given as the randomizer's: randomizer_player_loadout) */
+		{
+			short pool_count = 0;
+			short mode = tag_campaign_player_loadout(loadout_set, loadout_choice.definitions, WEAPON_MAX, &pool_count);
+
+			loadout_choice.count = pool_count;
+			if (mode == TAG_CAMPAIGN_LOADOUT_SET)
+			{
+				current.loadout = LOADOUT_SET;
+				loadout_ready = loadout_set[0] != NONE || loadout_set[1] != NONE;
+			}
+			else if (mode == TAG_CAMPAIGN_LOADOUT_RANDOM)
+			{
+				current.loadout = LOADOUT_RANDOM;
+				pool_sort(loadout_choice.definitions, loadout_choice.count);
+				loadout_ready = loadout_choice.count > 0;
+			}
+			if (loadout_ready)
+				error(_error_silent, "tag campaign: the player's loadout is the profile's (%s)",
+					mode == TAG_CAMPAIGN_LOADOUT_SET ? "set" : "random");
+		}
 	}
 	if (randomize)
 	{

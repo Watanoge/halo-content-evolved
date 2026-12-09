@@ -1572,7 +1572,9 @@ static void weapon_magazine_finish_reload(
 		rounds_loaded = magazine_definition->rounds_loaded_maximum;
 
 	/* port: MCC clients mirror the host's reserve ammunition rule. */
-	if (!(cheat.infinite_ammo || mcc_campaign_unlimited_ammo()) && TEST_FLAG(weapon->item.flags, 1))
+	/* port: skull: Bandanna, the player's reserve never spent (skulls.c) */
+	if (!(cheat.infinite_ammo || mcc_campaign_unlimited_ammo()) && TEST_FLAG(weapon->item.flags, 1) &&
+		!skull_active(_skull_bandanna))
 		magazine->rounds_total = magazine->rounds_total-rounds_loaded+magazine->rounds_loaded;
 
 	magazine->rounds_loaded = rounds_loaded;
@@ -2730,11 +2732,20 @@ static void weapon_trigger_fire(
 				!(TEST_FLAG(weapon_definition->weapon.flags, _weapon_cannot_fire_at_maximum_age_bit) && weapon->weapon.age>=1.0f) &&
 				(magazine->rounds_loaded>=trigger_definition->minimum_rounds_loaded_per_shot || !TEST_FLAG(trigger->flags, _weapon_trigger_released_since_last_shot_bit)))
 			{
-				/* port: skull: Bandanna's player weapons fire without rounds,
-				Recession's take twice the rounds (port/linux/game/skulls.c) */
+				/* port: skull: Bandanna's player weapons never run out of
+				reserve rounds (still fired from the magazine and reloaded:
+				weapon_magazine_reload_finish), Recession's take twice the
+				rounds (port/linux/game/skulls.c) */
+				if (skull_active(_skull_bandanna) && TEST_FLAG(weapon->item.flags, _item_belongs_to_player_bit))
+				{
+					short reserve = magazine_definition->rounds_total_maximum > magazine_definition->rounds_reloaded ?
+						magazine_definition->rounds_total_maximum : magazine_definition->rounds_reloaded;
+
+					if (magazine->rounds_total < reserve)
+						magazine->rounds_total = reserve;
+				}
 				/* port: keep MCC predicted ammunition consistent with the host. */
 				if (!(cheat.bottomless_clip || mcc_script_effect_enabled(MCC_EFFECT_BOTTOMLESS_CLIP)) &&
-					!(skull_active(_skull_bandanna) && TEST_FLAG(weapon->item.flags, _item_belongs_to_player_bit)) &&
 					(magazine->rounds_loaded-= trigger_definition->rounds_per_shot*
 						(skull_active(_skull_recession) && TEST_FLAG(weapon->item.flags, _item_belongs_to_player_bit) ? 2 : 1))<=0)
 				{
@@ -2884,10 +2895,9 @@ static void weapon_trigger_fire(
 			trigger->illumination= 1.0f;
 		}
 
-		/* port: skull: Bandanna's player weapons do not heat */
-		/* port: MCC's replicated bottomless clip leaves heat unchanged too. */
-		if (!(cheat.bottomless_clip || mcc_script_effect_enabled(MCC_EFFECT_BOTTOMLESS_CLIP)) &&
-			!(skull_active(_skull_bandanna) && TEST_FLAG(weapon->item.flags, _item_belongs_to_player_bit)))
+		/* port: MCC's replicated bottomless clip leaves heat unchanged too.
+		(Bandanna's weapons heat as ever: its ammo is infinite, not its clip) */
+		if (!(cheat.bottomless_clip || mcc_script_effect_enabled(MCC_EFFECT_BOTTOMLESS_CLIP)))
 		{
 			weapon->weapon.heat+= trigger_definition->heat_generated_per_round;
 		}

@@ -9,6 +9,7 @@ static int global_d3d_device = 1, headless, server, bar, begins, ends, frames;
 static float shown;
 static DWORD GetTickCount(void) { return now; }
 static int config_server_mode_enabled(void) { return server; }
+static int halo_server_hosting(void) { return 0; }
 static int config_boolean(const char *name) { return !strcmp(name,"debug.null_renderer") && headless; }
 static int progress_bar_is_active(void) { return bar; }
 static void progress_bar_eachframe(void) {}

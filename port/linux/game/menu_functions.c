@@ -8394,14 +8394,25 @@ enum
 	NUMBER_OF_TAGS_PUBLISH_ROWS
 };
 
-/* the rows of a profile being made again from its maps */
+/* the rows of a profile being made again from its maps, or downloaded as
+its owner uploaded it (GET IT FROM: its files, when they are whole and of
+its revision, tag_rebuild_files_ready; else its maps) */
 enum
 {
 	_tags_rebuild_status,
+	_tags_rebuild_source,
 	_tags_rebuild_keep,
 	_tags_rebuild_go,
 	NUMBER_OF_TAGS_REBUILD_ROWS
 };
+
+/* GET IT FROM's choice: its uploaded files when they are ready (the default) */
+static boolean tags_rebuild_files_wanted = TRUE;
+
+static boolean tags_rebuild_from_files(void)
+{
+	return tags_rebuild_files_wanted && tag_rebuild_files_ready();
+}
 
 enum
 {
@@ -8473,6 +8484,11 @@ enum
 	_tags_campaign_enemies,
 	/* (PLAYER BIPED: the player's biped, hands and movement, tags_player_*) */
 	_tags_campaign_player,
+	/* (PLAYER LOADOUT: the level's, RANDOM or SET; SET's two weapons, last,
+	shown with SET alone: tags_campaign_row_total) */
+	_tags_campaign_loadout,
+	_tags_campaign_primary,
+	_tags_campaign_secondary,
 	NUMBER_OF_TAGS_CAMPAIGN_ROWS
 };
 
@@ -8536,7 +8552,7 @@ static struct tags_choice const tags_weapon_classes[] =
 /* (the stock ones' values are tag_injector.c's stock HUDs') */
 static struct tags_choice const tags_weapon_huds[] =
 {
-	{ "", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
+	{ "universal", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
 	{ "pistol", "PISTOL" },
 	{ "sniper_rifle", "SNIPER RIFLE" }, { "rocket_launcher", "ROCKET LAUNCHER" }, { "shotgun", "SHOTGUN" },
 	{ "flamethrower", "FLAMETHROWER" }, { "plasma_rifle", "PLASMA RIFLE" }, { "plasma_pistol", "PLASMA PISTOL" },
@@ -9024,7 +9040,7 @@ static short tags_setting_value(short setting)
 	char const *key;
 	short count;
 	struct tags_choice const *choices = tags_setting_choices(setting, &key, &count);
-	char const *value = key ? port_tag_profiles_tag_option(tags_screen.profile, tags_screen.tag, key) : "";
+	char const *value = key ? tag_injector_tag_setting(tags_screen.profile, tags_screen.tag, key) : "";
 	short index;
 
 	for (index = 0; choices && index < count; index++)
@@ -9824,6 +9840,117 @@ static void tags_campaign_written(boolean written)
 }
 
 /* the campaign profile's TAG PROFILE, its value before or after */
+/* PLAYER LOADOUT's choices, and SET's weapons': NONE, the campaign's a
+player holds (stock:<key>, the level's when it has it), then the profile's
+weapons on (by their paths) */
+static struct tags_choice const tags_campaign_loadouts[] =
+	{ { "level", "LEVEL'S" }, { "random", "RANDOM" }, { "set", "SET" } };
+
+static short tags_campaign_loadout_mode(void)
+{
+	char const *value = port_tag_campaign_profiles_option(tags_screen.campaign_profile, "loadout");
+	short index;
+
+	for (index = 0; index < (short)NUMBEROF(tags_campaign_loadouts); index++)
+	{
+		if (!strcmp(tags_campaign_loadouts[index].value, value))
+			return index;
+	}
+	return 0;
+}
+
+static short tags_campaign_row_total(void)
+{
+	return tags_campaign_loadout_mode() == 2 ? NUMBER_OF_TAGS_CAMPAIGN_ROWS : _tags_campaign_loadout + 1;
+}
+
+/* (the fuel rod and the energy sword are the AI's alone) */
+static boolean tags_campaign_player_stock(short weapon)
+{
+	char const *key = tag_campaign_weapon_key(weapon);
+
+	return strcmp(key, "fuel_rod") && strcmp(key, "energy_sword");
+}
+
+static long tags_campaign_set_count(void)
+{
+	return 1 + TAG_CAMPAIGN_STOCK_WEAPONS + tags_campaign_tag_count('weap');
+}
+
+static boolean tags_campaign_set_choice(long choice, char *value, size_t value_size, char *shown, size_t shown_size)
+{
+	value[0] = 0;
+	snprintf(shown, shown_size, "NONE");
+	if (choice >= 1 && choice <= TAG_CAMPAIGN_STOCK_WEAPONS)
+	{
+		if (!tags_campaign_player_stock((short)(choice - 1)))
+			return FALSE;
+		snprintf(value, value_size, "stock:%s", tag_campaign_weapon_key((short)(choice - 1)));
+		snprintf(shown, shown_size, "LEVEL'S %s", tag_campaign_weapon_name((short)(choice - 1)));
+	}
+	else if (choice > TAG_CAMPAIGN_STOCK_WEAPONS)
+	{
+		long tag = tags_campaign_tag('weap', choice - 1 - TAG_CAMPAIGN_STOCK_WEAPONS);
+		char name[256];
+
+		if (tag == NONE)
+			return FALSE;
+		tag_injector_tag_key(tags_campaign_base(), tag, value, (long)value_size);
+		tag_injector_tag_display_name(tags_campaign_base(), tag, name, sizeof(name));
+		upper_copy(shown, shown_size, name);
+	}
+	return TRUE;
+}
+
+static long tags_campaign_set_value(char const *key)
+{
+	char const *value = port_tag_campaign_profiles_option(tags_screen.campaign_profile, key);
+	long count = tags_campaign_set_count();
+	long choice;
+
+	for (choice = 1; value[0] && choice < count; choice++)
+	{
+		char option[320];
+		char shown[ROW_TEXT_LENGTH];
+
+		if (tags_campaign_set_choice(choice, option, sizeof(option), shown, sizeof(shown)) &&
+			!csstrcasecmp(option, value))
+			return choice;
+	}
+	return 0;
+}
+
+/* a PLAYER LOADOUT row's value before or after */
+static void tags_campaign_loadout_step(short place, short step)
+{
+	if (place == _tags_campaign_loadout)
+	{
+		short count = (short)NUMBEROF(tags_campaign_loadouts);
+
+		tags_campaign_written(port_tag_campaign_profiles_set_option(tags_screen.campaign_profile, "loadout",
+			tags_campaign_loadouts[(tags_campaign_loadout_mode() + step + count) % count].value));
+	}
+	else
+	{
+		char const *key = place == _tags_campaign_primary ? "primary" : "secondary";
+		long count = tags_campaign_set_count();
+		long choice = tags_campaign_set_value(key);
+		char value[320];
+		char shown[ROW_TEXT_LENGTH];
+		long tries;
+
+		/* (past the AI's weapons) */
+		for (tries = 0; tries < count; tries++)
+		{
+			choice = (choice + step + count) % count;
+			if (tags_campaign_set_choice(choice, value, sizeof(value), shown, sizeof(shown)))
+				break;
+		}
+		tags_campaign_written(port_tag_campaign_profiles_set_option(tags_screen.campaign_profile, key, value));
+	}
+	ui_play_audio_feedback_sound(SOUND_CURSOR);
+}
+
 static void tags_campaign_profile_step(short step)
 {
 	long profiles = port_tag_profiles_count();
@@ -10051,7 +10178,7 @@ static short tags_count(void)
 	case _tags_list_campaign_profiles:
 		return tags_rules_listed_count(TRUE);
 	case _tags_list_campaign_profile:
-		return NUMBER_OF_TAGS_CAMPAIGN_ROWS;
+		return tags_campaign_row_total();
 	case _tags_list_campaign_weapons:
 	case _tags_list_campaign_enemies:
 		return tags_campaign_row_count();
@@ -10331,10 +10458,26 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 				tag_rebuild_state() == _tag_rebuild_planned ? "READY" : "WORKING");
 			tag_rebuild_status(state, (short)state_size);
 		}
+		else if (place == _tags_rebuild_source)
+		{
+			long files_revision = 0;
+			short offer = tag_rebuild_files_offer(&files_revision, NULL);
+
+			snprintf(name, name_size, "GET IT FROM");
+			if (offer == _tag_rebuild_files_offer_ready)
+				snprintf(state, state_size, "%s", tags_rebuild_files_wanted ? "ITS UPLOADED FILES" : "ITS MAPS");
+			else if (offer == _tag_rebuild_files_offer_outdated)
+				snprintf(state, state_size, "ITS MAPS (FILES OF REV %ld)", files_revision);
+			else if (offer == _tag_rebuild_files_offer_incomplete)
+				snprintf(state, state_size, "ITS MAPS (FILES UNFINISHED)");
+			else
+				snprintf(state, state_size, "ITS MAPS");
+		}
 		else if (place == _tags_rebuild_keep)
 		{
 			snprintf(name, name_size, "DOWNLOADED MAPS");
-			snprintf(state, state_size, "%s", tag_rebuild_keep_maps() ? "KEEP" : "DELETE AFTER");
+			snprintf(state, state_size, "%s", tags_rebuild_from_files() ? "NONE NEEDED" :
+				tag_rebuild_keep_maps() ? "KEEP" : "DELETE AFTER");
 		}
 		else
 			snprintf(name, name_size, "%s", tag_rebuild_state() == _tag_rebuild_planned ? "START" :
@@ -10455,7 +10598,8 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 			break;
 		}
 		case _tags_publish_rebuild:
-			snprintf(name, name_size, "REBUILD FROM MAPS");
+			snprintf(name, name_size, "%s", port_tag_profiles_update_revision(tags_screen.profile) ? "UPDATE" :
+				"DOWNLOAD AGAIN");
 			if (port_tag_profiles_update_revision(tags_screen.profile))
 				snprintf(state, state_size, "UPDATE TO REV %ld", port_tag_profiles_update_revision(tags_screen.profile));
 			break;
@@ -10707,6 +10851,20 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 			snprintf(name, name_size, "%s", enemies ? "ENEMIES" : "WEAPONS");
 			snprintf(state, state_size, "%s, %s", !strcmp(rotation, "only") ? "ONLY" : "ADD",
 				!strcmp(replace, "manual") ? "MANUAL" : "RANDOM");
+			break;
+		}
+		case _tags_campaign_loadout:
+			snprintf(name, name_size, "PLAYER LOADOUT");
+			snprintf(state, state_size, "%s", tags_campaign_loadouts[tags_campaign_loadout_mode()].shown);
+			break;
+		case _tags_campaign_primary:
+		case _tags_campaign_secondary:
+		{
+			char value[320];
+
+			snprintf(name, name_size, "  %s", place == _tags_campaign_primary ? "PRIMARY" : "SECONDARY");
+			tags_campaign_set_choice(tags_campaign_set_value(place == _tags_campaign_primary ? "primary" : "secondary"),
+				value, sizeof(value), state, state_size);
 			break;
 		}
 		default:
@@ -10963,8 +11121,14 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 		break;
 	case _tags_list_rebuild:
 	{
-		snprintf(title, title_size, "Rebuild From Maps");
-		tag_rebuild_details(text, (short)MIN(text_size, 0x7FFF));
+		snprintf(title, title_size, "%s", tags_rebuild_from_files() ? "Download Its Files" : "Rebuild From Maps");
+		if (place == _tags_rebuild_source)
+			snprintf(text, text_size, "%s", tag_rebuild_files_ready() ? "Its owner uploaded its files of its newest "
+				"revision: they can be downloaded as they are, no maps needed, or it can be made again from its maps."
+				"\n \nA chooses." : "Its owner has no uploaded files of its newest revision: it is made again from its "
+				"maps.");
+		else
+			tag_rebuild_details(text, (short)MIN(text_size, 0x7FFF));
 		break;
 	}
 	case _tags_list_profiles:
@@ -11122,10 +11286,10 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 			break;
 		}
 		case _tags_publish_rebuild:
-			snprintf(text, text_size, "Makes this profile again from its owner's published instructions: each tag "
-				"taken out of its map (downloaded from the map archive when it is not here), checked against the "
-				"owner's, with their settings and edits. Its newest revision, so this is how it is updated outside "
-				"a network game.\n \nA shows its maps first.");
+			snprintf(text, text_size, "Gets this profile's newest revision, as its owner published it: their "
+				"uploaded files, downloaded as they are, when they sent them for that revision; else made again from "
+				"its owner's instructions, each tag taken out of its map (downloaded from the map archive when it is "
+				"not here). This is how it is updated outside a network game.\n \nA shows how first.");
 			break;
 		default:
 			text[0] = 0;
@@ -11457,6 +11621,17 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 		case _tags_campaign_player:
 			snprintf(text, text_size, "What the player (every player of a co-op game) spawns as: the biped, its "
 				"first-person hands and its movement.\n \nA opens them.");
+			break;
+		case _tags_campaign_loadout:
+			snprintf(text, text_size, "The weapons the player starts the level with (and spawns with again in "
+				"co-op): the level's own, two of the profile's weapons at random, or SET's two.\n \nA, left and "
+				"right choose another.");
+			break;
+		case _tags_campaign_primary:
+		case _tags_campaign_secondary:
+			snprintf(text, text_size, "SET's %s weapon: one of the campaign's (when the level has it) or of the "
+				"profile's.\n \nA, left and right choose another.", place == _tags_campaign_primary ? "first" :
+				"second");
 			break;
 		default:
 			snprintf(text, text_size, "How the level's enemies are swapped for the profile's AI, and the weapons "
@@ -11971,13 +12146,26 @@ static boolean tags_choose(struct widget_instance *widget)
 		break;
 	}
 	case _tags_list_rebuild:
-		if (place == _tags_rebuild_keep)
+		if (place == _tags_rebuild_source)
+		{
+			if (tag_rebuild_files_ready())
+			{
+				tags_rebuild_files_wanted = !tags_rebuild_files_wanted;
+				ui_play_audio_feedback_sound(SOUND_CURSOR);
+			}
+			else
+				ui_play_audio_feedback_sound(SOUND_ERROR);
+		}
+		else if (place == _tags_rebuild_keep)
 		{
 			tag_rebuild_keep_maps_toggle();
 			ui_play_audio_feedback_sound(SOUND_CURSOR);
 		}
 		else if (place == _tags_rebuild_go && tag_rebuild_state() == _tag_rebuild_planned)
+		{
+			tag_rebuild_use_files_set(tags_rebuild_from_files());
 			ui_play_audio_feedback_sound(tag_rebuild_confirm() ? SOUND_FORWARD : SOUND_ERROR);
+		}
 		else if (place == _tags_rebuild_go && tag_rebuild_state() == _tag_rebuild_done && tag_rebuild_made() != NONE)
 		{
 			tags_profile_choose(tag_rebuild_made());
@@ -12371,6 +12559,10 @@ static boolean tags_choose(struct widget_instance *widget)
 			ui_play_audio_feedback_sound(SOUND_FORWARD);
 			tags_list_open(list, _tags_list_campaign_player, 0);
 		}
+		else if (place >= _tags_campaign_loadout)
+		{
+			tags_campaign_loadout_step(place, 1);
+		}
 		else
 		{
 			tags_screen.campaign_enemies = place == _tags_campaign_enemies;
@@ -12562,6 +12754,8 @@ static boolean tags_step(struct widget_instance *widget, short step)
 	case _tags_list_rebuild:
 		if (place == _tags_rebuild_keep)
 			tag_rebuild_keep_maps_toggle();
+		else if (place == _tags_rebuild_source && tag_rebuild_files_ready())
+			tags_rebuild_files_wanted = !tags_rebuild_files_wanted;
 		return TRUE;
 	case _tags_list_publish:
 		(void)step;
@@ -12594,6 +12788,8 @@ static boolean tags_step(struct widget_instance *widget, short step)
 	case _tags_list_campaign_profile:
 		if (place == _tags_campaign_profile)
 			tags_campaign_profile_step(step);
+		else if (place >= _tags_campaign_loadout)
+			tags_campaign_loadout_step(place, step);
 		return TRUE;
 	case _tags_list_mp_player:
 		if (tags_mp_player_row(place) == NONE)

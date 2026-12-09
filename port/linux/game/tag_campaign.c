@@ -194,6 +194,10 @@ static struct
 	struct choices weapon_manual[TAG_CAMPAIGN_STOCK_WEAPONS];
 	struct choices enemy_manual[TAG_CAMPAIGN_STOCK_ENEMIES][TAG_CAMPAIGN_RANKS];
 	struct choices loadouts[TAG_CAMPAIGN_STOCK_ENEMIES][TAG_CAMPAIGN_RANKS];
+	/* PLAYER LOADOUT: the level's starting weapons, RANDOM's (two of the
+	profile's weapons), or SET's two (NONE: none) */
+	short player_loadout;
+	long player_weapons[2];
 } tag_campaign_level;
 
 /* ---------- private code */
@@ -646,11 +650,49 @@ void tag_campaign_level_loaded(
 					roots, root_tags, count, 'weap', FALSE);
 		}
 	}
+	/* PLAYER LOADOUT ("loadout": level, random or set; SET's "primary" and
+	"secondary": the campaign's, stock:<key>, or the profile's by its path) */
+	{
+		static char const *const loadouts[] = { "level", "random", "set" };
+
+		tag_campaign_level.player_loadout = choice_of(port_tag_campaign_profiles_option(campaign_profile, "loadout"),
+			loadouts, NUMBEROF(loadouts));
+		for (entry = 0; entry < 2; entry++)
+		{
+			char const *value = port_tag_campaign_profiles_option(campaign_profile, entry ? "secondary" : "primary");
+			long weapon = value[0] ? choice_tag(value, profile, roots, root_tags, count, 'weap') : NONE;
+
+			tag_campaign_level.player_weapons[entry] = weapon == CHOICE_ORIGINAL ? NONE : weapon;
+			if (value[0] && tag_campaign_level.player_weapons[entry] == NONE)
+				error(_error_silent, "tag campaign: the loadout's %s (%s) is not in the level",
+					entry ? "secondary" : "primary", value);
+		}
+		error(_error_silent, "tag campaign: player loadout %s", loadouts[tag_campaign_level.player_loadout]);
+	}
 	error(_error_silent, "tag campaign: %s plays %s: %d weapons (rotation %s, replace %s), %d AI (rotation %s, "
 		"replace %s)", port_tag_campaign_profiles_name(campaign_profile), port_tag_profiles_name(profile),
 		tag_campaign_level.weapon_count, rotations[tag_campaign_level.weapon_rotation],
 		replaces[tag_campaign_level.weapon_replace], tag_campaign_level.ai_count,
 		rotations[tag_campaign_level.enemy_rotation], replaces[tag_campaign_level.enemy_replace]);
+}
+
+short tag_campaign_player_loadout(
+	long *weapons,
+	long *pool,
+	short pool_size,
+	short *pool_count)
+{
+	short index;
+
+	weapons[0] = weapons[1] = NONE;
+	*pool_count = 0;
+	if (!tag_campaign_level.active)
+		return TAG_CAMPAIGN_LOADOUT_LEVEL;
+	weapons[0] = tag_campaign_level.player_weapons[0];
+	weapons[1] = tag_campaign_level.player_weapons[1];
+	for (index = 0; index < tag_campaign_level.weapon_count && *pool_count < pool_size; index++)
+		pool[(*pool_count)++] = tag_campaign_level.weapons[index];
+	return tag_campaign_level.player_loadout;
 }
 
 void tag_campaign_level_unloaded(

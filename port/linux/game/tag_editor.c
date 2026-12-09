@@ -610,7 +610,7 @@ static struct option_choice const pickup_choices[] = { { "", "ICON" }, { "text",
 /* (the Tag Injector's "hud" setting's: tag_injector.c's stock_huds) */
 static struct option_choice const hud_choices[] =
 {
-	{ "", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
+	{ "universal", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
 	{ "pistol", "PISTOL" }, { "sniper_rifle", "SNIPER RIFLE" }, { "rocket_launcher", "ROCKET LAUNCHER" },
 	{ "shotgun", "SHOTGUN" }, { "flamethrower", "FLAMETHROWER" }, { "plasma_rifle", "PLASMA RIFLE" },
 	{ "plasma_pistol", "PLASMA PISTOL" }, { "needler", "NEEDLER" },
