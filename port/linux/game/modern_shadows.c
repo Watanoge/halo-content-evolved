@@ -143,16 +143,56 @@ outcome, and the world draws that received), so a player's "nothing changes" can
 static struct
 {
 	unsigned long frames, selected, refused, viewmodel, world, objects, unfinished, drawn, receivers, cancelled;
+	float radius_total, radius_most;
 } shadow_report;
+
+/* object_lights.c's light datum, as far as the report reads it */
+struct shadow_report_light
+{
+	short identifier;
+	word flags;
+	long definition_index;
+};
+extern struct data_array *light_data;
+
+static void shadow_report_lights(void)
+{
+	int i;
+
+	for (i = 0; i < MODERN_SHADOW_LIGHTS; i++)
+	{
+		long index = selections[i].rasterizer;
+		struct rasterizer_light_submit_parameters const *light;
+		char const *name = "?";
+
+		if (index == NONE)
+			continue;
+		light = &rasterizer_lights.lights[index];
+		if (light_data && selections[i].identity != NONE)
+		{
+			struct shadow_report_light const *datum = datum_try_and_get(light_data, selections[i].identity);
+
+			if (datum && datum->definition_index != NONE)
+				name = tag_get_name(datum->definition_index);
+		}
+		error(_error_silent, "modern shadows:   slot %d: %s, %.2f from the camera, radius %.2f, colour %.2f %.2f %.2f, "
+			"%s, owner %08lx", i, name, sqrtf(distance_squared3d(&render.camera.position, &light->position)),
+			light->radius, light->color.red, light->color.green, light->color.blue,
+			(active & (1 << i)) ? "drawn" : "not drawn", (unsigned long)selections[i].unshadowed_owner);
+	}
+}
 
 static void shadow_report_frame(void)
 {
 	if (++shadow_report.frames < SHADOW_REPORT_FRAMES)
 		return;
+	shadow_report_lights();
 	error(_error_silent, "modern shadows: %lu views: %lu lights chosen, %lu drawn; failed: %lu refused, %lu viewmodel, "
-		"%lu world, %lu objects, %lu unfinished; %lu world draws received%s", shadow_report.frames,
+		"%lu world, %lu objects, %lu unfinished; %lu world draws received; light radius %.2f average, %.2f most%s",
+		shadow_report.frames,
 		shadow_report.selected, shadow_report.drawn, shadow_report.refused, shadow_report.viewmodel, shadow_report.world,
 		shadow_report.objects, shadow_report.unfinished, shadow_report.receivers,
+		shadow_report.selected ? shadow_report.radius_total / shadow_report.selected : 0.f, shadow_report.radius_most,
 		receiver_failed ? " (receivers cancelled: a shader failed)" : "");
 	memset(&shadow_report, 0, sizeof(shadow_report));
 }
@@ -164,9 +204,9 @@ void modern_shadows_map_loaded(int gameplay)
 	if (!(modern_shadows_renderer_available() & MODERN_SHADOWS_LIGHTS)) map_mode = 0;
 	prepare_pending = map_mode != 0;
 	if (gameplay)
-		error(_error_silent, "modern shadows: \"%s\" for this map, the renderer draws %s (flags %d), per-pixel lighting %s",
+		error(_error_silent, "modern shadows: \"%s\" for this map, the renderer draws %s (flags %d)%s",
 			value, map_mode ? "them" : "none", modern_shadows_renderer_available(),
-			config_boolean("display.per_pixel_lighting") ? "on" : "off (models receive no point-light shadows on Vulkan)");
+			config_boolean("debug.modern_shadows_debug") ? ", receivers drawn as debug colours" : "");
 	memset(&shadow_report, 0, sizeof(shadow_report));
 	if (!gameplay) modern_shadows_reset();
 }
@@ -1084,8 +1124,7 @@ void modern_shadows_prepare(int primary)
 		cached_bsp = bsp;
 	}
 	if (!bsp) return;
-	shadow_report_frame();
-	if (receiver_failed) return;
+	if (receiver_failed) { shadow_report_frame(); return; }
 	check_static_breakables(bsp);
 	extern boolean render_shadows;
 	if (render_shadows) sun_prepare();
@@ -1122,6 +1161,8 @@ void modern_shadows_prepare(int primary)
 		/* Diffuse and specular share the map, including the larger extent. */
 		radius = light->radius * MAX(1.f, plasma_occlusion_specular_scale(index));
 		shadow_report.selected++;
+		shadow_report.radius_total += radius;
+		if (radius > shadow_report.radius_most) shadow_report.radius_most = radius;
 		if (!modern_shadow_begin(slot, (float const *)&light->position, radius, mode == 2, grenade.grounded))
 		{
 			shadow_report.refused++;
@@ -1142,6 +1183,7 @@ void modern_shadows_prepare(int primary)
 			active |= 1 << slot;
 		}
 	}
+	shadow_report_frame();
 }
 
 #else

@@ -3260,8 +3260,20 @@ static void plasma_variant_failed(struct vertex_shader_object *program)
 static uint64_t pixel_shader_hash(const struct nv2a_pixel_shader_key *key)
 {
 	uint32_t generator = VK_SHADER_GENERATOR_VERSION;
+	uint64_t hash = vk_hash_mix(vk_hash_mix(vk_hash_init(), &generator, sizeof(generator)), key, sizeof(*key));
 
-	return vk_hash_mix(vk_hash_mix(vk_hash_init(), &generator, sizeof(generator)), key, sizeof(*key));
+	/* (a receiver drawn for debug.modern_shadows_debug is a shader of its own, not the cached one) */
+	static int debug_shadows = -1;
+
+	if (debug_shadows < 0)
+		debug_shadows = config_boolean("debug.modern_shadows_debug") != 0;
+	if (key->modern_shadow && debug_shadows)
+	{
+		static const char debug[] = "modern shadows debug";
+
+		hash = vk_hash_mix(hash, debug, sizeof(debug));
+	}
+	return hash;
 }
 
 /* the shaders a draw needs, as d3d8_gl.c's prepare_draw chooses them, asked for from the host (and sent when the host lacks

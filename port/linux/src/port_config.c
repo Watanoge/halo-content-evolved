@@ -2445,6 +2445,11 @@ static const struct config_setting config_settings[] =
 		"A GLSL expression every pixel shader shows instead of its result." },
 	{ "debug.gpu_debug_texture0", _config_boolean, "false", "HALO_GPU_DEBUG_T0", _environment_set_is_true, _platform_all,
 		"Pixel shaders show their first texture." },
+	{ "debug.modern_shadows_debug", _config_boolean, "false", "HALO_MODERN_SHADOWS_DEBUG", _environment_set_is_true,
+		_platform_all,
+		"Vulkan and deko3d: Modern Dynamic Shadows' receivers drawn as their test sees them: red\n"
+		"shadowed, green lit by a shadowed light, blue outside its reach. Takes effect for\n"
+		"shaders made after it is set (the next start)." },
 	{ "debug.gpu_debug_flat", _config_boolean, "false", "HALO_GPU_DEBUG_FLAT", _environment_set_is_true, _platform_all,
 		"Pixel shaders show their vertex colour." },
 	{ "debug.screenshot_directory", _config_string, "\"\"", "HALO_SCREENSHOT_DIR", _environment_value, _platform_all,

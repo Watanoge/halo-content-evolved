@@ -713,8 +713,10 @@ char *nv2a_vk_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 		texture_stage(&text, key, stage);
 	/* Only this light's attenuation is shadowed, preserving baked light (nv2a_psh.c's) */
 	if (key->modern_shadow == 1 || key->modern_shadow == 2)
-		xgpu_text_append(&text, "\tt%d *= modern_world((xT%d.xyz-vec3(0.5))*modern_extent,t%d);\n",
-			key->modern_shadow, key->modern_shadow, key->modern_shadow);
+	{
+		xgpu_text_append(&text, "\tvec4 modern_attenuation = t%d;\n\tfloat modern_seen = modern_world((xT%d.xyz-vec3(0.5))*modern_extent,t%d);\n"
+			"\tt%d *= modern_seen;\n", key->modern_shadow, key->modern_shadow, key->modern_shadow, key->modern_shadow);
+	}
 
 	/* the fog register: rgb is the fog color, alpha the fog factor */
 	if (key->fog_enable)
@@ -823,6 +825,17 @@ char *nv2a_vk_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 		xgpu_text_append(&text, "\tresult = vec4(vec3(%s), 1.0);\n", config_string("debug.gpu_debug_expression"));
 	if (config_boolean("debug.gpu_debug_texture0"))
 		xgpu_text_append(&text, "\tresult = vec4(t0.rgb, 1.0);\n");
+	/* (debug.modern_shadows_debug: the receiver's test as colours; pixel_shader_hash keeps these apart) */
+	if (key->modern_shadow >= 1 && key->modern_shadow <= 3 && config_boolean("debug.modern_shadows_debug"))
+	{
+		if (key->modern_shadow == 3)
+			xgpu_text_append(&text, "\tfloat modern_seen = modern_model(0, xWorldPosition) * modern_model(1, xWorldPosition);\n"
+				"\tresult = vec4(mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), modern_seen), 1.0);\n");
+		else
+			xgpu_text_append(&text, "\tresult = vec4(length((xT%d.xyz-vec3(0.5))*modern_extent) >= modern_light.w || "
+				"!any(notEqual(modern_attenuation, vec4(0.0))) ? vec3(0.0, 0.0, 1.0) : "
+				"mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), modern_seen), 1.0);\n", key->modern_shadow);
+	}
 	if (config_boolean("debug.gpu_debug_flat"))
 		xgpu_text_append(&text, "\tresult = xD0.a > 0.0 ? vec4(xD0.rgb, 1.0) : vec4(1.0, 0.0, 1.0, 1.0);\n");
 	xgpu_text_append(&text, "\tfragment_color = clamp(result, 0.0, 1.0);\n}\n");
