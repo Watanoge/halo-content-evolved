@@ -1625,13 +1625,18 @@ void host_vk_services_start(void)
 
 		bindings[0].binding = VK_PLASMA_BINDING_TEXTURE0;
 		bindings[1].binding = VK_PLASMA_BINDING_TEXTURE1;
-		for (index = 0; index < 2; index++)
+		/* (and Modern Dynamic Shadows' cubes, read by a receiver's pixel shader: host_vk_shadow.c) */
+		bindings[2].binding = VK_PLASMA_BINDING_SHADOW0;
+		bindings[3].binding = VK_PLASMA_BINDING_SHADOW1;
+		for (index = 0; index < 4; index++)
 		{
 			bindings[index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			bindings[index].descriptorCount = 1;
-			bindings[index].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+			bindings[index].pImmutableSamplers = NULL;
+			bindings[index].stageFlags = index < 2 ? VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT :
+				VK_SHADER_STAGE_FRAGMENT_BIT;
 		}
-		set_info.bindingCount = 2;
+		set_info.bindingCount = 4;
 		if (!HOST_VK_CHECK(vkCreateDescriptorSetLayout(B.device, &set_info, NULL, &B.plasma_set_layout)))
 			return;
 		plasma_layouts[0] = B.draw_set_layout;

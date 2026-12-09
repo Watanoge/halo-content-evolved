@@ -29,7 +29,9 @@ from typing import Any, Dict, List, Optional
 
 from .guest_arch import ARM64_32, GuestArch
 from .linux_build import (EXPAT_DIR, EXPAT_SOURCES, GAME_FLAGS, KCP_DIR, LUA_DEFINES, LUA_DIR, LUA_SOURCES, MBEDTLS_DIR, MONOCYPHER_DIR, MONOCYPHER_SOURCES, NO_BUILTIN_WCS_FLAGS, TOML_DIR, ZLIB_DEFINES, ZLIB_DIR, ZLIB_SOURCES, quote_path)
-from .linux_build import (DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES, GAME_DATA_FILES, LINUX_PROFILE, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
+from .linux_build import (DYNAMIC_LIGHTING_FIELD_DEFINE, DYNAMIC_LIGHTING_GAME_SOURCES, DYNAMIC_LIGHTING_PLATFORM_SOURCES,
+                          DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES, MODERN_SHADOWS_GAME_SOURCES, MODERN_SHADOWS_GL_SOURCE,
+                          GAME_DATA_FILES, LINUX_PROFILE, MINIUPNPC_DEFINES, MINIUPNPC_DIR, MUSL_MATH_DIR, XDK_INCLUDE,
                           compile_launcher, configuration_defines, game_defines_and_includes, game_sources,
                           miniupnpc_sources, musl_math_sources, opus_cflags, opus_sources, pgo_mode, pgo_profile,
                           profile_use_flags, updater_defines, xdk_headers)
@@ -545,10 +547,21 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         if source.as_posix() in VARIADIC_PROTOTYPE_FILES:
             cflags += f" -include {PORT_DIR}/include/halo_android_variadic_prototypes.h"
         objects.append(guest_object(source, f"{cflags} {forge_source_flags(source)}"))
+    # (upstream's dynamic lighting: the Vulkan image's alone, its fields
+    # written straight to the renderer's images; the GL ES image links
+    # dynamic_lighting_disabled.c, below)
+    lighting_objects: List[Path] = []
+    # (the GL ES image's alone: Modern Dynamic Shadows' halves as OpenGL ES builds have them, which do nothing)
+    gles_objects: List[Path] = []
     for source in sorted(Path(config["game_sources"]).glob("*.c")):
-        # (upstream's dynamic lighting: neither image has it, both link
-        # dynamic_lighting_disabled.c, below)
+        if source.name in MODERN_SHADOWS_GAME_SOURCES:
+            gles_objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}", "gles"))
+            lighting_objects.append(guest_object(
+                source, f"{game_cflags} {DYNAMIC_LIGHTING_FIELD_DEFINE} {forge_source_flags(source)}"))
+            continue
         if source.name in DYNAMIC_LIGHTING_GAME_SOURCES:
+            lighting_objects.append(guest_object(
+                source, f"{game_cflags} {DYNAMIC_LIGHTING_FIELD_DEFINE} {forge_source_flags(source)}"))
             continue
         objects.append(guest_object(source, f"{game_cflags} {forge_source_flags(source)}"))
     # (Content Extended's Forge: tools/forge_build.py)
@@ -574,6 +587,11 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         if (source.name.startswith("posix_") and source.name != "posix_server.c") or source.name in guest_host_only:
             continue
         if source.name in DYNAMIC_LIGHTING_PLATFORM_SOURCES:
+            if source.name in DYNAMIC_LIGHTING_VULKAN_PLATFORM_SOURCES:
+                lighting_objects.append(guest_object(source, platform_cflags))
+            continue
+        if source.name == MODERN_SHADOWS_GL_SOURCE:
+            gles_objects.append(guest_object(source, platform_cflags))
             continue
         if source.name == "updater.c" and updater_cflags:
             objects.append(guest_object(source, f"{platform_cflags} {updater_cflags}"))
@@ -690,7 +708,7 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
     relocations = build / "halo_guest.relocs"
     # (the OpenGL renderer's image: the dynamic lighting's hooks do nothing)
     lighting_disabled = guest_object(PORT_DIR / "guest" / "dynamic_lighting_disabled.c", game_cflags)
-    gl_objects = objects + [lighting_disabled]
+    gl_objects = objects + gles_objects + [lighting_disabled]
     n.build(outputs=image, rule=f"{prefix}_guest_link", inputs=gl_objects,
             implicit_outputs=[relocations] if relocatable else None, implicit=link_implicit,
             variables={"relocations": str(relocations)} if relocatable else None)
@@ -717,9 +735,10 @@ def generate_guest_image(n: Writer, sln: Any, config: Dict[str, Any], *, arch: G
         # (its texture cache, xbox_textures_vk.c, takes the place of xbox_textures.c the same way)
         vk_image = build / "halo_guest_vk.elf"
         vk_objects = [obj for obj in objects if obj not in (gl_renderer_object, gl_textures_object, gl_post_object)]
-        # (upstream's dynamic lighting and Modern Dynamic Shadows are OpenGL's
-        # alone so far: the Vulkan image keeps stock lighting, as the GL ES one)
-        vk_objects.append(lighting_disabled)
+        # (upstream's dynamic lighting, with the renderer's model variant, and
+        # Modern Dynamic Shadows' renderer half, modern_shadows_vk.c)
+        vk_objects.extend(lighting_objects)
+        vk_objects.append(guest_object(PORT_DIR / "guest" / "modern_shadows_vk.c", platform_cflags))
         # (launchpad's SPV3 post-processing is OpenGL's alone so far; its texture
         # cache, here, keeps SPV3's bitmaps out of the Xbox arena: spv3_render_disabled.c)
         vk_objects.append(guest_object(PORT_DIR / "guest" / "spv3_render_disabled.c", platform_cflags))

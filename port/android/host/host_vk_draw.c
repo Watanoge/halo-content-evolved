@@ -131,6 +131,17 @@ static int dummies_ensure(void)
 	return 1;
 }
 
+int host_vk_dummies_ready(void)
+{
+	return dummies_ensure();
+}
+
+/* a dummy's view by the shader's sampler type minus 1 (2D, 3D, cube), once host_vk_dummies_ready */
+VkImageView host_vk_dummy_view(int which)
+{
+	return dummies.made ? dummies.view[which] : VK_NULL_HANDLE;
+}
+
 /* ---------- samplers: one VkSampler for each distinct state */
 
 struct sampler_entry
@@ -145,7 +156,7 @@ struct sampler_entry
 static struct sampler_entry *sampler_buckets[SAMPLER_BUCKETS];
 static unsigned sampler_count;
 
-static VkSampler sampler_get(const struct vk_sampler_state *state)
+VkSampler host_vk_sampler_get(const struct vk_sampler_state *state)
 {
 	unsigned bucket = (unsigned)(vk_hash_mix(vk_hash_init(), state, sizeof(*state)) % SAMPLER_BUCKETS);
 	struct sampler_entry *entry;
@@ -209,7 +220,7 @@ static VkSampler sampler_get(const struct vk_sampler_state *state)
 /* the dynamic lighting's fields' set for the images named last: one a frame until they change */
 static struct host_vk_frame *plasma_set_frame;
 static VkDescriptorSet plasma_set;
-static VkImageView plasma_set_views[2];
+static VkImageView plasma_set_views[4];
 
 void host_vk_draw_frame_reset(struct host_vk_frame *frame)
 {
@@ -219,12 +230,13 @@ void host_vk_draw_frame_reset(struct host_vk_frame *frame)
 		HOST_VK_CHECK(vkResetDescriptorPool(B.device, frame->pools[index], 0));
 	host_vk_texture_frame_reset((unsigned)(frame - B.frames));
 	host_vk_static_frame_reset((unsigned)(frame - B.frames));
+	host_vk_shadow_frame_reset((unsigned)(frame - B.frames));
 	frame->pool_current = 0;
 	plasma_set_frame = NULL;
 }
 
 /* a descriptor set of a layout, the draws' or the dynamic lighting's, from the frame's pools (a new one when they are full) */
-static VkDescriptorSet set_allocate(struct host_vk_frame *frame, VkDescriptorSetLayout layout)
+VkDescriptorSet host_vk_set_allocate(struct host_vk_frame *frame, VkDescriptorSetLayout layout)
 {
 	for (;;)
 	{
@@ -249,7 +261,7 @@ static VkDescriptorSet set_allocate(struct host_vk_frame *frame, VkDescriptorSet
 		}
 		else
 		{
-			VkDescriptorPoolSize sizes[2];
+			VkDescriptorPoolSize sizes[3];
 			VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
 			VkDescriptorPool pool;
 
@@ -257,8 +269,11 @@ static VkDescriptorSet set_allocate(struct host_vk_frame *frame, VkDescriptorSet
 			sizes[0].descriptorCount = 3 * POOL_SETS;
 			sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			sizes[1].descriptorCount = 4 * POOL_SETS;
+			/* (the Modern Dynamic Shadows casters' bones, host_vk_shadow.c) */
+			sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+			sizes[2].descriptorCount = POOL_SETS / 8;
 			info.maxSets = POOL_SETS;
-			info.poolSizeCount = 2;
+			info.poolSizeCount = 3;
 			info.pPoolSizes = sizes;
 			if (!HOST_VK_CHECK(vkCreateDescriptorPool(B.device, &info, NULL, &pool)))
 				return VK_NULL_HANDLE;
@@ -280,15 +295,16 @@ static VkDescriptorSet set_allocate(struct host_vk_frame *frame, VkDescriptorSet
 	}
 }
 
-/* the set of the fields a model variant with occlusion reads. A field that is not there is the 3D dummy, which the shader
-does not read (its slot's plasma_model parameter is 0) but Vulkan has to have */
+/* the set of the fields a model variant with occlusion reads, and the Modern Dynamic Shadows cubes a receiver reads
+(host_vk_shadow.c). A field or cube that is not there is the 3D or cube dummy, which the shader does not read (its slot's
+plasma_model parameter is 0, a receiver without its cube is not drawn) but Vulkan has to have */
 static VkDescriptorSet plasma_set_get(struct host_vk_frame *frame)
 {
-	VkDescriptorImageInfo images[2];
-	VkWriteDescriptorSet writes[2];
+	VkDescriptorImageInfo images[4];
+	VkWriteDescriptorSet writes[4];
 	struct vk_sampler_state state;
-	VkImageView views[2];
-	VkSampler sampler;
+	VkImageView views[4];
+	VkSampler sampler, shadow_sampler;
 	int index;
 
 	for (index = 0; index < 2; index++)
@@ -297,29 +313,38 @@ static VkDescriptorSet plasma_set_get(struct host_vk_frame *frame)
 
 		views[index] = image && image->kind == VK_IMAGE_3D ? image->view : dummies.view[1];
 	}
+	for (index = 0; index < 2; index++)
+	{
+		VkImageView cube = host_vk_shadow_receiver_view(index);
+
+		views[2 + index] = cube ? cube : dummies.view[2];
+	}
 	if (plasma_set_frame == frame && plasma_set && !memcmp(plasma_set_views, views, sizeof(views)))
 		return plasma_set;
 	memset(&state, 0, sizeof(state));
 	state.min_filter = state.mag_filter = 1;
 	state.address[0] = state.address[1] = state.address[2] = 2; /* clamp to edge */
-	sampler = sampler_get(&state);
-	plasma_set = sampler ? set_allocate(frame, B.plasma_set_layout) : VK_NULL_HANDLE;
+	sampler = host_vk_sampler_get(&state);
+	state.min_filter = state.mag_filter = 0;
+	shadow_sampler = host_vk_sampler_get(&state);
+	plasma_set = sampler && shadow_sampler ? host_vk_set_allocate(frame, B.plasma_set_layout) : VK_NULL_HANDLE;
 	if (!plasma_set)
 		return VK_NULL_HANDLE;
 	memset(writes, 0, sizeof(writes));
-	for (index = 0; index < 2; index++)
+	for (index = 0; index < 4; index++)
 	{
-		images[index].sampler = sampler;
+		/* (the cubes' depth compared in the shader: nearest, clamped) */
+		images[index].sampler = index < 2 ? sampler : shadow_sampler;
 		images[index].imageView = views[index];
 		images[index].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		writes[index].dstSet = plasma_set;
-		writes[index].dstBinding = VK_PLASMA_BINDING_TEXTURE0 + index;
+		writes[index].dstBinding = index < 2 ? VK_PLASMA_BINDING_TEXTURE0 + index : VK_PLASMA_BINDING_SHADOW0 + index - 2;
 		writes[index].descriptorCount = 1;
 		writes[index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		writes[index].pImageInfo = &images[index];
 	}
-	vkUpdateDescriptorSets(B.device, 2, writes, 0, NULL);
+	vkUpdateDescriptorSets(B.device, 4, writes, 0, NULL);
 	plasma_set_frame = frame;
 	memcpy(plasma_set_views, views, sizeof(views));
 	return plasma_set;
@@ -698,7 +723,7 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	command = host_vk_frame_command();
 	/* a visibility test being made counts this draw's samples */
 	host_vk_visibility_draw(command);
-	set = set_allocate(frame, B.draw_set_layout);
+	set = host_vk_set_allocate(frame, B.draw_set_layout);
 	if (!set)
 	{
 		B.counts.draws_skipped_other++;
@@ -725,7 +750,7 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		struct vk_sampler_state none;
 
 		memset(&none, 0, sizeof(none));
-		image_infos[index].sampler = sampler_get(textured[index] ? &texture->sampler : &none);
+		image_infos[index].sampler = host_vk_sampler_get(textured[index] ? &texture->sampler : &none);
 		image_infos[index].imageView = views[index];
 		image_infos[index].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		writes[3 + index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;

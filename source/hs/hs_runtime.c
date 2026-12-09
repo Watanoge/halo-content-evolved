@@ -283,6 +283,7 @@ symbols in this file:
 #include "cseries/errors.h"
 #include "interface/terminal.h"
 #include "main/console.h"
+#include "game/cheats.h"
 #include "game/game.h"
 #include "mcc_scripts.h" /* port: port/linux/game/mcc_scripts.h */
 
@@ -713,6 +714,8 @@ hs_typecasting_procedure typecasting_procedures[NUMBER_OF_HS_TYPES][NUMBER_OF_HS
 	},
 };
 static struct hs_runtime_globals hs_runtime_globals;
+extern boolean custom_edition_cache_spv3_loaded(void);
+static boolean spv3_console_cheat_jetpack = FALSE;
 
 /* per-type fallbacks used when an external global has no backing address */
 extern boolean const _hs_type_boolean_default;
@@ -802,6 +805,7 @@ void hs_runtime_initialize_for_new_map(
 	/* port: select the MCC-owned array only after its cache was accepted. */
 	mcc_hs_threads_activate();
 	hs_console_state_reset(); /* port: text and snapshots belong to this map. */
+	spv3_console_cheat_jetpack = FALSE;
 	if (opensauce_map_active())
 	{
 		short os_i;
@@ -1043,6 +1047,7 @@ void hs_runtime_dispose_from_old_map(
 	}
 	hs_runtime_globals.initialized = FALSE;
 	hs_console_state_reset(); /* port: release the old map's console ownership. */
+	spv3_console_cheat_jetpack = FALSE;
 
 	return;
 }
@@ -3759,6 +3764,20 @@ static void hs_global_reconcile_write(
 		switch (hs_global_get_type(global_designator))
 		{
 		case _hs_type_boolean:
+			if (external->address == &cheat.jetpack &&
+				custom_edition_cache_spv3_loaded())
+			{
+				if (hs_runtime_port_executing_console_command())
+				{
+					spv3_console_cheat_jetpack = ((boolean)global->value != FALSE);
+				}
+				else if (spv3_console_cheat_jetpack && !(boolean)global->value)
+				{
+					global->value = TRUE;
+					cheat.jetpack = TRUE;
+					break;
+				}
+			}
 			if (external->address)
 				*(boolean *)external->address = (boolean)global->value;
 			break;

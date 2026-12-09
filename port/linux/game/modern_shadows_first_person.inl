@@ -3,7 +3,8 @@
    it never advances animation or changes the visible model's matrices. */
 #include "modern_shadows.h"
 
-#ifndef HALO_GLES
+/* (on every build: the Vulkan and deko3d images' shadows read it too, and it is in a
+   shared object) */
 int modern_shadows_viewmodel(int hands, long *model_index, long *owner,
 	real_matrix4x3 *nodes)
 {
@@ -52,4 +53,3 @@ int modern_shadows_viewmodel(int hands, long *model_index, long *owner,
 		animation_index, first->node_matrices, remap);
 	return 1;
 }
-#endif

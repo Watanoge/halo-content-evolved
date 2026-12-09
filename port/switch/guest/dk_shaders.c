@@ -1715,3 +1715,17 @@ uint32_t dk_shader_variant_for_draw(const void *key_data, int *unknown)
 	*unknown = variant_unknown;
 	return handle;
 }
+
+/* the same, for a pixel key of Modern Dynamic Shadows' world receivers (d3d8_dk.c): the stock pixel shader is there to
+fall back on */
+uint32_t dk_shader_pixel_variant_for_draw(const void *key_data, int *unknown)
+{
+	uint32_t handle;
+
+	asking_variant = TRUE;
+	variant_unknown = FALSE;
+	handle = dk_shader_for_draw(DK_SHADER_STAGE_PIXEL, key_data);
+	asking_variant = FALSE;
+	*unknown = variant_unknown;
+	return handle;
+}

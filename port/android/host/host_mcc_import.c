@@ -1565,6 +1565,173 @@ static int install(struct prepared *package, char const **why)
 	return 1;
 }
 
+/* ---------- the inbox's entries */
+
+/* a file whose first bytes are a .zip's (a copy or a picker can drop its
+extension: a player's "CMTversion1") */
+static int zip_signature(char const *path)
+{
+	unsigned char head[4];
+
+	return read_file(path, head, sizeof(head)) == 4 && little32(head) == 0x04034b50;
+}
+
+/* a .zip of the inbox: an MCC package's content, or Custom Edition maps */
+static void inbox_zip(char const *path, char const *chosen)
+{
+	struct zip zip;
+	char const *why;
+
+	if (!zip_open(&zip, path, &why))
+		list_add(&import.failed, "; ", "%s: %s", chosen, why);
+	else
+	{
+		if (mcc_content(&zip))
+			mcc_import_zip(&zip, chosen);
+		else
+			ce_import_zip(&zip, chosen);
+		zip_close(&zip);
+	}
+}
+
+/* a folder's maps, gathered before they are kept (a set when more than one) */
+#define FOLDER_MAXIMUM_MAPS 256
+struct folder_maps
+{
+	struct folder_map { char name[64]; char part[IMPORT_PATH_SIZE]; char text[IMPORT_PATH_SIZE]; } *maps;
+	int count, found, set;
+};
+
+/* the .map files of path, in it and its folders (a few deep), checked and
+moved aside as .map.part; its .zip files imported as the inbox's are */
+static void folder_walk(char const *path, int depth, struct folder_maps *gathered)
+{
+	void *directory;
+	char name[256], child[IMPORT_PATH_SIZE], lower_name[256];
+
+	if (depth > 4 || !(directory = posix_directory_open(path)))
+		return;
+	while (posix_directory_next(directory, name, sizeof(name)))
+	{
+		if (name[0] == '.' || snprintf(child, sizeof(child), "%s/%s", path, name) >= (int)sizeof(child))
+			continue;
+		if (is_directory(child))
+		{
+			folder_walk(child, depth + 1, gathered);
+			continue;
+		}
+		snprintf(lower_name, sizeof(lower_name), "%s", name);
+		lower(lower_name);
+		if (ends_with(lower_name, ".zip"))
+		{
+			progress("Reading %s", name);
+			inbox_zip(child, name);
+		}
+		else if (ends_with(lower_name, ".map"))
+		{
+			struct folder_map *map;
+			struct posix_file_information information;
+			char map_name[256];
+
+			gathered->found++;
+			if (gathered->count >= FOLDER_MAXIMUM_MAPS)
+			{
+				list_add(&import.failed, "; ", "%s: more than %d maps in one folder", name, FOLDER_MAXIMUM_MAPS);
+				continue;
+			}
+			map = &gathered->maps[gathered->count];
+			if (posix_stat(child, &information) == 0 &&
+				((uint64_t)information.size_high << 32 | information.size_low) > CE_MAP_MAXIMUM)
+			{
+				list_add(&import.failed, "; ", "%s: it is larger than 1024 MB", name);
+				continue;
+			}
+			progress("Copying %s", name);
+			if (!ce_check(child, name, map_name, sizeof(map_name)))
+				continue;
+			snprintf(map->part, sizeof(map->part), "%s/.import-%d.map.part", import.custom_maps, import.parts++);
+			if (!make_directories(import.custom_maps, 1) || rename(child, map->part) != 0)
+			{
+				list_add(&import.failed, "; ", "%s: it cannot be moved into custom_maps", map_name);
+				continue;
+			}
+			snprintf(map->name, sizeof(map->name), "%s", map_name);
+			/* (its description: the .txt of its name beside it) */
+			snprintf(map->text, sizeof(map->text), "%.*s.txt", (int)(strlen(child) - 4), child);
+			if (strcmp(map_name, "bitmaps") && strcmp(map_name, "sounds") && strcmp(map_name, "loc"))
+				gathered->set++;
+			gathered->count++;
+		}
+	}
+	posix_directory_close(directory);
+}
+
+/* a folder in the inbox (a .zip unpacked there): its maps, a set named like
+the folder when more than one, as a .zip's are */
+static void inbox_folder(char const *path, char const *chosen)
+{
+	struct folder_maps gathered;
+	char set_name[CE_SET_NAME_LENGTH + 1];
+	int index;
+
+	memset(&gathered, 0, sizeof(gathered));
+	if (!(gathered.maps = malloc(FOLDER_MAXIMUM_MAPS * sizeof(*gathered.maps))))
+	{
+		list_add(&import.failed, "; ", "%s: not enough memory", chosen);
+		return;
+	}
+	folder_walk(path, 0, &gathered);
+	if (!gathered.found)
+		list_add(&import.failed, "; ", "%s: the folder has no .map file", chosen);
+	if (!ce_name(chosen, ".zip", set_name, sizeof(set_name)))
+		set_name[0] = 0;
+	for (index = 0; index < gathered.count; index++)
+	{
+		struct folder_map *map = &gathered.maps[index];
+		unsigned char *description = malloc(CE_DESCRIPTION_SIZE);
+		long description_size = description ? read_file(map->text, description, CE_DESCRIPTION_SIZE) : -1;
+
+		ce_keep(map->part, map->name, gathered.set > 1 && set_name[0] ? set_name : NULL,
+			description_size > 0 ? (char const *)description : NULL, description_size > 0 ? (size_t)description_size : 0);
+		free(description);
+	}
+	free(gathered.maps);
+}
+
+/* an inbox entry gone, a folder with what is left in it; one that cannot be
+removed is renamed with a dot first, which the inbox passes over, so that it
+is not imported again and again (a folder kept the menus saying "not a map
+file" every 5 seconds) */
+static void inbox_remove_tree(char const *path)
+{
+	void *directory;
+	char name[256], child[IMPORT_PATH_SIZE];
+
+	if (is_directory(path) && (directory = posix_directory_open(path)) != NULL)
+	{
+		while (posix_directory_next(directory, name, sizeof(name)))
+		{
+			if (strcmp(name, ".") && strcmp(name, "..") &&
+				snprintf(child, sizeof(child), "%s/%s", path, name) < (int)sizeof(child))
+				inbox_remove_tree(child);
+		}
+		posix_directory_close(directory);
+	}
+	remove(path);
+}
+
+static void inbox_remove(char const *inbox, char const *path, char const *name)
+{
+	char aside[IMPORT_PATH_SIZE];
+
+	inbox_remove_tree(path);
+	if (!exists(path))
+		return;
+	snprintf(aside, sizeof(aside), "%s/.not-imported-%s", inbox, name);
+	if (rename(path, aside) != 0)
+		host_logf(HOST_LOG_WARN, "mcc import: %s cannot be removed from the import folder", name);
+}
+
 /* ---------- the thread */
 
 static int inbox_path(char *path, unsigned long size)
@@ -1610,25 +1777,13 @@ static void *import_main(void *unused)
 		snprintf(lower_name, sizeof(lower_name), "%s", names[index]);
 		lower(lower_name);
 		progress("Reading %s", names[index]);
-		if (ends_with(lower_name, ".zip"))
-		{
-			struct zip zip;
-			char const *why;
-
-			if (!zip_open(&zip, path, &why))
-				list_add(&import.failed, "; ", "%s: %s", names[index], why);
-			else
-			{
-				if (mcc_content(&zip))
-					mcc_import_zip(&zip, names[index]);
-				else
-					ce_import_zip(&zip, names[index]);
-				zip_close(&zip);
-			}
-		}
+		if (is_directory(path))
+			inbox_folder(path, names[index]);
+		else if (ends_with(lower_name, ".zip") || zip_signature(path))
+			inbox_zip(path, names[index]);
 		else
 			ce_import_map(path, names[index]);
-		remove(path);
+		inbox_remove(inbox, path, names[index]);
 	}
 	free(names);
 	/* then each package on disk already asked about */

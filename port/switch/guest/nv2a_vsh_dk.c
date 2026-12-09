@@ -205,10 +205,6 @@ char *nv2a_dk_vertex_shader_to_glsl(const uint32_t *instructions, unsigned long 
 	if (plasma && (!nv2a_vertex_shader_lighting((const DWORD *)instructions, instruction_count, &plasma_lighting) ||
 		plasma_lighting.lights != 2))
 		plasma = 0;
-	/* (upstream's dynamic lighting replaced the old plasma_model_shader.c
-	interface; until it is ported here, these images link
-	dynamic_lighting_disabled.c and the variant is never asked for) */
-	plasma = 0;
 	xgpu_text_append(&text,
 		"#version 460\n"
 		"layout(std140, binding = %d) uniform vertex_constants { vec4 c[%d]; };\n"
@@ -226,6 +222,8 @@ char *nv2a_dk_vertex_shader_to_glsl(const uint32_t *instructions, unsigned long 
 			"layout(binding = %d) uniform sampler3D plasma_occ_texture0;\n"
 			"layout(binding = %d) uniform sampler3D plasma_occ_texture1;\n",
 			DK_BINDING_PLASMA_TEXTURE0, DK_BINDING_PLASMA_TEXTURE1);
+	if (plasma)
+		plasma_model_emit_visibility(&text, plasma);
 	xgpu_text_append(&text,
 		"layout(location = %d) out vec4 xD0;\n"
 		"layout(location = %d) out vec4 xD1;\n"
@@ -289,6 +287,8 @@ char *nv2a_dk_vertex_shader_to_glsl(const uint32_t *instructions, unsigned long 
 		xgpu_text_append(&text, "\tA = "); operand(&text, instruction, 'A', relative); xgpu_text_append(&text, ";\n");
 		xgpu_text_append(&text, "\tB = "); operand(&text, instruction, 'B', relative); xgpu_text_append(&text, ";\n");
 		xgpu_text_append(&text, "\tC = "); operand(&text, instruction, 'C', relative); xgpu_text_append(&text, ";\n");
+		if (plasma)
+			plasma_model_emit_vertex(&text, (const unsigned long *)instruction, index, &plasma_lighting);
 
 		switch (mac)
 		{

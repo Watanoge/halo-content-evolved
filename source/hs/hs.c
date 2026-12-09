@@ -15816,6 +15816,108 @@ static void real_random_range_evaluate(
 	return;
 }
 
+/* port: 14 SPV3 campaign maps embed a continuous (sleep_until (or cheat_...) 1)
+trap that calls (game_lost) or (quit) when cheats are enabled. Neutralize the
+or-expression to boolean FALSE on SPV3 maps while leaving non-cheat scripts intact. */
+extern boolean custom_edition_cache_spv3_loaded(void);
+
+static void hs_spv3_neutralize_cheat_traps(
+	void)
+{
+	long node_index;
+
+	if (!custom_edition_cache_spv3_loaded() || !hs_syntax_data)
+		return;
+
+	for (node_index = data_next_index(hs_syntax_data, NONE);
+		node_index != NONE;
+		node_index = data_next_index(hs_syntax_data, node_index))
+	{
+		struct hs_syntax_node *sleep_node =
+			(struct hs_syntax_node *)datum_try_and_get(hs_syntax_data, node_index);
+		struct hs_syntax_node *predicate;
+		struct hs_syntax_node *cond_node;
+		struct hs_syntax_node *or_pred;
+		long arg_index;
+		short arg_count = 0;
+		boolean all_cheats = TRUE;
+
+		if (!sleep_node ||
+			TEST_FLAG(sleep_node->flags, _hs_syntax_node_primitive_bit) ||
+			TEST_FLAG(sleep_node->flags, _hs_syntax_node_script_bit) ||
+			sleep_node->function_index != _hs_function_sleep_until)
+		{
+			continue;
+		}
+		predicate = (struct hs_syntax_node *)datum_try_and_get(
+			hs_syntax_data, sleep_node->data);
+		if (!predicate || predicate->next_node_index == NONE)
+			continue;
+		cond_node = (struct hs_syntax_node *)datum_try_and_get(
+			hs_syntax_data, predicate->next_node_index);
+		if (!cond_node ||
+			TEST_FLAG(cond_node->flags, _hs_syntax_node_primitive_bit) ||
+			TEST_FLAG(cond_node->flags, _hs_syntax_node_script_bit) ||
+			cond_node->function_index != _hs_function_or)
+		{
+			continue;
+		}
+		or_pred = (struct hs_syntax_node *)datum_try_and_get(
+			hs_syntax_data, cond_node->data);
+		if (!or_pred)
+			continue;
+		arg_index = or_pred->next_node_index;
+		while (arg_index != NONE)
+		{
+			struct hs_syntax_node *arg =
+				(struct hs_syntax_node *)datum_try_and_get(hs_syntax_data, arg_index);
+			short designator;
+			short ext_index;
+			struct hs_external_global_definition const *ext;
+
+			if (!arg ||
+				!TEST_FLAG(arg->flags, _hs_syntax_node_primitive_bit) ||
+				!TEST_FLAG(arg->flags, _hs_syntax_node_variable_bit))
+			{
+				all_cheats = FALSE;
+				break;
+			}
+			designator = (short)arg->data;
+			if (!(designator & 0x8000))
+			{
+				all_cheats = FALSE;
+				break;
+			}
+			ext_index = (short)(designator & 0x7FFF);
+			if (ext_index < 0 || ext_index >= hs_external_global_active_count())
+			{
+				all_cheats = FALSE;
+				break;
+			}
+			ext = hs_global_external_get(ext_index);
+			if (!ext || !ext->name ||
+				ext->name[0] != 'c' || ext->name[1] != 'h' ||
+				ext->name[2] != 'e' || ext->name[3] != 'a' ||
+				ext->name[4] != 't' || ext->name[5] != '_')
+			{
+				all_cheats = FALSE;
+				break;
+			}
+			arg_count++;
+			arg_index = arg->next_node_index;
+		}
+		if (all_cheats && arg_count >= 2)
+		{
+			cond_node->constant_type = _hs_type_boolean;
+			cond_node->type = _hs_type_boolean;
+			cond_node->flags = (short)(FLAG(_hs_syntax_node_primitive_bit) |
+				FLAG(_hs_syntax_node_permanent_bit));
+			cond_node->data = 0;
+			cond_node->boolean_value = FALSE;
+		}
+	}
+}
+
 boolean hs_scenario_postprocess(
 	boolean restore_syntax_data)
 {
@@ -15895,6 +15997,7 @@ boolean hs_scenario_postprocess(
 		/* port: before the console's expressions are compiled into the
 		same nodes */
 		hs_scenario_functions_check(scenario);
+		hs_spv3_neutralize_cheat_traps();
 		if (scenario->hs_string_constants.size<0x400)
 		{
 			success = tag_data_resize(

@@ -49,6 +49,9 @@ enum
 	DK_COMMAND_STATIC_MAKE,
 	DK_COMMAND_STATIC_FREE,
 	DK_COMMAND_PLASMA_OCCLUSION,
+	DK_COMMAND_SHADOW_CUBE,
+	DK_COMMAND_SHADOW_RECEIVER,
+	DK_COMMAND_SHADOW_RESET,
 };
 
 /* a surface's kind, as the host makes its image */
@@ -490,6 +493,54 @@ struct dk_command_plasma_occlusion
 	struct dk_command_header header;
 	uint32_t images[2];
 	struct dk_sampler sampler;
+};
+
+/* ---------- Modern Dynamic Shadows (port/switch/guest/modern_shadows_dk.c; host_dk.c's host_dk_shadow.inl) */
+
+#define DK_SHADOW_SLOTS 8
+
+/* a caster drawn into the faces of a slot's cubes: a mesh in the guest's memory (the host's copy of it, if
+DK_COMMAND_STATIC_MAKE made one), its vertices as struct modern_shadow_vertex and its 16-bit indices at index_offset;
+its poses from bone_base in the command's bones; alpha the 2D image a cutout's texels test (0 none); faces the cube
+faces it can touch (bit per face) and views MODERN_SHADOW_WORLD and/or MODERN_SHADOW_VIEW */
+struct dk_shadow_draw
+{
+	uint32_t mesh, mesh_size;
+	uint32_t index_offset, index_count;
+	uint32_t bone_base;
+	uint32_t alpha;
+	float uv_transform[8];
+	uint32_t faces, views;
+};
+
+/* a slot's cubes drawn: size pixels a side; light the position and the radius; bones (a guest address kept until the
+GPU is done with the submission) the column-major 4x4 matrices, bone_count of them; ground_bias non-zero for a settled
+grenade's light (the host biases its casters by half a raster subpixel of slope); view_map 1 if the viewmodel's cube is
+drawn too (from the draws for view 2) */
+struct dk_command_shadow_cube
+{
+	struct dk_command_header header;
+	uint32_t slot, size;
+	float light[4];
+	float ground_bias;
+	uint32_t view_map;
+	uint32_t bones, bone_count;
+	uint32_t count;
+	struct dk_shadow_draw draws[];
+};
+
+/* the cubes the draws after this read (DK_BINDING_SHADOW0 and 1, the pixel stage's): for each of the two, 0 none, else
+1 + slot * 2 + (1 for the viewmodel's cube) */
+struct dk_command_shadow_receiver
+{
+	struct dk_command_header header;
+	uint32_t cubes[2];
+};
+
+/* every cube let go (the size changed, or the map ended) */
+struct dk_command_shadow_reset
+{
+	struct dk_command_header header;
 };
 
 /* how an input register of the vertex shader is fed */

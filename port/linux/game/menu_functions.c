@@ -115,6 +115,7 @@ their handlers open opens.
 
 #include "cseries.h"
 #include "lighting_menu.h"
+#include "modern_shadows.h"
 #include "cseries/errors.h"
 #include "cutscene/cinematics.h"
 #include "input/input.h"
@@ -4087,17 +4088,25 @@ static char const *shadow_setting_choice(struct widget_instance *spinner)
 	return setting && index >= 0 && index < setting->value_count ? setting->values[index] : NULL;
 }
 
-/* Follow the pending choices so the menu updates before OK saves them. */
+/* Follow the pending choices so the menu updates before OK saves them.
+Where the renderer has no modern shadows (modern_shadows_gl.c's GL ES half),
+only the classic shadows' SHADOW RESOLUTION is shown: the mode and the sun's
+rows changed nothing there. Where it draws the lights' shadows alone
+(modern_shadows_vk.c, modern_shadows_dk.c), the sun's, the fixtures' and the
+flashlight's rows are left out too (modern_shadows_renderer_available) */
 static void shadow_rows_show(struct widget_instance *list)
 {
 	struct widget_instance *mode = named(list, "modern_shadows_spinner", 0);
 	struct widget_instance *sun = named(list, "environment_sun_spinner", 0);
 	char const *mode_choice = shadow_setting_choice(mode);
 	char const *sun_choice = shadow_setting_choice(sun);
-	boolean modern = mode_choice && strcmp(mode_choice, "off");
-	boolean show_sun_options = modern && sun_choice && !strcmp(sun_choice, "true");
+	int renderer = modern_shadows_renderer_available();
+	boolean available = (renderer & MODERN_SHADOWS_LIGHTS) != 0;
+	boolean environment = (renderer & MODERN_SHADOWS_ENVIRONMENT) != 0;
+	boolean modern = available && mode_choice && strcmp(mode_choice, "off");
+	boolean show_sun_options = modern && environment && sun_choice && !strcmp(sun_choice, "true");
 	struct widget_instance *row;
-	short index, sun_index = NONE, top;
+	short index, sun_index = NONE, first_index = NONE, top;
 
 	if (!mode) return;
 	top = mode->parent->vertical_offset;
@@ -4108,20 +4117,23 @@ static void shadow_rows_show(struct widget_instance *list)
 		if (!strcmp(row->name, "op_environment_distant_sun") || !strcmp(row->name, "op_sun_colour_tint") ||
 			!strcmp(row->name, "op_sun_shadow_detail_range"))
 			row->visible = show_sun_options;
-		else if (row != mode->parent && strcmp(row->name, "op_shadow_resolution"))
-			row->visible = modern;
+		else if (row == mode->parent)
+			row->visible = available;
+		else if (strcmp(row->name, "op_shadow_resolution"))
+			row->visible = modern && environment;
 		if (row->visible)
 		{
+			if (first_index == NONE) first_index = index;
 			row->vertical_offset = top;
 			top += 30;
 		}
 	}
 	if (list->focused_child && !list->focused_child->visible)
 	{
-		if (modern && sun_index != NONE)
+		if (modern && environment && sun_index != NONE)
 			focus_row(list, sun_index);
 		else
-			focus_row(list, 0);
+			focus_row(list, first_index != NONE ? first_index : 0);
 	}
 }
 
@@ -6778,6 +6790,19 @@ static void dynamic_lighting_row_show(struct widget_instance *list)
 	if (!row)
 		return;
 	row->visible = lighting_menu_available() != 0;
+	/* (the rows below moved up into its place, so it leaves no gap: once,
+	as the next row is then where it is) */
+	for (child = row->next; child && strncmp(child->name, "op_", 3); child = child->next)
+		;
+	if (!row->visible && child)
+	{
+		short shift = (short)(child->vertical_offset - row->vertical_offset);
+
+		if (shift > 0)
+			for (child = row->next; child; child = child->next)
+				if (!strncmp(child->name, "op_", 3))
+					child->vertical_offset -= shift;
+	}
 	if (!row->visible && list->focused_child == row && row->previous)
 	{
 		for (index = 0, child = list->child; child && child != row->previous; child = child->next)

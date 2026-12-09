@@ -1125,9 +1125,9 @@ void spv3_coop_post_hs_tick(void)
 
 		/* SPV3 Firefight solo scripts toggle cheat_deathless_player and hijack the camera
 		   into a dead_biped respawn loop on host death; use shared Team Lives & co-op spectating instead. */
-		cheat.deathless_player = FALSE;
 		if (!spv3_coop.respawn_script_slept)
 		{
+			cheat.deathless_player = FALSE;
 			hs_runtime_port_sleep_script("respawn_player");
 			spv3_coop.respawn_script_slept = TRUE;
 		}

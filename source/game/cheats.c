@@ -59,6 +59,7 @@ symbols in this file:
 #include "hs/hs.h"
 #include "input/input.h"
 #include "interface/terminal.h"
+#include "items/equipment_definitions.h"
 #include "items/weapon_definitions.h"
 #include "main/console.h"
 #include "math/real_math.h"
@@ -68,6 +69,7 @@ symbols in this file:
 #include "tag_files/tag_files.h"
 #include "tag_files/tag_groups.h"
 #include "units/units.h"
+#include "units/vehicle_definitions.h"
 #include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
 
 /* ---------- constants */
@@ -374,11 +376,15 @@ void cheat_active_camouflage(
 	return;
 }
 
-static void cheat_objects(
+static void cheat_objects_at_radius(
 	struct tag_reference *references,
-	short reference_count)
+	short reference_count,
+	real radius)
 {
 	long player_index = cheat_player_index();
+
+	if (reference_count <= 0)
+		return;
 
 	if (player_index!=NONE)
 	{
@@ -402,8 +408,8 @@ static void cheat_objects(
 
 				object_placement_data_new(&data, references[reference_index].index, NONE);
 
-				data.position.x = cosine(angle)*1.5f+origin.x;
-				data.position.y = sine(angle)*1.5f+origin.y;
+				data.position.x = cosine(angle)*radius+origin.x;
+				data.position.y = sine(angle)*radius+origin.y;
 				data.position.z = origin.z+0.8f;
 				data.forward = forward;
 				data.up = up;
@@ -412,6 +418,15 @@ static void cheat_objects(
 			}
 		}
 	}
+
+	return;
+}
+
+static void cheat_objects(
+	struct tag_reference *references,
+	short reference_count)
+{
+	cheat_objects_at_radius(references, reference_count, 1.5f);
 
 	return;
 }
@@ -526,12 +541,116 @@ void cheat_all_weapons(
 	return;
 }
 
+static boolean spv3_cheat_powerup_allow(
+	long tag_index)
+{
+	static char const *const skip_patterns[] =
+	{
+		"grenade",
+		"\\ammo\\",
+		"_ammo",
+		"battery",
+		"dummy",
+		"crash",
+		"\\effects\\",
+		"\\fx\\",
+		"respawn"
+	};
+	char const *name = tag_get_name(tag_index);
+	struct equipment_definition *def = equipment_definition_get(tag_index);
+	size_t i;
+
+	if (!name)
+		return FALSE;
+	for (i = 0; i < NUMBEROF(skip_patterns); i++)
+	{
+		if (spv3_cheat_substr_ci(name, skip_patterns[i]))
+			return FALSE;
+	}
+	if (def && def->equipment.powerup_type > _equipment_powerup_none &&
+		def->equipment.powerup_type < _equipment_powerup_grenade)
+	{
+		return TRUE;
+	}
+	return spv3_cheat_substr_ci(name, "powerup") ||
+		spv3_cheat_substr_ci(name, "armor_abilit") ||
+		spv3_cheat_substr_ci(name, "overshield") ||
+		spv3_cheat_substr_ci(name, "camo") ||
+		spv3_cheat_substr_ci(name, "health");
+}
+
+static boolean spv3_cheat_vehicle_allow(
+	long tag_index)
+{
+	static char const *const skip_patterns[] =
+	{
+		"wreck",
+		"destroyed",
+		"debris",
+		"cinematic",
+		"\\effects\\",
+		"\\fx\\",
+		"dummy",
+		"hologram",
+		"lifepod",
+		"\\pod",
+		"crash",
+		"dropship",
+		"pelican",
+		"phantom",
+		"spirit",
+		"longsword",
+		"broadsword",
+		"frigate",
+		"cruiser",
+		"corvette",
+		"scarab",
+		"camera",
+		"\\ai\\",
+		"\\characters\\"
+	};
+	char const *name = tag_get_name(tag_index);
+	size_t i;
+
+	if (!name)
+		return FALSE;
+	for (i = 0; i < NUMBEROF(skip_patterns); i++)
+	{
+		if (spv3_cheat_substr_ci(name, skip_patterns[i]))
+			return FALSE;
+	}
+	return TRUE;
+}
+
 void cheat_all_powerups(
 	void)
 {
 	struct game_globals *globals = scenario_get_game_globals();
 
-	cheat_objects_from_block(&globals->cheat_powerups);
+	if (TAG_BLOCK_TRY_AND_GET_ELEMENT(&globals->cheat_powerups, 0, struct tag_reference))
+	{
+		cheat_objects_from_block(&globals->cheat_powerups);
+	}
+	else if (custom_edition_cache_spv3_loaded())
+	{
+		struct tag_reference references[MAXIMUM_CHEATS];
+		struct tag_iterator iterator;
+		long tag_index;
+		short reference_count = 0;
+
+		tag_iterator_new(&iterator, EQUIPMENT_DEFINITION_TAG);
+		for (tag_index = tag_iterator_next(&iterator);
+			tag_index!=NONE && reference_count<NUMBEROF(references);
+			tag_index = tag_iterator_next(&iterator))
+		{
+			if (!spv3_cheat_powerup_allow(tag_index))
+				continue;
+			references[reference_count].index = tag_index;
+			reference_count++;
+		}
+
+		cheat_objects(references, reference_count);
+	}
 
 	return;
 }
@@ -540,13 +659,40 @@ void cheat_all_vehicles(
 	void)
 {
 	struct game_globals *globals = scenario_get_game_globals();
+	boolean spawned_from_globals = FALSE;
 
 	/* port: a block with an address, too */
 	if (globals->multiplayer_information.count > 0 && globals->multiplayer_information.address)
 	{
-		cheat_objects_from_block(
-			&TAG_BLOCK_GET_ELEMENT(&globals->multiplayer_information, 0,
-				struct game_globals_multiplayer_information)->vehicles);
+		struct tag_block *vehicles = &TAG_BLOCK_GET_ELEMENT(&globals->multiplayer_information, 0,
+			struct game_globals_multiplayer_information)->vehicles;
+
+		if (TAG_BLOCK_TRY_AND_GET_ELEMENT(vehicles, 0, struct tag_reference))
+		{
+			cheat_objects_from_block(vehicles);
+			spawned_from_globals = TRUE;
+		}
+	}
+
+	if (!spawned_from_globals && custom_edition_cache_spv3_loaded())
+	{
+		struct tag_reference references[10];
+		struct tag_iterator iterator;
+		long tag_index;
+		short reference_count = 0;
+
+		tag_iterator_new(&iterator, VEHICLE_DEFINITION_TAG);
+		for (tag_index = tag_iterator_next(&iterator);
+			tag_index!=NONE && reference_count<NUMBEROF(references);
+			tag_index = tag_iterator_next(&iterator))
+		{
+			if (!spv3_cheat_vehicle_allow(tag_index))
+				continue;
+			references[reference_count].index = tag_index;
+			reference_count++;
+		}
+
+		cheat_objects_at_radius(references, reference_count, 3.5f);
 	}
 
 	return;

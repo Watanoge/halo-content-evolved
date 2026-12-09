@@ -1,5 +1,16 @@
 /* The selected point light gets (1 - d*d/r*r)^2. All other contributions
-   and the stock shader's alpha, cone and material terms are retained. */
+   and the stock shader's alpha, cone and material terms are retained.
+
+   Two forms: the OpenGL renderer's (plasma_model_emit_uniform and
+   plasma_model_emit_pixel: loose uniforms, d3d8_gl.c), and the Vulkan and
+   deko3d generators' (plasma_model_emit_visibility and
+   plasma_model_emit_pixel_variant: each backend declares
+   plasma_model_parameters (x, y: the slots selected; z, w: their fields
+   bound) and plasma_occ_transform[2] in its own blocks and the samplers at its
+   own bindings, nv2a_vsh_vk.c, nv2a_psh_vk.c, nv2a_vsh_dk.c, nv2a_psh_dk.c; a
+   variant without XGPU_PLASMA_MODEL_OCCLUSION has no samplers to bind).
+   plasma_model_emit_vertex is both's: the block form names
+   plasma_model_slots after its parameters (plasma_model_emit_visibility). */
 #include "xgpu.h"
 #include "plasma_model_shader.h"
 
@@ -45,6 +56,33 @@ void plasma_model_emit_vertex(struct xgpu_text *text, const unsigned long *instr
 void plasma_model_emit_pixel(struct xgpu_text *text)
 {
 	plasma_model_emit_uniform(text);
+	xgpu_text_append(text,
+		"float plasma_model_falloff(float attenuation, float selected, int slot, vec3 position) {\n"
+		"\treturn selected > 0.5 ? attenuation * attenuation * plasma_visibility(slot,position) : attenuation;\n}\n");
+}
+
+/* ---------- the Vulkan and deko3d generators' form */
+
+void plasma_model_emit_visibility(struct xgpu_text *text, unsigned int plasma)
+{
+	xgpu_text_append(text, "#define plasma_model_slots plasma_model_parameters\n");
+	if (!(plasma & XGPU_PLASMA_MODEL_OCCLUSION))
+	{
+		xgpu_text_append(text, "float plasma_visibility(int slot, vec3 position) { return 1.0; }\n");
+		return;
+	}
+	xgpu_text_append(text,
+		"float plasma_visibility(int slot, vec3 position) {\n"
+		" if (plasma_model_parameters[2 + slot] < 0.5) return 1.0;\n"
+		" vec4 tr = plasma_occ_transform[slot];\n"
+		" vec3 uv = (position-tr.xyz)*tr.w+vec3(0.5);\n"
+		" if (any(lessThan(uv,vec3(0.0))) || any(greaterThan(uv,vec3(1.0)))) return 1.0;\n"
+		" return slot == 0 ? textureLod(plasma_occ_texture0,uv,0.0).r : textureLod(plasma_occ_texture1,uv,0.0).r;\n}\n");
+}
+
+void plasma_model_emit_pixel_variant(struct xgpu_text *text, unsigned int plasma)
+{
+	plasma_model_emit_visibility(text, plasma);
 	xgpu_text_append(text,
 		"float plasma_model_falloff(float attenuation, float selected, int slot, vec3 position) {\n"
 		"\treturn selected > 0.5 ? attenuation * attenuation * plasma_visibility(slot,position) : attenuation;\n}\n");

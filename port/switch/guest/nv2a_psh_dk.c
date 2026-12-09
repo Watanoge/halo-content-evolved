@@ -46,6 +46,7 @@ combiners' arithmetic).
 #include "dk_shaders.h"
 #include "port_config.h"
 #include "mcc_environment_shader.h"
+#include "modern_shadow_casters.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -807,9 +808,25 @@ char *nv2a_dk_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 		"\tvec4 alpha_reference;\n"
 		"\tvec4 bump_matrix[4];\n"
 		"\tvec4 bump_luminance[4];\n"
-		"\tvec4 texture_scale[4];\n"
-		"};\n",
+		"\tvec4 texture_scale[4];\n",
 		DK_BINDING_PIXEL_PARAMETERS);
+	/* Modern Dynamic Shadows' world receivers (key->modern_shadow 1 or 2: the world's attenuation in that stage), as
+	nv2a_psh.c makes them for the OpenGL renderer; declared only by them, so every other shader's text stays as it was.
+	(A model's point lights are lit per vertex here, so no model receives: d3d8_dk.c never asks for variant 3) */
+	if (key->modern_shadow == 1 || key->modern_shadow == 2)
+		xgpu_text_append(&text,
+			"\tvec4 modern_light;\n"
+			"\tvec4 modern_light_other;\n"
+			"\tvec4 modern_parameters;\n");
+	xgpu_text_append(&text, "};\n");
+	if (key->modern_shadow == 1 || key->modern_shadow == 2)
+	{
+		xgpu_text_append(&text,
+			"layout(binding = %d) uniform samplerCube modern_depth;\n"
+			"layout(binding = %d) uniform samplerCube modern_depth_other;\n",
+			DK_BINDING_SHADOW0, DK_BINDING_SHADOW1);
+		xgpu_text_append(&text, "%s", modern_shadow_receiver_glsl());
+	}
 	xgpu_text_append(&text,
 		"layout(location = %d) in vec4 xD0;\n"
 		"layout(location = %d) in vec4 xD1;\n"
@@ -887,6 +904,10 @@ char *nv2a_dk_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 			stage == (int)((key->texture_modes & NV2A_PIXEL_KEY_CLIP_STAGE_MASK) >> NV2A_PIXEL_KEY_CLIP_STAGE_SHIFT))
 			xgpu_text_append(&text, "\tif (all(lessThan(t%d.rgb, vec3(0.49 / 255.0))))\n\t\tdiscard;\n", stage);
 	}
+	/* Only this light's attenuation is shadowed, preserving baked light (nv2a_psh.c's) */
+	if (key->modern_shadow == 1 || key->modern_shadow == 2)
+		xgpu_text_append(&text, "\tt%d *= modern_world((xT%d.xyz-vec3(0.5))*modern_extent,t%d);\n",
+			key->modern_shadow, key->modern_shadow, key->modern_shadow);
 
 	/* the registers' ranges as the combiners start: the constants and the fog
 	colour are 8-bit colours, the vertex colours are clamped by the vertex

@@ -181,6 +181,7 @@ static void sun_prepare(void)
     prepared_sky = NONE;
     int mode = setting();
     if (!cached_bsp || !mode || !config_boolean("display.environment_sun") ||
+        !(modern_shadows_renderer_available() & MODERN_SHADOWS_ENVIRONMENT) ||
         !game_engine_allow_dynamic_lighting() || !rasterizer_debug_options.draw_environment_shadows ||
         global_window_parameters.rasterizer_target != 0) return;
     sky = sun_cluster_sky(render.cluster_index);

@@ -3,8 +3,9 @@
    shadows a bounded light set; it neither creates lights nor edits map resources. */
 #include "cseries.h"
 #include "modern_shadows.h"
+#include "cseries/errors.h"
 
-#ifndef HALO_GLES
+#if !defined(HALO_GLES) || defined(HALO_MODERN_SHADOWS)
 #include <xtl.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -136,11 +137,77 @@ static int setting(void)
 	return map_mode;
 }
 
+/* port: what the shadows did, a line in debug.txt every SHADOW_REPORT_FRAMES views while they are on (each light's
+outcome, and the world draws that received), so a player's "nothing changes" can be told apart */
+#define SHADOW_REPORT_FRAMES 600
+static struct
+{
+	unsigned long frames, selected, refused, viewmodel, world, objects, unfinished, drawn, receivers, cancelled;
+	float radius_total, radius_most;
+} shadow_report;
+
+/* object_lights.c's light datum, as far as the report reads it */
+struct shadow_report_light
+{
+	short identifier;
+	word flags;
+	long definition_index;
+};
+extern struct data_array *light_data;
+
+static void shadow_report_lights(void)
+{
+	int i;
+
+	for (i = 0; i < MODERN_SHADOW_LIGHTS; i++)
+	{
+		long index = selections[i].rasterizer;
+		struct rasterizer_light_submit_parameters const *light;
+		char const *name = "?";
+
+		if (index == NONE)
+			continue;
+		light = &rasterizer_lights.lights[index];
+		if (light_data && selections[i].identity != NONE)
+		{
+			struct shadow_report_light const *datum = datum_try_and_get(light_data, selections[i].identity);
+
+			if (datum && datum->definition_index != NONE)
+				name = tag_get_name(datum->definition_index);
+		}
+		error(_error_silent, "modern shadows:   slot %d: %s, %.2f from the camera, radius %.2f, colour %.2f %.2f %.2f, "
+			"%s, owner %08lx", i, name, sqrtf(distance_squared3d(&render.camera.position, &light->position)),
+			light->radius, light->color.red, light->color.green, light->color.blue,
+			(active & (1 << i)) ? "drawn" : "not drawn", (unsigned long)selections[i].unshadowed_owner);
+	}
+}
+
+static void shadow_report_frame(void)
+{
+	if (++shadow_report.frames < SHADOW_REPORT_FRAMES)
+		return;
+	shadow_report_lights();
+	error(_error_silent, "modern shadows: %lu views: %lu lights chosen, %lu drawn; failed: %lu refused, %lu viewmodel, "
+		"%lu world, %lu objects, %lu unfinished; %lu world draws received; light radius %.2f average, %.2f most%s",
+		shadow_report.frames,
+		shadow_report.selected, shadow_report.drawn, shadow_report.refused, shadow_report.viewmodel, shadow_report.world,
+		shadow_report.objects, shadow_report.unfinished, shadow_report.receivers,
+		shadow_report.selected ? shadow_report.radius_total / shadow_report.selected : 0.f, shadow_report.radius_most,
+		receiver_failed ? " (receivers cancelled: a shader failed)" : "");
+	memset(&shadow_report, 0, sizeof(shadow_report));
+}
+
 void modern_shadows_map_loaded(int gameplay)
 {
 	char const *value = gameplay ? config_string("display.modern_shadows") : "off";
 	map_mode = !strcmp(value, "hard") ? 1 : !strcmp(value, "soft") ? 2 : 0;
+	if (!(modern_shadows_renderer_available() & MODERN_SHADOWS_LIGHTS)) map_mode = 0;
 	prepare_pending = map_mode != 0;
+	if (gameplay)
+		error(_error_silent, "modern shadows: \"%s\" for this map, the renderer draws %s (flags %d)%s",
+			value, map_mode ? "them" : "none", modern_shadows_renderer_available(),
+			config_boolean("debug.modern_shadows_debug") ? ", receivers drawn as debug colours" : "");
+	memset(&shadow_report, 0, sizeof(shadow_report));
 	if (!gameplay) modern_shadows_reset();
 }
 
@@ -327,6 +394,7 @@ void modern_shadows_world_begin(long rasterizer_index, int stage)
 	world_stage = 0;
 	world_map = map_for(rasterizer_index);
 	if (world_map == NONE) return;
+	shadow_report.receivers++;
 	world_stage = stage;
 	world_extent = rasterizer_lights.lights[rasterizer_index].radius * 2.f;
 	if (stage == 1)
@@ -942,7 +1010,9 @@ int modern_shadows_prepare_loaded_map(void)
         progress_bar_present_standalone(.95f);
         progress_bar_end();
     }
-    sunlight = config_boolean("display.environment_sun");
+    /* (only where the renderer draws them: modern_shadows_renderer_available) */
+    sunlight = config_boolean("display.environment_sun") &&
+        (modern_shadows_renderer_available() & MODERN_SHADOWS_ENVIRONMENT);
     fixtures = lighting_fixture_shadows_enabled();
     if (sunlight) sun_classify_surfaces();
     if (fixtures) prepare_fixture_patches();
@@ -1053,7 +1123,8 @@ void modern_shadows_prepare(int primary)
 		forget_shadow_geometry();
 		cached_bsp = bsp;
 	}
-	if (!bsp || receiver_failed) return;
+	if (!bsp) return;
+	if (receiver_failed) { shadow_report_frame(); return; }
 	check_static_breakables(bsp);
 	extern boolean render_shadows;
 	if (render_shadows) sun_prepare();
@@ -1089,17 +1160,30 @@ void modern_shadows_prepare(int primary)
 		light = &rasterizer_lights.lights[index];
 		/* Diffuse and specular share the map, including the larger extent. */
 		radius = light->radius * MAX(1.f, plasma_occlusion_specular_scale(index));
-		if (!modern_shadow_begin(slot, (float const *)&light->position, radius, mode == 2, grenade.grounded)) continue;
+		shadow_report.selected++;
+		shadow_report.radius_total += radius;
+		if (radius > shadow_report.radius_most) shadow_report.radius_most = radius;
+		if (!modern_shadow_begin(slot, (float const *)&light->position, radius, mode == 2, grenade.grounded))
+		{
+			shadow_report.refused++;
+			continue;
+		}
 		/* Caster exclusions leave both the shooter and the weapon as receivers. */
 		if (grenade.stuck_host != NONE) excluded_caster = grenade.stuck_host;
-		complete = viewmodel_casters(owners, excluded_caster, caster_owner, emitter) && world_casters(bsp, &light->position, radius) &&
-			object_casters(&light->position, radius, owners, caster_owner, excluded_caster, emitter);
-		if (modern_shadow_end() && complete)
+		complete = 0;
+		if (!viewmodel_casters(owners, excluded_caster, caster_owner, emitter)) shadow_report.viewmodel++;
+		else if (!world_casters(bsp, &light->position, radius)) shadow_report.world++;
+		else if (!object_casters(&light->position, radius, owners, caster_owner, excluded_caster, emitter)) shadow_report.objects++;
+		else complete = 1;
+		if (!modern_shadow_end()) shadow_report.unfinished++;
+		else if (complete)
 		{
+			shadow_report.drawn++;
 			view_unit = owners[1];
 			active |= 1 << slot;
 		}
 	}
+	shadow_report_frame();
 }
 
 #else

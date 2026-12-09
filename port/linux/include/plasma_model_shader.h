@@ -10,4 +10,7 @@ void plasma_model_emit_uniform(struct xgpu_text *text);
 void plasma_model_emit_vertex(struct xgpu_text *text, const unsigned long *instruction,
 	unsigned long index, const struct nv2a_vertex_lighting *lighting);
 void plasma_model_emit_pixel(struct xgpu_text *text);
+/* the Vulkan and deko3d generators' (plasma: xgpu.h's XGPU_PLASMA_MODEL_*) */
+void plasma_model_emit_visibility(struct xgpu_text *text, unsigned int plasma);
+void plasma_model_emit_pixel_variant(struct xgpu_text *text, unsigned int plasma);
 #endif
