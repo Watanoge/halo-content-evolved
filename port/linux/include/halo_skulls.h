@@ -304,6 +304,9 @@ object's definition is a hunter's */
 int skulls_envy(long unit_index);
 int skulls_envy_update(long unit_index);
 int skulls_object_is_hunter(long definition_index);
+/* Swarm: a pistol's damage (its damage effect under weapons\pistol\) to a
+hunter: a tenth of it, and no headshot kill */
+int skulls_swarm_pistol_hit(long object_definition_index, long damage_definition_index);
 
 /* Give & Take: a player's unit fired a shot (a miss, unless an enemy is hit
 soon); damage of a player's dealt to an object (a hit, if an enemy) */

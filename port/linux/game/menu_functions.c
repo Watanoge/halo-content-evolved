@@ -28,7 +28,9 @@ calls them from PC_MENU_FUNCTION_BASE on):
 - the settings screens' (tools/port_settings.py): "port settings save"
   (OK) writes those changed and applies the window's (the rest follow
   config.toml themselves), "port settings defaults" shows the defaults,
-  "port settings help" the help of the row chosen (and Video Setup's
+  "port settings keep" (before one of the screen's pages opens in its
+  place) keeps the values changed for the screen made again on the way
+  back, "port settings help" the help of the row chosen (and Video Setup's
   Resolution or Window Size, for the display mode shown; Extra Effects' HDR
   Calibration only with an HDR display);
 - HDR Calibration's: "port hdr calibration" has the renderer draw the
@@ -265,6 +267,7 @@ int link_page_text_qr_dark(int x, int y);
 boolean ui_widget_port_dispatch_event(struct widget_instance *widget, short event_type, short controller_index,
 	boolean *deleted);
 void ui_widget_port_go_back(struct widget_instance *widget);
+boolean ui_widget_port_going_back(void);
 short ui_widget_port_list_index(struct widget_instance *list_widget);
 boolean ui_widget_port_saved_game(char const **map_name, short *level, short *difficulty);
 char const *ui_widget_event_handler_function_name(long function_index);
@@ -373,6 +376,7 @@ struct pc_menu_setting
 	long value_count;
 	char const *values[MAXIMUM_STRINGS];
 	short loaded_index;
+	short kept_index;
 };
 
 struct pc_menu_setting *pc_menu_setting_get(long definition_index);
@@ -637,11 +641,13 @@ static boolean setting_load(struct widget_instance *widget)
 {
 	struct pc_menu_setting *setting = pc_menu_setting_get(widget->definition_tag_index);
 	char current[300];
+	short kept_loaded_index;
 
 	if (spinner_item(widget))
 		return TRUE;
 	if (!setting || !setting_text(setting->setting, current, sizeof(current), FALSE))
 		return FALSE;
+	kept_loaded_index = setting->loaded_index;
 #if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
 	vk_driver_setting_values(widget, setting);
 #endif
@@ -652,6 +658,14 @@ static boolean setting_load(struct widget_instance *widget)
 	the master chosen already, setting_text's) */
 	if (!strcmp(setting->setting, "link.action"))
 		setting->loaded_index = setting_value_index(setting, "none");
+	/* (the value "port settings keep" kept: shown once, when the screen is
+	gone back to, not opened afresh after the menus closed on its page, and
+	not if the page saved the setting, as HDR Calibration saves Extra
+	Effects') */
+	if (setting->kept_index != NONE && setting->kept_index < (short)widget->parameters.list.number_of_items &&
+		setting->loaded_index == kept_loaded_index && ui_widget_port_going_back())
+		widget->parameters.list.selected_index = setting->kept_index;
+	setting->kept_index = NONE;
 	return TRUE;
 }
 
@@ -6253,6 +6267,15 @@ static boolean setting_changed_save(struct widget_instance *spinner, struct pc_m
 	return TRUE;
 }
 
+/* "port settings keep" */
+static boolean setting_keep(struct widget_instance *spinner, struct pc_menu_setting *setting)
+{
+	short index = spinner->parameters.list.selected_index;
+
+	setting->kept_index = index >= 0 && index < setting->value_count && index != setting->loaded_index ? index : NONE;
+	return TRUE;
+}
+
 /* "port settings defaults" */
 static boolean setting_default_show(struct widget_instance *spinner, struct pc_menu_setting *setting)
 {
@@ -8551,14 +8574,25 @@ enum
 	NUMBER_OF_TAGS_PUBLISH_ROWS
 };
 
-/* the rows of a profile being made again from its maps */
+/* the rows of a profile being made again from its maps, or downloaded as
+its owner uploaded it (GET IT FROM: its files, when they are whole and of
+its revision, tag_rebuild_files_ready; else its maps) */
 enum
 {
 	_tags_rebuild_status,
+	_tags_rebuild_source,
 	_tags_rebuild_keep,
 	_tags_rebuild_go,
 	NUMBER_OF_TAGS_REBUILD_ROWS
 };
+
+/* GET IT FROM's choice: its uploaded files when they are ready (the default) */
+static boolean tags_rebuild_files_wanted = TRUE;
+
+static boolean tags_rebuild_from_files(void)
+{
+	return tags_rebuild_files_wanted && tag_rebuild_files_ready();
+}
 
 enum
 {
@@ -8630,6 +8664,11 @@ enum
 	_tags_campaign_enemies,
 	/* (PLAYER BIPED: the player's biped, hands and movement, tags_player_*) */
 	_tags_campaign_player,
+	/* (PLAYER LOADOUT: the level's, RANDOM or SET; SET's two weapons, last,
+	shown with SET alone: tags_campaign_row_total) */
+	_tags_campaign_loadout,
+	_tags_campaign_primary,
+	_tags_campaign_secondary,
 	NUMBER_OF_TAGS_CAMPAIGN_ROWS
 };
 
@@ -8693,7 +8732,7 @@ static struct tags_choice const tags_weapon_classes[] =
 /* (the stock ones' values are tag_injector.c's stock HUDs') */
 static struct tags_choice const tags_weapon_huds[] =
 {
-	{ "", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
+	{ "universal", "UNIVERSAL" }, { "own", "OWN" }, { "auto", "STOCK: AUTO" }, { "assault_rifle", "ASSAULT RIFLE" },
 	{ "pistol", "PISTOL" },
 	{ "sniper_rifle", "SNIPER RIFLE" }, { "rocket_launcher", "ROCKET LAUNCHER" }, { "shotgun", "SHOTGUN" },
 	{ "flamethrower", "FLAMETHROWER" }, { "plasma_rifle", "PLASMA RIFLE" }, { "plasma_pistol", "PLASMA PISTOL" },
@@ -9181,7 +9220,7 @@ static short tags_setting_value(short setting)
 	char const *key;
 	short count;
 	struct tags_choice const *choices = tags_setting_choices(setting, &key, &count);
-	char const *value = key ? port_tag_profiles_tag_option(tags_screen.profile, tags_screen.tag, key) : "";
+	char const *value = key ? tag_injector_tag_setting(tags_screen.profile, tags_screen.tag, key) : "";
 	short index;
 
 	for (index = 0; choices && index < count; index++)
@@ -9981,6 +10020,117 @@ static void tags_campaign_written(boolean written)
 }
 
 /* the campaign profile's TAG PROFILE, its value before or after */
+/* PLAYER LOADOUT's choices, and SET's weapons': NONE, the campaign's a
+player holds (stock:<key>, the level's when it has it), then the profile's
+weapons on (by their paths) */
+static struct tags_choice const tags_campaign_loadouts[] =
+	{ { "level", "LEVEL'S" }, { "random", "RANDOM" }, { "set", "SET" } };
+
+static short tags_campaign_loadout_mode(void)
+{
+	char const *value = port_tag_campaign_profiles_option(tags_screen.campaign_profile, "loadout");
+	short index;
+
+	for (index = 0; index < (short)NUMBEROF(tags_campaign_loadouts); index++)
+	{
+		if (!strcmp(tags_campaign_loadouts[index].value, value))
+			return index;
+	}
+	return 0;
+}
+
+static short tags_campaign_row_total(void)
+{
+	return tags_campaign_loadout_mode() == 2 ? NUMBER_OF_TAGS_CAMPAIGN_ROWS : _tags_campaign_loadout + 1;
+}
+
+/* (the fuel rod and the energy sword are the AI's alone) */
+static boolean tags_campaign_player_stock(short weapon)
+{
+	char const *key = tag_campaign_weapon_key(weapon);
+
+	return strcmp(key, "fuel_rod") && strcmp(key, "energy_sword");
+}
+
+static long tags_campaign_set_count(void)
+{
+	return 1 + TAG_CAMPAIGN_STOCK_WEAPONS + tags_campaign_tag_count('weap');
+}
+
+static boolean tags_campaign_set_choice(long choice, char *value, size_t value_size, char *shown, size_t shown_size)
+{
+	value[0] = 0;
+	snprintf(shown, shown_size, "NONE");
+	if (choice >= 1 && choice <= TAG_CAMPAIGN_STOCK_WEAPONS)
+	{
+		if (!tags_campaign_player_stock((short)(choice - 1)))
+			return FALSE;
+		snprintf(value, value_size, "stock:%s", tag_campaign_weapon_key((short)(choice - 1)));
+		snprintf(shown, shown_size, "LEVEL'S %s", tag_campaign_weapon_name((short)(choice - 1)));
+	}
+	else if (choice > TAG_CAMPAIGN_STOCK_WEAPONS)
+	{
+		long tag = tags_campaign_tag('weap', choice - 1 - TAG_CAMPAIGN_STOCK_WEAPONS);
+		char name[256];
+
+		if (tag == NONE)
+			return FALSE;
+		tag_injector_tag_key(tags_campaign_base(), tag, value, (long)value_size);
+		tag_injector_tag_display_name(tags_campaign_base(), tag, name, sizeof(name));
+		upper_copy(shown, shown_size, name);
+	}
+	return TRUE;
+}
+
+static long tags_campaign_set_value(char const *key)
+{
+	char const *value = port_tag_campaign_profiles_option(tags_screen.campaign_profile, key);
+	long count = tags_campaign_set_count();
+	long choice;
+
+	for (choice = 1; value[0] && choice < count; choice++)
+	{
+		char option[320];
+		char shown[ROW_TEXT_LENGTH];
+
+		if (tags_campaign_set_choice(choice, option, sizeof(option), shown, sizeof(shown)) &&
+			!csstrcasecmp(option, value))
+			return choice;
+	}
+	return 0;
+}
+
+/* a PLAYER LOADOUT row's value before or after */
+static void tags_campaign_loadout_step(short place, short step)
+{
+	if (place == _tags_campaign_loadout)
+	{
+		short count = (short)NUMBEROF(tags_campaign_loadouts);
+
+		tags_campaign_written(port_tag_campaign_profiles_set_option(tags_screen.campaign_profile, "loadout",
+			tags_campaign_loadouts[(tags_campaign_loadout_mode() + step + count) % count].value));
+	}
+	else
+	{
+		char const *key = place == _tags_campaign_primary ? "primary" : "secondary";
+		long count = tags_campaign_set_count();
+		long choice = tags_campaign_set_value(key);
+		char value[320];
+		char shown[ROW_TEXT_LENGTH];
+		long tries;
+
+		/* (past the AI's weapons) */
+		for (tries = 0; tries < count; tries++)
+		{
+			choice = (choice + step + count) % count;
+			if (tags_campaign_set_choice(choice, value, sizeof(value), shown, sizeof(shown)))
+				break;
+		}
+		tags_campaign_written(port_tag_campaign_profiles_set_option(tags_screen.campaign_profile, key, value));
+	}
+	ui_play_audio_feedback_sound(SOUND_CURSOR);
+}
+
 static void tags_campaign_profile_step(short step)
 {
 	long profiles = port_tag_profiles_count();
@@ -10208,7 +10358,7 @@ static short tags_count(void)
 	case _tags_list_campaign_profiles:
 		return tags_rules_listed_count(TRUE);
 	case _tags_list_campaign_profile:
-		return NUMBER_OF_TAGS_CAMPAIGN_ROWS;
+		return tags_campaign_row_total();
 	case _tags_list_campaign_weapons:
 	case _tags_list_campaign_enemies:
 		return tags_campaign_row_count();
@@ -10488,10 +10638,26 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 				tag_rebuild_state() == _tag_rebuild_planned ? "READY" : "WORKING");
 			tag_rebuild_status(state, (short)state_size);
 		}
+		else if (place == _tags_rebuild_source)
+		{
+			long files_revision = 0;
+			short offer = tag_rebuild_files_offer(&files_revision, NULL);
+
+			snprintf(name, name_size, "GET IT FROM");
+			if (offer == _tag_rebuild_files_offer_ready)
+				snprintf(state, state_size, "%s", tags_rebuild_files_wanted ? "ITS UPLOADED FILES" : "ITS MAPS");
+			else if (offer == _tag_rebuild_files_offer_outdated)
+				snprintf(state, state_size, "ITS MAPS (FILES OF REV %ld)", files_revision);
+			else if (offer == _tag_rebuild_files_offer_incomplete)
+				snprintf(state, state_size, "ITS MAPS (FILES UNFINISHED)");
+			else
+				snprintf(state, state_size, "ITS MAPS");
+		}
 		else if (place == _tags_rebuild_keep)
 		{
 			snprintf(name, name_size, "DOWNLOADED MAPS");
-			snprintf(state, state_size, "%s", tag_rebuild_keep_maps() ? "KEEP" : "DELETE AFTER");
+			snprintf(state, state_size, "%s", tags_rebuild_from_files() ? "NONE NEEDED" :
+				tag_rebuild_keep_maps() ? "KEEP" : "DELETE AFTER");
 		}
 		else
 			snprintf(name, name_size, "%s", tag_rebuild_state() == _tag_rebuild_planned ? "START" :
@@ -10612,7 +10778,8 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 			break;
 		}
 		case _tags_publish_rebuild:
-			snprintf(name, name_size, "REBUILD FROM MAPS");
+			snprintf(name, name_size, "%s", port_tag_profiles_update_revision(tags_screen.profile) ? "UPDATE" :
+				"DOWNLOAD AGAIN");
 			if (port_tag_profiles_update_revision(tags_screen.profile))
 				snprintf(state, state_size, "UPDATE TO REV %ld", port_tag_profiles_update_revision(tags_screen.profile));
 			break;
@@ -10864,6 +11031,20 @@ static void tags_row_text(short place, char *name, size_t name_size, char *state
 			snprintf(name, name_size, "%s", enemies ? "ENEMIES" : "WEAPONS");
 			snprintf(state, state_size, "%s, %s", !strcmp(rotation, "only") ? "ONLY" : "ADD",
 				!strcmp(replace, "manual") ? "MANUAL" : "RANDOM");
+			break;
+		}
+		case _tags_campaign_loadout:
+			snprintf(name, name_size, "PLAYER LOADOUT");
+			snprintf(state, state_size, "%s", tags_campaign_loadouts[tags_campaign_loadout_mode()].shown);
+			break;
+		case _tags_campaign_primary:
+		case _tags_campaign_secondary:
+		{
+			char value[320];
+
+			snprintf(name, name_size, "  %s", place == _tags_campaign_primary ? "PRIMARY" : "SECONDARY");
+			tags_campaign_set_choice(tags_campaign_set_value(place == _tags_campaign_primary ? "primary" : "secondary"),
+				value, sizeof(value), state, state_size);
 			break;
 		}
 		default:
@@ -11120,8 +11301,14 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 		break;
 	case _tags_list_rebuild:
 	{
-		snprintf(title, title_size, "Rebuild From Maps");
-		tag_rebuild_details(text, (short)MIN(text_size, 0x7FFF));
+		snprintf(title, title_size, "%s", tags_rebuild_from_files() ? "Download Its Files" : "Rebuild From Maps");
+		if (place == _tags_rebuild_source)
+			snprintf(text, text_size, "%s", tag_rebuild_files_ready() ? "Its owner uploaded its files of its newest "
+				"revision: they can be downloaded as they are, no maps needed, or it can be made again from its maps."
+				"\n \nA chooses." : "Its owner has no uploaded files of its newest revision: it is made again from its "
+				"maps.");
+		else
+			tag_rebuild_details(text, (short)MIN(text_size, 0x7FFF));
 		break;
 	}
 	case _tags_list_profiles:
@@ -11279,10 +11466,10 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 			break;
 		}
 		case _tags_publish_rebuild:
-			snprintf(text, text_size, "Makes this profile again from its owner's published instructions: each tag "
-				"taken out of its map (downloaded from the map archive when it is not here), checked against the "
-				"owner's, with their settings and edits. Its newest revision, so this is how it is updated outside "
-				"a network game.\n \nA shows its maps first.");
+			snprintf(text, text_size, "Gets this profile's newest revision, as its owner published it: their "
+				"uploaded files, downloaded as they are, when they sent them for that revision; else made again from "
+				"its owner's instructions, each tag taken out of its map (downloaded from the map archive when it is "
+				"not here). This is how it is updated outside a network game.\n \nA shows how first.");
 			break;
 		default:
 			text[0] = 0;
@@ -11614,6 +11801,17 @@ static void tags_details_text(short place, char *title, size_t title_size, char 
 		case _tags_campaign_player:
 			snprintf(text, text_size, "What the player (every player of a co-op game) spawns as: the biped, its "
 				"first-person hands and its movement.\n \nA opens them.");
+			break;
+		case _tags_campaign_loadout:
+			snprintf(text, text_size, "The weapons the player starts the level with (and spawns with again in "
+				"co-op): the level's own, two of the profile's weapons at random, or SET's two.\n \nA, left and "
+				"right choose another.");
+			break;
+		case _tags_campaign_primary:
+		case _tags_campaign_secondary:
+			snprintf(text, text_size, "SET's %s weapon: one of the campaign's (when the level has it) or of the "
+				"profile's.\n \nA, left and right choose another.", place == _tags_campaign_primary ? "first" :
+				"second");
 			break;
 		default:
 			snprintf(text, text_size, "How the level's enemies are swapped for the profile's AI, and the weapons "
@@ -12128,13 +12326,26 @@ static boolean tags_choose(struct widget_instance *widget)
 		break;
 	}
 	case _tags_list_rebuild:
-		if (place == _tags_rebuild_keep)
+		if (place == _tags_rebuild_source)
+		{
+			if (tag_rebuild_files_ready())
+			{
+				tags_rebuild_files_wanted = !tags_rebuild_files_wanted;
+				ui_play_audio_feedback_sound(SOUND_CURSOR);
+			}
+			else
+				ui_play_audio_feedback_sound(SOUND_ERROR);
+		}
+		else if (place == _tags_rebuild_keep)
 		{
 			tag_rebuild_keep_maps_toggle();
 			ui_play_audio_feedback_sound(SOUND_CURSOR);
 		}
 		else if (place == _tags_rebuild_go && tag_rebuild_state() == _tag_rebuild_planned)
+		{
+			tag_rebuild_use_files_set(tags_rebuild_from_files());
 			ui_play_audio_feedback_sound(tag_rebuild_confirm() ? SOUND_FORWARD : SOUND_ERROR);
+		}
 		else if (place == _tags_rebuild_go && tag_rebuild_state() == _tag_rebuild_done && tag_rebuild_made() != NONE)
 		{
 			tags_profile_choose(tag_rebuild_made());
@@ -12528,6 +12739,10 @@ static boolean tags_choose(struct widget_instance *widget)
 			ui_play_audio_feedback_sound(SOUND_FORWARD);
 			tags_list_open(list, _tags_list_campaign_player, 0);
 		}
+		else if (place >= _tags_campaign_loadout)
+		{
+			tags_campaign_loadout_step(place, 1);
+		}
 		else
 		{
 			tags_screen.campaign_enemies = place == _tags_campaign_enemies;
@@ -12719,6 +12934,8 @@ static boolean tags_step(struct widget_instance *widget, short step)
 	case _tags_list_rebuild:
 		if (place == _tags_rebuild_keep)
 			tag_rebuild_keep_maps_toggle();
+		else if (place == _tags_rebuild_source && tag_rebuild_files_ready())
+			tags_rebuild_files_wanted = !tags_rebuild_files_wanted;
 		return TRUE;
 	case _tags_list_publish:
 		(void)step;
@@ -12751,6 +12968,8 @@ static boolean tags_step(struct widget_instance *widget, short step)
 	case _tags_list_campaign_profile:
 		if (place == _tags_campaign_profile)
 			tags_campaign_profile_step(step);
+		else if (place >= _tags_campaign_loadout)
+			tags_campaign_loadout_step(place, step);
 		return TRUE;
 	case _tags_list_mp_player:
 		if (tags_mp_player_row(place) == NONE)
@@ -15526,6 +15745,7 @@ has the focus (lobby_browser_source) */
 /* the server browser's password screen (tools/port_settings.py), and the
 longest password */
 #define PASSWORD_NAME "pc\\main_menu\\multiplayer_type_select\\join_game\\password\\password_screen"
+#define LAN_DIRECT_NAME "pc\\main_menu\\multiplayer_type_select\\join_game\\lan_direct_screen"
 #define PASSWORD_LENGTH 32
 /* the lobby's panel's lines (the gametype, the players, the countdown, the
 invite) */
@@ -15594,7 +15814,13 @@ byte network_game_client_advertised_game_kind(void *client, struct advertised_ga
 boolean network_game_client_advertised_game_dedicated(void *client, struct advertised_game *game);
 void network_game_client_tell_version(unsigned int theirs, boolean distributed);
 boolean ui_widget_port_join(struct widget_instance *widget, void *advertised_game, char const *lobby_name,
-	boolean *widget_deleted);
+	unsigned long direct_address, boolean *widget_deleted);
+struct network_game_client;
+struct network_advertised_game;
+boolean network_game_client_direct_start(unsigned long address);
+struct network_advertised_game *network_game_client_direct_poll(struct network_game_client *client);
+void network_game_client_direct_stop(void);
+int halo_parse_unicast_ipv4(const char *text, unsigned long *address); /* xnet.c */
 boolean ui_widget_port_multiplayer_player(short controller_index, long profile_index);
 boolean ui_widget_port_unjoin_player(struct widget_instance *widget, struct event_record *event,
 	boolean *widget_deleted);
@@ -15687,6 +15913,8 @@ static struct
 	(the client's slot it is in may come to hold another game) */
 	byte preview_key_id[8];
 	byte preview_xnaddr[12];
+	/* (the preview owns the direct search while this address is set) */
+	unsigned long preview_address;
 	/* Server Setup's LISTING: PRIVATE (each new game starts with
 	network.host_public's choice: PUBLIC unless set otherwise) */
 	boolean game_private;
@@ -19801,6 +20029,16 @@ static boolean browser_initialize(struct widget_instance *screen, struct event_r
 	visible_set(named(screen, "button_clipboard", 0), FALSE);
 #else
 	visible_set(named(screen, "button_clipboard", 0), multiplayer.mode == _multiplayer_mode_direct_link);
+#ifndef HALO_WEB
+	if (multiplayer.mode == _multiplayer_mode_lan)
+	{
+		struct widget_instance *button = named(screen, "button_clipboard", 0);
+
+		visible_set(button, TRUE);
+		if (button)
+			button->parameters.text_box.string_list_index = 1;
+	}
+#endif
 #endif
 	visible_set(named(screen, "join_game_button_refresh", 0), multiplayer.mode == _multiplayer_mode_server_browser);
 	/* (FAVORITE in the clipboard's place, the server browser's alone) */
@@ -21725,6 +21963,20 @@ static boolean lobby_browser_join(struct p2p_listing const *game, short controll
 	return TRUE;
 }
 
+/* (player 1 joins locally before the others pick their profiles here) */
+static boolean preview_open(struct widget_instance *widget, struct advertised_game const *game,
+	short controller, unsigned long direct_address, boolean *widget_deleted)
+{
+	if (!multiplayer_player(controller))
+		return FALSE;
+	csmemcpy(multiplayer.preview_key_id, game->key_id, sizeof(multiplayer.preview_key_id));
+	csmemcpy(multiplayer.preview_xnaddr, game->xnaddr, sizeof(multiplayer.preview_xnaddr));
+	if (!ui_widget_port_open(widget, PREVIEW_NAME, widget_deleted))
+		return FALSE;
+	multiplayer.preview_address = direct_address;
+	return TRUE;
+}
+
 /* the server browser's rows and buttons: Refresh asks the hosts and the
 master servers again; Filters shows its screen; a row (or Join) joins its
 game's invite, a game with a password once its screen has it, one of
@@ -21747,19 +21999,12 @@ static boolean lobby_browser_select(struct widget_instance *widget, short contro
 			return campaign_fail();
 		lobby_dedicated_set(found, lobby_browser.joining_dedicated);
 		if (advertised_in_progress(found))
-		{
-			/* (player 1 joining it: others join them there) */
-			if (!multiplayer_player(controller))
-				return FALSE;
-			csmemcpy(multiplayer.preview_key_id, found->key_id, sizeof(multiplayer.preview_key_id));
-			csmemcpy(multiplayer.preview_xnaddr, found->xnaddr, sizeof(multiplayer.preview_xnaddr));
-			return ui_widget_port_open(widget, PREVIEW_NAME, widget_deleted);
-		}
+			return preview_open(widget, found, controller, 0, widget_deleted);
 		if (!found->open)
 			return campaign_fail();
 		if (!multiplayer_player(controller))
 			return FALSE;
-		return ui_widget_port_join(widget, found, LOBBY_NAME, widget_deleted);
+		return ui_widget_port_join(widget, found, LOBBY_NAME, 0, widget_deleted);
 	}
 	if (strstr(widget->name, "button_refresh"))
 	{
@@ -22070,6 +22315,113 @@ static void browser_update(struct widget_instance *list)
 		text_set(named(stats, "server_count_label", 0), text);
 	}
 	browser_focus(list, browser_chosen_row());
+}
+
+/* ---- the LAN browser's Connect by IP prompt */
+
+static struct
+{
+	char text[TEXT_FIELD_LENGTH];
+	const wchar_t *status;
+	unsigned long address, started;
+	short controller;
+} lan_direct;
+
+static void lan_direct_save(const char *text)
+{
+	snprintf(lan_direct.text, sizeof(lan_direct.text), "%s", text);
+}
+
+static void lan_direct_edit(struct widget_instance *screen)
+{
+	struct widget_instance *row = named(screen, "lan_direct_ip", 0);
+
+	if (row)
+		text_field_begin(row, lan_direct.text, sizeof(lan_direct.text) - 1, lan_direct_save);
+}
+
+static void lan_direct_dispose(struct widget_instance *screen)
+{
+	struct widget_instance *row = named(screen, "lan_direct_ip", 0);
+
+	if (row && text_field_editing(row))
+		text_field_end(FALSE);
+	if (lan_direct.address)
+	{
+		network_game_client_direct_stop();
+		lan_direct.address = 0;
+	}
+}
+
+static boolean lan_direct_submit(struct widget_instance *screen)
+{
+	unsigned long address;
+
+	if (lan_direct.address)
+		return TRUE;
+	if (text_field_editing(NULL))
+		text_field_end(TRUE);
+	if (!halo_parse_unicast_ipv4(lan_direct.text, &address))
+		lan_direct.status = L"Enter an IPv4 address.";
+	else if (!network_game_client_direct_start(address))
+		lan_direct.status = L"Could not send to that address.";
+	else
+	{
+		lan_direct.address = address;
+		lan_direct.started = system_milliseconds();
+		lan_direct.status = L"Looking for a game...";
+		return TRUE;
+	}
+	lan_direct_edit(screen);
+	return campaign_fail();
+}
+
+/* opening the preview or lobby replaces this screen before the UI walks it */
+boolean pc_menu_lan_direct_update(struct widget_instance *screen)
+{
+	struct widget_instance *row;
+
+	if (!screen->name || strcmp(screen->name, "lan_direct_screen"))
+		return FALSE;
+	if (lan_direct.address)
+	{
+		struct advertised_game *game = (void *)network_game_client_direct_poll(global_network_game_client_get());
+
+		if (game)
+		{
+			boolean deleted = FALSE;
+			unsigned long address = lan_direct.address;
+
+			lobby_dedicated_set(game, FALSE);
+			if (game->open && advertised_in_progress(game))
+			{
+				/* (the preview keeps probing after the prompt is deleted) */
+				lan_direct.address = 0;
+				if (preview_open(screen, game, lan_direct.controller, address, &deleted))
+					return TRUE;
+				network_game_client_direct_stop();
+			}
+			else
+			{
+				lan_direct_dispose(screen);
+				if (game->open && multiplayer_player(lan_direct.controller) &&
+					ui_widget_port_join(screen, game, LOBBY_NAME, address, &deleted))
+					return TRUE;
+			}
+			lan_direct.status = game->open ? L"Could not join this game." : L"This game is not open for joining.";
+			lan_direct_edit(screen);
+		}
+		else if (system_milliseconds() - lan_direct.started >= 4000)
+		{
+			lan_direct_dispose(screen);
+			lan_direct.status = L"No game answered.";
+			lan_direct_edit(screen);
+		}
+	}
+	row = named(screen, "lan_direct_ip", 0);
+	text_field_show(row, lan_direct.text, row && text_field_editing(row));
+	text_set(named(screen, "lan_direct_status", 0), lan_direct.status);
+	return FALSE;
 }
 
 /* "direct ip connect go" (Direct Link's PASTE LINK): the invite
@@ -22647,7 +22999,7 @@ static boolean browser_join(struct widget_instance *widget, short controller, bo
 	if (!multiplayer_player(controller))
 		return FALSE;
 	lobby_dedicated_set(multiplayer.games[multiplayer.game_chosen], FALSE);
-	return ui_widget_port_join(widget, multiplayer.games[multiplayer.game_chosen], LOBBY_NAME, widget_deleted);
+	return ui_widget_port_join(widget, multiplayer.games[multiplayer.game_chosen], LOBBY_NAME, 0, widget_deleted);
 }
 
 /* "gamespy select item" (a row: chooses its game, or joins it once chosen)
@@ -22678,16 +23030,7 @@ static boolean browser_select(struct widget_instance *widget, struct event_recor
 		/* (a game under way: its lobby first, then JOIN GAME) */
 		if (multiplayer.game_chosen < multiplayer.game_count &&
 			advertised_in_progress(multiplayer.games[multiplayer.game_chosen]))
-		{
-			/* (player 1 joining it: others join them there) */
-			if (!multiplayer_player(controller))
-				return FALSE;
-			csmemcpy(multiplayer.preview_key_id, multiplayer.games[multiplayer.game_chosen]->key_id,
-				sizeof(multiplayer.preview_key_id));
-			csmemcpy(multiplayer.preview_xnaddr, multiplayer.games[multiplayer.game_chosen]->xnaddr,
-				sizeof(multiplayer.preview_xnaddr));
-			return ui_widget_port_open(widget, PREVIEW_NAME, widget_deleted);
-		}
+			return preview_open(widget, multiplayer.games[multiplayer.game_chosen], controller, 0, widget_deleted);
 		return browser_join(widget, controller, widget_deleted);
 	}
 	return TRUE;
@@ -24952,11 +25295,28 @@ static void map_vote_update(struct widget_instance *list)
 	profile_name_show(description);
 }
 
-/* ---- an in-progress game's lobby, before joining it (Direct Link and
-LAN's rows of games under way): what its advertisement tells (no players'
-names: they come with joining), JOIN GAME. Split screen players join here
+/* ---- an in-progress game's lobby, before joining it: what its
+advertisement tells (no players' names: they come with joining), and
+JOIN GAME. Split screen players join here
 as in the lobby (lobby_join), for the game starts at once for a machine
 that joins it: player 1 as it opens, the others with START */
+
+/* (without broadcast replies, the entry expires unless we keep probing
+while the preview and ADD PLAYER are open) */
+static void preview_direct_update(void)
+{
+	if (multiplayer.preview_address)
+		network_game_client_direct_poll(global_network_game_client_get());
+}
+
+static void preview_direct_stop(void)
+{
+	if (multiplayer.preview_address)
+	{
+		network_game_client_direct_stop();
+		multiplayer.preview_address = 0;
+	}
+}
 
 /* the previewed game, found again among the client's (NULL: gone) */
 static struct advertised_game *preview_game(void)
@@ -25009,12 +25369,13 @@ static void preview_players_text(wchar_t *text, short size)
 static void preview_update(struct widget_instance *list)
 {
 	struct widget_instance *description = list->parameters.list.extended_description;
-	struct advertised_game *game = preview_game();
-	boolean valid = game != NULL;
+	struct advertised_game *game;
 	wchar_t text[LOBBY_TEXT_LENGTH], name[NUMBEROF(game->game_name) + 1];
 
-	visible_set(named(description, "lobby_right_item", 0), valid);
-	if (valid)
+	preview_direct_update();
+	game = preview_game();
+	visible_set(named(description, "lobby_right_item", 0), game != NULL);
+	if (game)
 	{
 		/* (a Workshop map's author first, as in the lobby: the advertisement names no item, so this machine's
 		copy's) */
@@ -25085,10 +25446,13 @@ static boolean preview_leave(short controller)
 		}
 		for (index = 0; index < MAXIMUM_LOCAL_PLAYERS; index++)
 			player_ui_local_player_left_multiplayer_game(index);
-		return TRUE;
 	}
-	player_ui_local_player_left_multiplayer_game(controller);
-	return lobby_local_player_count() == 0;
+	else
+		player_ui_local_player_left_multiplayer_game(controller);
+	if (lobby_local_player_count())
+		return FALSE;
+	preview_direct_stop();
+	return TRUE;
 }
 
 /* "port lobby preview join": with the players joining from here (player 1,
@@ -25104,7 +25468,10 @@ static boolean preview_join(struct widget_instance *widget, short controller, bo
 	if (!lobby_local_player_count() && !multiplayer_player(controller))
 		return FALSE;
 	lobby_dedicated_set(game, lobby_joined_dedicated && p2p_joined_listed_host());
-	return ui_widget_port_join(widget, game, LOBBY_NAME, widget_deleted);
+	if (!ui_widget_port_join(widget, game, LOBBY_NAME, multiplayer.preview_address, widget_deleted))
+		return FALSE;
+	preview_direct_stop();
+	return TRUE;
 }
 
 /* ---- ADD PLAYER's screen: the Xbox's split screen profile select
@@ -25366,6 +25733,7 @@ static void join4_update(struct widget_instance *widget)
 {
 	struct widget_instance *screen = screen_of(widget);
 
+	preview_direct_update();
 	join4_keyboard();
 	text_set(named(screen, "join4_hint", 0),
 		system_milliseconds() < join4.notice_until ? join4.notice :
@@ -30652,7 +31020,28 @@ boolean pc_menu_event_function_invoke(
 		}
 		else if (!strcmp(name, "direct ip connect go"))
 		{
+#ifndef HALO_WEB
+			if (multiplayer.mode == _multiplayer_mode_lan)
+			{
+				lan_direct.controller = controller;
+				return ui_widget_port_open(widget, LAN_DIRECT_NAME, widget_deleted);
+			}
+#endif
 			return direct_link_from_clipboard();
+		}
+		else if (!strcmp(name, "port lan direct init"))
+		{
+			lan_direct.text[0] = 0;
+			lan_direct.status = L"Enter the host's IPv4 address.";
+			lan_direct_edit(widget);
+		}
+		else if (!strcmp(name, "port lan direct submit"))
+		{
+			return lan_direct_submit(screen_of(widget));
+		}
+		else if (!strcmp(name, "port lan direct dispose"))
+		{
+			lan_direct_dispose(widget);
 		}
 		else if (!strcmp(name, "join controller to mp game"))
 		{
@@ -30928,6 +31317,10 @@ boolean pc_menu_event_function_invoke(
             mcc_share_game_prompt_action(action);
             return TRUE;
         }
+		else if (!strcmp(name, "port settings keep"))
+		{
+			settings_each(screen_of(widget), setting_keep);
+		}
 		else if (!strcmp(name, "port mods init") || !strcmp(name, "port mods close"))
 		{
 			return mods_screen_reset();

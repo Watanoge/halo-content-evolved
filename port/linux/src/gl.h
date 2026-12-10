@@ -229,6 +229,8 @@ the desktop guest builds' desktop renderer (tools/linux_guest_build.py) */
 	X(glBufferData) \
 	X(glBufferSubData) \
 	X(glGetBufferParameteriv) \
+	X(glClearNamedBufferSubData) \
+	X(glCopyNamedBufferSubData) \
 	X(glBufferStorage) \
 	X(glMapBufferRange) \
 	X(glBindBufferBase) \
@@ -488,6 +490,8 @@ pointers, sees the declarations without these aliases */
 #define glBufferData halo_glBufferData
 #define glBufferSubData halo_glBufferSubData
 #define glGetBufferParameteriv halo_glGetBufferParameteriv
+#define glClearNamedBufferSubData halo_glClearNamedBufferSubData
+#define glCopyNamedBufferSubData halo_glCopyNamedBufferSubData
 #define glBufferStorage halo_glBufferStorage
 #define glMapBufferRange halo_glMapBufferRange
 #define glBindBufferBase halo_glBindBufferBase

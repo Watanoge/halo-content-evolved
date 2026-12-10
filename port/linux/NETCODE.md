@@ -620,7 +620,14 @@ left out, fog, grass or water off), as set before joining too
 (`cheats_network_client_enforce`); its camera stays the player's own
 (no flying or following camera), but for the view over the shoulder on foot
 where the game allows it: the host's `network.third_person`, or a mode's
-own camera (Floodfection's CAMERA). The host keeps its own.
+own camera (Floodfection's CAMERA). The host keeps its own. What the map's
+scripts set of the cheats, autoaim, magnetism and rider ejection (as
+Extinction's turn rider ejection off each tick) is the host's rules, as its
+scripts set the same: a client keeps it until the next map
+(`cheats_network_client_scripts_ran`). A map downloaded from its host may
+set rider ejection too, so that a client keeps its riders in a flipped
+vehicle as the host does (Extinction's and Hugeass's set it), and what it
+leaves is put back once the map is gone (`hs_dispose_from_old_map`).
 
 The host tells each client whether it allows that view
 (`_distributed_message_third_person_policy`, 165, reliably, when the client

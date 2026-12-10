@@ -29,6 +29,8 @@ where its offset falls in their combined offset space.
 #include "scenario/scenario_definitions.h"
 #include "cache_file_formats.h"
 #include "custom_edition_cache.h"
+#include "map_loading.h"
+#include "modern_shadows.h"
 #include "tag_schema.h"
 #include "tag_bundle.h"
 #include "map_share.h"
@@ -1121,6 +1123,16 @@ static boolean custom_edition_cache_tags_validate(
 	return TRUE;
 }
 
+static void custom_edition_sound_progress(long done, long total)
+{
+	map_loading_conversion(.15f + .4f * ((float)done / total));
+}
+
+static void custom_edition_tag_progress(int32_t done, int32_t total)
+{
+	map_loading_conversion(.55f + .2f * ((float)done / total));
+}
+
 /* Makes the tags custom_edition_cache_load loaded into `tag_cache` this
 build's: their resource offsets mapped, their bytes converted, then
 checked as an Xbox map's tags are; then their bitmaps checked, their
@@ -1153,7 +1165,6 @@ static boolean custom_edition_cache_tags_convert(
 
 	globals->extent_count = 0;
 	globals->extent_virtual_next = COMBINED_TOKEN_BASE;
-	mcc_loading_update(MCC_LOADING_TAGS, 1, 2);
 	if (!custom_edition_cache_remap_resource_offsets_ex(
 		tag_cache,
 		loaded_bytes,
@@ -1164,11 +1175,10 @@ static boolean custom_edition_cache_tags_convert(
 		return FALSE;
 	}
 	/* (before the conversion, which silences sounds this build cannot play) */
-	mcc_loading_stage(MCC_LOADING_AUDIO);
-	custom_edition_sounds_decode(tag_cache, loaded_bytes, (long)COMBINED_DECODED_OFFSET,
-		COMBINED_TOKEN_BASE - COMBINED_DECODED_OFFSET);
-	mcc_loading_stage(MCC_LOADING_BITMAPS);
-	status = custom_edition_cache_convert(tag_cache, loaded_bytes, report->identity.name, &conversion);
+	custom_edition_sounds_decode(tag_cache, loaded_bytes, report->tag_count, (long)COMBINED_DECODED_OFFSET,
+		COMBINED_TOKEN_BASE - COMBINED_DECODED_OFFSET, custom_edition_sound_progress);
+	map_loading_conversion(.55f);
+	status = custom_edition_cache_convert(tag_cache, loaded_bytes, report->identity.name, &conversion, custom_edition_tag_progress);
 	if (status != _cache_file_status_ok)
 	{
 		error(
@@ -1232,14 +1242,15 @@ static boolean custom_edition_cache_tags_convert(
 			(long)conversion.widget_functions_renumbered, (long)conversion.widget_inputs_renumbered);
 	}
 
-	mcc_loading_stage(MCC_LOADING_VALIDATION);
-	if (!custom_edition_cache_tags_validate(tag_cache, report))
-		return FALSE;
+	map_loading_conversion(.75f);
+	if (!custom_edition_cache_tags_validate(tag_cache, report)) return FALSE;
 	loaded_bytes = report->tag_data_bytes + report->resource_tag_bytes;
-	return custom_edition_bitmaps_verify(tag_cache, loaded_bytes) &&
-		custom_edition_reordered_bitmaps_find(tag_cache, loaded_bytes, custom_edition_cache_globals.behaviours) &&
-		custom_edition_scripts_convert(tag_cache, loaded_bytes) &&
-		custom_edition_cache_models_convert(tag_cache, report);
+	map_loading_conversion(.85f);
+	if (!custom_edition_bitmaps_verify(tag_cache, loaded_bytes) ||
+		!custom_edition_reordered_bitmaps_find(tag_cache, loaded_bytes, custom_edition_cache_globals.behaviours) ||
+		!custom_edition_scripts_convert(tag_cache, loaded_bytes)) return FALSE;
+	map_loading_conversion(.92f);
+	return custom_edition_cache_models_convert(tag_cache, report);
 }
 
 /* Whether Custom Edition maps may run (game.custom_edition) and the map
@@ -2164,6 +2175,7 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 	enum cache_file_status status;
 
 	assert(!globals->tags_loaded && !globals->bundle_open);
+	map_loading_begin(FALSE, modern_shadows_requested_mode());
 	if (!tag_cache)
 	{
 		error(_error_silent, "custom edition: cannot load the map '%s': %s", map_name,
@@ -2218,10 +2230,8 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 			(unsigned long)tag_cache, (unsigned long)CUSTOM_EDITION_TAG_CACHE_ADDRESS);
 	}
 
-	mcc_loading_update(MCC_LOADING_RESOURCES, 1, 2);
 	custom_edition_cache_resource_maps_open(path, identity.mod_name);
 
-	mcc_loading_stage(MCC_LOADING_TAGS);
 	status = custom_edition_cache_load_ex(
 		&globals->map.source,
 		globals->resource_maps,
@@ -2244,6 +2254,7 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 	}
 	custom_edition_cache_report_log(&report);
 	opensauce_map_on_load(tag_cache, report.tag_data_bytes + report.resource_tag_bytes);
+	map_loading_conversion(.15f);
 	if (!custom_edition_cache_tags_convert(tag_cache, &report))
 	{
 		error(_error_silent, "custom edition: cannot run '%s'", path);
@@ -2565,9 +2576,9 @@ void *custom_edition_cache_bundle_open(
 	if (sound_tags)
 	{
 		custom_edition_sounds_decode_tags(tag_cache, loaded_bytes, (long)COMBINED_DECODED_OFFSET,
-			COMBINED_TOKEN_BASE - COMBINED_DECODED_OFFSET, sound_tags, sound_tag_count);
+			COMBINED_TOKEN_BASE - COMBINED_DECODED_OFFSET, sound_tags, sound_tag_count, NULL);
 	}
-	status = custom_edition_cache_convert(tag_cache, loaded_bytes, report->identity.name, &conversion);
+	status = custom_edition_cache_convert(tag_cache, loaded_bytes, report->identity.name, &conversion, NULL);
 	if (status != _cache_file_status_ok || !custom_edition_cache_tags_validate(tag_cache, report))
 	{
 		error(_error_silent, "custom edition: cannot take tags out of '%s': %s", path,

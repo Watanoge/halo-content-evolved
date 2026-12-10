@@ -38,7 +38,7 @@
 #include "camera/director.h"
 #include "game/game_engine.h"
 #include "game/players.h"
-#include "interface/progress_bar.h"
+#include "map_loading.h"
 #include "rasterizer/rasterizer_console_vars.h"
 
 extern char const *config_string(char const *name);
@@ -197,11 +197,20 @@ static void shadow_report_frame(void)
 	memset(&shadow_report, 0, sizeof(shadow_report));
 }
 
+int modern_shadows_requested_mode(void)
+{
+	char const *value = config_string("display.modern_shadows");
+
+	/* port: (only where the renderer draws them: modern_shadows_renderer_available) */
+	if (!(modern_shadows_renderer_available() & MODERN_SHADOWS_LIGHTS)) return 0;
+	return !strcmp(value, "hard") ? 1 : !strcmp(value, "soft") ? 2 : 0;
+}
+
 void modern_shadows_map_loaded(int gameplay)
 {
 	char const *value = gameplay ? config_string("display.modern_shadows") : "off";
-	map_mode = !strcmp(value, "hard") ? 1 : !strcmp(value, "soft") ? 2 : 0;
-	if (!(modern_shadows_renderer_available() & MODERN_SHADOWS_LIGHTS)) map_mode = 0;
+
+	map_mode = gameplay ? modern_shadows_requested_mode() : 0;
 	prepare_pending = map_mode != 0;
 	if (gameplay)
 		error(_error_silent, "modern shadows: \"%s\" for this map, the renderer draws %s (flags %d)%s",
@@ -1001,24 +1010,19 @@ int modern_shadows_prepare_loaded_map(void)
     if (!game_engine_allow_dynamic_lighting()) return FALSE;
     cached_bsp = global_structure_bsp_get();
     if (!cached_bsp) return FALSE;
-    /* A cached map can bypass the copy progress loop entirely. Leave the
-       stock loading frame on screen during GPU setup and material draws. */
-    if (!progress_bar_is_active())
-    {
-        progress_bar_eachframe();
-        progress_bar_begin(TRUE);
-        progress_bar_present_standalone(.95f);
-        progress_bar_end();
-    }
+    map_loading_begin_shadows();
     /* (only where the renderer draws them: modern_shadows_renderer_available) */
     sunlight = config_boolean("display.environment_sun") &&
         (modern_shadows_renderer_available() & MODERN_SHADOWS_ENVIRONMENT);
     fixtures = lighting_fixture_shadows_enabled();
     if (sunlight) sun_classify_surfaces();
+    map_loading_shadows(.05f);
     if (fixtures) prepare_fixture_patches();
+    map_loading_shadows(.12f);
     modern_shadow_preload(sunlight, config_boolean("display.environment_distant_sun"),
         fixtures, config_integer("display.sun_shadow_detail_range"),
         !strcmp(config_string("display.near_shadow_filter"), "cheaper"));
+    map_loading_shadows(.25f);
     return TRUE;
 }
 
@@ -1203,6 +1207,7 @@ void modern_shadows_receiver(int first_person, long object) {}
 int modern_shadows_view_receiver(void) { return 0; }
 int modern_shadows_map(int slot) { return -1; }
 void modern_shadows_map_loaded(int gameplay) {}
+int modern_shadows_requested_mode(void) { return 0; }
 int modern_shadows_prepare_loaded_map(void) { return 0; }
 void modern_shadows_prepare(int primary) {}
 void modern_shadows_reset(void) {}

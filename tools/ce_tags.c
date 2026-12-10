@@ -427,7 +427,7 @@ static int loaded_map_open(struct loaded_map *loaded, char const *path, char con
 	loaded->loaded_bytes = loaded->report.tag_data_bytes + loaded->report.resource_tag_bytes;
 	custom_edition_cache_combine_resource_offsets(tag_cache, loaded->loaded_bytes, CUSTOM_EDITION_BITMAPS_OFFSET,
 		CUSTOM_EDITION_SOUNDS_OFFSET);
-	status = custom_edition_cache_convert(tag_cache, loaded->loaded_bytes, loaded->report.identity.name, &conversion);
+	status = custom_edition_cache_convert(tag_cache, loaded->loaded_bytes, loaded->report.identity.name, &conversion, NULL);
 	if (status != _cache_file_status_ok)
 	{
 		printf("%s: its conversion refuses it: %s\n", path, cache_file_status_describe(status));

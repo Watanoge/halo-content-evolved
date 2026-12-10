@@ -6355,6 +6355,7 @@ boolean ui_widget_port_join(
 	struct widget_instance *widget,
 	void *advertised_game,
 	char const *lobby_name,
+	unsigned long direct_address, /* port: the IP entered in the LAN browser, or zero */
 	boolean *widget_deleted)
 {
 	byte *server = advertised_game;
@@ -6376,6 +6377,9 @@ boolean ui_widget_port_join(
 		return FALSE;
 	}
 	transport_client_start(server + 0x18, server + 8, server, 0x141E, &address);
+	/* port: the host may advertise an address that is not on the VPN */
+	if (direct_address)
+		address.address.long_words[0] = direct_address;
 	if (!address.address.long_words[0] || !address.port)
 	{
 		error(2, "attempted to join a network game with a bogus address");
