@@ -14,7 +14,11 @@ launcher has them.
    pre-engine SDL3 Launchpad opens. It has three cards: **Original Xbox**,
    **Content Evolved** and **Halo SPV3**. From it you can pick a disc image
    or install SPV3 from its installer (`SPV3 .ZIP` or `SPV3 FOLDER`, then
-   `EXTRACT`). The quit screen offers **Return to Launchpad**.
+   `EXTRACT`). `GET SPV3 3.3` shows where to download the installer: its
+   ModDB page, opened in the browser on desktop. The releases offered are
+   `lp_spv3_downloads` in `menu_functions.c`, and SPV3 3.3 is the only one so
+   far. On Android, the Switch and the PS5, `COMPRESS` packs the Xbox maps and
+   SPV3 with zstd (see [packed_maps.md](packed_maps.md)). The quit screen offers **Return to Launchpad**.
 2. **OpenSauce (`.yelo`) maps.** These load from `custom_maps/`,
    `yelo_maps/` (`paths.yelo_maps`) and `spv3_maps/` (`paths.spv3`).
    Supporting changes:

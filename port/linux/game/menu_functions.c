@@ -216,6 +216,7 @@ their handlers open opens.
 #include "spv3_coop.h"
 #include "spv3_maps.h"
 #include "../src/spv3_extractor.h"
+#include "halo_packed_maps.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -30289,7 +30290,24 @@ static struct
 	boolean open_as_spv3_only;
 	int confirm_delete; /* 0 = none, 1 = spv3, 2 = xbox */
 	char status_note[128];
+	/* the release DOWNLOAD offers (lp_spv3_downloads), and whether its
+	link is shown */
+	int download_choice;
+	boolean download_shown;
 } lp_setup_ui;
+
+/* the SPV3 releases DOWNLOAD offers, newest first. Each is its ModDB page:
+the .zip downloaded there is then picked with SPV3 .ZIP (or found in the
+data root's folder), as any other. */
+static struct
+{
+	wchar_t const *button;
+	char const *name;
+	char const *url;
+} const lp_spv3_downloads[] =
+{
+	{ L"GET SPV3 3.3", "SPV3 3.3", "https://www.moddb.com/mods/spv3-for-halo-ce/downloads/spv330-release" },
+};
 
 static void lp_format_bar(char *out, size_t cap, int pct)
 {
@@ -30399,6 +30417,70 @@ static void launchpad_ui_update(struct widget_instance *list)
 	}
 }
 
+/* "port setup download spv3": the release chosen's page, opened in the
+browser where there is one (desktop); its link shown in either case */
+static boolean lp_setup_download_spv3(void)
+{
+	struct spv3_extract_progress p;
+	int choice = lp_setup_ui.download_choice;
+
+	lp_setup_ui.confirm_delete = 0;
+	spv3_extract_poll(&p);
+	if (p.state == SPV3_EXTRACT_RUNNING)
+		return TRUE;
+	if (choice < 0 || choice >= (int)NUMBEROF(lp_spv3_downloads))
+		choice = lp_setup_ui.download_choice = 0;
+	lp_setup_ui.download_shown = TRUE;
+#if defined(HALO_ANDROID) || defined(HALO_SWITCH) || defined(HALO_PS5)
+	/* (no browser to open here: the link is shown) */
+	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+		"Download %s's .zip from its link on any device, then pick it with SPV3 .ZIP.",
+		lp_spv3_downloads[choice].name);
+#else
+	platform_open_url(lp_spv3_downloads[choice].url);
+	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+		"%s's page opened: download its .zip, then pick it with SPV3 .ZIP.",
+		lp_spv3_downloads[choice].name);
+#endif
+	return TRUE;
+}
+
+/* "port setup compress": the install (Xbox maps, SPV3) packed with zstd,
+where the host reads packed maps; pressed while it goes on, it stops */
+static boolean lp_setup_compress(void)
+{
+	struct packed_maps_install_progress progress;
+	struct spv3_extract_progress p;
+	struct platform_xiso_progress xp;
+	char spv3_dir[512];
+	char const *root = platform_data_root();
+	int spv3_ok;
+
+	lp_setup_ui.confirm_delete = 0;
+	if (!packed_maps_install_available())
+		return TRUE;
+	packed_maps_install_poll(&progress);
+	if (progress.active)
+	{
+		packed_maps_install_cancel();
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+			"Compressing stopped: the maps compressed stay so.");
+		return TRUE;
+	}
+	spv3_extract_poll(&p);
+	platform_extract_xbox_iso_poll(&xp);
+	if (p.state == SPV3_EXTRACT_RUNNING || xp.state == 1)
+		return TRUE;
+	spv3_ok = platform_has_spv3_maps(root, spv3_dir, (int)sizeof(spv3_dir));
+	if (!spv3_ok && !platform_has_xbox_maps(root))
+		return TRUE;
+	if (packed_maps_install_start(spv3_ok ? spv3_dir : NULL))
+		lp_setup_ui.status_note[0] = '\0';
+	else
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "Could not start compressing.");
+	return TRUE;
+}
+
 static boolean lp_setup_open(void)
 {
 	spv3_extract_reset();
@@ -30410,6 +30492,7 @@ static boolean lp_setup_open(void)
 	lp_setup_ui.open_as_spv3_only = FALSE;
 	lp_setup_ui.confirm_delete = 0;
 	lp_setup_ui.status_note[0] = '\0';
+	lp_setup_ui.download_shown = FALSE;
 	return TRUE;
 }
 
@@ -30583,6 +30666,9 @@ static void lp_setup_update(struct widget_instance *screen)
 	struct widget_instance *pick_dir = named(screen, "pick_spv3_dir", 0);
 	struct widget_instance *done_setup_btn = named(screen, "done_setup", 0);
 	struct widget_instance *done_btn = named(screen, "done", 0);
+	struct widget_instance *compress = named(screen, "compress", 0);
+	struct widget_instance *download = named(screen, "download_spv3", 0);
+	struct packed_maps_install_progress cp;
 	boolean busy;
 	char const *root = platform_data_root();
 	int xbox_ok = platform_has_xbox_maps(root);
@@ -30590,7 +30676,9 @@ static void lp_setup_update(struct widget_instance *screen)
 
 	spv3_extract_poll(&sp);
 	platform_extract_xbox_iso_poll(&xp);
-	busy = (sp.state == SPV3_EXTRACT_RUNNING || xp.state == 1);
+	packed_maps_install_poll(&cp);
+	/* (compressing too: nothing is extracted or deleted under it) */
+	busy = (sp.state == SPV3_EXTRACT_RUNNING || xp.state == 1 || cp.active);
 	if (sp.state == SPV3_EXTRACT_DONE && lp_setup_ui.need_rescan_on_done)
 	{
 		lp_setup_ui.need_rescan_on_done = FALSE;
@@ -30649,6 +30737,24 @@ static void lp_setup_update(struct widget_instance *screen)
 		del_spv3->disabled = !del_spv3->visible || !spv3_ok;
 		del_spv3->alpha_modifier = !del_spv3->disabled ? 1.0f : 0.42f;
 		text_set(del_spv3, lp_setup_ui.confirm_delete == 1 ? L"CONFIRM DEL" : L"DELETE SPV3");
+	}
+	if (compress)
+	{
+		compress->visible = !lp_setup_ui.spv3_only && packed_maps_install_available() &&
+			(!busy || cp.active);
+		compress->disabled = !compress->visible || (!cp.active && !xbox_ok && !spv3_ok);
+		compress->alpha_modifier = !compress->disabled ? 1.0f : 0.42f;
+		text_set(compress, cp.active ? L"STOP" : L"COMPRESS");
+	}
+	if (download)
+	{
+		int choice = lp_setup_ui.download_choice;
+
+		if (choice < 0 || choice >= (int)NUMBEROF(lp_spv3_downloads))
+			choice = 0;
+		download->visible = lp_setup_ui.spv3_only && !busy;
+		download->disabled = !download->visible;
+		text_set(download, lp_spv3_downloads[choice].button);
 	}
 	if (pick_zip)
 	{
@@ -30718,12 +30824,38 @@ static void lp_setup_text(struct widget_instance *widget)
 	char dst_short[80];
 	char bar[32];
 	char spv3_dir[512];
+	char compress_line[192];
+	struct packed_maps_install_progress cp;
 	char const *root = platform_data_root();
 	int xbox_ok = platform_has_xbox_maps(root);
 	int spv3_ok = platform_has_spv3_maps(root, spv3_dir, (int)sizeof(spv3_dir));
 
 	spv3_extract_poll(&sp);
 	platform_extract_xbox_iso_poll(&xp);
+	/* (COMPRESS's line: going on, or what the last one did) */
+	compress_line[0] = '\0';
+	if (packed_maps_install_poll(&cp) && (cp.active || cp.scanned))
+	{
+		if (cp.active && !cp.scanned)
+			snprintf(compress_line, sizeof(compress_line), "COMPRESSING: looking for maps...");
+		else if (cp.active)
+		{
+			int done = cp.files_done + cp.files_failed;
+			int pct = cp.files_total ? (done * 100) / cp.files_total : 0;
+
+			lp_format_bar(bar, sizeof(bar), pct);
+			snprintf(compress_line, sizeof(compress_line),
+				"COMPRESSING: %s %d/%d files (%.2f GB to %.2f GB)\n  Now: %s",
+				bar, done, cp.files_total, (double)cp.megabytes_before / 1024.0,
+				(double)cp.megabytes_after / 1024.0, cp.current[0] ? cp.current : "-");
+		}
+		else
+			snprintf(compress_line, sizeof(compress_line),
+				"COMPRESSED: %d files, %.2f GB to %.2f GB%s%s",
+				cp.files_done, (double)cp.megabytes_before / 1024.0, (double)cp.megabytes_after / 1024.0,
+				cp.files_failed ? " (some failed: left as they were)" : "",
+				cp.files_already ? " (others were already)" : "");
+	}
 	if (xp.state == 1)
 	{
 		int pct = xp.total ? (int)((xp.done * 100ULL) / xp.total) : 0;
@@ -30786,13 +30918,33 @@ static void lp_setup_text(struct widget_instance *widget)
 				(double)lp_setup_ui.plan.disk_free_bytes / 1073741824.0,
 				lp_setup_ui.status_note);
 		}
+		else if (lp_setup_ui.download_shown)
+		{
+			int choice = lp_setup_ui.download_choice;
+			int index;
+			size_t used;
+
+			if (choice < 0 || choice >= (int)NUMBEROF(lp_spv3_downloads))
+				choice = 0;
+			used = (size_t)snprintf(buf, sizeof(buf),
+				"DOWNLOAD SPV3\n\n"
+				"  %s:\n  %s\n\n"
+				"Releases:",
+				lp_spv3_downloads[choice].name, lp_spv3_downloads[choice].url);
+			for (index = 0; index < (int)NUMBEROF(lp_spv3_downloads) && used < sizeof(buf); index++)
+				used += (size_t)snprintf(buf + used, sizeof(buf) - used, "%s%s%s",
+					index ? ", " : " ", lp_spv3_downloads[index].name, index == choice ? " (chosen)" : "");
+			if (used < sizeof(buf))
+				snprintf(buf + used, sizeof(buf) - used, "\n\n%s", lp_setup_ui.status_note);
+		}
 		else
 		{
 			lp_shorten_path(spv3_ok ? spv3_dir : "-", src_short, sizeof(src_short), 48);
 			snprintf(buf, sizeof(buf),
 				"HALO SPV3: %s (%s)\n\n"
 				"Pick your SPV3 .ZIP archive, unpacked SPV3 installer folder,\n"
-				"or an already-installed SPV3 directory.\n\n"
+				"or an already-installed SPV3 directory. No SPV3 yet?\n"
+				"GET SPV3 shows where to download it.\n\n"
 				"EXTRACT unlocks once a valid SPV3 source is selected.\n%s",
 				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short,
 				lp_setup_ui.plan.error_message[0] ? lp_setup_ui.plan.error_message : lp_setup_ui.status_note);
@@ -30807,11 +30959,15 @@ static void lp_setup_text(struct widget_instance *widget)
 			"ORIGINAL XBOX: %s   |   CONTENT EVOLVED: %s\n"
 			"HALO SPV3: %s (%s)\n\n"
 			"Use DELETE XBOX / DELETE SPV3 below to remove or unlink installs,\n"
-			"or click BACK to return to the Launchpad.\n%s",
+			"%s"
+			"or click BACK to return to the Launchpad.\n%s%s%s",
 			dst_short,
 			xbox_ok ? "READY" : "NOT INSTALLED",
 			xbox_ok ? "READY" : "NOT INSTALLED",
 			spv3_ok ? "READY" : "NOT INSTALLED", src_short,
+			packed_maps_install_available() ?
+				"COMPRESS to pack them with zstd (about half the room, faster loads),\n" : "",
+			compress_line, compress_line[0] ? "\n" : "",
 			lp_setup_ui.plan.error_message[0] ? lp_setup_ui.plan.error_message : lp_setup_ui.status_note);
 	}
 	mods_wide_text(buf, wide, NUMBEROF(wide));
@@ -31991,6 +32147,14 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port setup delete xbox"))
 		{
 			return lp_setup_delete_xbox();
+		}
+		else if (!strcmp(name, "port setup download spv3"))
+		{
+			return lp_setup_download_spv3();
+		}
+		else if (!strcmp(name, "port setup compress"))
+		{
+			return lp_setup_compress();
 		}
 		else if (!strcmp(name, "port setup back"))
 		{

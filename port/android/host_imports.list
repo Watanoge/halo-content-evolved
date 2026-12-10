@@ -112,6 +112,9 @@ host_steam_seal_forget
 host_packed_maps_configure
 host_packed_maps_loaded
 host_packed_maps_message
+# Content Setup's COMPRESS: the install packed at once, and its progress
+host_packed_maps_install
+host_packed_maps_install_status
 # files between two SlipstreamCE machines over a connection of their own (host_file_share.c)
 host_fs_host_frame
 host_fs_rate_facts

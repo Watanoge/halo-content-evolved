@@ -420,6 +420,67 @@ int main(int argc, char **argv)
 	snprintf(path, sizeof(path), "%s/beavercreek.map", custom);
 	CHECK(!is_packed(path));
 
+	/* COMPRESS with the setting off: the maps folder and SPV3's folder (its
+	.yelo maps and resource maps, written just now) packed, its other files
+	left; the maps already packed counted; one message, not one a file */
+	{
+		char spv3[600], levels[700];
+		unsigned char *resource = bytes_of(CE_SIZE, 5);
+		int tries, active = 1;
+		unsigned messages_before;
+
+		snprintf(spv3, sizeof(spv3), "%s/spv3_maps", root);
+		snprintf(levels, sizeof(levels), "%s/spv3_maps/levels", root);
+		mkdir(spv3, 0755);
+		mkdir(levels, 0755);
+		header(ce, 609, CE_SIZE);
+		snprintf(path, sizeof(path), "%s/spv3a10.yelo", levels);
+		write_file(path, ce, CE_SIZE);
+		utimes(path, NULL);
+		memcpy(resource, "\2\0\0\0", 4);
+		snprintf(path, sizeof(path), "%s/sounds.map", spv3);
+		write_file(path, resource, CE_SIZE);
+		utimes(path, NULL);
+		snprintf(path, sizeof(path), "%s/intro.bik", spv3);
+		write_file(path, ce, CE_SIZE);
+		pthread_mutex_lock(&packer.lock);
+		packer.mode = _mode_off;
+		messages_before = packer.message_count;
+		copy_folder(packer.folders[_folder_spv3], spv3);
+		memset(&packer.install, 0, sizeof(packer.install));
+		packer.install.active = 1;
+		packer.install.scan_wanted = 1;
+		pthread_cond_signal(&packer.wake);
+		pthread_mutex_unlock(&packer.lock);
+		for (tries = 0; tries < 600 && active; tries++)
+		{
+			usleep(100000);
+			pthread_mutex_lock(&packer.lock);
+			active = packer.install.active;
+			pthread_mutex_unlock(&packer.lock);
+		}
+		CHECK(!active);
+		snprintf(path, sizeof(path), "%s/spv3a10.yelo", levels);
+		got = unpacked(path, &size);
+		CHECK(got && size == CE_SIZE && !memcmp(got, ce, CE_SIZE));
+		free(got);
+		snprintf(path, sizeof(path), "%s/sounds.map", spv3);
+		CHECK(is_packed(path));
+		snprintf(path, sizeof(path), "%s/intro.bik", spv3);
+		CHECK(!is_packed(path));
+		pthread_mutex_lock(&packer.lock);
+		CHECK(packer.install.scanned && packer.install.files_total == 2 && packer.install.files_done == 2 &&
+			!packer.install.files_failed);
+		CHECK(packer.install.files_already == 1);
+		CHECK(packer.install.bytes_before == 2ull * CE_SIZE && packer.install.bytes_after > 0 &&
+			packer.install.bytes_after < packer.install.bytes_before);
+		CHECK(packer.message_count == messages_before + 1 || packer.message_count == MESSAGES_KEPT);
+		CHECK(!strcmp(packer.messages[(packer.message_head + packer.message_count - 1) % MESSAGES_KEPT],
+			"Install compressed"));
+		pthread_mutex_unlock(&packer.lock);
+		free(resource);
+	}
+
 	snprintf(command, sizeof(command), "rm -rf '%s'", root);
 	if (system(command) != 0)
 		printf("could not remove %s\n", root);

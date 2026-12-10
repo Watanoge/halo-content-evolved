@@ -2742,18 +2742,23 @@ def _launchpad() -> list:
                                           ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
                      [f'<child widget="{st}/delete_xbox" x="116" y="1"/>',
                       f'<child widget="{st}/action" x="256" y="1"/>',
+                      # (Content Setup's, where packed maps are read: Android, Switch, PS5)
+                      f'<child widget="{st}/compress" x="256" y="1"/>',
                       f'<child widget="{st}/delete_spv3" x="396" y="1"/>'])
     lines += _widget(f"{st}/button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
                                           ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
-                     [f'<child widget="{st}/pick_spv3_zip" x="88" y="1"/>',
-                      f'<child widget="{st}/pick_spv3_dir" x="256" y="1"/>',
+                     [f'<child widget="{st}/download_spv3" x="24" y="1"/>',
+                      f'<child widget="{st}/pick_spv3_zip" x="172" y="1"/>',
+                      f'<child widget="{st}/pick_spv3_dir" x="320" y="1"/>',
                       f'<child widget="{st}/done_setup" x="256" y="1"/>',
-                      f'<child widget="{st}/done" x="424" y="1"/>'])
-    for name, text, run in [("pick_spv3_zip", "SPV3 .ZIP", "port setup pick spv3 zip"),
+                      f'<child widget="{st}/done" x="468" y="1"/>'])
+    for name, text, run in [("download_spv3", None, "port setup download spv3"),
+                            ("pick_spv3_zip", "SPV3 .ZIP", "port setup pick spv3 zip"),
                             ("pick_spv3_dir", "SPV3 FOLDER", "port setup pick spv3 folder"),
                             ("delete_xbox", None, "port setup delete xbox"),
                             ("action", None, "port setup start"),
                             ("delete_spv3", None, "port setup delete spv3"),
+                            ("compress", None, "port setup compress"),
                             ("done_setup", None, "port setup back"),
                             ("done", None, "port setup back")]:
         attrs = [("type", "text"), ("width", 128), ("height", 24),

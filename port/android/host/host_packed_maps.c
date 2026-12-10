@@ -10,12 +10,17 @@ host_packed_maps_configure):
 - "loaded": a map is packed once the game has loaded it
   (host_packed_maps_loaded), if it is not;
 - "all": every map of the maps folder, of custom_maps (and of its
-  folders, one level) and of mcc_maps (two levels: a package's folder and
-  its own) is packed, looked for when the setting is set and at each start,
+  folders, one level), of mcc_maps (two levels: a package's folder and
+  its own) and of SPV3's folder (its .yelo maps and resource maps) is packed, looked for when the setting is set and at each start,
   then every RESCAN_SECONDS, so maps that arrive (downloads, IMPORT, the
   disc's, copied by hand) are packed too; and as "loaded".
 
-A map is packed into <name>.map.packed beside it (a name no map list
+Content Setup's COMPRESS (host_packed_maps_install) packs the install
+there and then, whatever the setting says: the maps folder's Xbox maps and
+SPV3's folder, every file of them at once, with its progress
+(host_packed_maps_install_status); the setting is left as it was.
+
+A map (a .map, or an OpenSauce .yelo) is packed into <name>.map.packed beside it (a name no map list
 takes), each frame checked by unpacking it again, and then takes the map's
 place, with the map's own times, before the next map is packed: one the
 game has open, which the Switch cannot remove, is tried again until the game
@@ -128,8 +133,8 @@ static struct
 	pthread_cond_t wake;
 	int started;
 	int mode;
-	/* the maps folder, custom_maps, mcc_maps */
-	char folders[3][PATH_SIZE];
+	/* the maps folder, custom_maps, mcc_maps, SPV3's */
+	char folders[4][PATH_SIZE];
 	/* the data root, where host_mcc_hash.c keeps its fingerprints */
 	char data_root[PATH_SIZE];
 	/* a scan of the folders asked for ("all") */
@@ -151,10 +156,34 @@ static struct
 	char messages[MESSAGES_KEPT][MESSAGE_SIZE];
 	unsigned message_head, message_count;
 	unsigned long packed_count;
+	/* Content Setup's COMPRESS (host_packed_maps_install): its scan asked
+	for, and what it packed (counted while it goes on) */
+	struct
+	{
+		int active, scan_wanted, scanned;
+		unsigned files_total, files_done, files_failed, files_already;
+		uint64_t bytes_before, bytes_after;
+		char current[64];
+	} install;
 } packer = { .lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER,
 	.swapped = PTHREAD_COND_INITIALIZER };
 
 /* ---------- private */
+
+static int ends_with(const char *text, const char *end);
+
+/* a file this packs, by its name: a .map, or an OpenSauce map (.yelo) */
+static int map_file_name(const char *path)
+{
+	return ends_with(path, ".map") || ends_with(path, ".yelo");
+}
+
+/* (with the lock held) whether the packer may pack: the setting, or
+COMPRESS going on */
+static int packing_wanted(void)
+{
+	return packer.mode != _mode_off || packer.install.active;
+}
 
 static uint32_t path_hash(const char *path)
 {
@@ -229,6 +258,7 @@ enum
 	_folder_maps,
 	_folder_custom_maps,
 	_folder_mcc_maps,
+	_folder_spv3,
 	NUMBER_OF_FOLDERS
 };
 
@@ -514,16 +544,16 @@ static int packing_put(void *context, const void *buffer, size_t count)
 	return done == count;
 }
 
-/* (packed_map_stop_proc) the setting turned off */
+/* (packed_map_stop_proc) the setting turned off (and no COMPRESS going on) */
 static int packing_stop(void *context)
 {
 	int mode;
 
 	(void)context;
 	pthread_mutex_lock(&packer.lock);
-	mode = packer.mode;
+	mode = packing_wanted();
 	pthread_mutex_unlock(&packer.lock);
-	return mode == _mode_off;
+	return !mode;
 }
 
 static int packed_read(void *context, uint64_t offset, void *buffer, size_t count)
@@ -689,6 +719,8 @@ static void map_name_of(const char *path, char *name, size_t size)
 
 	if (length > 4 && !strcasecmp(file + length - 4, ".map"))
 		length -= 4;
+	else if (length > 5 && !strcasecmp(file + length - 5, ".yelo"))
+		length -= 5;
 	snprintf(name, size, "%.*s", (int)length, file);
 }
 
@@ -700,6 +732,7 @@ static void pack(const char *path)
 	enum packed_map_kind kind = kind_of(path, &information);
 	uint64_t map_size = 0, expected;
 	struct timespec started, ended;
+	long long packed_size = 0;
 	int unpack, ok;
 
 	if (!wants_packing(path, kind, &unpack))
@@ -708,6 +741,10 @@ static void pack(const char *path)
 			know(path, &information);
 		return;
 	}
+	pthread_mutex_lock(&packer.lock);
+	if (packer.install.active)
+		map_name_of(path, packer.install.current, sizeof(packer.install.current));
+	pthread_mutex_unlock(&packer.lock);
 	snprintf(packed, sizeof(packed), "%s" PACKED_SUFFIX, path);
 	memset(&packing, 0, sizeof(packing));
 	packing.unpack = unpack;
@@ -809,13 +846,16 @@ static void pack(const char *path)
 			host_logf(HOST_LOG_WARN, "packed maps: %s did not pack (%llu of %llu bytes); left as it is", path,
 				(unsigned long long)map_size, (unsigned long long)expected);
 			know(path, &information);
+			pthread_mutex_lock(&packer.lock);
+			if (packer.install.active)
+				packer.install.files_failed++;
+			pthread_mutex_unlock(&packer.lock);
 		}
 		return;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &ended);
 	{
 		struct stat packed_information;
-		long long packed_size = 0;
 
 		host_sd_lock();
 		if (stat(packed, &packed_information) == 0)
@@ -848,11 +888,24 @@ static void pack(const char *path)
 	{
 		char name[PATH_SIZE];
 
+		int install;
+
+		/* (COMPRESS says its own, once: Content Setup shows each file) */
+		pthread_mutex_lock(&packer.lock);
+		install = packer.install.active;
+		pthread_mutex_unlock(&packer.lock);
 		map_name_of(path, name, sizeof(name));
-		message_add("%s correctly compressed", name);
+		if (!install)
+			message_add("%s correctly compressed", name);
 	}
 	pthread_mutex_lock(&packer.lock);
 	packer.packed_count++;
+	if (packer.install.active)
+	{
+		packer.install.files_done++;
+		packer.install.bytes_before += (uint64_t)information.st_size;
+		packer.install.bytes_after += (uint64_t)packed_size;
+	}
 	pthread_mutex_unlock(&packer.lock);
 }
 
@@ -861,7 +914,7 @@ static void pack(const char *path)
 /* a folder's maps that want packing queued (and those of its folders, to
 `depth`); <name>.map.packed files of a run that stopped: put in their maps'
 place if their maps are gone, else removed (packed again) */
-static void scan_folder(const char *folder, int depth)
+static void scan_folder(const char *folder, int depth, int install)
 {
 	char path[PATH_SIZE];
 	DIR *directory;
@@ -901,10 +954,10 @@ static void scan_folder(const char *folder, int depth)
 		if (S_ISDIR(information.st_mode))
 		{
 			if (depth > 0)
-				scan_folder(path, depth - 1);
+				scan_folder(path, depth - 1, install);
 			continue;
 		}
-		if (ends_with(path, ".map" PACKED_SUFFIX))
+		if (ends_with(path, ".map" PACKED_SUFFIX) || ends_with(path, ".yelo" PACKED_SUFFIX))
 		{
 			char map[PATH_SIZE];
 			struct stat map_information;
@@ -929,12 +982,14 @@ static void scan_folder(const char *folder, int depth)
 			}
 			continue;
 		}
-		if (!ends_with(path, ".map") || time(NULL) - information.st_mtim.tv_sec < SETTLE_SECONDS)
+		/* (COMPRESS packs what is there now: its files were put there by
+		Content Setup, whole) */
+		if (!map_file_name(path) || (!install && time(NULL) - information.st_mtim.tv_sec < SETTLE_SECONDS))
 		{
 			continue;
 		}
 		pthread_mutex_lock(&packer.lock);
-		is_known = known(path, &information);
+		is_known = !install && known(path, &information);
 		pthread_mutex_unlock(&packer.lock);
 		if (is_known)
 			continue;
@@ -942,9 +997,15 @@ static void scan_folder(const char *folder, int depth)
 		if (!wants_packing(path, kind, &unpack))
 		{
 			know(path, &information);
+			pthread_mutex_lock(&packer.lock);
+			if (install && kind == _packed_map_packed)
+				packer.install.files_already++;
+			pthread_mutex_unlock(&packer.lock);
 			continue;
 		}
 		pthread_mutex_lock(&packer.lock);
+		if (install)
+			packer.install.files_total++;
 		enqueue(path);
 		pthread_mutex_unlock(&packer.lock);
 	}
@@ -1005,23 +1066,57 @@ static void *packer_main(void *unused)
 			/* (custom_maps' folders, one level; mcc_maps' packages and
 			their folders) */
 			if (folders[_folder_maps][0])
-				scan_folder(folders[_folder_maps], 0);
+				scan_folder(folders[_folder_maps], 0, 0);
 			if (folders[_folder_custom_maps][0])
-				scan_folder(folders[_folder_custom_maps], 1);
+				scan_folder(folders[_folder_custom_maps], 1, 0);
 			if (folders[_folder_mcc_maps][0])
-				scan_folder(folders[_folder_mcc_maps], 2);
+				scan_folder(folders[_folder_mcc_maps], 2, 0);
+			/* (SPV3's maps, and its folders: an installer's layout) */
+			if (folders[_folder_spv3][0])
+				scan_folder(folders[_folder_spv3], 1, 0);
 			pthread_mutex_lock(&packer.lock);
 			if (packer.queue_count > before)
 				host_logf(HOST_LOG_INFO, "packed maps: %lu maps to pack", (unsigned long)packer.queue_count);
 			continue;
 		}
-		if (packer.queue_count && packer.mode != _mode_off)
+		/* (COMPRESS: the install's folders, each map of them queued and
+		counted) */
+		if (packer.install.active && packer.install.scan_wanted)
+		{
+			char folders[NUMBER_OF_FOLDERS][PATH_SIZE];
+
+			packer.install.scan_wanted = 0;
+			memcpy(folders, packer.folders, sizeof(folders));
+			pthread_mutex_unlock(&packer.lock);
+			if (folders[_folder_maps][0])
+				scan_folder(folders[_folder_maps], 0, 1);
+			if (folders[_folder_spv3][0])
+				scan_folder(folders[_folder_spv3], 1, 1);
+			pthread_mutex_lock(&packer.lock);
+			packer.install.scanned = 1;
+			host_logf(HOST_LOG_INFO, "packed maps: compressing the install, %u files (%u packed already)",
+				packer.install.files_total, packer.install.files_already);
+			continue;
+		}
+		if (packer.queue_count && packing_wanted())
 		{
 			strcpy(path, packer.queue[packer.queue_head]);
 			packer.queue_head = (packer.queue_head + 1) % QUEUE_SIZE;
 			packer.queue_count--;
 			pthread_mutex_unlock(&packer.lock);
 			pack(path);
+			pthread_mutex_lock(&packer.lock);
+			continue;
+		}
+		/* (COMPRESS done: everything it queued was gone through) */
+		if (packer.install.active && packer.install.scanned)
+		{
+			packer.install.active = 0;
+			packer.install.current[0] = 0;
+			host_logf(HOST_LOG_INFO, "packed maps: the install compressed, %u files packed, %u failed",
+				packer.install.files_done, packer.install.files_failed);
+			pthread_mutex_unlock(&packer.lock);
+			message_add("%s", "Install compressed");
 			pthread_mutex_lock(&packer.lock);
 			continue;
 		}
@@ -1080,7 +1175,8 @@ static void copy_folder(char *to, const char *from)
 int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsigned int custom_maps_folder,
 	unsigned int mcc_maps_folder, unsigned int data_root)
 {
-	const unsigned int folders[NUMBER_OF_FOLDERS] = { maps_folder, custom_maps_folder, mcc_maps_folder };
+	/* (SPV3's folder is host_packed_maps_install's) */
+	const unsigned int folders[_folder_spv3] = { maps_folder, custom_maps_folder, mcc_maps_folder };
 	int index;
 
 	if (mode > _mode_all)
@@ -1092,7 +1188,7 @@ int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsi
 	if (mode == _mode_all && packer.mode != _mode_all)
 		packer.scan_wanted = 1;
 	packer.mode = (int)mode;
-	for (index = 0; index < NUMBER_OF_FOLDERS; index++)
+	for (index = 0; index < _folder_spv3; index++)
 		copy_folder(packer.folders[index], folders[index] ? (const char *)(uintptr_t)folders[index] : "");
 	copy_folder(packer.data_root, data_root ? (const char *)(uintptr_t)data_root : "");
 	if (mode != _mode_off)
@@ -1107,12 +1203,70 @@ int host_packed_maps_loaded(unsigned int path_address)
 	const char *path = path_address ? (const char *)(uintptr_t)path_address : "";
 	char file[PATH_SIZE];
 
-	if (!path[0] || !ends_with(path, ".map"))
+	if (!path[0] || !map_file_name(path))
 		return 0;
 	snprintf(file, sizeof(file), "%s", path);
 	pthread_mutex_lock(&packer.lock);
-	if (packer.mode != _mode_off && packer.started && folder_of(file) >= 0)
+	if (packing_wanted() && packer.started && folder_of(file) >= 0)
 		enqueue(file);
+	pthread_mutex_unlock(&packer.lock);
+	return 1;
+}
+
+int host_packed_maps_install(unsigned int request, unsigned int spv3_folder)
+{
+	const char *folder = spv3_folder ? (const char *)(uintptr_t)spv3_folder : "";
+
+	if (request > 2)
+		return 0;
+	pthread_mutex_lock(&packer.lock);
+	if (request != 2)
+		copy_folder(packer.folders[_folder_spv3], folder);
+	if (request == 1 && !packer.install.active)
+	{
+		memset(&packer.install, 0, sizeof(packer.install));
+		packer.install.active = 1;
+		packer.install.scan_wanted = 1;
+		start();
+		if (!packer.started)
+			packer.install.active = 0;
+		host_logf(HOST_LOG_INFO, "packed maps: compressing the install (%s)", folder[0] ? folder : "no SPV3");
+	}
+	else if (request == 2 && packer.install.active)
+	{
+		/* (what waits in the queue stays for the setting's packing, if it
+		packs; the map being packed stops: packing_stop) */
+		packer.install.active = 0;
+		packer.install.current[0] = 0;
+		if (packer.mode == _mode_off)
+			packer.queue_count = 0;
+		host_logf(HOST_LOG_INFO, "packed maps: compressing the install cancelled");
+	}
+	/* (in "all", SPV3's folder is looked at too) */
+	if (request == 0 && packer.mode == _mode_all && folder[0])
+		packer.scan_wanted = 1;
+	pthread_cond_signal(&packer.wake);
+	pthread_mutex_unlock(&packer.lock);
+	return 1;
+}
+
+int host_packed_maps_install_status(unsigned int out_address)
+{
+	struct host_packed_maps_install_status *out =
+		out_address ? (struct host_packed_maps_install_status *)(uintptr_t)out_address : NULL;
+
+	if (!out)
+		return 0;
+	pthread_mutex_lock(&packer.lock);
+	out->active = (uint32_t)packer.install.active;
+	out->scanned = (uint32_t)packer.install.scanned;
+	out->files_total = packer.install.files_total;
+	out->files_done = packer.install.files_done;
+	out->files_failed = packer.install.files_failed;
+	out->files_already = packer.install.files_already;
+	out->megabytes_before = (uint32_t)(packer.install.bytes_before >> 20);
+	out->megabytes_after = (uint32_t)(packer.install.bytes_after >> 20);
+	snprintf(out->current, sizeof(out->current), "%s", packer.install.current);
 	pthread_mutex_unlock(&packer.lock);
 	return 1;
 }

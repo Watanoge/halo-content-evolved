@@ -389,13 +389,15 @@ A map packed with zstd on the storage is opened here for reading, as a
 memory file's descriptor: reads unpack the frames they reach (the most
 recently read PACKED_FRAMES_KEPT kept), stat and fstat give the map's own
 size, and the game reads the map as it was. Only a read of a .map file
-whose first bytes are zstd's is taken; anything else is the system's. */
+whose first bytes are zstd's is taken (or of a .yelo, an OpenSauce map:
+SPV3's); anything else is the system's. */
 
 static int map_name(const char *path)
 {
 	size_t length = path ? strlen(path) : 0;
 
-	return length > 4 && !strcasecmp(path + length - 4, ".map");
+	return (length > 4 && !strcasecmp(path + length - 4, ".map")) ||
+		(length > 5 && !strcasecmp(path + length - 5, ".yelo"));
 }
 
 /* (packed_map_read_proc) a packed file's bytes (the Switch's pread takes the

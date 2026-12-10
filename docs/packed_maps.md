@@ -11,6 +11,27 @@ reads a packed map faster than a plain one (the Switch's card measured
 | WHEN LOADED | a map once the game has loaded it (a Custom Edition map's resource maps with it) |
 | ALL MAPS | every map of `maps`, of `custom_maps` (and its folders, one level) and of `mcc_maps` (a package's folder and its own), then the maps that arrive: looked for when it is chosen, at each start and every 5 minutes (a file changed in the last 2 minutes, one being copied in, waits for the next look) |
 
+SPV3's folder (`paths.spv3`) is packed too: its `.yelo` maps and its resource
+maps. Its other files (Bink videos, Lua) are left as they are.
+
+## COMPRESS in Content Setup
+
+Content Setup (the Launchpad's setup screen) has a **COMPRESS** button on
+Android, the Switch and the PS5. It packs the install right away, whatever
+PACK MAPS is set to:
+
+- the `maps` folder's Xbox maps;
+- SPV3's folder.
+
+It doesn't wait for files to settle, because Content Setup put them there
+whole. The screen shows each file as it is packed, with the sizes before and
+after. Pressing **STOP** stops it; the files already packed stay packed.
+While it runs, nothing is extracted or deleted. It isn't offered on desktop
+yet, because the desktop builds don't read packed maps.
+
+The host calls are `host_packed_maps_install` and
+`host_packed_maps_install_status`.
+
 ## The format
 
 A packed map is still `<name>.map`. Its bytes are Zstandard's seekable

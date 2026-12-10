@@ -109,13 +109,20 @@
 	<widget name="main_menu/setup/action_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
 		<child widget="main_menu/setup/delete_xbox" x="116" y="1"/>
 		<child widget="main_menu/setup/action" x="256" y="1"/>
+		<child widget="main_menu/setup/compress" x="256" y="1"/>
 		<child widget="main_menu/setup/delete_spv3" x="396" y="1"/>
 	</widget>
 	<widget name="main_menu/setup/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
-		<child widget="main_menu/setup/pick_spv3_zip" x="88" y="1"/>
-		<child widget="main_menu/setup/pick_spv3_dir" x="256" y="1"/>
+		<child widget="main_menu/setup/download_spv3" x="24" y="1"/>
+		<child widget="main_menu/setup/pick_spv3_zip" x="172" y="1"/>
+		<child widget="main_menu/setup/pick_spv3_dir" x="320" y="1"/>
 		<child widget="main_menu/setup/done_setup" x="256" y="1"/>
-		<child widget="main_menu/setup/done" x="424" y="1"/>
+		<child widget="main_menu/setup/done" x="468" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/download_spv3" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup download spv3"/>
+		<on event="start" run="port setup download spv3"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
 	<widget name="main_menu/setup/pick_spv3_zip" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3 .ZIP" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
 		<on event="a" run="port setup pick spv3 zip"/>
@@ -140,6 +147,11 @@
 	<widget name="main_menu/setup/delete_spv3" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
 		<on event="a" run="port setup delete spv3"/>
 		<on event="start" run="port setup delete spv3"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/compress" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup compress"/>
+		<on event="start" run="port setup compress"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
 	<widget name="main_menu/setup/done_setup" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">

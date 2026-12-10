@@ -304,6 +304,11 @@ int host_packed_maps_loaded(unsigned int path);
 /* the oldest of the packer's messages for the player ("<name> correctly compressed") into text (size bytes): 1, or 0
 with none */
 int host_packed_maps_message(unsigned int text, unsigned int size);
+/* Content Setup's COMPRESS: request 1 packs the install (the maps folder and spv3_folder, SPV3's) at once, 2 stops
+it, 0 names SPV3's folder alone (packed by the setting too); and its progress into out (struct
+host_packed_maps_install_status, port/android/host/packed_map.h) */
+int host_packed_maps_install(unsigned int request, unsigned int spv3_folder);
+int host_packed_maps_install_status(unsigned int out);
 /* a file built into the game into the guest's memory at destination, size bytes (its size): 1 if it is; the host
 keeps them for a guest image, whose window has little room (tools/embed_assets.py --host,
 port/linux/src/embedded_assets.h) */

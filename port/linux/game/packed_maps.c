@@ -9,8 +9,9 @@ the setting changes (packed_maps_update, each frame); and each map the game
 loads (packed_maps_map_loaded, from scenario_tags_load), with a Custom
 Edition map's resource maps, which the host packs then if the setting says
 so; and each map the host has packed said to the player, "<name> correctly
-compressed" (in a game the HUD's message, in the menus the terminal's). Only
-the guests, whose host has the thread: elsewhere this does nothing.
+compressed" (in a game the HUD's message, in the menus the terminal's); and
+Content Setup's COMPRESS, the install packed at once (packed_maps_install_*).
+Only the guests, whose host has the thread: elsewhere this does nothing.
 */
 
 #include "cseries.h"
@@ -25,6 +26,7 @@ the guests, whose host has the thread: elsewhere this does nothing.
 #include "game/players.h"
 #include "interface/hud_messaging.h"
 #include "interface/terminal.h"
+#include "launchpad_bridge.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -43,6 +45,18 @@ int host_packed_maps_configure(unsigned int mode, unsigned int maps_folder, unsi
 	unsigned int mcc_maps_folder, unsigned int data_root);
 int host_packed_maps_loaded(unsigned int path);
 int host_packed_maps_message(unsigned int text, unsigned int size);
+int host_packed_maps_install(unsigned int request, unsigned int spv3_folder);
+int host_packed_maps_install_status(unsigned int out);
+
+/* (as port/android/host/packed_map.h has it: 32-bit fields alone) */
+struct host_packed_maps_install_status
+{
+	uint32_t active;
+	uint32_t scanned;
+	uint32_t files_total, files_done, files_failed, files_already;
+	uint32_t megabytes_before, megabytes_after;
+	char current[64];
+};
 
 /* ---------- globals */
 
@@ -124,6 +138,52 @@ void packed_maps_update(void)
 	host_packed_maps_configure((unsigned int)mode, (unsigned int)(uintptr_t)maps,
 		(unsigned int)(uintptr_t)custom_maps, (unsigned int)(uintptr_t)mcc_maps,
 		(unsigned int)(uintptr_t)platform_data_root());
+	/* (SPV3's folder, which "loaded" and "all" pack too) */
+	{
+		char spv3[512];
+
+		if (platform_has_spv3_maps(platform_data_root(), spv3, (int)sizeof(spv3)))
+			host_packed_maps_install(0, (unsigned int)(uintptr_t)spv3);
+	}
+}
+
+int packed_maps_install_available(void)
+{
+	return TRUE;
+}
+
+int packed_maps_install_start(char const *spv3_folder)
+{
+	/* (the folders as the host has them: told with the setting, again) */
+	packed_maps.told = FALSE;
+	packed_maps_update();
+	return host_packed_maps_install(1, (unsigned int)(uintptr_t)(spv3_folder ? spv3_folder : "")) != 0;
+}
+
+void packed_maps_install_cancel(void)
+{
+	host_packed_maps_install(2, 0);
+}
+
+int packed_maps_install_poll(struct packed_maps_install_progress *progress)
+{
+	struct host_packed_maps_install_status status;
+
+	memset(progress, 0, sizeof(*progress));
+	memset(&status, 0, sizeof(status));
+	if (!host_packed_maps_install_status((unsigned int)(uintptr_t)&status))
+		return FALSE;
+	progress->active = (int)status.active;
+	progress->scanned = (int)status.scanned;
+	progress->files_total = (int)status.files_total;
+	progress->files_done = (int)status.files_done;
+	progress->files_failed = (int)status.files_failed;
+	progress->files_already = (int)status.files_already;
+	progress->megabytes_before = status.megabytes_before;
+	progress->megabytes_after = status.megabytes_after;
+	status.current[sizeof(status.current) - 1] = 0;
+	snprintf(progress->current, sizeof(progress->current), "%s", status.current);
+	return TRUE;
 }
 
 void packed_maps_map_loaded(char const *scenario_name)
@@ -180,5 +240,26 @@ void packed_maps_update(void)
 void packed_maps_map_loaded(char const *scenario_name)
 {
 	(void)scenario_name;
+}
+
+int packed_maps_install_available(void)
+{
+	return FALSE;
+}
+
+int packed_maps_install_start(char const *spv3_folder)
+{
+	(void)spv3_folder;
+	return FALSE;
+}
+
+void packed_maps_install_cancel(void)
+{
+}
+
+int packed_maps_install_poll(struct packed_maps_install_progress *progress)
+{
+	memset(progress, 0, sizeof(*progress));
+	return FALSE;
 }
 #endif

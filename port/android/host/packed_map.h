@@ -98,4 +98,21 @@ the seek table: 1, or 0 (stopped, or a read, write or pack failed) with
 int packed_map_write(packed_map_source_proc source, packed_map_sink_proc sink, packed_map_stop_proc stop,
 	void *context, int level, uint64_t *map_size);
 
+/* ---------- Content Setup's COMPRESS (host_packed_maps.c's
+host_packed_maps_install_status), as the guest has it too
+(port/linux/game/packed_maps.c): 32-bit fields alone, laid out alike in
+every guest and host */
+
+struct host_packed_maps_install_status
+{
+	uint32_t active;
+	/* (the install's folders looked through: files_total is all of them) */
+	uint32_t scanned;
+	uint32_t files_total, files_done, files_failed, files_already;
+	/* the files packed: their size before and after */
+	uint32_t megabytes_before, megabytes_after;
+	/* the map being packed, by its name */
+	char current[64];
+};
+
 #endif
