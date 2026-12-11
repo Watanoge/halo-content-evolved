@@ -2275,6 +2275,15 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 	return (struct cache_file_tag_header *)tag_cache;
 }
 
+/* the bytes of the tag cache a loaded Custom Edition map holds, from
+CUSTOM_EDITION_TAG_CACHE_ADDRESS (0 with none loaded): the web build keeps
+MCC's tag windows out of them (port/linux/src/mcc_memory.c) */
+unsigned long custom_edition_cache_tags_in_use_bytes(
+	void)
+{
+	return custom_edition_cache_globals.tags_loaded ? custom_edition_cache_globals.tag_cache_bytes : 0;
+}
+
 boolean custom_edition_cache_stock_tag(
 	long tag_index)
 {

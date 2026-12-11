@@ -14,8 +14,8 @@ What it takes, as the game's own extractor does
   of an XML list of packages; each package is data/<name> (the name the manifest gives), one zip local
   file entry (stored or deflated) holding one of SPV3's files. The files the
   game runs are kept (classify): maps/*.yelo and maps' bitmaps.map, sounds.map
-  and loc.map go to spv3_maps, the root's .bik videos to spv3_maps/bink, the
-  Lua scripts to spv3_maps/lua.
+  and loc.map go to spv3_maps, the Lua scripts to spv3_maps/lua. (The root's
+  .bik videos are left out: no build plays them.)
 - The installer's data folder (manifest.bin and the packages beside it),
   read the same way.
 - An SPV3 already extracted: the folder that holds ui.yelo (or its maps
@@ -31,7 +31,11 @@ spv3_installed.txt is written last.
 Messages from the page: { type: 'zip', file }, { type: 'folder', files }
 (a chosen folder's File objects, with webkitRelativePath) or
 { type: 'remove' }. To the page: { type: 'progress', file, done, total },
-then { type: 'done', files, bytes, kept } or { type: 'error', message }.
+then { type: 'done', files, bytes, kept, leftOut } or { type: 'error', message }.
+When the browser's room is short of all of it: { type: 'room', room, needed,
+fits, leftOut } (the levels that would fit, and the others), and nothing is
+copied; the same message again with fit: true copies what fits (the menus
+and shared maps, then levels in campaign order), the rest to add later.
 */
 
 'use strict';
@@ -47,6 +51,12 @@ const METHOD_STORED = 0;
 const METHOD_DEFLATE = 8;
 const FOLDER = 'spv3_maps';
 const RESOURCE_MAPS = ['bitmaps.map', 'sounds.map', 'loc.map'];
+// (kept free for the game's own files: saved games, replays, settings)
+const ROOM_KEPT_BACK = 256 * 1024 * 1024;
+// the campaign's levels in their order: the first kept when there is not
+// room for all
+const LEVEL_ORDER = ['spv3a05', 'spv3a10', 'spv3a30', 'spv3a50', 'spv3b30', 'spv3b30_evolved', 'spv3b40', 'spv3c10',
+  'spv3c20', 'spv3c40', 'spv3d20', 'spv3d25', 'spv3d30', 'spv3d30_evolved', 'spv3d40'];
 
 // ---------- small things
 
@@ -113,7 +123,8 @@ function classify(entryPath, entryName) {
   if (startsWithCi(full, 'maps/') && endsWithCi(entryName, '.yelo')) return entryName;
   if (RESOURCE_MAPS.some((name) => lowerFull === `maps/${name}`)) return entryName;
   if (lower(entryName) === 'cheape.map') return null;
-  if (!entryPath && endsWithCi(entryName, '.bik')) return `bink/${entryName}`;
+  // (the root's .bik videos: no build has a Bink decoder, port/linux/src/bink_null.c)
+  if (!entryPath && endsWithCi(entryName, '.bik')) return null;
   if (lowerFull.includes('/.git/') || startsWithCi(full, 'lua/.git') || full.includes('/DEPRECATED/')) return null;
   if (startsWithCi(full, 'chimera/lua/') && endsWithCi(entryName, '.lua')) {
     return `lua/scripts/${full.slice('chimera/lua/'.length)}`;
@@ -443,21 +454,26 @@ async function writeFile(root, path, stream, expected, progress) {
   return position;
 }
 
-async function checkRoom(bytes) {
-  if (!navigator.storage.estimate) return;
+// The room the browser still gives this site, a little kept back for the
+// game's own files (saved games, replays).
+async function roomLeft() {
+  if (!navigator.storage.estimate) return Infinity;
   const { quota, usage } = await navigator.storage.estimate();
-  if (quota && quota - usage < bytes + 64 * 1024 * 1024) {
-    throw new Error(`The browser lets this site keep ${Math.floor((quota - usage) / 1e9 * 10) / 10} GB more, ` +
-      `and SPV3 needs ${Math.ceil(bytes / 1e9 * 10) / 10} GB more.`);
-  }
+  return quota ? Math.max(0, quota - (usage || 0) - ROOM_KEPT_BACK) : Infinity;
 }
 
-async function writeStamp(root, files, maps) {
+function gb(bytes) {
+  return `${(Math.floor(bytes / 1e8) / 10).toFixed(1)} GB`;
+}
+
+async function writeStamp(root, files, maps, leftOut) {
   const handle = await root.getFileHandle('spv3_installed.txt', { create: true });
   const access = await handle.createSyncAccessHandle();
   try {
     access.truncate(0);
-    writeAll(access, new TextEncoder().encode(`SPV3 extracted=${files} maps=${maps} (web)\n`), 0, 'spv3_installed.txt');
+    const text = `SPV3 extracted=${files} maps=${maps} (web)\n` +
+      (leftOut.length ? `left_out=${leftOut.join(',')}\n` : '');
+    writeAll(access, new TextEncoder().encode(text), 0, 'spv3_installed.txt');
     access.flush();
   } finally {
     access.close();
@@ -466,102 +482,146 @@ async function writeStamp(root, files, maps) {
 
 // ---------- the copies
 
-// Extracts the manifest's files from their packages: `packageSource(bin)`
-// gives each package's source.
-async function extract(files, packageSource) {
+function isLevel(dest) {
+  return endsWithCi(dest, '.yelo') && lower(dest) !== 'ui.yelo';
+}
+
+function levelName(dest) {
+  return dest.replace(/\.yelo$/i, '');
+}
+
+// A level's place: the campaign in its order, then the rest by name.
+function levelRank(dest) {
+  const index = LEVEL_ORDER.indexOf(lower(levelName(dest)));
+  return index >= 0 ? index : LEVEL_ORDER.length;
+}
+
+// What to copy in `room` bytes: all of `work` when it fits; else what SPV3
+// needs to start (the resource maps, ui.yelo, the scripts) and then the
+// levels in campaign order while they fit. { chosen, leftOut, coreSize }
+function planRoom(work, room) {
+  const core = work.filter((job) => !isLevel(job.dest));
+  const coreSize = core.reduce((sum, job) => sum + job.size, 0);
+  if (work.reduce((sum, job) => sum + job.size, 0) <= room) return { chosen: work, leftOut: [], coreSize };
+  const levels = work.filter((job) => isLevel(job.dest))
+    .sort((a, b) => levelRank(a.dest) - levelRank(b.dest) || lower(a.dest).localeCompare(lower(b.dest)));
+  const chosen = core.slice();
+  const leftOut = [];
+  let used = coreSize;
+  for (const level of levels) {
+    if (used + level.size <= room) { chosen.push(level); used += level.size; }
+    else leftOut.push(levelName(level.dest));
+  }
+  return { chosen, leftOut, coreSize };
+}
+
+// Copies the jobs ({ dest, size, open: async () => ({ stream, size, crc }) })
+// into spv3_maps; one already there at its size is kept. When the browser's
+// room is short: without `options.fit`, nothing is copied and the error's
+// `room` tells what would fit; with it, what fits (planRoom), the other
+// levels left out to add later.
+async function copyJobs(jobs, options) {
   const storage = await navigator.storage.getDirectory();
   const root = await storage.getDirectoryHandle(FOLDER, { create: true });
   const work = [];
   let kept = 0;
-  for (const entry of files) {
-    if (entry.size && await existingSize(root, entry.dest) === entry.size) kept++;
-    else work.push(entry);
+  for (const job of jobs) {
+    if (job.size && await existingSize(root, job.dest) === job.size) kept++;
+    else work.push(job);
   }
-  const total = work.reduce((sum, entry) => sum + entry.size, 0);
-  await checkRoom(total);
+  const room = await roomLeft();
+  const plan = planRoom(work, room);
+  if (plan.leftOut.length) {
+    if (plan.coreSize > room) {
+      throw new Error(`The browser lets this site keep ${gb(room)} more, and SPV3's menus and shared maps ` +
+        `alone need ${gb(plan.coreSize)}.`);
+    }
+    if (!options || !options.fit) {
+      const error = new Error('room');
+      error.room = {
+        room,
+        needed: work.reduce((sum, job) => sum + job.size, 0),
+        fits: plan.chosen.filter((job) => isLevel(job.dest)).map((job) => levelName(job.dest)),
+        leftOut: plan.leftOut,
+      };
+      throw error;
+    }
+  }
+  const total = plan.chosen.reduce((sum, job) => sum + job.size, 0);
   let done = 0;
   let lastReport = 0;
-  for (const entry of work) {
-    const source = await packageSource(entry.bin);
-    const inner = await packageFile(source);
-    await writeFile(root, entry.dest, inner.stream, { size: entry.size || inner.size, crc: inner.crc }, (count) => {
+  for (const job of plan.chosen) {
+    const opened = await job.open();
+    await writeFile(root, job.dest, opened.stream, { size: job.size || opened.size, crc: opened.crc }, (count) => {
       done += count;
       const now = Date.now();
       if (now - lastReport > 150) {
         lastReport = now;
-        postMessage({ type: 'progress', file: entry.dest, done, total });
+        postMessage({ type: 'progress', file: job.dest, done, total });
       }
     });
   }
-  const maps = files.filter((entry) => endsWithCi(entry.dest, '.yelo')).length;
-  await writeStamp(root, files.length, maps);
-  return { files: files.length, bytes: total, kept };
+  // (what is there now: kept from before, and written)
+  const present = new Set();
+  for await (const [name, handle] of root.entries()) if (handle.kind === 'file') present.add(lower(name));
+  const missing = jobs.filter((job) => isLevel(job.dest) && !present.has(lower(job.dest))).map((job) => levelName(job.dest));
+  const levels = jobs.filter((job) => isLevel(job.dest) && present.has(lower(job.dest))).length;
+  await writeStamp(root, jobs.length - missing.length, levels, missing);
+  return { files: plan.chosen.length + kept, bytes: total, kept, leftOut: missing };
 }
 
-async function fromZip(file) {
+async function fromZip(file, options) {
   const entries = await zipEntries(file);
   const manifest = findEntry(entries, 'manifest.bin');
   if (!manifest) throw new Error('data/manifest.bin is not in this zip: choose the SPV3 3.3 release zip.');
   const files = await readManifest(await entrySource(file, manifest));
-  return extract(files, async (bin) => {
-    const entry = findEntry(entries, bin);
-    if (!entry) throw new Error(`The zip has no ${bin}, which the manifest lists (is the download complete?).`);
-    return entrySource(file, entry);
-  });
+  return copyJobs(files.map((entry) => ({
+    dest: entry.dest,
+    size: entry.size,
+    open: async () => {
+      const found = findEntry(entries, entry.bin);
+      if (!found) throw new Error(`The zip has no ${entry.bin}, which the manifest lists (is the download complete?).`);
+      return packageFile(await entrySource(file, found));
+    },
+  })), options);
 }
 
 // A chosen folder: the installer's data folder (manifest.bin and its
 // packages), or an SPV3 already extracted (ui.yelo and its resource maps).
-async function fromFolder(chosen) {
+async function fromFolder(chosen, options) {
   const byPath = new Map();
   for (const file of chosen) byPath.set(lower((file.webkitRelativePath || file.name).replace(/\\/g, '/')), file);
   const leafOf = (path) => path.split('/').pop();
   const manifest = [...byPath.keys()].find((path) => leafOf(path) === 'manifest.bin');
   if (manifest) {
     const dir = manifest.slice(0, manifest.length - 'manifest.bin'.length);
-    const files = await readManifest({ file: byPath.get(manifest), offset: 0, size: byPath.get(manifest).size, method: 0 });
-    return extract(files, async (bin) => {
-      const file = byPath.get(dir + lower(bin));
-      if (!file) throw new Error(`The folder has no ${bin}, which the manifest lists.`);
-      return { file, offset: 0, size: file.size, method: 0 };
-    });
+    const manifestFile = byPath.get(manifest);
+    const files = await readManifest({ file: manifestFile, offset: 0, size: manifestFile.size, method: 0 });
+    return copyJobs(files.map((entry) => ({
+      dest: entry.dest,
+      size: entry.size,
+      open: async () => {
+        const file = byPath.get(dir + lower(entry.bin));
+        if (!file) throw new Error(`The folder has no ${entry.bin}, which the manifest lists.`);
+        return packageFile({ file, offset: 0, size: file.size, method: 0 });
+      },
+    })), options);
   }
   const ui = [...byPath.keys()].find((path) => leafOf(path) === 'ui.yelo');
   if (!ui) throw new Error('Choose the SPV3 folder with ui.yelo in it (or its maps folder), or the installer\'s data folder.');
   const dir = ui.slice(0, ui.length - 'ui.yelo'.length);
-  const copies = [];
+  const jobs = [];
   for (const [path, file] of byPath) {
     if (!path.startsWith(dir) || path.slice(dir.length).includes('/')) continue;
     const leaf = leafOf(path);
-    if (leaf.endsWith('.yelo') || RESOURCE_MAPS.includes(leaf)) copies.push({ dest: file.name, file });
+    if (leaf.endsWith('.yelo') || RESOURCE_MAPS.includes(leaf)) {
+      jobs.push({ dest: file.name, size: file.size, open: async () => ({ stream: file.stream(), size: file.size, crc: null }) });
+    }
   }
   for (const name of RESOURCE_MAPS) {
-    if (!copies.some((copy) => lower(copy.dest) === name)) throw new Error(`The folder with ui.yelo has no ${name}.`);
+    if (!jobs.some((job) => lower(job.dest) === name)) throw new Error(`The folder with ui.yelo has no ${name}.`);
   }
-  const storage = await navigator.storage.getDirectory();
-  const root = await storage.getDirectoryHandle(FOLDER, { create: true });
-  const work = [];
-  let kept = 0;
-  for (const copy of copies) {
-    if (await existingSize(root, copy.dest) === copy.file.size) kept++;
-    else work.push(copy);
-  }
-  const total = work.reduce((sum, copy) => sum + copy.file.size, 0);
-  await checkRoom(total);
-  let done = 0;
-  let lastReport = 0;
-  for (const copy of work) {
-    await writeFile(root, copy.dest, copy.file.stream(), { size: copy.file.size, crc: null }, (count) => {
-      done += count;
-      const now = Date.now();
-      if (now - lastReport > 150) {
-        lastReport = now;
-        postMessage({ type: 'progress', file: copy.dest, done, total });
-      }
-    });
-  }
-  await writeStamp(root, copies.length, copies.filter((copy) => endsWithCi(copy.dest, '.yelo')).length);
-  return { files: copies.length, bytes: total, kept };
+  return copyJobs(jobs, options);
 }
 
 async function remove() {
@@ -574,10 +634,12 @@ if (typeof WorkerGlobalScope !== 'undefined') {
   onmessage = async (event) => {
     try {
       const message = event.data;
-      const result = message.type === 'zip' ? await fromZip(message.file) :
-        message.type === 'folder' ? await fromFolder(message.files) : await remove();
+      const options = { fit: !!message.fit };
+      const result = message.type === 'zip' ? await fromZip(message.file, options) :
+        message.type === 'folder' ? await fromFolder(message.files, options) : await remove();
       postMessage({ type: 'done', ...result });
     } catch (error) {
+      if (error && error.room) { postMessage({ type: 'room', ...error.room }); return; }
       postMessage({ type: 'error', message: error && error.message ? error.message : String(error) });
     }
   };
@@ -585,5 +647,5 @@ if (typeof WorkerGlobalScope !== 'undefined') {
 
 // (for the tests: port/web/tests)
 if (typeof module !== 'undefined') {
-  module.exports = { zipEntries, findEntry, entrySource, readManifest, manifestEntries, packageFile, classify, crc32 };
+  module.exports = { planRoom, zipEntries, findEntry, entrySource, readManifest, manifestEntries, packageFile, classify, crc32 };
 }

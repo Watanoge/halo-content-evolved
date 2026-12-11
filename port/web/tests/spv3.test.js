@@ -69,7 +69,7 @@ test('the files the game runs go where spv3_extractor.c puts them', () => {
   assert.strictEqual(spv3.classify('maps', 'ui.yelo'), 'ui.yelo');
   assert.strictEqual(spv3.classify('maps', 'bitmaps.map'), 'bitmaps.map');
   assert.strictEqual(spv3.classify('maps', 'CheApe.map'), null);
-  assert.strictEqual(spv3.classify('', 'intro.bik'), 'bink/intro.bik');
+  assert.strictEqual(spv3.classify('', 'intro.bik'), null);
   assert.strictEqual(spv3.classify('chimera/lua/global', 'a.lua'), 'lua/scripts/global/a.lua');
   assert.strictEqual(spv3.classify('lua/CMT', 'weapons.lua'), 'lua/CMT/weapons.lua');
   assert.strictEqual(spv3.classify('lua/DEPRECATED/x', 'a.lua'), null);
@@ -102,4 +102,15 @@ test('a release zip: the manifest read, and a package extracted and checked', as
 test('a zip without a manifest is refused', async () => {
   const entries = await spv3.zipEntries(zipOf({ 'maps/ui.yelo': Buffer.from('x') }));
   assert.strictEqual(spv3.findEntry(entries, 'manifest.bin'), null);
+});
+
+test('short of room: the menus and shared maps, then levels in campaign order', () => {
+  const job = (dest, size) => ({ dest, size });
+  const work = [job('bitmaps.map', 20), job('ui.yelo', 5), job('spv3c10.yelo', 4), job('spv3a10.yelo', 4),
+    job('spv3_lumoria_a.yelo', 4), job('spv3a05.yelo', 4)];
+  assert.deepStrictEqual(spv3.planRoom(work, 100).leftOut, []);
+  const plan = spv3.planRoom(work, 34);
+  assert.deepStrictEqual(plan.chosen.map((entry) => entry.dest), ['bitmaps.map', 'ui.yelo', 'spv3a05.yelo', 'spv3a10.yelo']);
+  assert.deepStrictEqual(plan.leftOut, ['spv3c10', 'spv3_lumoria_a']);
+  assert.strictEqual(plan.coreSize, 25);
 });

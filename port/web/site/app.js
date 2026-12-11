@@ -488,13 +488,19 @@ async function refreshSpv3() {
     let resources = 0;
     for await (const [name, handle] of folder.entries()) {
       if (handle.kind !== 'file') continue;
-      if (/\.yelo$/i.test(name)) maps++;
+      if (/\.yelo$/i.test(name) && !/^ui\.yelo$/i.test(name)) maps++;
       if (/^(bitmaps|sounds|loc)\.map$/i.test(name)) resources++;
     }
     present = true;
     let installed = false;
-    try { await folder.getFileHandle('spv3_installed.txt'); installed = true; } catch { /* not finished */ }
-    text = installed && resources === 3 ? `${maps} maps, ready.` :
+    let leftOut = '';
+    try {
+      const stamp = await (await folder.getFileHandle('spv3_installed.txt')).getFile();
+      installed = true;
+      const match = /^left_out=(.*)$/m.exec(await stamp.text());
+      if (match) leftOut = match[1].split(',').filter(Boolean).length + ' levels left out for room: add SPV3 again to add them.';
+    } catch { /* not finished */ }
+    text = installed && resources === 3 ? `${maps} maps, ready.${leftOut ? ' ' + leftOut : ''}` :
       `${maps} maps so far: the copy did not finish (add the zip again to go on).`;
   } catch {
     // none
@@ -505,9 +511,29 @@ async function refreshSpv3() {
   }
 }
 
+// Why the browser's room is short, and what raises it, for the browser in use.
+function spv3RoomHelp() {
+  const agent = navigator.userAgent;
+  if (/Firefox\//.test(agent)) {
+    return 'Firefox gives a site at most 10 GB until it is allowed to keep its data: allow it when Firefox asks ' +
+      '(or Storage below: Keep this site\'s data), and Firefox then gives up to half the disk.';
+  }
+  if (/Safari\//.test(agent) && !/Chrome\//.test(agent)) {
+    return 'Safari asks before a site keeps more: allow it when asked, and free space on the disk.';
+  }
+  return 'The browser gives a site part of the disk\'s free space: free space on the disk (or delete what this ' +
+    'site keeps that you no longer need), then add SPV3 again.';
+}
+
 async function spv3Task(message) {
   const release = await beginStorageTask('spv3-status');
   if (!release) return;
+  // (asked, and answered, before the room is measured: Firefox gives a site
+  // its larger share only once it may keep its data)
+  if (message.type !== 'remove' && navigator.storage && navigator.storage.persist) {
+    await navigator.storage.persist().catch(() => false);
+    await refreshStorage().catch(() => {});
+  }
   let worker;
   try { worker = new Worker('spv3-worker.js'); }
   catch (error) { await release(); $('spv3-status').textContent = error.message; return; }
@@ -522,9 +548,6 @@ async function spv3Task(message) {
   $('import-progress').hidden = false;
   $('import-bar').style.width = '0';
   $('import-text').textContent = message.type === 'remove' ? 'Removing SPV3…' : 'Reading SPV3…';
-  if (message.type !== 'remove' && navigator.storage && navigator.storage.persist) {
-    navigator.storage.persist().catch(() => {});
-  }
   const finish = async (text) => {
     worker.terminate();
     busy(false);
@@ -539,15 +562,31 @@ async function spv3Task(message) {
       showProgress({ ...data, verb: 'Extracting' });
       return;
     }
+    if (data.type === 'room') {
+      const short = `The browser lets this site keep ${formatBytes(data.room)} more, and SPV3 needs ` +
+        `${formatBytes(data.needed)}. ${spv3RoomHelp()}`;
+      logLine('spv3: ' + short);
+      if (data.fits.length && confirm(`${short}\n\nOr add SPV3 now with the ${data.fits.length} levels that fit ` +
+        `(${data.fits.join(', ')}), and the other ${data.leftOut.length} later, once there is room ` +
+        '(adding SPV3 again adds the levels missing)?')) {
+        $('import-text').textContent = 'Reading SPV3…';
+        worker.postMessage({ ...message, fit: true });
+        return;
+      }
+      await finish(short);
+      return;
+    }
     if (data.type === 'error') {
       logLine('spv3: ' + data.message);
       await finish(data.message);
     } else if (message.type === 'remove') {
       await finish('Removed SPV3.');
     } else {
-      logLine(`spv3: ${data.files} files, ${data.bytes} bytes, ${data.kept} kept`);
-      await finish(`SPV3 is ready: ${data.files} files` +
-        (data.kept ? ` (${data.kept} already here)` : '') + '. Choose it on the Launchpad.');
+      logLine(`spv3: ${data.files} files, ${data.bytes} bytes, ${data.kept} kept, left out ${data.leftOut.join(' ')}`);
+      await finish(`SPV3 is ready: ${data.files} files` + (data.kept ? ` (${data.kept} already here)` : '') +
+        (data.leftOut.length ? `, without ${data.leftOut.length} levels there was no room for ` +
+          `(${data.leftOut.join(', ')}): add SPV3 again once there is room` : '') +
+        '. Choose it on the Launchpad.');
     }
   };
   worker.onerror = (event) => finish('The SPV3 copy failed: ' + event.message);

@@ -118,6 +118,7 @@ void *mcc_memory_reserve_elsewhere(uint32_t linked, uint32_t size)
 /* One loaded MCC cache owns one fixed window. The browser heap ends below
  * the entire accepted range; no mmap can reserve addresses in Wasm memory. */
 static void *mcc_web_window;
+unsigned long custom_edition_cache_tags_in_use_bytes(void);
 #endif
 
 #ifdef MCC_MEMORY_HOLD
@@ -195,6 +196,16 @@ void *mcc_memory_reserve(uint32_t address, uint32_t size)
     if (mcc_web_window) {
         errno = EBUSY;
         return NULL;
+    }
+    /* (nothing keeps two windows apart in Wasm memory, as mmap does
+    elsewhere: not over a Custom Edition map's tags, which since SPV3 may
+    reach 0x44440000) */
+    {
+        unsigned long ce_bytes = custom_edition_cache_tags_in_use_bytes();
+        if (ce_bytes && address < 0x40440000u + ce_bytes && address + size > 0x40440000u) {
+            errno = EBUSY;
+            return NULL;
+        }
     }
     if (address > bytes || size > bytes - address) {
         errno = ENOMEM;

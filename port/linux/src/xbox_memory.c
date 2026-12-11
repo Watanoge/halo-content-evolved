@@ -336,7 +336,11 @@ void *halo_custom_edition_tag_cache(void)
 unsigned long halo_custom_edition_tag_cache_capacity(void)
 {
 #ifdef HALO_WEB
-	return web_custom_edition_tag_cache() ? STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES : 0;
+	/* (all of it: web_memory.c sets the whole 64 MB aside below the Xbox
+	arena, and maps made for OpenSauce's memory upgrades, SPV3's ui.yelo
+	among them, need more than the stock 23 MB. An MCC window that would
+	cross the tags in use is refused, mcc_memory.c) */
+	return web_custom_edition_tag_cache() ? CUSTOM_EDITION_TAG_CACHE_BYTES : 0;
 #else
 	return custom_edition_tag_cache_size;
 #endif

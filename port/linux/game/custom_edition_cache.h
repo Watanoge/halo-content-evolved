@@ -64,6 +64,10 @@ struct structure_bsp;
 
 /* ---------- prototypes/CUSTOM_EDITION_CACHE.C */
 
+/* The tag cache bytes the loaded Custom Edition map holds (0 with none). */
+unsigned long custom_edition_cache_tags_in_use_bytes(
+	void);
+
 /* Whether a tag of the Custom Edition map loaded is one of Halo PC's own, as
 it shipped: read from bitmaps.map, sounds.map or loc.map. FALSE when no
 Custom Edition map is loaded. */
