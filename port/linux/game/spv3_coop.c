@@ -52,13 +52,14 @@ SPV3 Campaign Co-op & Firefight Co-op runtime support:
 #include "spv3_coop.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 extern long config_integer(char const *name);
 
 enum
 {
-	SPV3_COOP_SYNC_VERSION = 3,
+	SPV3_COOP_SYNC_VERSION = 4,
 	SPV3_COOP_MAX_PLAYERS = 16,
 
 	SPV3_ABILITY_SPRINT_BIT = 0,
@@ -111,6 +112,9 @@ struct distributed_spv3_coop_state
 	word score_kills[SPV3_COOP_MAX_PLAYERS];
 	word score_assists[SPV3_COOP_MAX_PLAYERS];
 	word score_deaths[SPV3_COOP_MAX_PLAYERS];
+	/* (the loadout screen the host's script showed: Firefight's loadout_f,
+	or a campaign level's, as b30_evolved's loadout_selection) */
+	char loadout_ui_widget[32];
 };
 
 struct distributed_spv3_coop_request
@@ -252,6 +256,7 @@ static struct
 	long player_equipped_unit[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	byte loadout_ui_seq;
 	byte host_loadout;
+	char loadout_ui_widget[32];
 	byte last_sent_loadout_seq;
 	byte last_sent_host_loadout;
 	byte client_seen_loadout_seq;
@@ -552,6 +557,41 @@ static void spv3_equip_player_loadout(long player_index, byte loadout)
 			unit->unit.grenade_counts[0] = 2;
 	}
 	spv3_coop.player_equipped_unit[slot] = player->unit_index;
+}
+
+/* a campaign level's loadout (a50, b30, b40, c10, b30_evolved): its
+setloadout<n> scripts give player 0 alone the starting profile
+"loadout<n>" (player_add_equipment (player0) loadout<n>), so a co-op
+game's other players are given theirs here */
+static boolean spv3_equip_campaign_loadout(long player_index, byte loadout)
+{
+	struct scenario *scenario = global_scenario_try_and_get();
+	struct player_datum const *player = player_try_and_get(player_index);
+	struct unit_datum const *unit;
+	long slot = DATUM_INDEX_TO_ABSOLUTE_INDEX(player_index);
+	char name[16];
+	short index;
+
+	if (!scenario || !player || player->unit_index == NONE || loadout < 1 || loadout > 5 ||
+		!VALID_INDEX(slot, HALO_PORT_MAXIMUM_NETWORK_PLAYERS))
+		return FALSE;
+	unit = unit_try_and_get(player->unit_index);
+	if (!unit || TEST_FLAG(unit->object.damage_flags, _object_dead_bit))
+		return FALSE;
+	snprintf(name, sizeof(name), "loadout%d", (int)loadout);
+	for (index = 0; index < scenario->starting_profiles.count; index++)
+	{
+		struct scenario_starting_profile const *profile = TAG_BLOCK_GET_ELEMENT(
+			&scenario->starting_profiles, index, struct scenario_starting_profile);
+
+		if (profile && !_stricmp(profile->name, name))
+		{
+			player_add_equipment(player->unit_index, index, TRUE);
+			spv3_coop.player_equipped_unit[slot] = player->unit_index;
+			return TRUE;
+		}
+	}
+	return FALSE;
 }
 
 static void spv3_unlock_fr_power_groups(void)
@@ -1232,6 +1272,29 @@ void spv3_coop_post_hs_tick(void)
 			}
 			unit = unit_try_and_get(player->unit_index);
 		}
+		/* (a campaign level's loadout, once the host chose: a player its
+		script does not arm, and one who comes back without a weapon, is
+		given the loadout chosen, theirs or else the host's) */
+		else if (!spv3_coop.is_firefight && host_coop && player->local_player_index != 0 &&
+			spv3_coop.player_equipped_unit[slot] != player->unit_index &&
+			hs_runtime_port_scenario_global_get("loadout_confirmed") == 1)
+		{
+			if (unit->unit.weapon_object_indices[0] == NONE)
+			{
+				long host_choice = hs_runtime_port_scenario_global_get("loadout");
+				byte chosen;
+
+				if (host_choice < 1 || host_choice > 5)
+					host_choice = hs_runtime_port_scenario_global_get("selected_loadout");
+				chosen = spv3_coop.player_loadout[slot] ? spv3_coop.player_loadout[slot] :
+					(byte)(host_choice >= 1 && host_choice <= 5 ? host_choice : 1);
+				if (!spv3_equip_campaign_loadout(iterator.datum_index, chosen))
+					spv3_coop.player_equipped_unit[slot] = player->unit_index;
+			}
+			else
+				spv3_coop.player_equipped_unit[slot] = player->unit_index;
+			unit = unit_try_and_get(player->unit_index);
+		}
 
 		if (host_coop)
 		{
@@ -1423,11 +1486,13 @@ boolean spv3_coop_fast_spawn(void)
 	return spv3_coop.active && spv3_coop.is_firefight && network_coop_active();
 }
 
-void spv3_coop_host_note_loadout_ui_opened(void)
+void spv3_coop_host_note_loadout_ui_opened(char const *widget_name)
 {
-	if (!spv3_coop.active || !spv3_coop.is_firefight ||
+	if (!spv3_coop.active || !widget_name || !spv3_stristr(widget_name, "loadout") ||
 		game_connection() != _game_connection_network_server || !network_coop_active())
 		return;
+	strncpy(spv3_coop.loadout_ui_widget, widget_name, sizeof(spv3_coop.loadout_ui_widget) - 1);
+	spv3_coop.loadout_ui_widget[sizeof(spv3_coop.loadout_ui_widget) - 1] = 0;
 	if (++spv3_coop.loadout_ui_seq == 0)
 		spv3_coop.loadout_ui_seq = 1;
 }
@@ -1450,8 +1515,8 @@ boolean spv3_coop_client_handle_widget_script(char const *script_name)
 		return TRUE;
 	}
 
-	if (!spv3_coop.is_firefight || game_connection() != _game_connection_network_client ||
-		!network_coop_active())
+	/* (Firefight's loadout and a campaign level's: the host gives it) */
+	if (game_connection() != _game_connection_network_client || !network_coop_active())
 		return FALSE;
 	if (strlen(script_name) != 11 || _strnicmp(script_name, "setloadout", 10) != 0 ||
 		script_name[10] < '1' || script_name[10] > '5')
@@ -1568,6 +1633,7 @@ void spv3_coop_host_tick(void)
 	message.state.bsp_sky_set_index = sky_idx;
 	message.state.loadout_ui_seq = spv3_coop.loadout_ui_seq;
 	message.state.host_loadout = spv3_coop.host_loadout;
+	csmemcpy(message.state.loadout_ui_widget, spv3_coop.loadout_ui_widget, sizeof(message.state.loadout_ui_widget));
 	message.state.gravity = global_gravity;
 	csmemcpy(message.state.ability_mask, spv3_coop.ability_mask, sizeof(message.state.ability_mask));
 	csmemcpy(message.state.ability_active, spv3_coop.ability_active, sizeof(message.state.ability_active));
@@ -1607,11 +1673,12 @@ void spv3_coop_handle_message(void const *entries, short count)
 	if (state.bsp_index >= 0)
 		opensauce_bsp_sets_apply_indices(state.bsp_index, state.bsp_lightmap_index, state.bsp_sky_set_index);
 
-	if (spv3_coop.is_firefight && state.loadout_ui_seq != 0 &&
+	if (state.loadout_ui_seq != 0 &&
 		state.loadout_ui_seq != spv3_coop.client_seen_loadout_seq && !ui_widgets_active())
 	{
+		state.loadout_ui_widget[sizeof(state.loadout_ui_widget) - 1] = 0;
 		spv3_coop.client_seen_loadout_seq = state.loadout_ui_seq;
-		opensauce_open_scripted_ui_widget("loadout_f");
+		opensauce_open_scripted_ui_widget(state.loadout_ui_widget[0] ? state.loadout_ui_widget : "loadout_f");
 	}
 
 	csmemcpy(spv3_coop.ability_mask, state.ability_mask, sizeof(state.ability_mask));
@@ -1663,9 +1730,15 @@ void spv3_coop_handle_request(long machine_index, void const *entries, short cou
 
 	if (req.kind == SPV3_REQ_LOADOUT)
 	{
-		if (!spv3_coop.is_firefight || req.param < 1 || req.param > 5)
+		if (req.param < 1 || req.param > 5)
 			return;
-		if (spv3_coop.player_loadout[req.player_slot] != req.param)
+		if (!spv3_coop.is_firefight)
+		{
+			/* (a campaign level's loadout: its starting profile, now) */
+			spv3_coop.player_loadout[req.player_slot] = req.param;
+			spv3_equip_campaign_loadout(matched_player, req.param);
+		}
+		else if (spv3_coop.player_loadout[req.player_slot] != req.param)
 		{
 			spv3_coop.player_loadout[req.player_slot] = req.param;
 			if (player && player->unit_index != NONE)
