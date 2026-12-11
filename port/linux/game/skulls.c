@@ -52,6 +52,7 @@ has is not kept again.
 #include "objects/objects.h"
 #include "scenario/scenario.h"
 #include "scenario/scenario_definitions.h"
+#include "spv3_coop.h"
 #include "sound/game_sound.h"
 #include "sound/sound_definitions.h"
 #include "sound/sound_manager.h"
@@ -673,11 +674,21 @@ int skull_on_for_level(int skull)
 
 static void skull_set_to_bytes(struct skull_set set, unsigned char *bytes);
 
+/* whether the game hosted plays an SPV3 map: played as it is, so no skull
+is advertised nor counted as hosted (an SPV3 level plays none: the level's
+set is emptied as it loads), and the game is listed for every build */
+static int hosting_spv3(void)
+{
+	struct network_game *game = network_game_get_game();
+
+	return game && spv3_coop_is_spv3_map(game->map.name);
+}
+
 void skulls_advertisement(unsigned char *reserved)
 {
 	struct skull_set set;
 
-	if (!reserved || !network_game_get_game())
+	if (!reserved || !network_game_get_game() || hosting_spv3())
 		return;
 	/* (the enemies drop the host's locked skulls: every machine copies in
 	the skull they carry) */
@@ -698,7 +709,7 @@ int skulls_hosted(void)
 {
 	struct skull_set set;
 
-	if (!network_game_get_game())
+	if (!network_game_get_game() || hosting_spv3())
 		return 0;
 	set = config_set();
 	return !skull_set_is_empty(&set) || drops_hosted();

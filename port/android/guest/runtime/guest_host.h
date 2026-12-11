@@ -166,6 +166,12 @@ folder picker opened, 1, else 0; then, asked each frame, 0 while it is open,
 was left without one */
 int host_folder_pick_begin(void);
 int host_folder_pick_result(char *buffer, unsigned int size);
+/* Content Setup's SPV3 .ZIP (zip 1) and SPV3 FOLDER (zip 0)
+(menu_functions.c): Android's file or folder picker opened, 1, else 0; then,
+asked each frame, as host_folder_pick_result. A folder is its path; a .zip a
+path no file has, which the host opens (host_syscall.c), for reading only */
+int host_spv3_pick_begin(int zip);
+int host_spv3_pick_result(char *buffer, unsigned int size);
 /* the system's folder picker, after which the app copies the replays in
 folder (a path) to the folder chosen (HaloActivity.exportReplays); returns
 at once, the copy done on the app's own thread */

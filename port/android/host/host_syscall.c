@@ -671,6 +671,26 @@ long long host_syscall(long long number, long long a, long long b, long long c,
 			return result;
 	}
 
+#ifdef __ANDROID__
+	/* (the picked document's path: stat and access answered from a
+	descriptor of its own, as the .zip's reader stats it before it opens it;
+	its open is openat's, below) */
+	if ((number == GUEST_SYS_newfstatat || number == GUEST_SYS_faccessat) && b &&
+		HOST_PICKED_PATH(GUEST(const char *, b)))
+	{
+		int descriptor = host_picked_document_open(GUEST(const char *, b));
+
+		if (descriptor < 0)
+			return -ENOENT;
+		if (number == GUEST_SYS_faccessat)
+			result = ((int)c & W_OK) ? -EACCES : 0;
+		else
+			result = guest_fstatat(descriptor, 0, (uint64_t)c, 0, 1);
+		close(descriptor);
+		return result;
+	}
+#endif
+
 	switch (number)
 	{
 	case GUEST_SYS_write:
@@ -697,6 +717,21 @@ long long host_syscall(long long number, long long a, long long b, long long c,
 
 		if (flags < 0)
 			return flags;
+#ifdef __ANDROID__
+		if (b && HOST_PICKED_PATH(GUEST(const char *, b)))
+		{
+			int descriptor;
+
+			if ((flags & O_ACCMODE) != O_RDONLY)
+				return -EACCES;
+			descriptor = host_picked_document_open(GUEST(const char *, b));
+			if (descriptor < 0)
+				return -ENOENT;
+			if (flags & O_CLOEXEC)
+				fcntl(descriptor, F_SETFD, FD_CLOEXEC);
+			return descriptor;
+		}
+#endif
 		return result_of(openat((int)a, GUEST(const char *, b), (int)flags, (mode_t)(uint32_t)d));
 	}
 	case GUEST_SYS_fstat:

@@ -1311,6 +1311,22 @@ int host_memory_posix_stat(const char *path, struct posix_file_information *info
 	int result;
 	int handled;
 
+#ifdef __ANDROID__
+	/* (a document picked: its size from a descriptor of its own) */
+	if (HOST_PICKED_PATH(path))
+	{
+		int descriptor = host_picked_document_open(path);
+
+		if (descriptor < 0)
+			return -1;
+		result = fstat(descriptor, &in);
+		close(descriptor);
+		if (result != 0)
+			return -1;
+		memory_file_information(&in, information);
+		return 0;
+	}
+#endif
 	if (slot < 0)
 	{
 		host_memory_file_stat_packed(path, &in, &handled);

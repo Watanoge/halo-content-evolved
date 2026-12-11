@@ -539,7 +539,7 @@ static char const *const port_function_names[] =
 	"port setup open", "port setup pick xiso", "port setup pick spv3 zip",
 	"port setup pick spv3 folder", "port setup start", "port setup delete spv3",
 	"port setup delete xbox", "port setup back",
-	"port setup download spv3", "port setup compress",
+	"port setup compress",
 	"port spv3 coop mp",
 	"port lan direct init", "port lan direct submit", "port lan direct dispose",
 };

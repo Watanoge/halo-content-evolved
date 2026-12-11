@@ -1674,11 +1674,30 @@ static void network_game_server_list(
 		p2p_set_game_listing_map_source(mcc_level_name(game->map.name) ? 3 :
 			custom_edition_shared_level_name(game->map.name) ? 2 : 1);
 		/* (a modded game, listed only to builds with the mod: p2p_lobby.c) */
+		int modded = randomizer_show_prefix() || skulls_hosted() || tag_multiplayer_hosted() ||
+			game->variant.game_engine_index == game_engine_firefight;
+
 		p2p_set_game_listing(name, map_label, gametype, game->variant.game_engine_index,
 			game_modes_kind(&game->variant, &game->variant_options), open, in_progress,
-			game->variant.universal_variant.teams, randomizer_show_prefix(),
-			randomizer_show_prefix() || skulls_hosted() || tag_multiplayer_hosted() ||
-			game->variant.game_engine_index == game_engine_firefight);
+			game->variant.universal_variant.teams, randomizer_show_prefix(), modded);
+		/* port: (debug.txt: what the browsers are told, once per change) */
+		{
+			extern int p2p_lobby_listed(void);
+			static char logged_map[64];
+			static int logged_state = -1;
+			int listed = p2p_lobby_listed();
+			int logged = (modded ? 1 : 0) | (listed ? 2 : 0) | (open ? 4 : 0) |
+				(game->variant.game_engine_index << 3);
+
+			if (logged != logged_state || strncmp(logged_map, map_label, sizeof(logged_map) - 1))
+			{
+				logged_state = logged;
+				strncpy(logged_map, map_label, sizeof(logged_map) - 1);
+				error(_error_silent, "listing: map '%s' (from '%s') engine %d modded %d open %d published %d",
+					map_label, game->map.name, game->variant.game_engine_index, modded ? 1 : 0, open ? 1 : 0,
+					listed ? 1 : 0);
+			}
+		}
 	}
 }
 

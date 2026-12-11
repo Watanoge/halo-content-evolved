@@ -119,9 +119,9 @@
 		<child widget="main_menu/setup/done_setup" x="256" y="1"/>
 		<child widget="main_menu/setup/done" x="468" y="1"/>
 	</widget>
-	<widget name="main_menu/setup/download_spv3" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
-		<on event="a" run="port setup download spv3"/>
-		<on event="start" run="port setup download spv3"/>
+	<widget name="main_menu/setup/download_spv3" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="GET SPV3" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" open="main_menu/setup/download_screen"/>
+		<on event="start" open="main_menu/setup/download_screen"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
 	<widget name="main_menu/setup/pick_spv3_zip" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3 .ZIP" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
@@ -163,5 +163,51 @@
 		<on event="a" run="port setup back"/>
 		<on event="start" run="port setup back"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/download_screen" width="640" height="480" flags="pass_unhandled_to_focused_child pause_game" bitmap="bitmaps/gradient">
+		<on event="b" back="true"/>
+		<on event="back" back="true"/>
+		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
+		<child widget="main_menu/setup/spv3/spv3_list"/>
+		<child widget="main_menu/setup/spv3/header_spv3"/>
+		<child widget="main_menu/setup/spv3/coming_soon"/>
+	</widget>
+	<widget name="main_menu/setup/spv3/spv3_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/setup/spv3/details">
+		<data input="port hub update"/>
+		<on event="created" run="port hub init"/>
+		<on event="deleted" run="port hub close"/>
+		<child widget="main_menu/setup/spv3/op_map_1" x="20" y="73"/>
+		<child widget="main_menu/setup/spv3/button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/setup/spv3/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/spv3/map_name" x="12"/>
+		<child widget="main_menu/setup/spv3/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/spv3/map_name" type="text" controller="1" width="372" height="22" font="ui\large_ui" color="#FF2896FF" text_y="4">
+	</widget>
+	<widget name="main_menu/setup/spv3/map_state" type="text" controller="1" width="100" height="22" font="ui\small_ui" color="#FF2896FF" align="right" text_y="6" text_flags="no_focus_test">
+	</widget>
+	<widget name="main_menu/setup/spv3/details" width="640" height="480">
+		<child widget="main_menu/setup/spv3/map_details_name"/>
+		<child widget="main_menu/setup/spv3/map_details_text"/>
+	</widget>
+	<widget name="main_menu/setup/spv3/map_details_name" type="text" controller="1" left="412" top="84" width="200" height="44" font="ui\large_ui" color="#FFFFFFFF">
+	</widget>
+	<widget name="main_menu/setup/spv3/map_details_text" type="text" controller="1" left="412" top="130" width="200" height="272" font="ui\small_ui" color="#FF2896FF">
+	</widget>
+	<widget name="main_menu/setup/spv3/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/spv3/button_back" x="510" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/spv3/button_back" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="BACK" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" back="true"/>
+		<on event="start" back="true"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/spv3/header_spv3" type="text" controller="1" left="35" top="11" width="363" height="59" text="GET SPV3" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
+	<widget name="main_menu/setup/spv3/coming_soon" type="text" controller="1" left="32" top="103" width="372" height="22" text="SPV3 3.4 (COMING SOON)" font="ui\large_ui" color="#FF4C5866" text_y="4" text_flags="no_focus_test">
 	</widget>
 </menus>

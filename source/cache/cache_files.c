@@ -1548,6 +1548,21 @@ long scenario_tags_load(
 			error(_error_silent, "spv3 ui: failed to load spv3_maps\\ui; returning to Launchpad");
 			launchpad_return_to_screen();
 		}
+		/* port: (no ui.yelo where d:\spv3_maps leads: the stock menus with
+		SPV3's wiring over them were neither, and no SPV3 map would load) */
+		else if (!csstrcasecmp(stripped_scenario_name, "ui"))
+		{
+			extern void platform_translate_data_path(const char *xbox_path, char *host_path,
+				unsigned long host_path_size);
+			extern char const *config_string(char const *name);
+			char host_path[512];
+			char const *configured = config_string("paths.spv3");
+
+			platform_translate_data_path("d:\\spv3_maps", host_path, sizeof(host_path));
+			error(_error_silent, "spv3 ui: no ui.yelo in '%s' (paths.spv3 '%s'); returning to Launchpad",
+				host_path, configured ? configured : "");
+			launchpad_return_to_screen();
+		}
 		else if (custom_edition_spv3_map_present(stripped_scenario_name))
 		{
 			csprintf(spv3_level, "%s%s", SPV3_LEVEL_NAME_PREFIX, stripped_scenario_name);

@@ -5,6 +5,9 @@ host_android_path
 host_gesture_insets
 host_folder_pick_begin
 host_folder_pick_result
+# Content Setup's SPV3 .ZIP and SPV3 FOLDER (port/android/host/host_main.c; port/linux/game/menu_functions.c)
+host_spv3_pick_begin
+host_spv3_pick_result
 host_touch_read
 host_touch_look_read
 host_touch_rumble

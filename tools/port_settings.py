@@ -2752,8 +2752,16 @@ def _launchpad() -> list:
                       f'<child widget="{st}/pick_spv3_dir" x="320" y="1"/>',
                       f'<child widget="{st}/done_setup" x="256" y="1"/>',
                       f'<child widget="{st}/done" x="468" y="1"/>'])
-    for name, text, run in [("download_spv3", None, "port setup download spv3"),
-                            ("pick_spv3_zip", "SPV3 .ZIP", "port setup pick spv3 zip"),
+    # (GET SPV3: its menu, below; hidden on the Switch and the PS5, which
+    # have no browser: menu_functions.c's lp_setup_update)
+    lines += _widget(f"{st}/download_spv3", [("type", "text"), ("width", 128), ("height", 24),
+                                             ("bitmap", "bitmaps/text_button_background"), ("text", "GET SPV3"),
+                                             ("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
+                                             ("align", "center"), ("text_y", 2)],
+                     [f'<on event="a" open="{st}/download_screen"/>',
+                      f'<on event="start" open="{st}/download_screen"/>',
+                      '<on event="left_mouse" run="mouse emit accept event"/>'])
+    for name, text, run in [("pick_spv3_zip", "SPV3 .ZIP", "port setup pick spv3 zip"),
                             ("pick_spv3_dir", "SPV3 FOLDER", "port setup pick spv3 folder"),
                             ("delete_xbox", None, "port setup delete xbox"),
                             ("action", None, "port setup start"),
@@ -2771,6 +2779,21 @@ def _launchpad() -> list:
                          [f'<on event="a" run="{run}"/>',
                           f'<on event="start" run="{run}"/>',
                           '<on event="left_mouse" run="mouse emit accept event"/>'])
+
+    # GET SPV3's screen, as MAPS & MODS' hub is (_hub_screen; menu_functions.c's
+    # hub_* with spv3_list): SPV3 3.3's row, whose A opens its ModDB page in
+    # the browser, and SPV3 3.4's words under it, greyed, no row to choose.
+    # Its list's "port hub close" tells Content Setup it closed, so the
+    # setup screen keeps its state.
+    spv3 = f"{st}/spv3"
+    lines += _hub_screen(spv3, f"{st}/download_screen", "spv3_list",
+                         [f'<child widget="{spv3}/header_spv3"/>', f'<child widget="{spv3}/coming_soon"/>'], 1)
+    lines += _hub_header(f"{spv3}/header_spv3", "GET SPV3")
+    lines += _widget(f"{spv3}/coming_soon",
+                     [("type", "text"), ("controller", 1), ("left", 32), ("top", 73 + 30 * 1),
+                      ("width", 372), ("height", 22), ("text", "SPV3 3.4 (COMING SOON)"),
+                      ("font", "ui\\large_ui"), ("color", "#FF4C5866"), ("text_y", 4),
+                      ("text_flags", "no_focus_test")], [])
     return lines
 
 

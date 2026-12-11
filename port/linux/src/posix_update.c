@@ -57,6 +57,13 @@ extern char **environ;
 #define UPDATE_USER_AGENT "halo-ce-universal-updater"
 #define MAXIMUM_REDIRECTS 8
 #define TIMEOUT_MILLISECONDS 20000
+/* the answer to a request with a body is waited for longer, by its size: a
+write ends once the system has taken the body, and a phone's system takes
+megabytes (Android's send buffer), which may then take a minute to go out
+before the server can answer (a 4 MB debug report, debug_report.c). This
+assumes 16 KB a second at least, up to the most below. */
+#define TIMEOUT_BYTES_PER_MILLISECOND 16
+#define TIMEOUT_MAXIMUM_MILLISECONDS 600000
 #define MAXIMUM_HEADER_SIZE 16384
 
 /* where distributions keep their certificate authorities */
@@ -175,7 +182,20 @@ struct connection
 	int closed;
 	/* (an http:// address on this machine: no TLS) */
 	int plain;
+	/* how long a read waits (connection_answer_wait) */
+	unsigned int timeout;
 };
+
+/* the wait for the answer after a body of body_size bytes was written */
+static void connection_answer_wait(struct connection *connection, unsigned long long body_size)
+{
+	unsigned long long timeout = TIMEOUT_MILLISECONDS + body_size / TIMEOUT_BYTES_PER_MILLISECOND;
+
+	connection->timeout = (unsigned int)(timeout < TIMEOUT_MAXIMUM_MILLISECONDS ? timeout :
+		TIMEOUT_MAXIMUM_MILLISECONDS);
+	if (!connection->plain)
+		mbedtls_ssl_conf_read_timeout(&connection->config, connection->timeout);
+}
 
 static void connection_free(struct connection *connection)
 {
@@ -197,6 +217,7 @@ static int connection_open(struct connection *connection, const char *host, cons
 	connection->start = connection->end = 0;
 	connection->closed = 0;
 	connection->plain = 0;
+	connection->timeout = TIMEOUT_MILLISECONDS;
 	if ((result = mbedtls_net_connect(&connection->net, host, port, MBEDTLS_NET_PROTO_TCP)) != 0)
 	{
 		set_error(error, error_size, "could not connect", result);
@@ -281,7 +302,7 @@ static int connection_fill(struct connection *connection)
 	for (;;)
 	{
 		result = connection->plain ? mbedtls_net_recv_timeout(&connection->net, connection->buffer + connection->end,
-			sizeof(connection->buffer) - connection->end, TIMEOUT_MILLISECONDS) :
+			sizeof(connection->buffer) - connection->end, connection->timeout) :
 			mbedtls_ssl_read(&connection->ssl, connection->buffer + connection->end,
 				sizeof(connection->buffer) - connection->end);
 		if (result > 0)
@@ -492,6 +513,7 @@ static int https_exchange(const char *method, const char *url, const char *heade
 			"Accept: */*\r\nConnection: close\r\n%s\r\n",
 			method, path, host, headers ? headers : "");
 	}
+	connection_answer_wait(connection, body_size);
 	if (!connection_write(connection, request, strlen(request)) ||
 		(body_size && !connection_write(connection, body, body_size)) ||
 		!connection_read_line(connection, line, MAXIMUM_HEADER_SIZE) ||
@@ -829,6 +851,7 @@ int update_https_request(const char *method, const char *url, const char *header
 		memcpy(request + head_length, body, body_size);
 		head_length += body_size;
 	}
+	connection_answer_wait(connection, body ? body_size : 0);
 	result = connection_write(connection, request, head_length);
 	free(request);
 	if (!result || !connection_read_line(connection, line, sizeof(line)) ||

@@ -14,6 +14,7 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
@@ -89,6 +90,24 @@ public class HaloActivity extends SDLActivity {
      * the folder's path
      */
     private volatile String mapsFolderAnswer = "";
+    private static final int PICK_SPV3_ZIP = 410, PICK_SPV3_FOLDER = 411;
+    /** the folder picker's pick (and the access asked for after it) is Content Setup's SPV3 FOLDER's, not the custom
+     * maps folder's: its answer goes to spv3Answer */
+    private boolean spv3FolderPick;
+    /**
+     * Content Setup's SPV3 .ZIP or SPV3 FOLDER pick, for the game (takeSpv3Pick): null while the picker is open, ""
+     * when it ended without one, else the path the game reads it by
+     */
+    private volatile String spv3Answer = "";
+    /**
+     * the SPV3 .zip chosen, and the path the game opens it by: PICKED_PREFIX and its name, which no file has; the
+     * host answers each open of it with a descriptor of the document's own (openPickedDocument), so the .zip is read
+     * where it is, without a copy or storage access. Static, so a pick outlives the activity's recreation; the
+     * prefix is port/android/host/host_syscall.c's HOST_PICKED_PREFIX
+     */
+    private static Uri pickedDocument;
+    private static String pickedDocumentPath;
+    private static final String PICKED_PREFIX = "/halo-picked/";
     /** the folder of the replays the Theater's EXPORT REPLAYS copies, while the folder picker is open */
     private String pendingReplaysFolder;
     /** the folder the Theater's IMPORT copies replays into, while the file picker is open */
@@ -227,6 +246,7 @@ public class HaloActivity extends SDLActivity {
         if (savedInstanceState != null) {
             pendingLayoutExport = savedInstanceState.getString("pending-layout-export");
             pendingCustomMapsFolder = savedInstanceState.getString("pending-custom-maps-folder");
+            spv3FolderPick = savedInstanceState.getBoolean("spv3-folder-pick");
             pendingReplaysFolder = savedInstanceState.getString("pending-replays-folder");
             pendingImportFolder = savedInstanceState.getString("pending-import-folder");
             pendingModsFolder = savedInstanceState.getString("pending-mods-folder");
@@ -304,6 +324,7 @@ public class HaloActivity extends SDLActivity {
         super.onSaveInstanceState(state);
         state.putString("pending-layout-export", pendingLayoutExport);
         state.putString("pending-custom-maps-folder", pendingCustomMapsFolder);
+        state.putBoolean("spv3-folder-pick", spv3FolderPick);
         state.putString("pending-replays-folder", pendingReplaysFolder);
         state.putString("pending-import-folder", pendingImportFolder);
         state.putString("pending-mods-folder", pendingModsFolder);
@@ -1088,8 +1109,12 @@ public class HaloActivity extends SDLActivity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (request == PICK_MAPS_FOLDER) {
+        if (request == PICK_MAPS_FOLDER || request == PICK_SPV3_FOLDER) {
             mapsFolderPicked(result == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
+        if (request == PICK_SPV3_ZIP) {
+            spv3ZipPicked(result == RESULT_OK && data != null ? data.getData() : null);
             return;
         }
         if (request == MAPS_FOLDER_ACCESS) {
@@ -1237,6 +1262,7 @@ public class HaloActivity extends SDLActivity {
     public void pickCustomMapsFolder() {
         mapsFolderAnswer = null;
         runOnUiThread(() -> {
+            spv3FolderPick = false;
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             try {
                 startActivityForResult(intent, PICK_MAPS_FOLDER);
@@ -1261,8 +1287,145 @@ public class HaloActivity extends SDLActivity {
         return answer;
     }
 
+    /** the folder pick's answer: the custom maps folder's, or SPV3 FOLDER's (spv3FolderPick), whose pick it ends */
     private synchronized void mapsFolderAnswer(String answer) {
+        if (spv3FolderPick) {
+            spv3FolderPick = false;
+            spv3Answer = answer;
+            return;
+        }
         mapsFolderAnswer = answer;
+    }
+
+    /**
+     * Content Setup's SPV3 .ZIP (zip) and SPV3 FOLDER (port/linux/game/menu_functions.c): the system's file picker
+     * for SPV3's installer .zip, which the game then reads where it is (openPickedDocument); or its folder picker
+     * for a folder of SPV3's (the installer unpacked, or SPV3's maps already extracted), which the game reads by its
+     * path, so it needs the access the custom maps folder does (mapsFolderPicked, which says why a folder will not
+     * do). The game asks for the answer each frame (takeSpv3Pick). Called through JNI by name and signature
+     * (host_main.c's host_spv3_pick_begin, "pickSpv3", "(Z)V"), on the game's thread, so it must not be renamed,
+     * retyped or removed as unused
+     */
+    public void pickSpv3(boolean zip) {
+        spv3Answer = null;
+        runOnUiThread(() -> {
+            Intent intent;
+            if (zip) {
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                // (.zip files, by the types providers give them)
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "application/zip",
+                    "application/x-zip-compressed", "application/x-zip", "multipart/x-zip" });
+            } else {
+                spv3FolderPick = true;
+                intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            }
+            try {
+                startActivityForResult(intent, zip ? PICK_SPV3_ZIP : PICK_SPV3_FOLDER);
+            } catch (android.content.ActivityNotFoundException e) {
+                if (zip)
+                    spv3ZipError("This device has no file picker.");
+                else
+                    mapsFolderError("This device has no folder picker.");
+            }
+        });
+    }
+
+    /**
+     * SPV3 .ZIP's or SPV3 FOLDER's pick, once it is over (and only once): "" when it ended without one, else the
+     * path the game reads it by; null while it goes on. Called through JNI by name and signature (host_main.c's
+     * host_spv3_pick_result, "takeSpv3Pick", "()Ljava/lang/String;"), on the game's thread
+     */
+    public synchronized String takeSpv3Pick() {
+        String answer = spv3Answer;
+
+        if (answer != null)
+            spv3Answer = "";
+        return answer;
+    }
+
+    private synchronized void spv3Answer(String answer) {
+        spv3Answer = answer;
+    }
+
+    /**
+     * the .zip chosen, checked on a thread of its own (a provider may be slow to open it): one the game can read in
+     * place (a file, which it can seek in) is kept as pickedDocument, and the game is given its path
+     */
+    private void spv3ZipPicked(Uri document) {
+        if (document == null) {
+            spv3Answer("");
+            return;
+        }
+        new Thread(() -> {
+            String name = documentName(document);
+            try (ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(document, "r")) {
+                // (a stream, not a file, which the .zip's reader cannot seek in: a cloud drive's, mostly)
+                if (descriptor == null || descriptor.getStatSize() < 0) {
+                    spv3ZipError("The game can't read " + name + " where it is. Download it to the phone's "
+                        + "storage first, then pick it there.");
+                    return;
+                }
+            } catch (Exception e) {
+                spv3ZipError("The game can't open " + name + ": " + e.getMessage());
+                return;
+            }
+            // (kept readable for as long as the app has it, as the extraction may come much later)
+            try {
+                getContentResolver().takePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException e) {
+                // (the grant of the pick, then, for as long as the app runs)
+            }
+            // (its name, as the screen shows it, ending .zip as the extractor wants)
+            String shown = name != null ? name.replaceAll("[^A-Za-z0-9._-]", "_") : "";
+            if (shown.isEmpty())
+                shown = "spv3";
+            if (!shown.toLowerCase(java.util.Locale.ROOT).endsWith(".zip"))
+                shown += ".zip";
+            String path = PICKED_PREFIX + shown;
+            synchronized (HaloActivity.class) {
+                pickedDocument = document;
+                pickedDocumentPath = path;
+            }
+            report("spv3 zip", "picked " + document + " as " + path);
+            spv3Answer(path);
+        }, "halo-spv3-zip").start();
+    }
+
+    private void spv3ZipError(String message) {
+        spv3Answer("");
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed())
+                return;
+            new AlertDialog.Builder(this)
+                .setTitle("SPV3 .zip")
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
+        });
+    }
+
+    /**
+     * a descriptor of its own (its own offset) on the SPV3 .zip chosen, for each time the game opens it by its path
+     * (pickedDocumentPath); -1 for another path, or when it can no longer be opened. Called through JNI by name and
+     * signature (host_main.c's host_picked_document_open, "openPickedDocument", "(Ljava/lang/String;)I"), from
+     * host_syscall.c's openat, on any of the game's threads, so it must not be renamed, retyped or removed as unused
+     */
+    public int openPickedDocument(String path) {
+        Uri document;
+
+        synchronized (HaloActivity.class) {
+            if (pickedDocumentPath == null || !pickedDocumentPath.equals(path))
+                return -1;
+            document = pickedDocument;
+        }
+        try {
+            ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(document, "r");
+            return descriptor != null ? descriptor.detachFd() : -1;
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     private void mapsFolderPicked(Uri tree) {
@@ -1273,7 +1436,7 @@ public class HaloActivity extends SDLActivity {
         String path = treePath(tree);
         if (path == null) {
             mapsFolderError("Choose a folder of the phone's storage or of an SD card: the game cannot read "
-                + "Custom Edition maps from this one.");
+                + (spv3FolderPick ? "SPV3" : "Custom Edition maps") + " from this one.");
             return;
         }
         pendingCustomMapsFolder = path;
@@ -1283,8 +1446,9 @@ public class HaloActivity extends SDLActivity {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             new AlertDialog.Builder(this)
-                .setTitle("Custom maps folder")
-                .setMessage("To read and download maps in " + path + ", the game needs access to all files. "
+                .setTitle(folderTitle())
+                .setMessage((spv3FolderPick ? "To read SPV3 in " : "To read and download maps in ") + path
+                    + ", the game needs access to all files. "
                     + "Turn on \"Allow access to manage all files\" on the next page, then come back.")
                 .setCancelable(false)
                 .setNegativeButton("Cancel", (dialog, which) -> {
@@ -1387,16 +1551,17 @@ public class HaloActivity extends SDLActivity {
             return;
         }
         if (!mapsFolderAccessible(path)) {
-            mapsFolderError("The game was not allowed access to " + path + ", so it cannot read maps there. "
-                + "The custom maps folder is unchanged.");
+            mapsFolderError("The game was not allowed access to " + path + ", so it cannot read "
+                + (spv3FolderPick ? "SPV3 there." : "maps there. The custom maps folder is unchanged."));
             return;
         }
         File folder = new File(path);
         if (!folder.isDirectory() || folder.list() == null) {
-            mapsFolderError("The game cannot read " + path + ". The custom maps folder is unchanged.");
+            mapsFolderError("The game cannot read " + path + "."
+                + (spv3FolderPick ? "" : " The custom maps folder is unchanged."));
             return;
         }
-        if (!folder.canWrite())
+        if (!spv3FolderPick && !folder.canWrite())
             Toast.makeText(this, "The game can read this folder but not write to it: maps cannot be "
                 + "downloaded there.", Toast.LENGTH_LONG).show();
         mapsFolderAnswer(path);
@@ -1443,12 +1608,19 @@ public class HaloActivity extends SDLActivity {
         return relative.isEmpty() ? root : root + "/" + relative;
     }
 
+    /** the folder picker's dialogs' title: whose pick it is */
+    private String folderTitle() {
+        return spv3FolderPick ? "SPV3 folder" : "Custom maps folder";
+    }
+
     private void mapsFolderError(String message) {
+        String title = folderTitle();
+
         mapsFolderAnswer("");
         if (isFinishing() || isDestroyed())
             return;
         new AlertDialog.Builder(this)
-            .setTitle("Custom maps folder")
+            .setTitle(title)
             .setMessage(message)
             .setPositiveButton("OK", null)
             .show();

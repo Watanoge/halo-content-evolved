@@ -244,6 +244,23 @@ static void custom_edition_tag_cache_reserve(void)
 			munmap(result, CUSTOM_EDITION_TAG_CACHE_BYTES);
 			error_number = EEXIST;
 		}
+#if defined(HALO_ANDROID) || defined(HALO_MOVABLE_WINDOW)
+		/* (where the tag cache can move: OpenSauce's 64 MB elsewhere, the
+		maps' addresses moved there, before the stock 23 MB in place, in
+		which SPV3's maps do not fit; on Android the Java runtime's heap
+		often holds part of 0x40440000's 64 MB but not its first 23) */
+		custom_edition_tag_cache_problem_describe(wanted, error_number);
+		result = custom_edition_tag_cache_elsewhere();
+		if (result)
+		{
+			custom_edition_tag_cache = result;
+			custom_edition_tag_cache_size = CUSTOM_EDITION_TAG_CACHE_BYTES;
+			platform_custom_edition_shift = (unsigned long)result - CUSTOM_EDITION_TAG_CACHE_ADDRESS;
+			platform_log("the Custom Edition tag cache's 64 MB at %p are not free (%s): it is at %p, and its maps' "
+				"addresses are moved there", wanted, custom_edition_tag_cache_problem, result);
+			return;
+		}
+#endif
 		/* (the stock 23 MB, where OpenSauce's 64 MB do not fit: then only
 		Custom Edition's own size of maps loads, launchpad's) */
 		result = mmap(wanted, STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES, PROT_READ | PROT_WRITE,

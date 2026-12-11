@@ -14,10 +14,19 @@ launcher has them.
    pre-engine SDL3 Launchpad opens. It has three cards: **Original Xbox**,
    **Content Evolved** and **Halo SPV3**. From it you can pick a disc image
    or install SPV3 from its installer (`SPV3 .ZIP` or `SPV3 FOLDER`, then
-   `EXTRACT`). `GET SPV3 3.3` shows where to download the installer: its
-   ModDB page, opened in the browser on desktop. The releases offered are
-   `lp_spv3_downloads` in `menu_functions.c`, and SPV3 3.3 is the only one so
-   far. On Android, the Switch and the PS5, `COMPRESS` packs the Xbox maps and
+   `EXTRACT`). `SPV3 FOLDER` also takes a folder of SPV3's maps already
+   extracted, which `LINK SPV3` links without copying. `GET SPV3` opens a list
+   of the releases to download, laid out like the MAPS & MODS hub (its
+   `spv3_list` is one of `menu_functions.c`'s hub screens). SPV3 3.3 is the
+   only row so far, and SPV3 3.4 shows greyed as coming soon. Choosing
+   SPV3 3.3 opens its ModDB page in the browser, on every platform but the Switch and the PS5, where `GET SPV3` is
+   hidden. On Android the two pickers are the system's
+   (`HaloActivity.pickSpv3`). A folder needs all files access, as the custom
+   maps folder does. A `.zip` is read where it is, with no copy and no storage
+   access: the game opens it by a path under `/halo-picked/`, and
+   `host_syscall.c` answers each open and stat (including the imported `posix_stat`, `host_memory_files.c`) with a descriptor of its own from the
+   activity (`openPickedDocument`). A `.zip` on a cloud drive, which can't be
+   seeked in, is refused: download it to the phone first. On Android, the Switch and the PS5, `COMPRESS` packs the Xbox maps and
    SPV3 with zstd (see [packed_maps.md](packed_maps.md)). The quit screen offers **Return to Launchpad**.
 2. **OpenSauce (`.yelo`) maps.** These load from `custom_maps/`,
    `yelo_maps/` (`paths.yelo_maps`) and `spv3_maps/` (`paths.spv3`).
@@ -47,6 +56,15 @@ The `config.toml` settings are `display.startup_screen`, `paths.yelo_maps`,
   - The randomizer and Tag Injector skip a map that loaded as SPV3.
   - The YELO map kinds can't be picked in Forge or Firefight
     (`map_kind_allowed`).
+  - Hosting an SPV3 map offers none of this fork's settings: Server Setup
+    hides FORK SETTINGS, and the TAG PROFILE screen is skipped. Skulls and
+    Tag Injector profiles don't count as hosted for an SPV3 game
+    (`skulls_hosted`, `skulls_advertisement`, `tag_multiplayer.c`'s
+    `host_takes`), so it is never listed as modded and every build sees it.
+- **SPV3 games are listed apart.** Both the server browser and the LAN
+  list show SPV3 games only to a player in SPV3 mode (the Launchpad's SPV3
+  card), and hide other games from them (`lobby_browser_valid_games`,
+  `browser_games_read`). Joining one needs SPV3 installed.
 - **No scoring or ranking on SPV3 and yelo maps.** They give no campaign
   score, medals, XP, rank or records, and nothing is sent to the
   leaderboards (`campaign_score_level`, `campaign_score_multiplayer`,

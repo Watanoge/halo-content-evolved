@@ -8177,11 +8177,19 @@ static void ui_widgets_process_mouse(
 				long index;
 
 				/* a screen with nothing to pick (a message to dismiss): the
-				click is its A */
+				click is its A. port: targets reaching above or left of the
+				screen are not there to pick: SPV3's title screen ("press
+				enter") parks its main_menu_select_list at y -200, and a tap
+				on it was otherwise no way past it) */
 				for (index = 0; index < ui_mouse_target_count; index++)
 				{
-					if (ui_mouse_targets[index].kind != _ui_mouse_target_button)
+					rectangle2d const *bounds = &ui_mouse_targets[index].bounds;
+
+					if (ui_mouse_targets[index].kind != _ui_mouse_target_button &&
+						bounds->x0 >= 0 && bounds->y0 >= 0)
+					{
 						break;
+					}
 				}
 				if (index == ui_mouse_target_count)
 					ui_mouse_press(_gamepad_analog_button_a);

@@ -86,6 +86,7 @@ one, as chosen, so a game listed for every build stays so.
 #include "mcc_maps.h"
 #include "interface/player_ui.h"
 #include "opence_features.h"
+#include "spv3_coop.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -774,6 +775,9 @@ static boolean host_takes(
 	struct network_game const *game)
 {
 	if (!game_takes(game))
+		return FALSE;
+	/* (an SPV3 map: played as it is, with no tags injected) */
+	if (spv3_coop_is_spv3_map(game->map.name))
 		return FALSE;
 	if (tag_multiplayer.game_kind == _played_forge)
 		return TRUE;

@@ -1590,6 +1590,21 @@ int host_folder_pick_result(char *buffer, unsigned int size)
 	return -1;
 }
 
+/* (Android's pickers for Content Setup's SPV3 .ZIP and SPV3 FOLDER: the
+Switch's Content Setup reads SPV3 from the data folder's SPV3) */
+int host_spv3_pick_begin(int zip)
+{
+	(void)zip;
+	return 0;
+}
+
+int host_spv3_pick_result(char *buffer, unsigned int size)
+{
+	(void)buffer;
+	(void)size;
+	return -1;
+}
+
 int host_touch_menu_fingers(void)
 {
 	return 3;

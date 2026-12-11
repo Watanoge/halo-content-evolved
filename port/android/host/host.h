@@ -469,4 +469,18 @@ pipelines): ~/Library/Caches/<the app>, made if it is not there */
 const char *host_macos_cache_folder(void);
 #endif
 
+#ifdef __ANDROID__
+/* a document the player picked with the system's file picker (Content
+Setup's SPV3 .ZIP: host_main.c, HaloActivity.pickSpv3) is given the game as
+a path under this, which no file has. Each open of it, for reading, gets a
+descriptor of its own from the activity (host_picked_document_open: -1 when
+it can't be); the game's opens (host_syscall.c's openat), stats
+(newfstatat, faccessat) and its imported posix_stat (host_memory_files.c)
+answer it so. HaloActivity.PICKED_PREFIX is the same. */
+#include <string.h>
+#define HOST_PICKED_PREFIX "/halo-picked/"
+#define HOST_PICKED_PATH(path) ((path) && !strncmp((path), HOST_PICKED_PREFIX, sizeof(HOST_PICKED_PREFIX) - 1))
+int host_picked_document_open(const char *path);
+#endif
+
 #endif

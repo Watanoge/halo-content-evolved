@@ -15280,7 +15280,14 @@ enum
 	_hub_mcc_import,
 	_hub_mcc_import_shared,
 	_hub_mcc_steam,
+	/* (Content Setup's GET SPV3: its releases) */
+	_hub_spv3_3_3,
 };
+
+/* GET SPV3's release, opened in the browser, and its screen's closing (Content
+Setup's, below) */
+static boolean lp_setup_download_spv3(void);
+static boolean lp_setup_download_close(void);
 
 /* the Custom Edition resource maps MODS looks for (the Map Manager's
 library's SHARED FILES) */
@@ -15288,8 +15295,10 @@ static short const hub_ce_shared_types[] = { _resource_map_bitmaps, _resource_ma
 
 static struct
 {
-	/* MASTER CHIEF COLLECTION MAPS' (else MODS'), and its rows' items */
+	/* MASTER CHIEF COLLECTION MAPS' (else MODS'), or GET SPV3's (Content
+	Setup's), and its rows' items */
 	boolean mcc;
+	boolean spv3;
 	short items[HUB_ROWS];
 	short count;
 	short chosen;
@@ -15352,6 +15361,11 @@ static void hub_look(void)
 static void hub_items(void)
 {
 	hub_screen.count = 0;
+	if (hub_screen.spv3)
+	{
+		hub_screen.items[hub_screen.count++] = _hub_spv3_3_3;
+		return;
+	}
 	if (!hub_screen.mcc)
 	{
 		hub_screen.items[hub_screen.count++] = _hub_ce_maps;
@@ -15425,6 +15439,10 @@ static void hub_row_text(short item, char *name, size_t name_size, char *state, 
 		if (!steam_downloads_supported())
 			snprintf(state, state_size, "NOT HERE");
 		break;
+	case _hub_spv3_3_3:
+		snprintf(name, name_size, "SPV3 3.3");
+		snprintf(state, state_size, "MODDB");
+		break;
 	default:
 		name[0] = 0;
 		break;
@@ -15491,6 +15509,12 @@ static void hub_details(short item, char *title, size_t title_size, char *text, 
 			"A takes in a .zip of MCC maps: Workshop packages (a ModInfo.json each), or maps alone (a package "
 			"named after the .zip). A package already installed is asked about first.");
 		break;
+	case _hub_spv3_3_3:
+		snprintf(title, title_size, "SPV3 3.3");
+		snprintf(about, sizeof(about), "%s",
+			"SPV3 3.3's installer, a .zip, on ModDB. A opens its download page in the browser. Once it is "
+			"downloaded, pick the .zip with SPV3 .ZIP, then EXTRACT.");
+		break;
 	case _hub_mcc_import_shared:
 		snprintf(title, title_size, "Import MCC shared files");
 		snprintf(about, sizeof(about), "%s",
@@ -15514,9 +15538,13 @@ static boolean hub_screen_reset(struct widget_instance *list, boolean opening)
 {
 	short index;
 
+	/* (GET SPV3's closing: Content Setup, made again under it, keeps its state) */
+	if (!opening && list && !strcmp(list->name, "spv3_list"))
+		lp_setup_download_close();
 	if (opening)
 	{
 		hub_screen.mcc = list && !strcmp(list->name, "mcc_list");
+		hub_screen.spv3 = list && !strcmp(list->name, "spv3_list");
 		hub_screen.chosen = 0;
 		hub_look();
 		hub_items();
@@ -15543,6 +15571,7 @@ static void hub_update(struct widget_instance *list)
 	short focused_index;
 
 	hub_screen.mcc = !strcmp(list->name, "mcc_list");
+	hub_screen.spv3 = !strcmp(list->name, "spv3_list");
 	if (map_import_report_take(report, sizeof(report)))
 	{
 		hub_say(report);
@@ -15688,6 +15717,11 @@ static boolean hub_choose(struct widget_instance *widget, boolean *widget_delete
 	case _hub_mcc_import_shared:
 		ui_play_audio_feedback_sound(SOUND_FORWARD);
 		map_import_start();
+		return TRUE;
+	case _hub_spv3_3_3:
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		lp_setup_download_spv3();
+		hub_say("Its page opened in the browser.");
 		return TRUE;
 	}
 	return TRUE;
@@ -18166,6 +18200,9 @@ static boolean tag_profile_asked(void)
 		return FALSE;
 	if (!game || !config_boolean("game.tag_injection"))
 		return FALSE;
+	/* (an SPV3 map: no tags injected, so no profile to choose) */
+	if (spv3_coop_is_spv3_map(game->map.name))
+		return FALSE;
 	if (tag_profile_cooperative())
 		return !community_challenge_running() && (port_tag_campaign_profiles_scan() > 0 ||
 			(config_boolean("game.randomizer") && port_tag_profiles_scan() > 0));
@@ -18649,10 +18686,10 @@ static short *server_settings_maximum_players_index(void)
 }
 
 /* Server Setup's LISTING, PRIVATE: the multiplayer game's (as
-network.host_public started it), or co-op's, saved in network.coop_public */
+network.host_public started it), or co-op's, saved in network.coop_listed */
 static boolean server_settings_private(void)
 {
-	return hosting_cooperative() ? !config_boolean("network.coop_public") : multiplayer.game_private;
+	return hosting_cooperative() ? !config_boolean("network.coop_listed") : multiplayer.game_private;
 }
 
 static void server_settings_private_set(boolean private_game)
@@ -18660,9 +18697,9 @@ static void server_settings_private_set(boolean private_game)
 	if (!hosting_cooperative())
 		multiplayer.game_private = private_game;
 	else if (private_game != server_settings_private() &&
-		!config_write("network.coop_public", private_game ? "false" : "true"))
+		!config_write("network.coop_listed", private_game ? "false" : "true"))
 	{
-		platform_log("menus: could not write network.coop_public to config.toml");
+		platform_log("menus: could not write network.coop_listed to config.toml");
 	}
 }
 
@@ -18846,6 +18883,8 @@ SKULLS (a co-op game's: server_settings_update's own conditions), as their
 names into the row's value; FALSE with none, and the row is hidden */
 static boolean server_settings_fork_shown(char *value, long size)
 {
+	void *server = global_network_game_server_get();
+	struct network_game *game = server ? network_game_server_get_game(server) : NULL;
 	boolean cooperative = hosting_cooperative();
 	boolean daily = cooperative && community_challenge_running();
 	boolean shown[4];
@@ -18853,6 +18892,11 @@ static boolean server_settings_fork_shown(char *value, long size)
 	short index;
 	boolean any = FALSE;
 
+	/* (an SPV3 map is played as it is, as vanilla as can be until it is
+	tested more: none of this fork's settings, so the row is hidden) */
+	value[0] = 0;
+	if (game && spv3_coop_is_spv3_map(game->map.name))
+		return FALSE;
 	shown[0] = !cooperative && gametype_setup_floodfection();
 	shown[1] = server_settings_tag_profile_shown();
 	shown[2] = daily || (cooperative && config_boolean("game.randomizer") && hosting_campaign_level() &&
@@ -21551,8 +21595,33 @@ static void lobby_browser_update(struct widget_instance *list)
 	boolean masters_down;
 	short chosen;
 
-	lobby_browser.found = lobby_browser_valid_games(lobby_browser.games,
-		(short)p2p_lobby_games(lobby_browser.games, LOBBY_BROWSER_GAMES));
+	short received = (short)p2p_lobby_games(lobby_browser.games, LOBBY_BROWSER_GAMES);
+	/* (debug.txt: the games heard of, once per change) */
+	static char heard_logged[512];
+	char heard[512];
+
+	heard[0] = 0;
+	{
+		short index;
+		int newer = 0, wrong_clock = 0;
+
+		p2p_lobby_hidden_games(&newer, &wrong_clock);
+		snprintf(heard, sizeof(heard), "(spv3 mode %d) %d heard, %d newer, %d wrong clock, SPV3 games:",
+			spv3_mode_active() ? 1 : 0, received, newer, wrong_clock);
+		/* (SPV3's games alone: the rest are many) */
+		for (index = 0; index < received; index++)
+		{
+			size_t length = strlen(heard);
+
+			if (!strstr(lobby_browser.games[index].map, "spv3"))
+				continue;
+
+			snprintf(heard + length, sizeof(heard) - length, " ['%s' engine %d version %d modded %d]",
+				lobby_browser.games[index].map, lobby_browser.games[index].engine_type,
+				(int)lobby_browser.games[index].network_version, lobby_browser.games[index].modded);
+		}
+	}
+	lobby_browser.found = lobby_browser_valid_games(lobby_browser.games, received);
 	/* (a friend's game sought: found, though the filters may hide it) */
 	{
 		short index;
@@ -21563,8 +21632,19 @@ static void lobby_browser_update(struct widget_instance *list)
 	lobby_browser_choices(&choices, lobby_browser_source());
 	lobby_browser.count = (short)p2p_lobby_filter(lobby_browser.games, lobby_browser.found, &choices,
 		lobby_browser_map_state);
-	lobby_browser.count = lobby_browser_more_filters(lobby_browser.games, lobby_browser.count,
-		lobby_browser_network(list));
+	{
+		short filtered = lobby_browser.count;
+
+		lobby_browser.count = lobby_browser_more_filters(lobby_browser.games, lobby_browser.count,
+			lobby_browser_network(list));
+		if (strcmp(heard, heard_logged))
+		{
+			strcpy(heard_logged, heard);
+			/* (the counts first: a long list is cut off) */
+			error(_error_silent, "browser: %d valid, %d filtered, %d shown; %s",
+				lobby_browser.found, filtered, lobby_browser.count, heard);
+		}
+	}
 	p2p_lobby_sort(lobby_browser.games, lobby_browser.count, lobby_browser.order, lobby_browser.reverse);
 	lobby_browser_favorites_first(lobby_browser.games, lobby_browser.count);
 	p2p_lobby_shown(lobby_browser.games, lobby_browser.count);
@@ -30281,6 +30361,14 @@ static void host_menu_data(char const *name, struct widget_instance *widget)
 /* (the platform layer's, Launchpad & Setup) */
 char const *platform_data_root(void);
 
+#if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
+/* port/android/guest/runtime/guest_host.h: Android's pickers for SPV3 .ZIP
+and SPV3 FOLDER, answered a frame or more later (lp_setup_update) */
+int host_spv3_pick_begin(int zip);
+int host_spv3_pick_result(char *buffer, unsigned int size);
+#define LP_SETUP_ANDROID_PICKERS 1
+#endif
+
 static struct
 {
 	struct spv3_extract_plan plan;
@@ -30290,23 +30378,29 @@ static struct
 	boolean open_as_spv3_only;
 	int confirm_delete; /* 0 = none, 1 = spv3, 2 = xbox */
 	char status_note[128];
-	/* the release DOWNLOAD offers (lp_spv3_downloads), and whether its
+	/* the release GET SPV3's menu chose (lp_spv3_downloads), and whether its
 	link is shown */
 	int download_choice;
 	boolean download_shown;
+	/* GET SPV3's menu closed: the screen, if made again under it, keeps its
+	state ("port setup open" skips its reset once) */
+	boolean download_menu_closed;
+	/* Android's picker open: 1 for SPV3 .ZIP's, 2 for SPV3 FOLDER's */
+	int picking;
 } lp_setup_ui;
 
-/* the SPV3 releases DOWNLOAD offers, newest first. Each is its ModDB page:
-the .zip downloaded there is then picked with SPV3 .ZIP (or found in the
-data root's folder), as any other. */
+/* the SPV3 release GET SPV3's screen offers (its row: the hub's
+_hub_spv3_3_3; SPV3 3.4's is greyed there for now, tools/port_settings.py's
+_launchpad). It is its ModDB page, opened in the browser: the
+.zip downloaded there is then picked with SPV3 .ZIP (or found in the data
+root's folder), as any other. */
 static struct
 {
-	wchar_t const *button;
 	char const *name;
 	char const *url;
 } const lp_spv3_downloads[] =
 {
-	{ L"GET SPV3 3.3", "SPV3 3.3", "https://www.moddb.com/mods/spv3-for-halo-ce/downloads/spv330-release" },
+	{ "SPV3 3.3", "https://www.moddb.com/mods/spv3-for-halo-ce/downloads/spv330-release" },
 };
 
 static void lp_format_bar(char *out, size_t cap, int pct)
@@ -30417,31 +30511,34 @@ static void launchpad_ui_update(struct widget_instance *list)
 	}
 }
 
-/* "port setup download spv3": the release chosen's page, opened in the
-browser where there is one (desktop); its link shown in either case */
+/* GET SPV3's screen closed ("port hub close" of its spv3_list), so the
+setup screen under it keeps its state */
+static boolean lp_setup_download_close(void)
+{
+	lp_setup_ui.download_menu_closed = TRUE;
+	return TRUE;
+}
+
+/* GET SPV3's SPV3 3.3 row (hub_choose): its page opened in the browser;
+its link shown too on the setup screen, for a device whose browser does not
+open. GET SPV3 is hidden on the Switch and the PS5, which have no browser
+(lp_setup_update). */
 static boolean lp_setup_download_spv3(void)
 {
 	struct spv3_extract_progress p;
-	int choice = lp_setup_ui.download_choice;
+	int choice = 0;
 
+	lp_setup_download_close();
 	lp_setup_ui.confirm_delete = 0;
 	spv3_extract_poll(&p);
 	if (p.state == SPV3_EXTRACT_RUNNING)
 		return TRUE;
-	if (choice < 0 || choice >= (int)NUMBEROF(lp_spv3_downloads))
-		choice = lp_setup_ui.download_choice = 0;
+	lp_setup_ui.download_choice = choice;
 	lp_setup_ui.download_shown = TRUE;
-#if defined(HALO_ANDROID) || defined(HALO_SWITCH) || defined(HALO_PS5)
-	/* (no browser to open here: the link is shown) */
-	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
-		"Download %s's .zip from its link on any device, then pick it with SPV3 .ZIP.",
-		lp_spv3_downloads[choice].name);
-#else
 	platform_open_url(lp_spv3_downloads[choice].url);
 	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
-		"%s's page opened: download its .zip, then pick it with SPV3 .ZIP.",
+		"%s's page opened in the browser: download its .zip, then pick it with SPV3 .ZIP.",
 		lp_spv3_downloads[choice].name);
-#endif
 	return TRUE;
 }
 
@@ -30483,6 +30580,12 @@ static boolean lp_setup_compress(void)
 
 static boolean lp_setup_open(void)
 {
+	/* (made again under GET SPV3's menu as it closed: kept as it was) */
+	if (lp_setup_ui.download_menu_closed)
+	{
+		lp_setup_ui.download_menu_closed = FALSE;
+		return TRUE;
+	}
 	spv3_extract_reset();
 	platform_extract_xbox_iso_reset();
 	memset(&lp_setup_ui.plan, 0, sizeof(lp_setup_ui.plan));
@@ -30493,6 +30596,7 @@ static boolean lp_setup_open(void)
 	lp_setup_ui.confirm_delete = 0;
 	lp_setup_ui.status_note[0] = '\0';
 	lp_setup_ui.download_shown = FALSE;
+	lp_setup_ui.picking = 0;
 	return TRUE;
 }
 
@@ -30516,44 +30620,73 @@ static boolean lp_setup_pick_xiso(void)
 	return TRUE;
 }
 
-static boolean lp_setup_pick_spv3_zip(void)
+/* SPV3 .ZIP's or SPV3 FOLDER's pick: the source extracted (or linked)
+from, and its plan shown */
+static void lp_setup_take_spv3_source(char const *picked)
 {
-	struct spv3_extract_progress p;
-	char picked[512];
 	char dst[512];
 
-	lp_setup_ui.confirm_delete = 0;
-	spv3_extract_poll(&p);
-	if (p.state == SPV3_EXTRACT_RUNNING)
-		return TRUE;
-	if (!platform_pick_file("SPV3 Archive", "zip", platform_data_root(), picked, sizeof(picked)))
-		return TRUE;
 	spv3_extract_set_source_dir(picked);
 	spv3_extract_default_dest_dir(dst, sizeof(dst));
 	lp_setup_ui.found = TRUE;
 	lp_setup_ui.status_note[0] = '\0';
 	spv3_extract_probe(picked, dst, &lp_setup_ui.plan);
+}
+
+/* SPV3 .ZIP (zip) or SPV3 FOLDER: the system's dialog (desktop), at once;
+Android's picker, answered later (lp_setup_poll_pick) */
+static boolean lp_setup_pick_spv3(boolean zip)
+{
+	struct spv3_extract_progress p;
+	char picked[512];
+
+	lp_setup_ui.confirm_delete = 0;
+	spv3_extract_poll(&p);
+	if (p.state == SPV3_EXTRACT_RUNNING)
+		return TRUE;
+#ifdef LP_SETUP_ANDROID_PICKERS
+	(void)picked;
+	if (!lp_setup_ui.picking && host_spv3_pick_begin(zip ? 1 : 0))
+		lp_setup_ui.picking = zip ? 1 : 2;
+	else if (!lp_setup_ui.picking)
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "The picker could not be opened.");
+#else
+	if (zip ? !platform_pick_file("SPV3 Archive", "zip", platform_data_root(), picked, sizeof(picked)) :
+		!platform_pick_folder(platform_data_root(), picked, sizeof(picked)))
+	{
+		return TRUE;
+	}
+	lp_setup_take_spv3_source(picked);
+#endif
 	return TRUE;
+}
+
+static boolean lp_setup_pick_spv3_zip(void)
+{
+	return lp_setup_pick_spv3(TRUE);
 }
 
 static boolean lp_setup_pick_spv3_folder(void)
 {
-	struct spv3_extract_progress p;
-	char picked[512];
-	char dst[512];
+	return lp_setup_pick_spv3(FALSE);
+}
 
-	lp_setup_ui.confirm_delete = 0;
-	spv3_extract_poll(&p);
-	if (p.state == SPV3_EXTRACT_RUNNING)
-		return TRUE;
-	if (!platform_pick_folder(platform_data_root(), picked, sizeof(picked)))
-		return TRUE;
-	spv3_extract_set_source_dir(picked);
-	spv3_extract_default_dest_dir(dst, sizeof(dst));
-	lp_setup_ui.found = TRUE;
-	lp_setup_ui.status_note[0] = '\0';
-	spv3_extract_probe(picked, dst, &lp_setup_ui.plan);
-	return TRUE;
+/* Android's picker's answer, asked for each frame while it is open */
+static void lp_setup_poll_pick(void)
+{
+#ifdef LP_SETUP_ANDROID_PICKERS
+	char picked[512];
+	int result;
+
+	if (!lp_setup_ui.picking)
+		return;
+	result = host_spv3_pick_result(picked, sizeof(picked));
+	if (!result)
+		return;
+	lp_setup_ui.picking = 0;
+	if (result > 0)
+		lp_setup_take_spv3_source(picked);
+#endif
 }
 
 static boolean lp_setup_start(void)
@@ -30674,11 +30807,16 @@ static void lp_setup_update(struct widget_instance *screen)
 	int xbox_ok = platform_has_xbox_maps(root);
 	int spv3_ok = platform_has_spv3_maps(root, NULL, 0);
 
+	/* (GET SPV3's menu closed and this screen not made again under it: its
+	state was kept anyway) */
+	lp_setup_ui.download_menu_closed = FALSE;
+	lp_setup_poll_pick();
 	spv3_extract_poll(&sp);
 	platform_extract_xbox_iso_poll(&xp);
 	packed_maps_install_poll(&cp);
-	/* (compressing too: nothing is extracted or deleted under it) */
-	busy = (sp.state == SPV3_EXTRACT_RUNNING || xp.state == 1 || cp.active);
+	/* (compressing too: nothing is extracted or deleted under it; and
+	Android's picker open, whose answer is awaited) */
+	busy = (sp.state == SPV3_EXTRACT_RUNNING || xp.state == 1 || cp.active || lp_setup_ui.picking);
 	if (sp.state == SPV3_EXTRACT_DONE && lp_setup_ui.need_rescan_on_done)
 	{
 		lp_setup_ui.need_rescan_on_done = FALSE;
@@ -30748,13 +30886,13 @@ static void lp_setup_update(struct widget_instance *screen)
 	}
 	if (download)
 	{
-		int choice = lp_setup_ui.download_choice;
-
-		if (choice < 0 || choice >= (int)NUMBEROF(lp_spv3_downloads))
-			choice = 0;
+		/* (every platform with a browser to open: not the Switch, nor the PS5) */
+#if defined(HALO_SWITCH) || defined(HALO_PS5)
+		download->visible = FALSE;
+#else
 		download->visible = lp_setup_ui.spv3_only && !busy;
+#endif
 		download->disabled = !download->visible;
-		text_set(download, lp_spv3_downloads[choice].button);
 	}
 	if (pick_zip)
 	{
@@ -30943,8 +31081,13 @@ static void lp_setup_text(struct widget_instance *widget)
 			snprintf(buf, sizeof(buf),
 				"HALO SPV3: %s (%s)\n\n"
 				"Pick your SPV3 .ZIP archive, unpacked SPV3 installer folder,\n"
-				"or an already-installed SPV3 directory. No SPV3 yet?\n"
-				"GET SPV3 shows where to download it.\n\n"
+				"or an already-installed SPV3 directory."
+#if defined(HALO_SWITCH) || defined(HALO_PS5)
+				"\n\n"
+#else
+				" No SPV3 yet?\n"
+				"GET SPV3 opens its download page in the browser.\n\n"
+#endif
 				"EXTRACT unlocks once a valid SPV3 source is selected.\n%s",
 				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short,
 				lp_setup_ui.plan.error_message[0] ? lp_setup_ui.plan.error_message : lp_setup_ui.status_note);
@@ -32147,10 +32290,6 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port setup delete xbox"))
 		{
 			return lp_setup_delete_xbox();
-		}
-		else if (!strcmp(name, "port setup download spv3"))
-		{
-			return lp_setup_download_spv3();
 		}
 		else if (!strcmp(name, "port setup compress"))
 		{

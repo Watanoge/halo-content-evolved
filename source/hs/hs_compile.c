@@ -1543,6 +1543,19 @@ static boolean hs_parse_scenario_datum(
 		}
 	}
 
+	/* port: a map's compiled script (hs_compile_postprocess) whose name is
+	no longer its element's keeps the element it was compiled to, as Halo PC
+	plays it: SPV3's spv3b30_evolved renamed cutscene flags 52-55 after its
+	scripts were compiled ('extraction_pelican_shaft_flag_2' is flag 55, now
+	unnamed), and the failed lookup turned off all of the level's scripts */
+	if (!result && hs_compile_globals.variables_predetermined &&
+		expression->data >= 0 && expression->data < block->count)
+	{
+		error(_error_silent, "scripts: %s '%s' is no longer a name in the scenario; its compiled element #%ld is kept",
+			hs_type_names[expression->type], hs_compile_globals.compiled_source + expression->source_offset,
+			(long)expression->data);
+		result = TRUE;
+	}
 	if (!result)
 	{
 		sprintf(

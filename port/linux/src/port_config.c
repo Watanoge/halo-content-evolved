@@ -1673,10 +1673,12 @@ static const struct config_setting config_settings[] =
 		"Compress shared CE and MCC map transfers with zlib when both peers\n"
 		"support it, falling back to uncompressed transfers for older builds\n"
 		"or incompressible blocks. On-disk map files remain unchanged." },
-	{ "network.coop_public", _config_boolean, "false", "HALO_NET_COOP_PUBLIC", _environment_value, _platform_all,
+	{ "network.coop_listed", _config_boolean, "true", "HALO_NET_COOP_LISTED", _environment_value, _platform_all,
 		"Whether an online co-op game (Create Game > Internet, a SINGLEPLAYER\n"
-		"map) starts as PUBLIC or, false, PRIVATE: Server Setup's LISTING in\n"
-		"co-op, which writes its choice here." },
+		"map, SPV3's co-op too) starts as PUBLIC, listed in the server browser,\n"
+		"or, false, PRIVATE: Server Setup's LISTING in co-op, which writes its\n"
+		"choice here. (It replaced network.coop_public, whose false kept co-op\n"
+		"games out of the browser.)" },
 	{ "network.coop_team_wipe", _config_string, "\"auto\"", "HALO_NET_COOP_TEAM_WIPE", _environment_value,
 		_platform_all,
 		"When every co-op player dies: \"auto\" reverts the checkpoint in a\n"

@@ -598,33 +598,118 @@ int host_folder_pick_begin(void)
 	return activity_call("pickCustomMapsFolder", "()V", NULL);
 }
 
-int host_folder_pick_result(char *buffer, uint32_t size)
+/* the answer of a pick the activity's method name hands out once it is
+over (takeCustomMapsFolder, takeSpv3Pick): 0 while the picker is open, 1
+with the path in buffer, -1 when it ended without one (or one too long);
+what is logged as chosen */
+static int host_pick_answer(const char *name, const char *what, char *buffer, uint32_t size)
 {
 	JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
 	jobject answer;
 	const char *text;
 	int result = -1;
 
-	if (!activity_call("takeCustomMapsFolder", "()Ljava/lang/String;", &answer))
+	if (!activity_call(name, "()Ljava/lang/String;", &answer))
 		return -1;
-	/* (null: the picker still open; "": left without a folder) */
+	/* (null: the picker still open; "": left without a pick) */
 	if (!answer)
 		return 0;
 	text = (*env)->GetStringUTFChars(env, (jstring)answer, NULL);
 	if (text && text[0] && strlen(text) < size)
 	{
 		memcpy(buffer, text, strlen(text) + 1);
-		host_logf(HOST_LOG_INFO, "custom maps folder chosen: %s", text);
+		host_logf(HOST_LOG_INFO, "%s chosen: %s", what, text);
 		result = 1;
 	}
 	else if (text && text[0])
 	{
-		host_logf(HOST_LOG_WARN, "custom maps folder too long for the game: %s", text);
+		host_logf(HOST_LOG_WARN, "%s too long for the game: %s", what, text);
 	}
 	if (text)
 		(*env)->ReleaseStringUTFChars(env, (jstring)answer, text);
 	(*env)->DeleteLocalRef(env, answer);
 	return result;
+}
+
+int host_folder_pick_result(char *buffer, uint32_t size)
+{
+	return host_pick_answer("takeCustomMapsFolder", "custom maps folder", buffer, size);
+}
+
+/* ---------- Content Setup's SPV3 .ZIP and SPV3 FOLDER
+
+the system's file picker for SPV3's installer .zip, or its folder picker for
+a folder of SPV3's (HaloActivity.pickSpv3); the game asks for the answer
+each frame (HaloActivity.takeSpv3Pick). A folder is a path. A .zip is a
+document, given the game as a path no file has (HOST_PICKED_PREFIX's):
+host_syscall.c's openat answers each open of it with a descriptor of its own
+from the activity (host_picked_document_open), so it is read where it is */
+
+int host_spv3_pick_begin(int zip)
+{
+	JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+	jobject activity = (jobject)SDL_GetAndroidActivity();
+	jclass activity_class;
+	jmethodID method;
+	int called = 0;
+
+	if (!env || !activity)
+		return 0;
+	activity_class = (*env)->GetObjectClass(env, activity);
+	method = activity_class ? (*env)->GetMethodID(env, activity_class, "pickSpv3", "(Z)V") : NULL;
+	if (method)
+	{
+		(*env)->CallVoidMethod(env, activity, method, (jboolean)(zip ? JNI_TRUE : JNI_FALSE));
+		called = 1;
+	}
+	if ((*env)->ExceptionCheck(env))
+	{
+		(*env)->ExceptionClear(env);
+		called = 0;
+	}
+	if (activity_class)
+		(*env)->DeleteLocalRef(env, activity_class);
+	(*env)->DeleteLocalRef(env, activity);
+	if (!called)
+		host_logf(HOST_LOG_WARN, "HaloActivity.pickSpv3 could not be called");
+	return called;
+}
+
+int host_spv3_pick_result(char *buffer, uint32_t size)
+{
+	return host_pick_answer("takeSpv3Pick", "SPV3 pick", buffer, size);
+}
+
+int host_picked_document_open(const char *path)
+{
+	JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+	jobject activity = (jobject)SDL_GetAndroidActivity();
+	jclass activity_class;
+	jmethodID method;
+	jstring text;
+	int descriptor = -1;
+
+	if (!env || !activity)
+		return -1;
+	activity_class = (*env)->GetObjectClass(env, activity);
+	method = activity_class ?
+		(*env)->GetMethodID(env, activity_class, "openPickedDocument", "(Ljava/lang/String;)I") : NULL;
+	text = method ? (*env)->NewStringUTF(env, path) : NULL;
+	if (text)
+		descriptor = (int)(*env)->CallIntMethod(env, activity, method, text);
+	if ((*env)->ExceptionCheck(env))
+	{
+		(*env)->ExceptionClear(env);
+		descriptor = -1;
+	}
+	if (text)
+		(*env)->DeleteLocalRef(env, text);
+	if (activity_class)
+		(*env)->DeleteLocalRef(env, activity_class);
+	(*env)->DeleteLocalRef(env, activity);
+	if (descriptor < 0)
+		host_logf(HOST_LOG_WARN, "the picked document %s could not be opened", path);
+	return descriptor;
 }
 
 /* ---------- the Theater's EXPORT REPLAYS */
