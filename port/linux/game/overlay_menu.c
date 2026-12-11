@@ -434,6 +434,12 @@ static struct overlay_entry overlay_system_entries[] =
 	OVERLAY_TOGGLE_NOTE("Write halo.log", _overlay_state_config, "config debug.halo_log true",
 		"config debug.halo_log false", "debug.halo_log", "Applies at the next restart"),
 #endif
+#if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
+	/* (where a slow phone's time goes: threads and GPU, into the phone's
+	Download/halo_profiles, tools/android_profile_report.py) */
+	OVERLAY_TOGGLE_NOTE("Profile Next Runs", _overlay_state_config, "config debug.profile_run true",
+		"config debug.profile_run false", "debug.profile_run", "Applies at the next restart; Download/halo_profiles"),
+#endif
 #if defined(HALO_SWITCH) || defined(HALO_PS5)
 	OVERLAY_TOGGLE_NOTE("Xbox Button Pictures", _overlay_state_config, "config display.xbox_buttons true",
 		"config display.xbox_buttons false", "display.xbox_buttons", "Applies at the next restart"),

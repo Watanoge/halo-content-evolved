@@ -243,6 +243,7 @@ async function runChecks() {
 
 let dataReady = false;
 let launcherStorageActive = false;
+let spv3Busy = false;
 
 function formatBytes(bytes) {
   return bytes >= 1e9 ? (bytes / 1e9).toFixed(2) + ' GB' : Math.round(bytes / 1e6) + ' MB';
@@ -340,6 +341,11 @@ function setImporting(importing) {
   for (const id of mapImportLabels) $(id).classList.toggle('disabled', busy);
   $('mod-label').classList.toggle('disabled', busy);
   $('mod-input').disabled = busy;
+  for (const id of ['spv3-zip-label', 'spv3-folder-label']) $(id).classList.toggle('disabled', busy);
+  $('spv3-zip-input').disabled = busy;
+  $('spv3-folder-input').disabled = busy;
+  if (busy) $('spv3-remove').disabled = true;
+  else if (!spv3Busy) refreshSpv3().catch(() => {});
   $('delete-data').disabled = busy || !dataReady;
   $('play').disabled = busy || !canPlay();
 }
@@ -465,6 +471,101 @@ $('custom-remove').addEventListener('click', () => {
   if (confirm('Remove the Custom Edition maps from this browser (their resource maps too)?')) {
     customMapsTask({ type: 'remove' });
   }
+});
+
+// ---------- SPV3 (spv3-worker.js): /data/spv3_maps, which the game's
+// Launchpad offers once ui.yelo and the resource maps are there
+// (port/linux/src/sdl_platform.c's platform_has_spv3_maps)
+
+
+async function refreshSpv3() {
+  let text = 'None yet.';
+  let present = false;
+  try {
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle('spv3_maps');
+    let maps = 0;
+    let resources = 0;
+    for await (const [name, handle] of folder.entries()) {
+      if (handle.kind !== 'file') continue;
+      if (/\.yelo$/i.test(name)) maps++;
+      if (/^(bitmaps|sounds|loc)\.map$/i.test(name)) resources++;
+    }
+    present = true;
+    let installed = false;
+    try { await folder.getFileHandle('spv3_installed.txt'); installed = true; } catch { /* not finished */ }
+    text = installed && resources === 3 ? `${maps} maps, ready.` :
+      `${maps} maps so far: the copy did not finish (add the zip again to go on).`;
+  } catch {
+    // none
+  }
+  if (!spv3Busy) {
+    $('spv3-status').textContent = text;
+    $('spv3-remove').disabled = !present;
+  }
+}
+
+async function spv3Task(message) {
+  const release = await beginStorageTask('spv3-status');
+  if (!release) return;
+  let worker;
+  try { worker = new Worker('spv3-worker.js'); }
+  catch (error) { await release(); $('spv3-status').textContent = error.message; return; }
+  const busy = (on) => {
+    spv3Busy = on;
+    for (const id of ['spv3-zip-label', 'spv3-folder-label']) $(id).classList.toggle('disabled', on);
+    $('spv3-zip-input').disabled = on;
+    $('spv3-folder-input').disabled = on;
+    $('spv3-remove').disabled = on;
+  };
+  busy(true);
+  $('import-progress').hidden = false;
+  $('import-bar').style.width = '0';
+  $('import-text').textContent = message.type === 'remove' ? 'Removing SPV3…' : 'Reading SPV3…';
+  if (message.type !== 'remove' && navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(() => {});
+  }
+  const finish = async (text) => {
+    worker.terminate();
+    busy(false);
+    await release();
+    $('import-text').textContent = text;
+    await refreshSpv3();
+    await refreshStorage();
+  };
+  worker.onmessage = async (event) => {
+    const data = event.data;
+    if (data.type === 'progress') {
+      showProgress({ ...data, verb: 'Extracting' });
+      return;
+    }
+    if (data.type === 'error') {
+      logLine('spv3: ' + data.message);
+      await finish(data.message);
+    } else if (message.type === 'remove') {
+      await finish('Removed SPV3.');
+    } else {
+      logLine(`spv3: ${data.files} files, ${data.bytes} bytes, ${data.kept} kept`);
+      await finish(`SPV3 is ready: ${data.files} files` +
+        (data.kept ? ` (${data.kept} already here)` : '') + '. Choose it on the Launchpad.');
+    }
+  };
+  worker.onerror = (event) => finish('The SPV3 copy failed: ' + event.message);
+  worker.postMessage(message);
+}
+
+$('spv3-zip-input').addEventListener('change', (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (file) spv3Task({ type: 'zip', file });
+});
+$('spv3-folder-input').addEventListener('change', (event) => {
+  const files = [...event.target.files];
+  event.target.value = '';
+  if (files.length) spv3Task({ type: 'folder', files });
+});
+$('spv3-remove').addEventListener('click', () => {
+  if (confirm('Remove SPV3 from this browser?')) spv3Task({ type: 'remove' });
 });
 
 // MCC: the shared resource maps (mcc-shared-worker.js) in
@@ -1419,6 +1520,7 @@ document.addEventListener('visibilitychange', async () => {
     if (navigator.storage && navigator.storage.getDirectory) {
       await refreshData();
       await refreshCustomMaps();
+      await refreshSpv3();
       await refreshMods();
       await refreshProfiles();
     }
@@ -1434,6 +1536,7 @@ document.addEventListener('visibilitychange', async () => {
   if (results.opfs === 'good') {
     await refreshData();
     await refreshCustomMaps();
+    await refreshSpv3();
     await refreshMods();
     await refreshProfiles();
   } else {

@@ -204,6 +204,22 @@
             <button id="custom-export" disabled>Export the Custom Edition maps</button>
             <button id="custom-remove" class="danger" disabled>Remove the Custom Edition maps</button>
           </div>
+          <div class="rows">
+            <div class="row"><span class="row-label">SPV3</span>
+              <span class="row-value" id="spv3-status">Looking…</span></div>
+          </div>
+          <p class="help">SPV3 3.3's release zip (spv3.3.0.zip, about 5 GB), as downloaded: the files the game runs
+            are taken out of it (about 12 GB), and the Launchpad then offers SPV3. Or the installer's data folder, or
+            an SPV3 already extracted (the folder with ui.yelo in it). A copy that stopped goes on where it was.</p>
+          <div class="button-bar">
+            <label class="button" id="spv3-zip-label">Add the SPV3 zip…
+              <input type="file" id="spv3-zip-input" accept=".zip,application/zip" hidden>
+            </label>
+            <label class="button" id="spv3-folder-label">Choose an SPV3 folder…
+              <input type="file" id="spv3-folder-input" webkitdirectory multiple hidden>
+            </label>
+            <button id="spv3-remove" class="danger" disabled>Remove SPV3</button>
+          </div>
         </section>
 
         <section class="screen" id="mcc-panel" data-page-view="game-data" aria-labelledby="mcc-title">

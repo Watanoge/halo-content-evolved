@@ -30650,6 +30650,13 @@ static boolean lp_setup_pick_spv3(boolean zip)
 		lp_setup_ui.picking = zip ? 1 : 2;
 	else if (!lp_setup_ui.picking)
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "The picker could not be opened.");
+#elif defined(HALO_WEB)
+	/* (the page has no picker of its own: the launcher page's Game data
+	copies SPV3 in, port/web/site/spv3-worker.js) */
+	(void)picked;
+	(void)zip;
+	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+		"Add SPV3 on the launcher page: Game data > SPV3, then restart.");
 #else
 	if (zip ? !platform_pick_file("SPV3 Archive", "zip", platform_data_root(), picked, sizeof(picked)) :
 		!platform_pick_folder(platform_data_root(), picked, sizeof(picked)))
