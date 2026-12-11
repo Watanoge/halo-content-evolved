@@ -20166,6 +20166,32 @@ static byte advertised_game_kind(struct advertised_game *game)
 	return network_game_client_advertised_game_kind(global_network_game_client_get(), game);
 }
 
+/* custom_edition_map_file_present, kept for a few seconds: the server
+browser asks of every game it hears of, every frame, and opening a file
+each time stalled the web build, whose files are the browser's (a server
+browser in SPV3 mode tried each game's map in spv3_maps) */
+static boolean browser_map_file_present(
+	char const *map)
+{
+	static struct { char map[64]; boolean present; unsigned long at; } known[128];
+	static short next;
+	unsigned long now = system_milliseconds();
+	short index;
+	boolean present;
+
+	for (index = 0; index < NUMBEROF(known); index++)
+	{
+		if (known[index].map[0] && now - known[index].at < 3000 && !_stricmp(known[index].map, map))
+			return known[index].present;
+	}
+	present = custom_edition_map_file_present(map);
+	snprintf(known[next].map, sizeof(known[next].map), "%s", map);
+	known[next].present = present;
+	known[next].at = now;
+	next = (short)((next + 1) % NUMBEROF(known));
+	return present;
+}
+
 static char const *browser_resolve_spv3_map(
 	char const *map,
 	char *resolved,
@@ -20177,7 +20203,7 @@ static char const *browser_resolve_spv3_map(
 	{
 		snprintf(resolved, size, SPV3_LEVEL_NAME_PREFIX "%s", map);
 		if (spv3_maps_find_display_index(resolved) != NONE ||
-			custom_edition_map_file_present(resolved))
+			browser_map_file_present(resolved))
 			return resolved;
 	}
 	return map;
@@ -20765,7 +20791,7 @@ static int lobby_browser_map_state(char const *map)
 
 	resolved = browser_resolve_spv3_map(map, resolved_buf, sizeof(resolved_buf));
 	if (spv3_coop_is_spv3_map(resolved))
-		return custom_edition_map_file_present(resolved) ? P2P_LOBBY_MAP_INSTALLED : P2P_LOBBY_MAP_MISSING;
+		return browser_map_file_present(resolved) ? P2P_LOBBY_MAP_INSTALLED : P2P_LOBBY_MAP_MISSING;
 	if (custom_edition_shared_level_name(map))
 	{
 		if (custom_edition_maps_display_index(map) != NONE)

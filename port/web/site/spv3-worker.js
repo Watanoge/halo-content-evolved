@@ -371,7 +371,8 @@ function manifestEntries(xml) {
     if (!bin || !name) continue;
     const dest = classify(tag(entry, 'Path') || '', name);
     if (!dest || !safeRelative(dest) || !/^[A-Za-z0-9_.-]+$/.test(bin)) continue;
-    files.push({ bin, dest, size: Number(tag(entry, 'Size') || 0) });
+    const size = tag(entry, 'Size');
+    files.push({ bin, dest, size: size && /^\d+$/.test(size.trim()) ? Number(size) : null });
   }
   return files;
 }
@@ -415,7 +416,9 @@ function writeAll(access, bytes, position, name) {
 }
 
 // Writes a stream to spv3_maps/<path>, checking its size and CRC; a file
-// that fails is removed.
+// that fails is removed. With its size known (the manifest's, 0 included),
+// no more than that is written: a package whose header gives no length (an
+// empty file's) runs on to the package's end, past the file.
 async function writeFile(root, path, stream, expected, progress) {
   const directory = await folderFor(root, path, true);
   const leaf = path.split('/').pop();
@@ -426,25 +429,28 @@ async function writeFile(root, path, stream, expected, progress) {
   let ok = false;
   try {
     access.truncate(0);
+    const known = typeof expected.size === 'number';
     const reader = stream.getReader();
-    for (;;) {
+    while (!known || position < expected.size) {
       let chunk;
       try {
         chunk = await reader.read();
       } catch (error) {
         // (a deflated file followed by its data descriptor: the inflater
         // complains about the bytes after the end it already gave)
-        if (expected.size && position === expected.size) break;
+        if (known && position === expected.size) break;
         throw error;
       }
       if (chunk.done) break;
-      writeAll(access, chunk.value, position, leaf);
-      crc = crc32(crc, chunk.value);
-      position += chunk.value.length;
-      progress(chunk.value.length);
+      const bytes = known ? chunk.value.subarray(0, expected.size - position) : chunk.value;
+      writeAll(access, bytes, position, leaf);
+      crc = crc32(crc, bytes);
+      position += bytes.length;
+      progress(bytes.length);
     }
+    reader.cancel().catch(() => {});
     access.flush();
-    if (expected.size && position !== expected.size) throw new Error(`${leaf} came out ${position} bytes, not ${expected.size}.`);
+    if (known && position !== expected.size) throw new Error(`${leaf} came out ${position} bytes, not ${expected.size}.`);
     if (expected.crc !== null && expected.crc !== undefined && crc !== expected.crc) throw new Error(`${leaf} is damaged (CRC).`);
     ok = true;
   } finally {
@@ -552,7 +558,7 @@ async function copyJobs(jobs, options) {
   let lastReport = 0;
   for (const job of plan.chosen) {
     const opened = await job.open();
-    await writeFile(root, job.dest, opened.stream, { size: job.size || opened.size, crc: opened.crc }, (count) => {
+    await writeFile(root, job.dest, opened.stream, { size: typeof job.size === 'number' ? job.size : opened.size, crc: job.size === 0 ? null : opened.crc }, (count) => {
       done += count;
       const now = Date.now();
       if (now - lastReport > 150) {

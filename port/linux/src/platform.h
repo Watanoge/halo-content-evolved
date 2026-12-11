@@ -198,10 +198,17 @@ large as the largest */
 extern unsigned long platform_contiguous_size;
 #define PLATFORM_CONTIGUOUS_SIZE (platform_contiguous_size)
 #define PLATFORM_CONTIGUOUS_MAXIMUM 0x20000000UL
-#elif defined(HALO_WEB) || (defined(HALO_GUEST) && defined(__aarch64__) && !defined(HALO_MACOS))
+#elif defined(HALO_WEB)
+/* 256 MB: the web build's WebAssembly memory ends with it
+(tools/web_build.py's WEB_MEMORY_BYTES, and app.js's). It was 128 MB, as
+64-bit ARM Linux's below, until SPV3's levels: their models' buffers
+did not fit (343 Guilty Spark's, E_OUTOFMEMORY), and their textures want
+more than the Xbox's cache (halo_port_capacity.h). */
+#define PLATFORM_CONTIGUOUS_SIZE 0x10000000UL
+#define PLATFORM_CONTIGUOUS_MAXIMUM PLATFORM_CONTIGUOUS_SIZE
+#elif defined(HALO_GUEST) && defined(__aarch64__) && !defined(HALO_MACOS)
 /* 128 MB, a development kit's: 64-bit ARM Linux's guest image is linked
-just above the window, and the web build's WebAssembly memory ends with it
-(tools/web_build.py). The guests' host reserves HALO_GUEST_WINDOW_SIZE
+just above the window. The guests' host reserves HALO_GUEST_WINDOW_SIZE
 (port/android/include/halo_android_abi.h), which must agree; so must
 halo_port_capacity.h's test of the same builds. */
 #define PLATFORM_CONTIGUOUS_SIZE 0x08000000UL

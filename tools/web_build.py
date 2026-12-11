@@ -70,10 +70,10 @@ SITE_FONTS = ["OpenCE-Regular.ttf", "Overpass-750.ttf", "Overpass-900.ttf"]
 # (port/web/src/web_memory_watch.c)
 WATCH_HASH = ANDROID_DIR / "host" / "host_watch_hash.c"
 
-# The Xbox window (port/linux/src/platform.h) is the top 128 MB of the
-# WebAssembly memory, 0x80000000 to 0x88000000; the C heap has everything
+# The Xbox window (port/linux/src/platform.h) is the top 256 MB of the
+# WebAssembly memory, 0x80000000 to 0x90000000; the C heap has everything
 # below it (port/web/src/web_main.c).
-WEB_MEMORY_BYTES = 0x88000000
+WEB_MEMORY_BYTES = 0x90000000
 
 # The ABI the game was written for, as the other builds reproduce it
 # (tools/linux_build.py LINUX_ABI_FLAGS): 16-bit wchar_t, MSVC's extensions,

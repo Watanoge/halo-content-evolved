@@ -23,7 +23,7 @@ the game state cannot grow in place, and the port moves them with the
 window where it cannot be at 0x80000000 (port/linux/include/halo_port_window.h).
 The native builds put a 16 MB game state above the tag cache (which ends at
 0x819A6000), inside the Xbox memory window (0x80000000-0xA0000000, 64-bit ARM
-Linux's and the web build's to 0x88000000, Android's and the Switch's as
+Linux's to 0x88000000, the web build's to 0x90000000, Android's and the Switch's as
 large as the host found room for: port/linux/src/platform.h) and below
 everything the window hands out top-down (texture and sound caches,
 Direct3D resources).
@@ -54,7 +54,8 @@ desktop, where that is more than the 128 MB of the Xbox's layout, and the
 Xbox's own otherwise. Tables kept per page are as large as the largest
 cache (HALO_PORT_TEXTURE_CACHE_MAXIMUM_PAGE_COUNT). The cache is not part of
 the game state, so its size does not change saved games. 64-bit ARM Linux's
-window is 128 MB, as the web build's, and its cache the Xbox's; the x86-64
+window is 128 MB, and its cache the Xbox's; the web build's 256 MB, and its
+cache 64 MB; the x86-64
 guest's window and cache are the desktop's, and so are macOS's (its guest
 image is linked well below the window: port/macos/host/host_memory_macos.c). */
 
@@ -63,7 +64,12 @@ extern unsigned long platform_contiguous_size;
 #define HALO_PORT_TEXTURE_CACHE_PAGE_COUNT \
 	(platform_contiguous_size > 0x08000000UL ? platform_contiguous_size / 2 / 0x4000 : 0x580) /* (0x580) */
 #define HALO_PORT_TEXTURE_CACHE_MAXIMUM_PAGE_COUNT 0x4000
-#elif defined(HALO_WEB) || (defined(HALO_GUEST) && defined(__aarch64__) && !defined(HALO_MACOS))
+#elif defined(HALO_WEB)
+/* (64 MB of the web build's 256 MB window: SPV3's textures outgrow the
+Xbox's 22 MB, and its models' buffers need the rest) */
+#define HALO_PORT_TEXTURE_CACHE_PAGE_COUNT 0x1000 /* (0x580) */
+#define HALO_PORT_TEXTURE_CACHE_MAXIMUM_PAGE_COUNT HALO_PORT_TEXTURE_CACHE_PAGE_COUNT
+#elif defined(HALO_GUEST) && defined(__aarch64__) && !defined(HALO_MACOS)
 #define HALO_PORT_TEXTURE_CACHE_PAGE_COUNT 0x580 /* (0x580) */
 #define HALO_PORT_TEXTURE_CACHE_MAXIMUM_PAGE_COUNT HALO_PORT_TEXTURE_CACHE_PAGE_COUNT
 #else

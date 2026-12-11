@@ -5,8 +5,9 @@ The on-screen touch controls over the game, as the Android app has them
 (port/android/app/.../TouchControls.java, TouchLayout.java): a stick on the
 left, the controller's buttons, and the rest of the screen a swipe that
 turns the view. They show in a game (not in the menus, nor during a
-cinematic), as input.touch_controls says: "auto" on a touchscreen while no
-controller is connected, "on", "off".
+cinematic), as input.touch_controls says: "auto" once a finger touched the
+screen (until a mouse click or a key) while no controller is connected,
+"on", "off".
 
 They write the controller state into the game's shared memory, which the
 game reads with port 0's controller (port/web/src/web_touch.c, web_shared.h),
@@ -81,6 +82,11 @@ window.HaloTouch = (() => {
   const fingers = new Map();
   const held = new Map();
   let stick = null;
+  // what the player last used: a finger on the screen, or a mouse or keys.
+  // "auto" shows the controls only after a finger: a browser may say a
+  // laptop without one has a touchscreen (maxTouchPoints, a coarse pointer).
+  // Before any input, a screen with no fine pointer at all (a phone) counts
+  let fingerLast = navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches;
 
   const read = (index) => Atomics.load(words, base + index);
 
@@ -88,9 +94,8 @@ window.HaloTouch = (() => {
     const scene = read(SCENE);
     if (!(scene & SCENE_KNOWN) || (scene & SCENE_MENUS) || (scene & SCENE_OFF)) return false;
     if (scene & SCENE_ON) return true;
-    const touchscreen = navigator.maxTouchPoints > 0 && matchMedia('(any-pointer: coarse)').matches;
     const pads = navigator.getGamepads ? [...navigator.getGamepads()].some((pad) => pad && pad.connected) : false;
-    return touchscreen && !pads;
+    return fingerLast && !pads;
   }
 
   // pixels per grid unit across, down, and for sizes
@@ -257,6 +262,8 @@ window.HaloTouch = (() => {
 
   function frame() {
     if (!words) return;
+    // (the menus' touch hints follow the same: a finger last)
+    Atomics.store(words, base + HAS_TOUCHSCREEN, fingerLast ? 1 : 0);
     const want = setting();
     if (want !== shown) {
       shown = want;
@@ -285,7 +292,14 @@ window.HaloTouch = (() => {
     if (!module || !module._web_state || !module.HEAPU32) return;
     words = new Int32Array(module.HEAPU32.buffer);
     base = module._web_state() >> 2;
-    Atomics.store(words, base + HAS_TOUCHSCREEN, navigator.maxTouchPoints > 0 ? 1 : 0);
+    Atomics.store(words, base + HAS_TOUCHSCREEN, fingerLast ? 1 : 0);
+    // (seen before anything else takes them: the game's canvas, the overlay)
+    addEventListener('pointerdown', (event) => {
+      fingerLast = event.pointerType === 'touch';
+    }, true);
+    addEventListener('keydown', () => {
+      fingerLast = false;
+    }, true);
     overlay = element;
     overlay.textContent = '';
     for (const control of CONTROLS) {

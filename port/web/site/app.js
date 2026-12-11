@@ -33,7 +33,7 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const androidBrowser = /android/i.test(navigator.userAgent);
 // the Xbox window ends the game's memory: tools/web_build.py WEB_MEMORY_BYTES
-const WEB_MEMORY_BYTES = 0x88000000;
+const WEB_MEMORY_BYTES = 0x90000000;
 const MAXIMUM_LOG_LINES = 20000;
 
 // ---------- the log: the game's output, for the player to send

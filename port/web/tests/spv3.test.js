@@ -114,3 +114,14 @@ test('short of room: the menus and shared maps, then levels in campaign order', 
   assert.deepStrictEqual(plan.leftOut, ['spv3c10', 'spv3_lumoria_a']);
   assert.strictEqual(plan.coreSize, 25);
 });
+
+test('an empty file: its package gives no length, and the manifest\'s 0 is kept to', async () => {
+  // (an empty file's package: no compressed size in its header, then bytes
+  // past it, as SPV3's lua/CMT/vehicles.lua)
+  const empty = Buffer.concat([localHeader('vehicles.lua', 0, 0, 0, 0), Buffer.from('PK\x01\x02 trailing directory bytes')]);
+  const xml = packageXml('ddd', 'lua/CMT', 'vehicles.lua', 0);
+  const zip = zipOf({ 'data/manifest.bin': zlib.deflateRawSync(Buffer.from(xml)), 'data/ddd': empty });
+  const entries = await spv3.zipEntries(zip);
+  const files = await spv3.readManifest(await spv3.entrySource(zip, spv3.findEntry(entries, 'manifest.bin')));
+  assert.deepStrictEqual(files, [{ bin: 'ddd', dest: 'lua/CMT/vehicles.lua', size: 0 }]);
+});

@@ -340,8 +340,8 @@ multiply-adds). `tools/web_build.py` writes the graph.
   app (its touch overlay, its window, its files): in a browser, the menus,
   the mouse and the keyboard are the desktop's.
 - **Memory.** The game expects the Xbox's memory window at `0x80000000`
-  (`port/linux/src/platform.h`), 128 MB as on Android. The WebAssembly
-  memory is made `0x88000000` bytes, so that the window is its top 128 MB;
+  (`port/linux/src/platform.h`), 256 MB (SPV3's levels outgrew 128 MB). The
+  WebAssembly memory is made `0x90000000` bytes, so that the window is its top 256 MB;
   `port/web/src/web_memory.c` keeps the C heap below CE's fixed tag window
   at `0x40440000`, also leaving MCC's accepted fixed windows outside the
   allocator. Ordinary allocations share roughly 1 GiB with static data and

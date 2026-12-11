@@ -102,7 +102,7 @@ def test_the_link_makes_the_memory_the_window_needs():
                  "-sMAX_WEBGL_VERSION=2", "-sWASMFS=1", "-lopfs.js", "-sALLOW_MEMORY_GROWTH=0",
                  "-Wl,--fatal-warnings", "-sASSERTIONS=1", "--profiling-funcs"):
         assert flag in flags, flag
-    assert f"-sINITIAL_MEMORY={0x88000000}" in flags
+    assert f"-sINITIAL_MEMORY={0x90000000}" in flags
     release = graph(release=True)
     assert "-DHALO_RELEASE" in compile_flags(release, "source/main/main.c")
     assert "-sASSERTIONS=0" in link_flags(release).split()
@@ -131,7 +131,7 @@ def test_the_memory_layout_agrees_with_the_sources():
     # Android branch, whose window moves, comes first)
     sizes = re.search(r"^#(?:el)?if [^\n]*defined\(HALO_WEB\)[^\n]*\n(?:(?!#el|#endif).)*?"
                       r"#define PLATFORM_CONTIGUOUS_SIZE (0x[0-9A-Fa-f]+)", platform, re.S | re.M)
-    assert sizes, "platform.h gives the web build the 128 MB window"
+    assert sizes, "platform.h gives the web build the 256 MB window"
     assert web_build.WEB_MEMORY_BYTES == base + int(sizes.group(1), 16)
     memory = (ROOT / "port/web/src/web_memory.h").read_text()
     assert "#define WEB_HEAP_LIMIT CUSTOM_EDITION_TAG_CACHE_ADDRESS" in memory
