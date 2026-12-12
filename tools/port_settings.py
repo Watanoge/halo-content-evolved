@@ -3285,6 +3285,7 @@ MAP_KIND_CHOOSER = "main_menu/new_select/list_item_0_map_kind"
 # (_map_import_page). The game takes the inbox's files in
 # (port/android/host/host_mcc_import.c: menu_functions.c's map_import_start)
 MAP_IMPORT = "main_menu/new_select/button_map_import"
+MAP_SOURCE_HEADER = "main_menu/new_select/header_map_source"
 # the map lists' DELETE (Android's, left of IMPORT; the west face button on the
 # list too, which the other platforms pass over): the custom map or the folder
 # of maps chosen, at a second press (menu_functions.c's map_delete_press),
@@ -3554,7 +3555,7 @@ WIDGET_PATCHES = {
         '<on event="created" run="net server defer start"/>',
         '<on event="b" run="port mcc host folder back"/>',
         '<on event="back" run="port mcc host folder back"/>',
-    ]},
+    ], "children": [f'<child widget="{MAP_SOURCE_HEADER}"/>']},
     # (each description shows the other kind's maps too: a campaign level's
     # picture, name and words on the Map screen, a multiplayer map's on New
     # Game's)
@@ -6198,6 +6199,10 @@ def _map_kind() -> list:
                           ("width", 146), ("height", height), ("font", "ui\\small_ui"),
                           ("color", "#FF2896FF")], [])
     lines += _text_button(MAP_IMPORT, "IMPORT MAP", ['<on event="a" run="port map import"/>'])
+    # (the Map screen's title on its first step, the map sources, in the
+    # SELECT MAP picture's place, as MAPS & MODS' hub has its own: shown by
+    # menu_functions.c's map_sources_header_show)
+    lines += _hub_header(MAP_SOURCE_HEADER, "MAP SOURCE")
     return lines
 
 

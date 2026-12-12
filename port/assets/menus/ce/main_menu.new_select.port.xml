@@ -27,4 +27,6 @@
 		<on event="a" run="port map import"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
+	<widget name="main_menu/new_select/header_map_source" type="text" controller="1" left="35" top="11" width="363" height="59" text="MAP SOURCE" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
 </menus>

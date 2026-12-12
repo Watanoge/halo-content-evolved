@@ -78,5 +78,6 @@
 		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
 		<child widget="main_menu/multiplayer_type_select/mp_map_select/mp_map_select_list_2"/>
 		<child widget="main_menu/multiplayer_type_select/mp_map_select/header_select_map"/>
+		<child widget="main_menu/new_select/header_map_source"/>
 	</widget>
 </menus>

@@ -1452,7 +1452,59 @@ game.daily_challenge on */
 alone) */
 static boolean map_kinds_solo_list;
 
+/* ---- the Map screen's map sources (its first step: menu_functions.c's
+map_sources_*): where its maps come from, each one or two of the kinds above,
+the chooser kept to the source's kinds that have maps while the source is
+open (map_kind_source_filter, set around map_kind_shown) */
+enum
+{
+	MAP_SOURCE_XBOX,
+	MAP_SOURCE_CUSTOM,
+	MAP_SOURCE_MCC,
+	MAP_SOURCE_YELO,
+	MAP_SOURCE_FORGE,
+	MAP_SOURCE_DAILY,
+	NUMBER_OF_MAP_SOURCES
+};
+
+static short const map_source_kinds[NUMBER_OF_MAP_SOURCES][2] =
+{
+	{ MAP_KIND_SINGLEPLAYER, MAP_KIND_MULTIPLAYER },
+	{ MAP_KIND_CUSTOM_SINGLEPLAYER, MAP_KIND_CUSTOM_MULTIPLAYER },
+	{ MAP_KIND_MCC_SINGLEPLAYER, MAP_KIND_MCC_MULTIPLAYER },
+	{ MAP_KIND_YELO_SINGLEPLAYER, MAP_KIND_YELO_MULTIPLAYER },
+	{ MAP_KIND_FORGE, NONE },
+	{ MAP_KIND_DAILY, NONE },
+};
+
+static short map_kind_source(short kind)
+{
+	short source;
+
+	for (source = 0; source < NUMBER_OF_MAP_SOURCES; source++)
+	{
+		if (map_source_kinds[source][0] == kind || map_source_kinds[source][1] == kind)
+			return source;
+	}
+	return NONE;
+}
+
+/* the source open, NONE for every other list; and its kinds that have maps
+(map_source_usable_set) */
+static short map_kind_source_filter = NONE;
+static boolean map_kind_source_usable[NUMBER_OF_MAP_KINDS];
+
+static boolean map_kind_allowed_by_mode(short kind, boolean singleplayer, boolean forge_maps);
+
 static boolean map_kind_allowed(short kind, boolean singleplayer, boolean forge_maps)
+{
+	if (!map_kind_allowed_by_mode(kind, singleplayer, forge_maps))
+		return FALSE;
+	return map_kind_source_filter == NONE ||
+		(map_kind_source(kind) == map_kind_source_filter && map_kind_source_usable[kind]);
+}
+
+static boolean map_kind_allowed_by_mode(short kind, boolean singleplayer, boolean forge_maps)
 {
 	if (map_kind_singleplayer(kind) && (!singleplayer || (g_forge_session_enabled && (!map_kinds_solo_list ||
 		(kind != MAP_KIND_SINGLEPLAYER && kind != MAP_KIND_CUSTOM_SINGLEPLAYER &&
@@ -1489,10 +1541,14 @@ static short map_kind_shown(struct widget_instance *list, boolean singleplayer, 
 	if (!map_kind_allowed(kind, singleplayer, forge_maps))
 	{
 		short step = kind == (previous + NUMBER_OF_MAP_KINDS - 1) % NUMBER_OF_MAP_KINDS ? -1 : 1;
+		short tries = 0;
 
+		/* (none allowed, a map source whose maps have gone: the kind it was) */
 		do
 			kind = (short)((kind + step + NUMBER_OF_MAP_KINDS) % NUMBER_OF_MAP_KINDS);
-		while (!map_kind_allowed(kind, singleplayer, forge_maps));
+		while (!map_kind_allowed(kind, singleplayer, forge_maps) && ++tries < NUMBER_OF_MAP_KINDS);
+		if (tries >= NUMBER_OF_MAP_KINDS)
+			kind = (short)PIN(previous, 0, NUMBER_OF_MAP_KINDS - 1);
 		spinner->parameters.list.selected_index = kind;
 	}
 	return kind;
@@ -16316,6 +16372,10 @@ static void text_field_show(struct widget_instance *value, char const *text, boo
 /* ---- the menu */
 
 static short spv3_pending_mp_mode = 0;
+/* (the Map screen opened again after a map was chosen there, back from the
+gametypes or after a round: its source's maps, not the sources; a Create
+Game from the menus starts at the sources, "mp type set mode") */
+static boolean map_sources_resume = FALSE;
 
 /* "mp type set mode": the item's (by its name) */
 static void multiplayer_mode_set(struct widget_instance *widget)
@@ -16331,6 +16391,7 @@ static void multiplayer_mode_set(struct widget_instance *widget)
 		strstr(name, "create_local") ? _multiplayer_mode_host_local :
 		strstr(name, "join_lan") ? _multiplayer_mode_lan :
 		strstr(name, "join_direct") ? _multiplayer_mode_direct_link : _multiplayer_mode_server_browser;
+	map_sources_resume = FALSE;
 	if (spv3_mode_active())
 	{
 		if (strstr(name, "create_lan"))
@@ -16393,12 +16454,20 @@ enum
 {
 	MAP_STEP_MAPS,
 	MAP_STEP_DIFFICULTIES,
+	/* (the map sources, before any map: map_sources_open) */
+	MAP_STEP_SOURCES,
+	/* (SPV3 Firefight's, between its map and the difficulties: the variant,
+	then the gamemode, spv3_ff_*) */
+	MAP_STEP_SPV3_VARIANTS,
+	MAP_STEP_SPV3_GAMEMODES,
 };
 
 static struct
 {
 	short kind, step;
 	short spv3_filter; /* 0=campaign only, 1=firefight only, 2=both */
+	/* SPV3 Firefight's variant and gamemode rows chosen (spv3_ff_*) */
+	short spv3_variant, spv3_gamemode;
 	/* hosting over the network, which co-op needs */
 	boolean hosting;
 	/* the multiplayer maps (ui_widget_port_multiplayer_maps): the Xbox's,
@@ -16415,6 +16484,14 @@ static struct
 	/* port: the maps awaited from their scan's thread
 	(custom_edition_maps_scan_start): the list says LOADING meanwhile */
 	boolean maps_waiting;
+	/* the map sources step (map_sources_open): whether the list has it (the
+	Content Evolved menu's Map screen, not SPV3's or a map's own), the source
+	open, the sources listed and each source's maps by kind */
+	boolean sources;
+	short source;
+	short source_rows[NUMBER_OF_MAP_SOURCES];
+	short source_count;
+	short source_maps[NUMBER_OF_MAP_SOURCES][2];
 } map_list;
 
 #define SERVER_SETUP_NAME "pc\\main_menu\\multiplayer_type_select\\server_settings\\server_settings_screen"
@@ -16426,10 +16503,16 @@ static boolean tag_profile_asked(void);
 static long firefight_tag_profile_of(unsigned long hash);
 static struct game_variant_options *edit_options(void);
 
+static boolean spv3_ff_steps(void);
+
 static short map_step_count(void)
 {
 	if (map_list.step == MAP_STEP_DIFFICULTIES)
 		return NUMBER_OF_GAME_DIFFICULTY_LEVELS;
+	if (map_list.step == MAP_STEP_SPV3_VARIANTS)
+		return SPV3_FF_VARIANT_COUNT;
+	if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
+		return SPV3_FF_GAMEMODE_COUNT;
 	return map_kind_count(map_list.kind, map_list.map_count, map_list.category);
 }
 
@@ -16487,6 +16570,26 @@ static boolean map_folder_back(struct widget_instance *list)
 {
 	short entry;
 
+	/* (SPV3 Firefight's: the difficulties back to the gamemodes, those to
+	the variants, those to the map) */
+	if (spv3_mode_active() && spv3_ff_steps())
+	{
+		if (map_list.step == MAP_STEP_DIFFICULTIES)
+		{
+			map_step_open(list, MAP_STEP_SPV3_GAMEMODES, map_list.spv3_gamemode);
+			return TRUE;
+		}
+		if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
+		{
+			map_step_open(list, MAP_STEP_SPV3_VARIANTS, map_list.spv3_variant);
+			return TRUE;
+		}
+		if (map_list.step == MAP_STEP_SPV3_VARIANTS)
+		{
+			map_step_open(list, MAP_STEP_MAPS, map_list.level);
+			return TRUE;
+		}
+	}
 	if (map_list.step == MAP_STEP_DIFFICULTIES)
 	{
 		map_step_open(list, MAP_STEP_MAPS, map_list.level);
@@ -16538,6 +16641,31 @@ static wchar_t const *spv3_engine_difficulty_label(short difficulty)
 {
 	static wchar_t const * const labels[4] = { L"Noble", L"Normal", L"Heroic", L"Legendary" };
 	return labels[PIN(difficulty, 0, 3)];
+}
+
+/* SPV3 Firefight's steps between its map and the difficulties: the variant
+(Standard, Blitz, Tyrant, Endure; Pro, Fiesta) and the gamemode (Survival,
+Squad Survival, Juggernaut), as SPV3's own menu asks them (ui.yelo's set_*
+scripts). The map's set_modes script reads them from two engine globals at
+its start, rasterizer_effects_level and local_player_update_rate, which
+only the host's scripts read in network co-op (game.c). */
+static boolean spv3_ff_steps(void)
+{
+	return spv3_active_map_list_kind(map_list.kind) == _spv3_list_firefight;
+}
+
+static void spv3_ff_variant_text(short row, wchar_t *text)
+{
+	ustrncpy(text, spv3_maps_name((short)(SPV3_FF_VARIANT_DISPLAY_BASE + PIN(row, 0, SPV3_FF_VARIANT_COUNT - 1))),
+		ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
+}
+
+static void spv3_ff_gamemode_text(short row, wchar_t *text)
+{
+	ustrncpy(text, spv3_maps_name((short)(SPV3_FF_GAMEMODE_DISPLAY_BASE + PIN(row, 0, SPV3_FF_GAMEMODE_COUNT - 1))),
+		ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
 }
 
 static struct
@@ -16705,6 +16833,319 @@ static boolean yelo_host_list_choose(struct widget_instance *list, boolean *widg
 	return FALSE;
 }
 
+/* ---- the Map screen's first step, the map sources (as MAPS & MODS' hub
+lists its own): XBOX MAPS, CUSTOM EDITION MAPS, MCC MAPS, YELO MAPS, FORGE
+MAPS and DAILY CHALLENGES, those the game being made can play; beside each
+its folder and how many singleplayer and multiplayer maps it has. A source
+chosen lists its maps, the chooser's row showing only when it has both
+kinds' maps, kept to those (map_kind_source_filter); B from its maps, past
+folders and difficulties, comes back here. */
+
+static wchar_t const *const map_source_names[NUMBER_OF_MAP_SOURCES] =
+{
+	L"XBOX MAPS", L"CUSTOM EDITION MAPS", L"MCC MAPS", L"YELO MAPS", L"FORGE MAPS", L"DAILY CHALLENGES"
+};
+
+static wchar_t const *const map_source_folders[NUMBER_OF_MAP_SOURCES] =
+{
+	L"maps", L"custom_maps", L"mcc_maps", L"yelo_maps", L"custom_maps", NULL
+};
+
+/* the singleplayer kinds may be shown: hosting, not Firefight (map_list_update's) */
+static boolean map_sources_singleplayer(void)
+{
+	return map_list.hosting && !multiplayer_firefight_mode();
+}
+
+/* how many maps a kind has: every one, not a folder's rows */
+static short map_kind_total(short kind)
+{
+	char const *const *names;
+	short index, count;
+
+	switch (kind)
+	{
+	case MAP_KIND_SINGLEPLAYER:
+		return NUMBER_OF_SINGLE_PLAYER_LEVELS;
+	case MAP_KIND_MULTIPLAYER:
+		return ui_widget_port_xbox_multiplayer_maps(&names);
+	case MAP_KIND_CUSTOM_SINGLEPLAYER:
+		return custom_edition_maps_count(TRUE);
+	case MAP_KIND_CUSTOM_MULTIPLAYER:
+		return custom_edition_maps_count(FALSE);
+	case MAP_KIND_FORGE:
+		count = 0;
+		for (index = 0; index < custom_edition_maps_count(FALSE); index++)
+		{
+			if (forge_custom_map_is_forge_made(index))
+				count++;
+		}
+		return count;
+	case MAP_KIND_MCC_SINGLEPLAYER:
+		return mcc_maps_type_count(TRUE);
+	case MAP_KIND_MCC_MULTIPLAYER:
+		return mcc_maps_type_count(FALSE);
+	case MAP_KIND_YELO_SINGLEPLAYER:
+		return yelo_maps_type_count(TRUE);
+	case MAP_KIND_YELO_MULTIPLAYER:
+		return yelo_maps_type_count(FALSE);
+	case MAP_KIND_DAILY:
+		return (short)(1 + community_history_count());
+	}
+	return 0;
+}
+
+/* the sources the game can play, and their maps counted */
+static void map_sources_build(void)
+{
+	boolean singleplayer = map_sources_singleplayer();
+	short source, side;
+
+	map_list.source_count = 0;
+	for (source = 0; source < NUMBER_OF_MAP_SOURCES; source++)
+	{
+		boolean listed = FALSE;
+
+		for (side = 0; side < 2; side++)
+		{
+			short kind = map_source_kinds[source][side];
+
+			map_list.source_maps[source][side] = 0;
+			if (kind == NONE || !map_kind_allowed_by_mode(kind, singleplayer, TRUE))
+				continue;
+			listed = TRUE;
+			map_list.source_maps[source][side] = map_kind_total(kind);
+		}
+		if (listed)
+			map_list.source_rows[map_list.source_count++] = source;
+		/* (the past challenges asked for now, not once DAILY CHALLENGES is
+		open: its count beside it is theirs, map_sources_update's, as they come) */
+		if (listed && source == MAP_SOURCE_DAILY && !daily_entries.asked)
+		{
+			daily_entries.asked = TRUE;
+			community_history_open();
+		}
+	}
+}
+
+/* the screen's MAP SOURCE title on the sources, its SELECT MAP picture
+otherwise */
+static void map_sources_header_show(struct widget_instance *list, boolean sources)
+{
+	struct widget_instance *screen = screen_of(list);
+
+	if (!screen)
+		return;
+	visible_set(named(screen, "header_map_source", 0), sources);
+	visible_set(named(screen, "header_select_map", 0), !sources);
+}
+
+/* the source's kinds that have maps (map_kind_source_usable); how many */
+static short map_source_usable_set(short source)
+{
+	boolean singleplayer = map_sources_singleplayer();
+	short side, usable = 0;
+
+	csmemset(map_kind_source_usable, 0, sizeof(map_kind_source_usable));
+	for (side = 0; side < 2; side++)
+	{
+		short kind = map_source_kinds[source][side];
+
+		if (kind == NONE || !map_kind_allowed_by_mode(kind, singleplayer, TRUE) || map_kind_total(kind) <= 0)
+			continue;
+		map_kind_source_usable[kind] = TRUE;
+		usable++;
+	}
+	return usable;
+}
+
+static void map_source_text(short entry, wchar_t *text)
+{
+	text[0] = 0;
+	if (entry < 0 || entry >= map_list.source_count)
+		return;
+	ustrncpy(text, map_source_names[map_list.source_rows[entry]], ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
+}
+
+/* beside the source chosen: its name, folder and maps */
+static void map_source_description(struct widget_instance *description, short source)
+{
+	wchar_t help[MCC_FOLDER_HELP_LENGTH];
+	wchar_t line[ROW_TEXT_LENGTH];
+	short side;
+
+	map_description_show(description, NONE, NONE);
+	daily_overlays_hide(description);
+	visible_set(named(description, "mp_map_right_item", 0), source != NONE);
+	if (source == NONE)
+		return;
+	help[0] = 0;
+	if (map_source_folders[source])
+	{
+		text_append(help, NUMBEROF(help), L"Folder\r\n");
+		text_append(help, NUMBEROF(help), map_source_folders[source]);
+		text_append(help, NUMBEROF(help), L"\r\n\r\n");
+	}
+	for (side = 0; side < 2; side++)
+	{
+		short kind = map_source_kinds[source][side];
+
+		if (kind == NONE || !map_kind_allowed_by_mode(kind, map_sources_singleplayer(), TRUE))
+			continue;
+		usnprintf(line, NUMBEROF(line) - 1, L"%ls: %d\r\n",
+			kind == MAP_KIND_DAILY ? L"Challenges" : kind == MAP_KIND_FORGE ? L"Forge maps" :
+			map_kind_singleplayer(kind) ? L"Singleplayer" : L"Multiplayer",
+			(int)map_list.source_maps[source][side]);
+		line[NUMBEROF(line) - 1] = 0;
+		text_append(help, NUMBEROF(help), line);
+	}
+	if (!map_list.source_maps[source][0] && !map_list.source_maps[source][1])
+		text_append(help, NUMBEROF(help), L"\r\nNo maps found.");
+	text_set(named(description, "mcc_folder_name", 0), map_source_names[source]);
+	text_set_length(named(description, "mcc_folder_help", 0), help, NUMBEROF(help));
+	visible_set(named(description, "mcc_folder_name", 0), TRUE);
+	visible_set(named(description, "mcc_folder_help", 0), TRUE);
+}
+
+/* the chooser's row: shown only when the source open has both kinds' maps */
+static void map_source_chooser_show(struct widget_instance *list, boolean shown)
+{
+	struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+
+	if (kind_row)
+		kind_row->visible = shown;
+	if (!shown && focused_row(list) == 0)
+		focus_row(list, 1);
+}
+
+/* the sources listed, the one given chosen */
+static void map_sources_open(struct widget_instance *list, short source)
+{
+	short row, chosen = 0;
+
+	map_sources_build();
+	for (row = 0; row < map_list.source_count; row++)
+	{
+		if (map_list.source_rows[row] == source)
+			chosen = row;
+	}
+	map_list.step = MAP_STEP_SOURCES;
+	map_list.category[0] = 0;
+	map_browse_forget();
+	map_source_chooser_show(list, FALSE);
+	map_list.chosen = chosen;
+	map_list.first = map_kind_first(chosen, map_list.source_count);
+	map_kind_focus(list, map_list.first, chosen);
+}
+
+/* a source's maps listed: the kind it was on when it is the source's and
+has maps, else its first that has. `keep`: on that kind, the list as
+map_list_open left it (its folder and row: back from the gametypes or the
+Map Manager). FALSE when none has. */
+static boolean map_source_enter(struct widget_instance *list, short source, boolean keep)
+{
+	short kind = NONE;
+	short side;
+
+	if (source < 0 || source >= NUMBER_OF_MAP_SOURCES || !map_source_usable_set(source))
+		return FALSE;
+	if (map_kind_source(map_list.kind) == source && map_kind_source_usable[map_list.kind])
+		kind = map_list.kind;
+	for (side = 0; side < 2 && kind == NONE; side++)
+	{
+		short candidate = map_source_kinds[source][side];
+
+		if (candidate != NONE && map_kind_source_usable[candidate])
+			kind = candidate;
+	}
+	map_list.source = source;
+	map_source_chooser_show(list, map_kind_source_usable[map_source_kinds[source][0]] &&
+		map_source_kinds[source][1] != NONE && map_kind_source_usable[map_source_kinds[source][1]]);
+	map_kind_set(list, kind);
+	if (keep && kind == map_list.kind)
+	{
+		map_list.step = map_list.step == MAP_STEP_SOURCES ? MAP_STEP_MAPS : map_list.step;
+		return TRUE;
+	}
+	if (kind != map_list.kind)
+	{
+		map_list.kind = kind;
+		map_list.chosen = 0;
+		csmemset(&mcc_host_list, 0, sizeof(mcc_host_list));
+		mcc_host_list.multiplayer_only = !map_list.hosting;
+		csmemset(&yelo_host_list, 0, sizeof(yelo_host_list));
+		yelo_host_list.multiplayer_only = !map_list.hosting;
+		if (map_kind_mcc(kind))
+		{
+			mcc_host_list.campaign = kind == MAP_KIND_MCC_SINGLEPLAYER;
+			mcc_map_browser_open(&mcc_host_browsers[mcc_host_list.campaign], mcc_host_list.campaign);
+		}
+		else if (map_kind_yelo(kind))
+		{
+			yelo_host_list.campaign = kind == MAP_KIND_YELO_SINGLEPLAYER;
+			yelo_map_browser_open(&yelo_host_browsers[yelo_host_list.campaign], yelo_host_list.campaign);
+		}
+	}
+	map_list.category[0] = 0;
+	map_browse_forget();
+	if (map_kind_mcc(kind))
+	{
+		map_list.step = MAP_STEP_MAPS;
+		mcc_browser_focus(list, &mcc_host_browsers[mcc_host_list.campaign],
+			&mcc_host_list.first, &mcc_host_list.chosen);
+	}
+	else if (map_kind_yelo(kind))
+	{
+		map_list.step = MAP_STEP_MAPS;
+		yelo_browser_focus(list, &yelo_host_browsers[yelo_host_list.campaign],
+			&yelo_host_list.first, &yelo_host_list.chosen);
+	}
+	else
+		map_step_open(list, MAP_STEP_MAPS, map_list.chosen);
+	return TRUE;
+}
+
+/* the sources' row chosen: its maps, or the error sound when it has none */
+static boolean map_sources_choose(struct widget_instance *list)
+{
+	short row = map_list.chosen;
+
+	if (row < 0 || row >= map_list.source_count || !map_source_enter(list, map_list.source_rows[row], FALSE))
+		return campaign_fail();
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	return FALSE;
+}
+
+/* B on a source's top list: back to the sources. FALSE when the list has
+none, or is on them. */
+static boolean map_source_back(struct widget_instance *list)
+{
+	if (!map_list.sources || map_list.step != MAP_STEP_MAPS)
+		return FALSE;
+	map_sources_open(list, map_list.source);
+	return TRUE;
+}
+
+/* the sources' rows and the chosen one's details (map_list_update's) */
+static void map_sources_update(struct widget_instance *list)
+{
+	struct widget_instance *description = list->parameters.list.extended_description;
+	short entry;
+
+	map_source_chooser_show(list, FALSE);
+	map_manage_show(list, NONE, FALSE);
+	/* (the past challenges counted as they come: map_sources_build asked) */
+	map_list.source_maps[MAP_SOURCE_DAILY][0] = map_kind_total(MAP_KIND_DAILY);
+	entry = map_kind_rows_update(list, &map_list.first, map_list.source_count, map_source_text);
+	if (entry != NONE)
+		map_list.chosen = entry;
+	map_source_description(description, map_list.chosen >= 0 && map_list.chosen < map_list.source_count ?
+		map_list.source_rows[map_list.chosen] : NONE);
+	map_delete_status_show(description, "mp_map_right_item", NONE, "", NONE);
+	profile_name_show(description);
+}
+
 /* "mp level list initialize": on the multiplayer map used last */
 /* (the maps found: the list on the map used last) */
 static void map_list_open(struct widget_instance *list)
@@ -16712,6 +17153,7 @@ static void map_list_open(struct widget_instance *list)
 	char const *const *names;
 	short last_used = 0;
 	short mcc_kind = map_list.kind;
+	boolean managed = FALSE;
 
 	map_list.maps_waiting = FALSE;
 	map_browse_forget();
@@ -16773,6 +17215,7 @@ static void map_list_open(struct widget_instance *list)
 		&map_list.chosen))
 	{
 		last_used = map_list.chosen;
+		managed = TRUE;
 	}
 	map_kind_set(list, map_list.kind);
 	map_step_open(list, MAP_STEP_MAPS, last_used);
@@ -16794,10 +17237,24 @@ static void map_list_open(struct widget_instance *list)
 		yelo_browser_focus(list, &yelo_host_browsers[yelo_host_list.campaign],
 			&yelo_host_list.first, &yelo_host_list.chosen);
 	}
+	/* (the Content Evolved menu's Map screen: its sources first, or, back
+	on it after a map was chosen there, that map's source's maps, as they
+	were: map_sources_open) */
+	map_list.sources = named(list, "list_item_0_map_kind", 0) != NULL &&
+		!(custom_edition_menu_widget(list) && !strcmp(list->name, "select_screen_list_template"));
+	if (map_list.sources)
+	{
+		short source = map_kind_source(map_list.kind);
+
+		map_list.source = source;
+		if (!(map_sources_resume || managed) || !map_source_enter(list, source, TRUE))
+			map_sources_open(list, source);
+	}
 }
 
 static boolean map_list_initialize(struct widget_instance *list)
 {
+	map_list.sources = FALSE;
 	map_list.hosting = global_network_game_server_get() != NULL && !network_game_is_splitscreen_local();
 	map_import.importing = FALSE;
 	/* (port: the maps folders looked at, and scanned again if their names
@@ -16894,6 +17351,7 @@ static void map_list_update(struct widget_instance *list)
 	/* (port: a Custom Edition map's own New Game screen) */
 	boolean own_screen = custom_edition_menu_widget(list) && !strcmp(list->name, "select_screen_list_template");
 
+	map_sources_header_show(list, map_list.sources && map_list.step == MAP_STEP_SOURCES && !map_list.maps_waiting);
 	if (spv3_mode_active())
 	{
 		struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
@@ -16923,15 +17381,27 @@ static void map_list_update(struct widget_instance *list)
 		spv3_list_kind_current = kind;
 		count = map_step_count();
 		entry = map_kind_rows_update(list, &map_list.first, count,
-			map_list.step == MAP_STEP_DIFFICULTIES ? spv3_difficulty_text : spv3_current_map_text);
+			map_list.step == MAP_STEP_DIFFICULTIES ? spv3_difficulty_text :
+			map_list.step == MAP_STEP_SPV3_VARIANTS ? spv3_ff_variant_text :
+			map_list.step == MAP_STEP_SPV3_GAMEMODES ? spv3_ff_gamemode_text : spv3_current_map_text);
 		if (entry != NONE)
 			map_list.chosen = entry;
 		visible_set(named(description, "mp_map_right_item", 0), map_list.chosen < count);
-		shown = map_list.step == MAP_STEP_DIFFICULTIES ? map_list.level : map_list.chosen;
+		shown = map_list.step == MAP_STEP_MAPS ? map_list.chosen : map_list.level;
 		if (map_list.step == MAP_STEP_DIFFICULTIES)
 		{
 			map_description_show(description, NONE,
 				(short)(SPV3_DIFFICULTY_DISPLAY_BASE + PIN(map_list.chosen, 0, 3)));
+		}
+		else if (map_list.step == MAP_STEP_SPV3_VARIANTS)
+		{
+			map_description_show(description, NONE,
+				(short)(SPV3_FF_VARIANT_DISPLAY_BASE + PIN(map_list.chosen, 0, SPV3_FF_VARIANT_COUNT - 1)));
+		}
+		else if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
+		{
+			map_description_show(description, NONE,
+				(short)(SPV3_FF_GAMEMODE_DISPLAY_BASE + PIN(map_list.chosen, 0, SPV3_FF_GAMEMODE_COUNT - 1)));
 		}
 		else
 		{
@@ -16952,8 +17422,17 @@ static void map_list_update(struct widget_instance *list)
 		}
 		map_list_open(list);
 	}
-	/* (a singleplayer kind's map is hosted as co-op: Firefight plays multiplayer maps) */
+	if (map_list.sources && map_list.step == MAP_STEP_SOURCES)
+	{
+		daily_overlays_hide(description);
+		map_sources_update(list);
+		return;
+	}
+	/* (a singleplayer kind's map is hosted as co-op: Firefight plays
+	multiplayer maps; the chooser kept to the source open's kinds) */
+	map_kind_source_filter = map_list.sources ? map_list.source : NONE;
 	kind = map_kind_shown(list, map_list.hosting && !multiplayer_firefight_mode(), TRUE, map_list.kind);
+	map_kind_source_filter = NONE;
 	/* port: a map's own screen has no chooser, so its kind never changes */
 	if (own_screen)
 		kind = map_list.kind;
@@ -17126,7 +17605,31 @@ static boolean map_manage_open(struct widget_instance *widget, boolean *widget_d
 /* "mp level select" (the list's OK): the map chosen, or a level's
 difficulties, or the level at the difficulty chosen. FALSE stays on the Map
 screen (the gametypes open on TRUE). */
+static boolean map_list_choose_step(struct widget_instance *list, boolean *widget_deleted);
+
 static boolean map_list_choose(struct widget_instance *list, boolean *widget_deleted)
+{
+	boolean deleted = FALSE;
+	boolean result;
+
+	/* (port: nothing to choose till the maps have come) */
+	if (map_list.maps_waiting)
+		return FALSE;
+	if (map_list.sources && map_list.step == MAP_STEP_SOURCES)
+	{
+		map_list_update(list);
+		return map_sources_choose(list);
+	}
+	result = map_list_choose_step(list, &deleted);
+	if (deleted)
+		*widget_deleted = TRUE;
+	/* (gone on from the screen with a map: back on it, that map's source) */
+	if (result || deleted)
+		map_sources_resume = TRUE;
+	return result;
+}
+
+static boolean map_list_choose_step(struct widget_instance *list, boolean *widget_deleted)
 {
 	short chosen;
 	short browse;
@@ -17148,12 +17651,43 @@ static boolean map_list_choose(struct widget_instance *list, boolean *widget_del
 			char const *map_name = custom_map_level_name(map_list.kind, map_list.level);
 			short difficulty = spv3_difficulty_row_to_engine(chosen);
 
+			/* (Firefight's variant and gamemode, read by the map's set_modes
+			script when it starts: spv3_ff_steps) */
+			if (spv3_ff_steps())
+			{
+				opensauce_rasterizer_effects_level = spv3_ff_variant_value(map_list.spv3_variant);
+				opensauce_local_player_update_rate = spv3_ff_gamemode_value(map_list.spv3_gamemode);
+				error(_error_silent, "spv3 firefight: %s variant %d gamemode %ld",
+					map_name ? map_name : "?", (int)opensauce_rasterizer_effects_level,
+					opensauce_local_player_update_rate);
+			}
 			if (!ui_widget_port_cooperative_level_choose(map_name, difficulty))
 				return campaign_fail();
 			return ui_widget_port_open(list, SERVER_SETUP_NAME, widget_deleted);
 		}
 		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		if (map_list.step == MAP_STEP_SPV3_VARIANTS)
+		{
+			map_list.spv3_variant = chosen;
+			map_step_open(list, MAP_STEP_SPV3_GAMEMODES, map_list.spv3_gamemode);
+			return FALSE;
+		}
+		if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
+		{
+			map_list.spv3_gamemode = chosen;
+			map_step_open(list, MAP_STEP_DIFFICULTIES, spv3_difficulty_engine_to_row(main_get_difficulty()));
+			return FALSE;
+		}
 		map_list.level = chosen;
+		/* (a Firefight map: its variant first, on the one played last) */
+		if (spv3_ff_steps())
+		{
+			spv3_ff_options_map_set(map_kind_display_index(map_list.kind, chosen));
+			map_list.spv3_variant = spv3_ff_variant_row(opensauce_rasterizer_effects_level);
+			map_list.spv3_gamemode = spv3_ff_gamemode_row(opensauce_local_player_update_rate);
+			map_step_open(list, MAP_STEP_SPV3_VARIANTS, map_list.spv3_variant);
+			return FALSE;
+		}
 		map_step_open(list, MAP_STEP_DIFFICULTIES, spv3_difficulty_engine_to_row(main_get_difficulty()));
 		return FALSE;
 	}
@@ -17223,8 +17757,27 @@ static boolean map_list_choose(struct widget_instance *list, boolean *widget_del
 
 /* "port map list back" (B on the list): from the difficulties back to the
 level, from a folder back to the folders, else out of the Map screen */
+static boolean map_list_back_step(struct widget_instance *list);
+
 static boolean map_list_back(struct widget_instance *list, boolean *widget_deleted)
 {
+	if (map_list_back_step(list))
+		return TRUE;
+	ui_play_audio_feedback_sound(SOUND_BACK);
+	map_sources_resume = FALSE;
+	ui_widget_port_go_back(list);
+	*widget_deleted = TRUE;
+	return TRUE;
+}
+
+/* B's step back within the Map screen: an MCC or .yelo list's
+difficulties and folders, a custom list's folders and a level's
+difficulties, then a source's maps back to the sources. FALSE when B leaves
+the screen. */
+static boolean map_list_back_step(struct widget_instance *list)
+{
+	if (map_list.sources && map_list.step == MAP_STEP_SOURCES)
+		return FALSE;
 	if (map_kind_mcc(map_list.kind) && mcc_host_list.step == MAP_STEP_DIFFICULTIES)
 	{
 		mcc_host_list.step = MAP_STEP_MAPS;
@@ -17255,12 +17808,12 @@ static boolean map_list_back(struct widget_instance *list, boolean *widget_delet
 		ui_play_audio_feedback_sound(SOUND_BACK);
 		return TRUE;
 	}
-	ui_play_audio_feedback_sound(SOUND_BACK);
-	if (map_folder_back(list))
+	if (map_folder_back(list) || map_source_back(list))
+	{
+		ui_play_audio_feedback_sound(SOUND_BACK);
 		return TRUE;
-	ui_widget_port_go_back(list);
-	*widget_deleted = TRUE;
-	return TRUE;
+	}
+	return FALSE;
 }
 
 /* "port map delete" (A on DELETE, or the west face button on a map list):
@@ -17308,19 +17861,12 @@ unsigned char menu_port_back(void *screen)
 	list = named(widget, "mp_map_select_list_2", 0);
 	if (list)
 	{
-		/* (an MCC list: from its difficulties, or a package's folder, back) */
-		if (map_kind_mcc(map_list.kind))
-		{
-			if (mcc_host_list.step == MAP_STEP_DIFFICULTIES)
-				mcc_host_list.step = MAP_STEP_MAPS;
-			else if (!mcc_map_browser_back(&mcc_host_browsers[mcc_host_list.campaign]))
-				return 0;
-			mcc_browser_focus(list, &mcc_host_browsers[mcc_host_list.campaign],
-				&mcc_host_list.first, &mcc_host_list.chosen);
-			ui_play_audio_feedback_sound(SOUND_BACK);
+		/* (an MCC or .yelo list's difficulties and folders, a custom one's
+		folders, then a source's maps back to the sources: map_list_back_step) */
+		if (map_list_back_step(list))
 			return 1;
-		}
-		return map_folder_back(list) ? 1 : 0;
+		map_sources_resume = FALSE;
+		return 0;
 	}
 	list = named(widget, "solo_level_select_list", 0);
 	if (list)

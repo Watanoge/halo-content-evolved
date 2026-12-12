@@ -256,6 +256,100 @@ static wchar_t const * const spv3_difficulty_descriptions[SPV3_DIFFICULTY_COUNT]
 	L"SPV3 Noble\r\nExtreme Overhaul\r\n\r\nSingleplayer Rules",
 };
 
+/* ---- Firefight's variants and gamemodes (the co-op Map screen's steps
+between a Firefight map and its difficulty): each row's number for the
+maps' set_modes script, which reads rasterizer_effects_level for the
+variant (Blitz ends after one round, Endure plays the most; Pro adds random
+skulls, Fiesta rolls them) and local_player_update_rate for the gamemode
+(2, Generator Defense, is not offered: SPV3's own menu has no row for it) */
+
+static struct
+{
+	short value;
+	wchar_t const *title;
+	wchar_t const *desc;
+} const spv3_ff_variants[SPV3_FF_VARIANT_COUNT] =
+{
+	{ 4, L"Standard", L"Firefight Variant\r\nFull Game\r\n\r\nA Skull Each Round" },
+	{ 5, L"Standard Pro", L"Firefight Variant\r\nFull Game\r\n\r\nRandom Skulls" },
+	{ 6, L"Standard Fiesta", L"Firefight Variant\r\nFull Game\r\n\r\nFiesta Skulls" },
+	{ 1, L"Blitz", L"Firefight Variant\r\nOne Round\r\n\r\nA Skull Each Wave" },
+	{ 2, L"Blitz Pro", L"Firefight Variant\r\nOne Round\r\n\r\nRandom Skulls" },
+	{ 3, L"Blitz Fiesta", L"Firefight Variant\r\nOne Round\r\n\r\nFiesta Skulls" },
+	{ 7, L"Tyrant", L"Firefight Variant\r\nFull Game\r\n\r\nTwo Skulls Each Round" },
+	{ 8, L"Tyrant Pro", L"Firefight Variant\r\nFull Game\r\n\r\nRandom Skull Pairs" },
+	{ 9, L"Tyrant Fiesta", L"Firefight Variant\r\nFull Game\r\n\r\nDouble Fiesta Skulls" },
+	{ 10, L"Endure", L"Firefight Variant\r\nLong Game\r\n\r\nA Skull Each Round" },
+	{ 11, L"Endure Pro", L"Firefight Variant\r\nLong Game\r\n\r\nRandom Skulls" },
+	{ 12, L"Endure Fiesta", L"Firefight Variant\r\nLong Game\r\n\r\nFiesta Skulls" },
+};
+
+static struct
+{
+	long value;
+	wchar_t const *title;
+	wchar_t const *desc;
+} const spv3_ff_gamemodes[SPV3_FF_GAMEMODE_COUNT] =
+{
+	{ 1, L"Survival", L"Firefight Gamemode\r\nClassic Waves\r\n\r\nOutlast Every Round" },
+	{ 3, L"Squad Survival", L"Firefight Gamemode\r\nA Marine Squad\r\n\r\nKeep the Squad Alive" },
+	{ 4, L"Juggernaut", L"Firefight Gamemode\r\nHeroes and Allies\r\n\r\nEverything Unlocked" },
+};
+
+/* (the Firefight map chosen: the variant and gamemode rows show its picture) */
+static short spv3_ff_options_map = NONE;
+
+static boolean spv3_ff_variant_index(short display_index)
+{
+	return display_index >= SPV3_FF_VARIANT_DISPLAY_BASE &&
+		display_index < SPV3_FF_VARIANT_DISPLAY_BASE + SPV3_FF_VARIANT_COUNT;
+}
+
+static boolean spv3_ff_gamemode_index(short display_index)
+{
+	return display_index >= SPV3_FF_GAMEMODE_DISPLAY_BASE &&
+		display_index < SPV3_FF_GAMEMODE_DISPLAY_BASE + SPV3_FF_GAMEMODE_COUNT;
+}
+
+short spv3_ff_variant_value(short row)
+{
+	return spv3_ff_variants[PIN(row, 0, SPV3_FF_VARIANT_COUNT - 1)].value;
+}
+
+short spv3_ff_variant_row(short value)
+{
+	short row;
+
+	for (row = 0; row < SPV3_FF_VARIANT_COUNT; row++)
+	{
+		if (spv3_ff_variants[row].value == value)
+			return row;
+	}
+	return 0;
+}
+
+long spv3_ff_gamemode_value(short row)
+{
+	return spv3_ff_gamemodes[PIN(row, 0, SPV3_FF_GAMEMODE_COUNT - 1)].value;
+}
+
+short spv3_ff_gamemode_row(long value)
+{
+	short row;
+
+	for (row = 0; row < SPV3_FF_GAMEMODE_COUNT; row++)
+	{
+		if (spv3_ff_gamemodes[row].value == value)
+			return row;
+	}
+	return 0;
+}
+
+void spv3_ff_options_map_set(short display_index)
+{
+	spv3_ff_options_map = display_index;
+}
+
 boolean spv3_maps_is_display_index(short display_index)
 {
 	if (display_index >= SPV3_DIFFICULTY_DISPLAY_BASE &&
@@ -263,6 +357,8 @@ boolean spv3_maps_is_display_index(short display_index)
 	{
 		return TRUE;
 	}
+	if (spv3_ff_variant_index(display_index) || spv3_ff_gamemode_index(display_index))
+		return TRUE;
 	return entry_for_display_index(display_index) != NULL;
 }
 
@@ -301,6 +397,10 @@ wchar_t *spv3_maps_name(short display_index)
 	{
 		return (wchar_t *)spv3_difficulty_titles[display_index - SPV3_DIFFICULTY_DISPLAY_BASE];
 	}
+	if (spv3_ff_variant_index(display_index))
+		return (wchar_t *)spv3_ff_variants[display_index - SPV3_FF_VARIANT_DISPLAY_BASE].title;
+	if (spv3_ff_gamemode_index(display_index))
+		return (wchar_t *)spv3_ff_gamemodes[display_index - SPV3_FF_GAMEMODE_DISPLAY_BASE].title;
 	e = entry_for_display_index(display_index);
 	return e ? e->display_name : NULL;
 }
@@ -314,6 +414,10 @@ wchar_t *spv3_maps_description(short display_index)
 	{
 		return (wchar_t *)spv3_difficulty_descriptions[display_index - SPV3_DIFFICULTY_DISPLAY_BASE];
 	}
+	if (spv3_ff_variant_index(display_index))
+		return (wchar_t *)spv3_ff_variants[display_index - SPV3_FF_VARIANT_DISPLAY_BASE].desc;
+	if (spv3_ff_gamemode_index(display_index))
+		return (wchar_t *)spv3_ff_gamemodes[display_index - SPV3_FF_GAMEMODE_DISPLAY_BASE].desc;
 	e = entry_for_display_index(display_index);
 	return e ? e->description : NULL;
 }
@@ -325,6 +429,8 @@ boolean spv3_maps_is_campaign_display_index(short display_index)
 	{
 		return FALSE;
 	}
+	if (spv3_ff_variant_index(display_index) || spv3_ff_gamemode_index(display_index))
+		return FALSE;
 	if (display_index >= SPV3_CAMPAIGN_DISPLAY_BASE &&
 		display_index < SPV3_CAMPAIGN_DISPLAY_BASE + SPV3_MAPS_PER_LIST)
 		return TRUE;
@@ -348,6 +454,16 @@ short spv3_maps_preview_frame(short display_index)
 		display_index < SPV3_DIFFICULTY_DISPLAY_BASE + SPV3_DIFFICULTY_COUNT)
 	{
 		return (short)(22 + (display_index - SPV3_DIFFICULTY_DISPLAY_BASE));
+	}
+	/* (a variant or gamemode: the Firefight map's own picture) */
+	if (spv3_ff_variant_index(display_index) || spv3_ff_gamemode_index(display_index))
+	{
+		if (spv3_ff_options_map != NONE && !spv3_ff_variant_index(spv3_ff_options_map) &&
+			!spv3_ff_gamemode_index(spv3_ff_options_map))
+		{
+			return spv3_maps_preview_frame(spv3_ff_options_map);
+		}
+		return 21;
 	}
 	if (display_index >= SPV3_CAMPAIGN_DISPLAY_BASE &&
 		display_index < SPV3_FIREFIGHT_DISPLAY_BASE + SPV3_MAPS_PER_LIST)
