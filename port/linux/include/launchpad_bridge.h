@@ -34,15 +34,16 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 int platform_delete_xbox_maps(const char *data_root, char *note_out, int note_cap);
 
 /* Content Setup's folders: the Xbox maps (game.maps.path), SPV3's
-(paths.spv3), Custom Edition's (game.custom_maps.path) and MCC's mcc_maps
-(game.mcc.path names the folder holding it); a setting's empty for the data
-root's own */
+(paths.spv3), Custom Edition's (game.custom_maps.path), MCC's mcc_maps
+(game.mcc.path names the folder holding it) and the OpenSauce .yelo maps'
+yelo_maps (paths.yelo_maps); a setting's empty for the data root's own */
 enum
 {
 	_platform_content_xbox,
 	_platform_content_spv3,
 	_platform_content_custom_edition,
 	_platform_content_mcc,
+	_platform_content_yelo,
 	NUMBER_OF_PLATFORM_CONTENT_KINDS
 };
 

@@ -2791,26 +2791,33 @@ def _launchpad() -> list:
 # and MANAGE SPV3 MAPS (hubs of their own: DELETE, COMPRESS where the host
 # reads packed maps, CHANGE FOLDER, and SPV3's IMPORT, the SPV3 installer
 # above), MANAGE CUSTOM EDITION MAPS (MAPS & MODS' CE MAPS), MANAGE MCC MAPS
-# (the Steam Workshop at MCC FILE STATUS) and MANAGE CUSTOM DIRECTORIES (a
+# (the Steam Workshop at MCC FILE STATUS), MANAGE YELO MAPS (CHANGE FOLDER,
+# DELETE ALL YELO MAPS and a page of yelo_maps' maps, each deleted with A
+# twice; the desktop's OPEN FOLDER) and MANAGE CUSTOM DIRECTORIES (a
 # row a folder, and USE DEFAULT; a folder changed while the old one holds
 # files asks whether to move them there, the hub's rows its answers). B runs
 # "port setup hub back": a question asked is dropped, and the screens stay
 # up while files are moved
-SETUP_HUB_ROWS = 5
+SETUP_HUB_ROWS = 6
 SETUP_PART_ROWS = 4
-SETUP_FOLDER_ROWS = 4
+SETUP_FOLDER_ROWS = 5
+# (menu_functions.c's HUB_ROWS: CHANGE FOLDER, DELETE ALL, 7 maps, PREVIOUS
+# and NEXT PAGE)
+SETUP_YELO_ROWS = 11
 
 
 def _content_setup(st: str) -> list:
     lines = []
-    for base, screen, list_name, title, rows, buttons in [
-            (f"{st}/hub", f"{st}/hub_screen", "setup_list", "CONTENT SETUP", SETUP_HUB_ROWS, []),
-            (f"{st}/xbox", f"{st}/xbox_screen", "setup_xbox_list", "XBOX MAPS", SETUP_PART_ROWS, []),
-            (f"{st}/spv3_maps", f"{st}/spv3_maps_screen", "setup_spv3_list", "SPV3 MAPS", SETUP_PART_ROWS, []),
+    for base, screen, list_name, title, rows, buttons, folder_run in [
+            (f"{st}/hub", f"{st}/hub_screen", "setup_list", "CONTENT SETUP", SETUP_HUB_ROWS, [], None),
+            (f"{st}/xbox", f"{st}/xbox_screen", "setup_xbox_list", "XBOX MAPS", SETUP_PART_ROWS, [], None),
+            (f"{st}/spv3_maps", f"{st}/spv3_maps_screen", "setup_spv3_list", "SPV3 MAPS", SETUP_PART_ROWS, [], None),
+            (f"{st}/yelo", f"{st}/yelo_screen", "setup_yelo_list", "YELO MAPS", SETUP_YELO_ROWS, [],
+             "port yelo maps folder"),
             (f"{st}/folders", f"{st}/folders_screen", "setup_folders_list", "CUSTOM DIRECTORIES",
-             SETUP_FOLDER_ROWS, [("button_default", "USE DEFAULT", "port setup folder default", 370)])]:
+             SETUP_FOLDER_ROWS, [("button_default", "USE DEFAULT", "port setup folder default", 370)], None)]:
         lines += _hub_screen(base, screen, list_name, [f'<child widget="{base}/header"/>'], rows,
-                             back_run="port setup hub back", buttons=buttons)
+                             folder_run=folder_run, back_run="port setup hub back", buttons=buttons)
         lines += _hub_header(f"{base}/header", title)
     return lines
 

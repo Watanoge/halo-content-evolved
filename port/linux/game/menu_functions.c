@@ -15351,7 +15351,8 @@ their folder ("port ce maps folder", "port mcc maps folder"). A screen a
 row opens is loaded as an open= handler's would be, so its B comes back
 here, to that row. */
 
-#define HUB_ROWS 6
+/* (Content Setup's MANAGE YELO MAPS has the most: its page of maps) */
+#define HUB_ROWS 11
 #define HUB_DETAILS_LINES MOD_DETAILS_LINES
 /* how often what the rows' states say is looked at again (a few files) */
 #define HUB_LOOK_MILLISECONDS 2000
@@ -15382,6 +15383,7 @@ enum
 	_hub_setup_spv3,
 	_hub_setup_ce,
 	_hub_setup_mcc,
+	_hub_setup_yelo,
 	_hub_setup_folders,
 	_hub_xbox_delete,
 	_hub_xbox_compress,
@@ -15394,6 +15396,13 @@ enum
 	_hub_folder_spv3,
 	_hub_folder_ce,
 	_hub_folder_mcc,
+	_hub_folder_yelo,
+	/* (MANAGE YELO MAPS': its folder, deleting them all, and a page of
+	its maps, each HUB_YELO_MAP_ITEM + its index in yelo_maps.c's list) */
+	_hub_yelo_folder,
+	_hub_yelo_delete_all,
+	_hub_yelo_previous,
+	_hub_yelo_next,
 	_hub_ask_move,
 	_hub_ask_use,
 	_hub_ask_cancel,
@@ -15410,7 +15419,11 @@ enum
 	_hub_list_setup_xbox,
 	_hub_list_setup_spv3,
 	_hub_list_setup_folders,
+	_hub_list_setup_yelo,
 };
+
+/* a yelo map's row, by its index in yelo_maps.c's list */
+#define HUB_YELO_MAP_ITEM 0x1000
 
 static short hub_list_of(char const *name)
 {
@@ -15428,6 +15441,8 @@ static short hub_list_of(char const *name)
 		return _hub_list_setup_spv3;
 	if (!strcmp(name, "setup_folders_list"))
 		return _hub_list_setup_folders;
+	if (!strcmp(name, "setup_yelo_list"))
+		return _hub_list_setup_yelo;
 	return _hub_list_mods;
 }
 
@@ -31304,6 +31319,10 @@ for its folder at once. */
 #define SETUP_XBOX_SCREEN "pc\\main_menu\\setup\\xbox_screen"
 #define SETUP_SPV3_SCREEN "pc\\main_menu\\setup\\spv3_maps_screen"
 #define SETUP_FOLDERS_SCREEN "pc\\main_menu\\setup\\folders_screen"
+#define SETUP_YELO_SCREEN "pc\\main_menu\\setup\\yelo_screen"
+/* MANAGE YELO MAPS' maps on a page (its rows, less CHANGE FOLDER, DELETE ALL,
+PREVIOUS PAGE and NEXT PAGE) */
+#define SETUP_YELO_PAGE_MAPS (HUB_ROWS - 4)
 #define SETUP_INSTALLER_SCREEN "pc\\main_menu\\setup\\screen"
 #define SETUP_PATH_LENGTH 512
 
@@ -31329,7 +31348,9 @@ static struct
 	short confirm;
 	/* the rows changed (a question, a move): the first focused */
 	boolean refocus;
-} setup_hub = { NONE, "", "", NONE, NONE, FALSE, NONE, "", FALSE, NONE, FALSE };
+	/* MANAGE YELO MAPS' page */
+	short yelo_page;
+} setup_hub = { NONE, "", "", NONE, NONE, FALSE, NONE, "", FALSE, NONE, FALSE, 0 };
 
 static char const *setup_kind_name(short kind)
 {
@@ -31339,6 +31360,7 @@ static char const *setup_kind_name(short kind)
 	case _platform_content_spv3: return "SPV3 maps";
 	case _platform_content_custom_edition: return "Custom Edition maps";
 	case _platform_content_mcc: return "MCC maps";
+	case _platform_content_yelo: return "YELO maps";
 	}
 	return "maps";
 }
@@ -31427,6 +31449,11 @@ static void setup_folder_write(short kind, char const *value)
 	}
 	platform_log("content setup: %s = \"%s\"", platform_content_setting(kind), value);
 	setup_art_changed();
+	if (kind == _platform_content_yelo)
+	{
+		yelo_maps_rescan();
+		setup_hub.yelo_page = 0;
+	}
 	platform_content_folder_of(kind, value, folder, (int)sizeof(folder));
 	setup_path_short(folder, shown, sizeof(shown));
 	/* (mcc_maps' folder is read once, as the game starts: platform_mcc_root) */
@@ -31693,6 +31720,100 @@ static void setup_delete(short item)
 	hub_say(note[0] ? note : "Deleted.");
 }
 
+/* ---------- MANAGE YELO MAPS: the OpenSauce .yelo maps of yelo_maps
+(yelo_maps.c's list, d:\yelo_maps\ wherever paths.yelo_maps keeps it), a
+page at a time, each deleted with A twice; DELETE ALL YELO MAPS; and the
+folder's CHANGE FOLDER */
+
+/* the pages of maps (one at least) */
+static short setup_yelo_pages(void)
+{
+	short count = yelo_maps_count();
+
+	return (short)MAX((count + SETUP_YELO_PAGE_MAPS - 1) / SETUP_YELO_PAGE_MAPS, 1);
+}
+
+/* a yelo map's file on the storage */
+static void setup_yelo_map_path(short index, char *path, unsigned long size)
+{
+	char xbox_path[CUSTOM_EDITION_MAXIMUM_LEVEL_NAME_LENGTH + 16];
+
+	snprintf(xbox_path, sizeof(xbox_path), "d:\\%s.yelo", yelo_maps_level_name(index));
+	platform_translate_path(xbox_path, path, size);
+}
+
+/* why no yelo map may be deleted now (NULL: they may) */
+static char const *setup_yelo_busy(void)
+{
+	char const *busy = setup_busy();
+
+	if (busy)
+		return busy;
+	if (custom_edition_cache_loaded_path())
+		return "Nothing can be deleted while a Custom Edition or YELO map is loaded.";
+	return NULL;
+}
+
+/* A on a map's row (twice: deleted), or on DELETE ALL YELO MAPS (twice:
+every map of the list deleted) */
+static void setup_yelo_delete(short item)
+{
+	char path[SETUP_PATH_LENGTH];
+	char said[256];
+	char const *busy = setup_yelo_busy();
+	boolean all = item == _hub_yelo_delete_all;
+	short count = yelo_maps_count();
+	short index;
+	short left = 0;
+	short deleted = 0;
+
+	if (busy)
+	{
+		setup_hub.confirm = NONE;
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(busy);
+		return;
+	}
+	if (!count || (!all && item - HUB_YELO_MAP_ITEM >= count))
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say("There are no YELO maps.");
+		return;
+	}
+	if (setup_hub.confirm != item)
+	{
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		setup_hub.confirm = item;
+		hub_say(all ? "Press A again to delete every YELO map." : "Press A again to delete it.");
+		return;
+	}
+	setup_hub.confirm = NONE;
+	for (index = all ? 0 : (short)(item - HUB_YELO_MAP_ITEM); index < (all ? count : item - HUB_YELO_MAP_ITEM + 1);
+		index++)
+	{
+		setup_yelo_map_path(index, path, sizeof(path));
+		if (remove(path) == 0)
+			deleted++;
+		else
+			left++;
+		platform_log("content setup: yelo map %s %s", path, left && !deleted ? "not deleted" : "deleted");
+	}
+	yelo_maps_rescan();
+	setup_hub.yelo_page = (short)MIN(setup_hub.yelo_page, setup_yelo_pages() - 1);
+	setup_hub.refocus = all;
+	if (left)
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		snprintf(said, sizeof(said), "%d map%s could not be deleted.", left, left == 1 ? "" : "s");
+	}
+	else
+	{
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		snprintf(said, sizeof(said), all ? "Deleted %d YELO map%s." : "Deleted.", deleted, deleted == 1 ? "" : "s");
+	}
+	hub_say(said);
+}
+
 static short setup_hub_items(short list, short *items, short maximum)
 {
 	char const *root = platform_data_root();
@@ -31717,6 +31838,7 @@ static short setup_hub_items(short list, short *items, short maximum)
 		items[count++] = _hub_setup_spv3;
 		items[count++] = _hub_setup_ce;
 		items[count++] = _hub_setup_mcc;
+		items[count++] = _hub_setup_yelo;
 		items[count++] = _hub_setup_folders;
 		break;
 	case _hub_list_setup_xbox:
@@ -31740,7 +31862,28 @@ static short setup_hub_items(short list, short *items, short maximum)
 		items[count++] = _hub_folder_spv3;
 		items[count++] = _hub_folder_ce;
 		items[count++] = _hub_folder_mcc;
+		items[count++] = _hub_folder_yelo;
 		break;
+	case _hub_list_setup_yelo:
+	{
+		short maps = yelo_maps_count();
+		short pages = setup_yelo_pages();
+		short first;
+		short index;
+
+		setup_hub.yelo_page = (short)PIN(setup_hub.yelo_page, 0, pages - 1);
+		first = (short)(setup_hub.yelo_page * SETUP_YELO_PAGE_MAPS);
+		items[count++] = _hub_yelo_folder;
+		if (maps)
+			items[count++] = _hub_yelo_delete_all;
+		for (index = first; index < maps && index < first + SETUP_YELO_PAGE_MAPS; index++)
+			items[count++] = (short)(HUB_YELO_MAP_ITEM + index);
+		if (setup_hub.yelo_page > 0)
+			items[count++] = _hub_yelo_previous;
+		if (setup_hub.yelo_page < pages - 1)
+			items[count++] = _hub_yelo_next;
+		break;
+	}
 	}
 	return (short)MIN(count, maximum);
 }
@@ -31760,6 +31903,9 @@ static short setup_item_kind(short item)
 		return _platform_content_custom_edition;
 	case _hub_folder_mcc:
 		return _platform_content_mcc;
+	case _hub_yelo_folder:
+	case _hub_folder_yelo:
+		return _platform_content_yelo;
 	}
 	return NONE;
 }
@@ -31791,8 +31937,32 @@ static boolean setup_hub_row_text(short item, char *name, size_t name_size, char
 		if (hub_mcc_missing())
 			snprintf(state, state_size, "FILES MISSING");
 		break;
+	case _hub_setup_yelo:
+	{
+		short maps = yelo_maps_count();
+
+		snprintf(name, name_size, "MANAGE YELO MAPS");
+		if (maps)
+			snprintf(state, state_size, "%d MAP%s", maps, maps == 1 ? "" : "S");
+		else
+			snprintf(state, state_size, "NONE");
+		break;
+	}
 	case _hub_setup_folders:
 		snprintf(name, name_size, "MANAGE CUSTOM DIRECTORIES");
+		break;
+	case _hub_yelo_delete_all:
+		snprintf(name, name_size, "DELETE ALL YELO MAPS");
+		if (setup_hub.confirm == item)
+			snprintf(state, state_size, "A AGAIN");
+		break;
+	case _hub_yelo_previous:
+		snprintf(name, name_size, "PREVIOUS PAGE");
+		snprintf(state, state_size, "%d/%d", setup_hub.yelo_page + 1, setup_yelo_pages());
+		break;
+	case _hub_yelo_next:
+		snprintf(name, name_size, "NEXT PAGE");
+		snprintf(state, state_size, "%d/%d", setup_hub.yelo_page + 1, setup_yelo_pages());
 		break;
 	case _hub_xbox_delete:
 	case _hub_spv3_delete:
@@ -31818,6 +31988,7 @@ static boolean setup_hub_row_text(short item, char *name, size_t name_size, char
 		break;
 	case _hub_xbox_folder:
 	case _hub_spv3_folder:
+	case _hub_yelo_folder:
 		snprintf(name, name_size, "CHANGE FOLDER");
 		snprintf(state, state_size, "%s", platform_content_folder(kind, folder, (int)sizeof(folder)) ? "CUSTOM" :
 			"DEFAULT");
@@ -31826,8 +31997,10 @@ static boolean setup_hub_row_text(short item, char *name, size_t name_size, char
 	case _hub_folder_spv3:
 	case _hub_folder_ce:
 	case _hub_folder_mcc:
+	case _hub_folder_yelo:
 		snprintf(name, name_size, "%s", item == _hub_folder_xbox ? "XBOX MAPS" : item == _hub_folder_spv3 ?
-			"SPV3 MAPS" : item == _hub_folder_ce ? "CUSTOM EDITION MAPS" : "MCC MAPS");
+			"SPV3 MAPS" : item == _hub_folder_ce ? "CUSTOM EDITION MAPS" : item == _hub_folder_mcc ? "MCC MAPS" :
+			"YELO MAPS");
 		snprintf(state, state_size, "%s", platform_content_folder(kind, folder, (int)sizeof(folder)) ? "CUSTOM" :
 			"DEFAULT");
 		break;
@@ -31846,6 +32019,17 @@ static boolean setup_hub_row_text(short item, char *name, size_t name_size, char
 		snprintf(state, state_size, "%d%%", tp.bytes_total ? (int)((tp.bytes_done * 100ULL) / tp.bytes_total) : 0);
 		break;
 	default:
+		if (item >= HUB_YELO_MAP_ITEM && item - HUB_YELO_MAP_ITEM < yelo_maps_count())
+		{
+			char narrow[64];
+			short index = (short)(item - HUB_YELO_MAP_ITEM);
+
+			wide_to_text(yelo_maps_name(index), narrow, (short)sizeof(narrow));
+			snprintf(name, name_size, "%s", narrow);
+			snprintf(state, state_size, "%s", setup_hub.confirm == item ? "A AGAIN" :
+				yelo_maps_campaign(index) ? "CAMPAIGN" : "MULTIPLAYER");
+			break;
+		}
 		return FALSE;
 	}
 	return TRUE;
@@ -31908,10 +32092,28 @@ static boolean setup_hub_details(short item, char *title, size_t title_size, cha
 			"Halo: Combat Evolved maps of the Master Chief Collection: the files they require and importing maps.",
 			hub_mcc_missing() ? "\n \nSome required files are missing." : "");
 		break;
+	case _hub_setup_yelo:
+		snprintf(title, title_size, "YELO maps");
+		platform_content_folder(_platform_content_yelo, folder, (int)sizeof(folder));
+		snprintf(text, text_size, "OpenSauce .yelo maps (not SPV3's): see them, delete them, or keep them in another "
+			"folder. A map goes in the folder itself, or in a folder of its own inside it.\n \nTheir folder:\n%s",
+			folder);
+		break;
 	case _hub_setup_folders:
 		snprintf(title, title_size, "Custom directories");
-		snprintf(text, text_size, "%s", "Where the Xbox maps, SPV3, Custom Edition's maps and MCC's are kept: the "
-			"app's own folders, or ones you choose. Files already there can be moved over.");
+		snprintf(text, text_size, "%s", "Where the Xbox maps, SPV3, Custom Edition's maps, MCC's and the YELO maps "
+			"are kept: the app's own folders, or ones you choose. Files already there can be moved over.");
+		break;
+	case _hub_yelo_delete_all:
+		snprintf(title, title_size, "Delete all YELO maps");
+		snprintf(text, text_size, "Deletes every .yelo map listed here (A twice), %d in all. The folder and any other "
+			"files in it stay.", yelo_maps_count());
+		break;
+	case _hub_yelo_previous:
+	case _hub_yelo_next:
+		snprintf(title, title_size, "%s", item == _hub_yelo_next ? "Next page" : "Previous page");
+		snprintf(text, text_size, "Page %d of %d: %d YELO maps in all.", setup_hub.yelo_page + 1, setup_yelo_pages(),
+			yelo_maps_count());
 		break;
 	case _hub_xbox_delete:
 		snprintf(title, title_size, "Delete Xbox maps");
@@ -31939,10 +32141,12 @@ static boolean setup_hub_details(short item, char *title, size_t title_size, cha
 		break;
 	case _hub_xbox_folder:
 	case _hub_spv3_folder:
+	case _hub_yelo_folder:
 	case _hub_folder_xbox:
 	case _hub_folder_spv3:
 	case _hub_folder_ce:
 	case _hub_folder_mcc:
+	case _hub_folder_yelo:
 		snprintf(title, title_size, "%s", setup_kind_name(kind));
 		title[0] = (char)toupper((unsigned char)title[0]);
 		setup_folder_details(kind, text, text_size);
@@ -31981,6 +32185,21 @@ static boolean setup_hub_details(short item, char *title, size_t title_size, cha
 		break;
 	}
 	default:
+		if (item >= HUB_YELO_MAP_ITEM && item - HUB_YELO_MAP_ITEM < yelo_maps_count())
+		{
+			char narrow[64];
+			char about[200];
+			char path[SETUP_PATH_LENGTH];
+			short index = (short)(item - HUB_YELO_MAP_ITEM);
+
+			wide_to_text(yelo_maps_name(index), narrow, (short)sizeof(narrow));
+			wide_to_text(yelo_maps_description(index), about, (short)sizeof(about));
+			setup_yelo_map_path(index, path, sizeof(path));
+			setup_path_short(path, line, 96);
+			snprintf(title, title_size, "%s", narrow);
+			snprintf(text, text_size, "%s\n \n%s\n \nA twice deletes it.", about, line);
+			break;
+		}
 		return FALSE;
 	}
 	return TRUE;
@@ -31990,8 +32209,11 @@ static boolean setup_hub_choose(struct widget_instance *widget, short item, bool
 {
 	short kind = setup_item_kind(item);
 
-	if (item != _hub_xbox_delete && item != _hub_spv3_delete)
+	if (item != _hub_xbox_delete && item != _hub_spv3_delete && item != _hub_yelo_delete_all &&
+		item < HUB_YELO_MAP_ITEM)
+	{
 		setup_hub.confirm = NONE;
+	}
 	switch (item)
 	{
 	case _hub_setup_xbox:
@@ -32005,8 +32227,21 @@ static boolean setup_hub_choose(struct widget_instance *widget, short item, bool
 			return hub_open(widget, HUB_MCC_MAPS_SCREEN, widget_deleted);
 		steam_open_files_next = TRUE;
 		return hub_open(widget, HUB_STEAM_SCREEN, widget_deleted);
+	case _hub_setup_yelo:
+		setup_hub.yelo_page = 0;
+		yelo_maps_rescan();
+		return hub_open(widget, SETUP_YELO_SCREEN, widget_deleted);
 	case _hub_setup_folders:
 		return hub_open(widget, SETUP_FOLDERS_SCREEN, widget_deleted);
+	case _hub_yelo_delete_all:
+		setup_yelo_delete(item);
+		return TRUE;
+	case _hub_yelo_previous:
+	case _hub_yelo_next:
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		setup_hub.yelo_page = (short)PIN(setup_hub.yelo_page + (item == _hub_yelo_next ? 1 : -1), 0,
+			setup_yelo_pages() - 1);
+		return TRUE;
 	case _hub_xbox_delete:
 	case _hub_spv3_delete:
 		ui_play_audio_feedback_sound(SOUND_FORWARD);
@@ -32059,6 +32294,11 @@ static boolean setup_hub_choose(struct widget_instance *widget, short item, bool
 		setup_folder_pick(kind);
 		return TRUE;
 	}
+	if (item >= HUB_YELO_MAP_ITEM)
+	{
+		setup_yelo_delete(item);
+		return TRUE;
+	}
 	return FALSE;
 }
 
@@ -32097,7 +32337,7 @@ static void setup_hub_update(struct widget_instance *list, short hub_list)
 	{
 		short kind = setup_hub.open_at;
 		short row = kind == _platform_content_custom_edition ? 2 : kind == _platform_content_mcc ? 3 :
-			kind == _platform_content_spv3 ? 1 : 0;
+			kind == _platform_content_yelo ? 4 : kind == _platform_content_spv3 ? 1 : 0;
 
 		setup_hub.open_at = NONE;
 		if (setup_hub.asking == NONE && setup_hub.moving == NONE)
@@ -33460,6 +33700,14 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port ce maps folder") || !strcmp(name, "port mcc maps folder"))
 		{
 			return mods_folder_open(!strcmp(name, "port mcc maps folder"));
+		}
+		else if (!strcmp(name, "port yelo maps folder"))
+		{
+			char folder[1024];
+
+			platform_translate_path("d:\\yelo_maps", folder, sizeof(folder));
+			ui_play_audio_feedback_sound(folder_show(folder) ? SOUND_FORWARD : SOUND_ERROR);
+			return TRUE;
 		}
 		else if (!strcmp(name, "port hub init") || !strcmp(name, "port hub close"))
 		{

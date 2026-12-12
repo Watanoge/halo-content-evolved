@@ -771,12 +771,8 @@ static void custom_maps_folder(char *folder, int size)
 
 static void yelo_maps_folder(char *folder, int size)
 {
-	const char *setting = config_string("paths.yelo_maps");
-
-	if (setting[0])
-		snprintf(folder, (size_t)size, "%s", setting);
-	else
-		platform_translate_path("d:\\yelo_maps", folder, (unsigned long)size);
+	/* (paths.yelo_maps, relative or not, as xbox_files.c's translation has it) */
+	platform_translate_path("d:\\yelo_maps", folder, (unsigned long)size);
 }
 
 void server_rotation_resolve(struct server_entry *entry)

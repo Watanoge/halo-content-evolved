@@ -389,6 +389,14 @@ static const char *moved_folder(const char *name)
 		resource maps with them) */
 		if (custom_maps[0])
 			host_android_custom_maps_access(custom_maps);
+		/* (Content Setup's yelo_maps folder, outside the app, too) */
+		{
+			char yelo_maps[MAX_PATH];
+
+			configured_folder("paths.yelo_maps", yelo_maps, sizeof(yelo_maps));
+			if (yelo_maps[0])
+				host_android_custom_maps_access(yelo_maps);
+		}
 #endif
 		configured_folder("game.mcc.path", mcc, sizeof(mcc));
 		mcc_maps[0] = 0;
@@ -507,7 +515,12 @@ static int translate_elsewhere(const char *cursor, char *resolved, unsigned long
 	if (yelo_maps[0] && names_match(cursor, "yelo_maps", 9) && (!cursor[9] || cursor[9] == '\\' ||
 		cursor[9] == '/'))
 	{
-		snprintf(resolved, size, "%s", yelo_maps);
+		/* (a relative one under the data root, as Content Setup's other
+		folders: platform_content_folder) */
+		if (yelo_maps[0] == '/' || yelo_maps[0] == '\\' || strstr(yelo_maps, ":/") || strstr(yelo_maps, ":\\"))
+			snprintf(resolved, size, "%s", yelo_maps);
+		else
+			snprintf(resolved, size, "%s/%s", platform_data_root(), yelo_maps);
 		trim_separators(resolved);
 		*rest = cursor + 9;
 		return 1;

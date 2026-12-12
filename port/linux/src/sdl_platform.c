@@ -588,9 +588,9 @@ the old one deleted (a file the game has open, which Windows will not
 delete, is left where it was and counted). */
 
 static const char *const content_settings[NUMBER_OF_PLATFORM_CONTENT_KINDS] =
-	{ "game.maps.path", "paths.spv3", "game.custom_maps.path", "game.mcc.path" };
+	{ "game.maps.path", "paths.spv3", "game.custom_maps.path", "game.mcc.path", "paths.yelo_maps" };
 static const char *const content_default_names[NUMBER_OF_PLATFORM_CONTENT_KINDS] =
-	{ "maps", "spv3_maps", "custom_maps", "mcc_maps" };
+	{ "maps", "spv3_maps", "custom_maps", "mcc_maps", "yelo_maps" };
 
 static void content_trim(char *path)
 {

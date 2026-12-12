@@ -224,6 +224,7 @@
 		<child widget="main_menu/setup/hub/op_map_3" x="20" y="133"/>
 		<child widget="main_menu/setup/hub/op_map_4" x="20" y="163"/>
 		<child widget="main_menu/setup/hub/op_map_5" x="20" y="193"/>
+		<child widget="main_menu/setup/hub/op_map_6" x="20" y="223"/>
 		<child widget="main_menu/setup/hub/button_bar" y="414"/>
 	</widget>
 	<widget name="main_menu/setup/hub/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
@@ -255,6 +256,13 @@
 		<child widget="main_menu/setup/hub/map_state" x="282"/>
 	</widget>
 	<widget name="main_menu/setup/hub/op_map_5" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/hub/map_name" x="12"/>
+		<child widget="main_menu/setup/hub/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/hub/op_map_6" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
 		<on event="a" run="port hub choose"/>
 		<on event="start" run="port hub choose"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
@@ -417,6 +425,135 @@
 	</widget>
 	<widget name="main_menu/setup/spv3_maps/header" type="text" controller="1" left="35" top="11" width="363" height="59" text="SPV3 MAPS" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
 	</widget>
+	<widget name="main_menu/setup/yelo_screen" width="640" height="480" flags="pass_unhandled_to_focused_child pause_game" bitmap="bitmaps/gradient">
+		<on event="b" run="port setup hub back"/>
+		<on event="back" run="port setup hub back"/>
+		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
+		<child widget="main_menu/setup/yelo/setup_yelo_list"/>
+		<child widget="main_menu/setup/yelo/header"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/setup_yelo_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/setup/yelo/details">
+		<data input="port hub update"/>
+		<on event="created" run="port hub init"/>
+		<on event="deleted" run="port hub close"/>
+		<child widget="main_menu/setup/yelo/op_map_1" x="20" y="73"/>
+		<child widget="main_menu/setup/yelo/op_map_2" x="20" y="103"/>
+		<child widget="main_menu/setup/yelo/op_map_3" x="20" y="133"/>
+		<child widget="main_menu/setup/yelo/op_map_4" x="20" y="163"/>
+		<child widget="main_menu/setup/yelo/op_map_5" x="20" y="193"/>
+		<child widget="main_menu/setup/yelo/op_map_6" x="20" y="223"/>
+		<child widget="main_menu/setup/yelo/op_map_7" x="20" y="253"/>
+		<child widget="main_menu/setup/yelo/op_map_8" x="20" y="283"/>
+		<child widget="main_menu/setup/yelo/op_map_9" x="20" y="313"/>
+		<child widget="main_menu/setup/yelo/op_map_10" x="20" y="343"/>
+		<child widget="main_menu/setup/yelo/op_map_11" x="20" y="373"/>
+		<child widget="main_menu/setup/yelo/button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_2" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_3" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_4" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_5" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_6" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_7" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_8" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_9" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_10" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/op_map_11" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/yelo/map_name" x="12"/>
+		<child widget="main_menu/setup/yelo/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/map_name" type="text" controller="1" width="372" height="22" font="ui\large_ui" color="#FF2896FF" text_y="4">
+	</widget>
+	<widget name="main_menu/setup/yelo/map_state" type="text" controller="1" width="100" height="22" font="ui\small_ui" color="#FF2896FF" align="right" text_y="6" text_flags="no_focus_test">
+	</widget>
+	<widget name="main_menu/setup/yelo/details" width="640" height="480">
+		<child widget="main_menu/setup/yelo/map_details_name"/>
+		<child widget="main_menu/setup/yelo/map_details_text"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/map_details_name" type="text" controller="1" left="412" top="84" width="200" height="44" font="ui\large_ui" color="#FFFFFFFF">
+	</widget>
+	<widget name="main_menu/setup/yelo/map_details_text" type="text" controller="1" left="412" top="130" width="200" height="272" font="ui\small_ui" color="#FF2896FF">
+	</widget>
+	<widget name="main_menu/setup/yelo/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/yelo/button_folder" x="470" y="-382" platform="desktop"/>
+		<child widget="main_menu/setup/yelo/button_back" x="510" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/button_back" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="BACK" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup hub back"/>
+		<on event="start" run="port setup hub back"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/button_folder" type="text" width="150" height="24" bitmap="bitmaps/text_button_background" text="OPEN FOLDER" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port yelo maps folder"/>
+		<on event="start" run="port yelo maps folder"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/yelo/header" type="text" controller="1" left="35" top="11" width="363" height="59" text="YELO MAPS" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
 	<widget name="main_menu/setup/folders_screen" width="640" height="480" flags="pass_unhandled_to_focused_child pause_game" bitmap="bitmaps/gradient">
 		<on event="b" run="port setup hub back"/>
 		<on event="back" run="port setup hub back"/>
@@ -432,6 +569,7 @@
 		<child widget="main_menu/setup/folders/op_map_2" x="20" y="103"/>
 		<child widget="main_menu/setup/folders/op_map_3" x="20" y="133"/>
 		<child widget="main_menu/setup/folders/op_map_4" x="20" y="163"/>
+		<child widget="main_menu/setup/folders/op_map_5" x="20" y="193"/>
 		<child widget="main_menu/setup/folders/button_bar" y="414"/>
 	</widget>
 	<widget name="main_menu/setup/folders/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
@@ -456,6 +594,13 @@
 		<child widget="main_menu/setup/folders/map_state" x="282"/>
 	</widget>
 	<widget name="main_menu/setup/folders/op_map_4" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/folders/map_name" x="12"/>
+		<child widget="main_menu/setup/folders/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/folders/op_map_5" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
 		<on event="a" run="port hub choose"/>
 		<on event="start" run="port hub choose"/>
 		<on event="left_mouse" run="mouse emit accept event"/>

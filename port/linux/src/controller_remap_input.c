@@ -27,6 +27,11 @@ static struct
     unsigned char layout[CONTROLLER_REMAP_ACTIONS], targets[CONTROLLER_REMAP_ACTIONS];
 } remap_ports[4];
 
+/* SPV3 (port/linux/game/custom_edition_cache.c): the d-pad stays the chat's
+ * (Up) and push to talk's (Down), on every map's as on SPV3's own controls,
+ * so a custom layout's movement on the d-pad is dropped there */
+extern unsigned char custom_edition_cache_spv3_loaded(void);
+
 void controller_remap_input_reset(void)
 {
     controller_remap_capture_end();
@@ -102,6 +107,7 @@ int controller_remap_input(short port, XINPUT_GAMEPAD *pad, int connected)
     struct controller_device device;
     struct platform_input_state input;
     unsigned int actions = 0, allowed;
+    WORD spv3_dpad = 0;
     int i, context, custom;
     if (port < 0 || port >= 4) return 0;
     /* Check from any polled port, including while the selected one is absent. */
@@ -179,6 +185,15 @@ int controller_remap_input(short port, XINPUT_GAMEPAD *pad, int connected)
         if (context == 2 && i < PAD_CAMERA_FASTER && button == layout[PAD_CAMERA_SWITCH]) continue;
         if ((held & ~remap_ports[port].blocked) & (1u << button)) actions |= 1u << i;
     }
+    if (custom && custom_edition_cache_spv3_loaded())
+        for (i = PAD_FORWARD; i <= PAD_RIGHT; i++)
+            if (layout[i] >= 8 && layout[i] <= 11 && (actions & (1u << i)))
+            {
+                actions &= ~(1u << i);
+                /* (Up and Down left on the pad, where the chat and push to
+                 * talk read them: xinput_sdl.c's chat_pad_record) */
+                if (layout[i] <= 9) spv3_dpad |= digital_masks[layout[i] - 8];
+            }
     if ((actions & (1u << PAD_CAMERA_CYCLE)) && !(remap_ports[port].held & (1u << PAD_CAMERA_CYCLE)))
     {
         remap_ports[port].cycle_since = SDL_GetTicks();
@@ -198,6 +213,7 @@ int controller_remap_input(short port, XINPUT_GAMEPAD *pad, int connected)
                 else pad->wButtons |= digital_masks[targets[i]-8];
             }
         if (actions & (1u << PAD_SCOREBOARD)) pad->wButtons |= XINPUT_GAMEPAD_BACK;
+        pad->wButtons |= spv3_dpad;
     }
 
     return 0;
