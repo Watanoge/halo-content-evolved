@@ -12,6 +12,7 @@ SPV3 Campaign Co-op & Firefight Co-op runtime support:
 */
 
 #include "cseries.h"
+#include "cseries/errors.h"
 #include "camera/director.h"
 #include "cutscene/cinematics.h"
 #include "devices/devices.h"
@@ -29,6 +30,7 @@ SPV3 Campaign Co-op & Firefight Co-op runtime support:
 #include "memory/data.h"
 #include "networking/network_game_globals.h"
 #include "networking/network_game_manager.h"
+#include "networking/network_server_manager.h"
 #include "objects/objects.h"
 #include "physics/physics.h"
 #include "rasterizer/rasterizer.h"
@@ -85,6 +87,7 @@ enum
 
 	SPV3_MAX_SPRINT_STAMINA_TICKS = 150, /* 5 seconds */
 	SPV3_WIPE_GRACE_TICKS = 90,          /* 3 seconds */
+	SPV3_WIPE_END_TICKS = 150,           /* 5 seconds of NO LIVES LEFT before the lobby */
 	SPV3_SYNC_INTERVAL_TICKS = 5,
 	SPV3_ASSIST_WINDOW_TICKS = 240,      /* 8 seconds */
 	SPV3_DAMAGE_TRACKER_SLOTS = 64,
@@ -239,8 +242,13 @@ static struct
 	long firefight_lives;
 	long firefight_max_lives;
 	long wipe_grace_ticks;
+	long wipe_end_tick;
 	boolean player_was_alive[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	boolean player_died_once[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
+	/* (Firefight's Team Lives: a death takes a life from the pool when one
+	is left, and that player is owed the respawn it paid for, even if the
+	pool reaches 0 before the respawn comes; a death with none left is out) */
+	boolean player_owed_respawn[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	short sprint_stamina[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	byte ability_mask[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	byte ability_active[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
@@ -265,6 +273,7 @@ static struct
 	short last_sent_sky;
 	short last_sent_bsp;
 	short last_sent_lives;
+	boolean last_sent_wipe;
 	boolean last_light_button;
 	byte last_local_ability_mask;
 	byte last_sent_armor_perm;
@@ -634,6 +643,7 @@ void spv3_coop_initialize_for_new_map(void)
 	spv3_coop.firefight_max_lives = spv3_coop.is_firefight ? spv3_coop_firefight_lives() : 0;
 	spv3_coop.firefight_lives = spv3_coop.firefight_max_lives;
 	spv3_coop.wipe_grace_ticks = SPV3_WIPE_GRACE_TICKS;
+	spv3_coop.wipe_end_tick = NONE;
 	spv3_coop.last_sync_tick = NONE;
 	spv3_coop.last_sent_lm = NONE;
 	spv3_coop.last_sent_sky = NONE;
@@ -1145,6 +1155,7 @@ void spv3_coop_post_hs_tick(void)
 	boolean host_coop;
 	long living = 0;
 	long total = 0;
+	long owed_dead = 0;
 	long first_living_unit = NONE;
 	long player0_unit = NONE;
 
@@ -1217,12 +1228,18 @@ void spv3_coop_post_hs_tick(void)
 			spv3_coop.player_died_once[slot] = TRUE;
 			if (spv3_coop.is_firefight && host_coop)
 			{
+				spv3_coop.player_owed_respawn[slot] = FALSE;
 				if (spv3_coop.firefight_max_lives > 0 && spv3_coop.firefight_lives > 0)
+				{
 					spv3_coop.firefight_lives--;
+					spv3_coop.player_owed_respawn[slot] = TRUE;
+				}
 				spv3_coop.player_equipped_unit[slot] = NONE;
 			}
 		}
 		spv3_coop.player_was_alive[slot] = alive;
+		if (alive)
+			spv3_coop.player_owed_respawn[slot] = FALSE;
 
 		if (!alive)
 		{
@@ -1232,11 +1249,15 @@ void spv3_coop_post_hs_tick(void)
 				spv3_coop.picked_ability[slot] = 0;
 			spv3_coop.flashlight_on[slot] = 0;
 			spv3_coop.sprint_stamina[slot] = SPV3_MAX_SPRINT_STAMINA_TICKS;
-			if (spv3_coop.is_firefight && host_coop &&
-				spv3_coop.firefight_max_lives > 0 && spv3_coop.firefight_lives <= 0 &&
-				player->respawn_timer < 30)
+			if (spv3_coop.is_firefight && host_coop && spv3_coop.firefight_max_lives > 0)
 			{
-				player->respawn_timer = 30;
+				if (!spv3_coop_player_may_respawn(iterator.datum_index))
+				{
+					if (player->respawn_timer < 30)
+						player->respawn_timer = 30;
+				}
+				else
+					owed_dead++;
 			}
 			continue;
 		}
@@ -1398,13 +1419,30 @@ void spv3_coop_post_hs_tick(void)
 	if (spv3_coop.is_firefight && host_coop && (player0_unit != NONE || first_living_unit != NONE))
 		hs_runtime_port_scenario_global_set("the_player", player0_unit != NONE ? player0_unit : first_living_unit);
 
+	/* (everyone dead, and no one owed a respawn: the Firefight is lost.
+	main_lost_map's co-op wipe only respawns at the checkpoint, which the
+	Team Lives forbid, so the game stood still; the round ends instead, as a
+	won co-op level's does, back to the lobby with the same map, once NO
+	LIVES LEFT has been seen) */
 	if (spv3_coop.is_firefight && host_coop && !spv3_coop.wipe_triggered &&
-		spv3_coop.wipe_grace_ticks == 0 && total > 0 && living == 0 &&
+		spv3_coop.wipe_grace_ticks == 0 && total > 0 && living == 0 && owed_dead == 0 &&
 		spv3_coop.firefight_max_lives > 0 && spv3_coop.firefight_lives <= 0)
 	{
 		spv3_coop.wipe_triggered = TRUE;
-		main_lost_map();
+		spv3_coop.wipe_end_tick = game_time_get() + SPV3_WIPE_END_TICKS;
+		error(_error_silent, "spv3 firefight: every player dead with no lives left: the game ends");
 	}
+	if (spv3_coop.wipe_triggered && host_coop && spv3_coop.wipe_end_tick != NONE &&
+		game_time_get() >= spv3_coop.wipe_end_tick)
+	{
+		spv3_coop.wipe_end_tick = NONE;
+		network_game_server_port_cooperative_won(NULL);
+	}
+}
+
+boolean spv3_coop_firefight_lost(void)
+{
+	return spv3_coop.active && spv3_coop.is_firefight && spv3_coop.wipe_triggered;
 }
 
 boolean spv3_coop_get_local_postprocess(
@@ -1466,14 +1504,23 @@ boolean spv3_coop_get_local_postprocess(
 
 boolean spv3_coop_player_may_respawn(long player_index)
 {
-	(void)player_index;
+	long slot = player_index != NONE ? DATUM_INDEX_TO_ABSOLUTE_INDEX(player_index) : NONE;
+
 	if (!spv3_coop.active || !spv3_coop.is_firefight)
 		return TRUE;
 	if (game_connection() != _game_connection_network_server || !network_coop_active())
 		return TRUE;
 	if (spv3_coop.firefight_max_lives <= 0)
 		return TRUE;
-	return spv3_coop.firefight_lives > 0;
+	if (spv3_coop.wipe_triggered)
+		return FALSE;
+	if (!VALID_INDEX(slot, HALO_PORT_MAXIMUM_NETWORK_PLAYERS))
+		return spv3_coop.firefight_lives > 0;
+	/* (a player not dead yet, a late joiner, spawns; a dead one only with
+	the life its death took) */
+	if (!spv3_coop.player_died_once[slot])
+		return TRUE;
+	return spv3_coop.player_owed_respawn[slot];
 }
 
 boolean spv3_coop_suppress_dead_camera(void)
@@ -1562,7 +1609,8 @@ void spv3_coop_hud_draw(short local_player_index)
 	}
 	else
 	{
-		usnprintf(text, NUMBEROF(text) - 1, L"FIREFIGHT: NO LIVES LEFT");
+		usnprintf(text, NUMBEROF(text) - 1, spv3_coop.wipe_triggered ?
+			L"FIREFIGHT OVER: NO LIVES LEFT" : L"FIREFIGHT: NO LIVES LEFT");
 		color.red = 1.0f; color.green = 0.35f; color.blue = 0.35f;
 	}
 	text[NUMBEROF(text) - 1] = 0;
@@ -1606,6 +1654,7 @@ void spv3_coop_host_tick(void)
 		spv3_coop.last_sent_lm != lm_idx ||
 		spv3_coop.last_sent_sky != sky_idx ||
 		spv3_coop.last_sent_lives != (short)spv3_coop.firefight_lives ||
+		spv3_coop.last_sent_wipe != spv3_coop.wipe_triggered ||
 		spv3_coop.last_sent_loadout_seq != spv3_coop.loadout_ui_seq ||
 		spv3_coop.last_sent_host_loadout != spv3_coop.host_loadout ||
 		now - spv3_coop.last_sync_tick >= SPV3_SYNC_INTERVAL_TICKS);
@@ -1618,6 +1667,7 @@ void spv3_coop_host_tick(void)
 	spv3_coop.last_sent_lm = lm_idx;
 	spv3_coop.last_sent_sky = sky_idx;
 	spv3_coop.last_sent_lives = (short)spv3_coop.firefight_lives;
+	spv3_coop.last_sent_wipe = spv3_coop.wipe_triggered;
 	spv3_coop.last_sent_loadout_seq = spv3_coop.loadout_ui_seq;
 	spv3_coop.last_sent_host_loadout = spv3_coop.host_loadout;
 

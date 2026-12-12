@@ -16804,7 +16804,10 @@ static boolean map_list_initialize(struct widget_instance *list)
 	have changed, on the scan's thread, the list saying LOADING till it is
 	done: custom_edition_maps.c, map_list_update) */
 	custom_edition_maps_scan_start();
-	if (custom_edition_maps_scan_poll())
+	/* (SPV3's list is its own scan's, spv3_maps_scan, and opens at once:
+	map_list_update's SPV3 rows never wait out the Custom Edition scan, so a
+	list left waiting for it took no map until it was opened again) */
+	if (spv3_mode_active() || custom_edition_maps_scan_poll())
 		map_list_open(list);
 	else
 	{

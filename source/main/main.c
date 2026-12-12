@@ -391,6 +391,7 @@ symbols in this file:
 #include "network_third_person.h" /* port: port/linux/game/network_third_person.c */
 #include "network_privacy.h" /* port: port/linux/game/network_privacy.c */
 #include "map_share.h" /* port: port/linux/game/map_share.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.c */
 #include "opence_features.h" /* port: OPENCE_ENABLE_FORGE */
 #if OPENCE_ENABLE_FORGE
 extern int forge_level_is_session(void); /* port/forge/src/forge_hooks.c */
@@ -2515,6 +2516,10 @@ static void main_lost_map_private(
 	{
 		main_globals.lost_map = FALSE;
 		main_globals.loss_timer = 0;
+		/* port: an SPV3 Firefight lost, everyone dead with no Team Lives
+		left, ends its round instead (spv3_coop.c): no revert or respawn */
+		if (spv3_coop_firefight_lost())
+			return;
 		/* port: the co-op host chooses whether a team wipe rewinds or only
 		respawns. Scripted failures still revert, or their cutscene would
 		never end. A missing save falls back to checkpoint positions. */

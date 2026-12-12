@@ -23,6 +23,7 @@ void spv3_coop_post_hs_tick(void);
 void spv3_coop_hud_draw(short local_player_index);
 
 boolean spv3_coop_player_may_respawn(long player_index);
+boolean spv3_coop_firefight_lost(void);
 boolean spv3_coop_suppress_dead_camera(void);
 boolean spv3_coop_fast_spawn(void);
 void spv3_coop_host_note_loadout_ui_opened(char const *widget_name);
