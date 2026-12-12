@@ -161,6 +161,9 @@ static struct
 	struct
 	{
 		int active, scan_wanted, scanned;
+		/* which of the install: 0 both, 1 the Xbox maps alone, 2 SPV3's alone
+		(Content Setup's MANAGE XBOX MAPS and MANAGE SPV3 MAPS) */
+		int part;
 		unsigned files_total, files_done, files_failed, files_already;
 		uint64_t bytes_before, bytes_after;
 		char current[64];
@@ -1088,9 +1091,9 @@ static void *packer_main(void *unused)
 			packer.install.scan_wanted = 0;
 			memcpy(folders, packer.folders, sizeof(folders));
 			pthread_mutex_unlock(&packer.lock);
-			if (folders[_folder_maps][0])
+			if (folders[_folder_maps][0] && packer.install.part != 2)
 				scan_folder(folders[_folder_maps], 0, 1);
-			if (folders[_folder_spv3][0])
+			if (folders[_folder_spv3][0] && packer.install.part != 1)
 				scan_folder(folders[_folder_spv3], 1, 1);
 			pthread_mutex_lock(&packer.lock);
 			packer.install.scanned = 1;
@@ -1217,14 +1220,20 @@ int host_packed_maps_install(unsigned int request, unsigned int spv3_folder)
 {
 	const char *folder = spv3_folder ? (const char *)(uintptr_t)spv3_folder : "";
 
-	if (request > 2)
+	/* (1 the whole install, 3 its Xbox maps alone, 4 SPV3's alone) */
+	int part = request == 3 ? 1 : request == 4 ? 2 : 0;
+
+	if (request > 4)
 		return 0;
+	if (request >= 3)
+		request = 1;
 	pthread_mutex_lock(&packer.lock);
 	if (request != 2)
 		copy_folder(packer.folders[_folder_spv3], folder);
 	if (request == 1 && !packer.install.active)
 	{
 		memset(&packer.install, 0, sizeof(packer.install));
+		packer.install.part = part;
 		packer.install.active = 1;
 		packer.install.scan_wanted = 1;
 		start();

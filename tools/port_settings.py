@@ -877,7 +877,7 @@ _GAMEPLAY_HEADER = ("header_gameplay", f"{PE}/gameplay/header_gameplay")
 SCREENS["gameplay"] = {
     "screen": "gameplay_settings_screen",
     "header": _GAMEPLAY_HEADER,
-    # (27, as Graphics': ten rows, the Android's folder last, above the help)
+    # (27, as Graphics')
     "spacing": 27,
     "rows": [
         ("TERMINAL OUTPUT:", "game.terminal_output",
@@ -888,22 +888,10 @@ SCREENS["gameplay"] = {
          [("DEFAULT", "default"), ("ALL UNLOCKED", "all_unlocked")],
          "Default: finish a level to unlock the next.\nAll unlocked: every campaign level can be played.",
          None),
-        # (port/android/host/host_packed_maps.c)
-        ("PACK MAPS:", "game.pack_maps",
-         [("OFF", "off"), ("WHEN LOADED", "loaded"), ("ALL MAPS", "all")],
-         "Keep maps packed with zstd: they load faster\nand take about half the room.",
-         None),
+        # (PACK MAPS and Android's CUSTOM MAPS FOLDER are Content Setup's now:
+        # COMPRESS in MANAGE XBOX MAPS and MANAGE SPV3 MAPS, and MANAGE
+        # CUSTOM DIRECTORIES, _launchpad)
     ],
-    # (the phone's: game.custom_maps.path, a folder chosen with Android's
-    # folder picker and shown in the row, written with OK:
-    # menu_functions.c's "port custom maps" functions)
-    "fields": [
-        ("CUSTOM MAPS FOLDER:", "port custom maps pick", "custom_maps_folder",
-         "Where Custom Edition maps are read from and\ndownloaded to. A chooses another folder.", "android"),
-    ],
-    "field_label_width": 290,
-    "inputs": ["port custom maps update"],
-    "handlers": ['<on event="created" run="port custom maps init"/>'],
     "categories": [
         ("RAGDOLLS", "gameplay/ragdolls", "How the bodies of players and the AI fall."),
         ("THIRD PERSON", "gameplay/third_person",
@@ -2685,8 +2673,8 @@ def _launchpad() -> list:
                      [f'<child widget="{lp}/btn_setup" x="83" y="1"/>',
                       f'<child widget="{lp}/btn_quit" x="413" y="1"/>'])
     lines += _widget(f"{lp}/btn_setup", [("width", 144), ("height", 26), ("bitmap", "launchpad/btn_setup")],
-                     ['<on event="a" open="main_menu/setup/screen"/>',
-                      '<on event="start" open="main_menu/setup/screen"/>',
+                     ['<on event="a" open="main_menu/setup/hub_screen"/>',
+                      '<on event="start" open="main_menu/setup/hub_screen"/>',
                       '<on event="left_mouse" run="mouse emit accept event"/>'])
     lines += _widget(f"{lp}/btn_quit", [("width", 144), ("height", 26), ("bitmap", "launchpad/btn_quit")],
                      [f'<on event="a" open="{lp}/quit_screen"/>',
@@ -2789,6 +2777,7 @@ def _launchpad() -> list:
     lines += _hub_screen(spv3, f"{st}/download_screen", "spv3_list",
                          [f'<child widget="{spv3}/header_spv3"/>', f'<child widget="{spv3}/coming_soon"/>'], 1)
     lines += _hub_header(f"{spv3}/header_spv3", "GET SPV3")
+    lines += _content_setup(st)
     lines += _widget(f"{spv3}/coming_soon",
                      [("type", "text"), ("controller", 1), ("left", 32), ("top", 73 + 30 * 1),
                       ("width", 372), ("height", 22), ("text", "SPV3 3.4 (COMING SOON)"),
@@ -2797,15 +2786,49 @@ def _launchpad() -> list:
     return lines
 
 
+# Content Setup (the Launchpad's CONTENT SETUP): a hub as MAPS & MODS' is
+# (_hub_screen; menu_functions.c's hub_* with setup_list): MANAGE XBOX MAPS
+# and MANAGE SPV3 MAPS (hubs of their own: DELETE, COMPRESS where the host
+# reads packed maps, CHANGE FOLDER, and SPV3's IMPORT, the SPV3 installer
+# above), MANAGE CUSTOM EDITION MAPS (MAPS & MODS' CE MAPS), MANAGE MCC MAPS
+# (the Steam Workshop at MCC FILE STATUS) and MANAGE CUSTOM DIRECTORIES (a
+# row a folder, and USE DEFAULT; a folder changed while the old one holds
+# files asks whether to move them there, the hub's rows its answers). B runs
+# "port setup hub back": a question asked is dropped, and the screens stay
+# up while files are moved
+SETUP_HUB_ROWS = 5
+SETUP_PART_ROWS = 4
+SETUP_FOLDER_ROWS = 4
+
+
+def _content_setup(st: str) -> list:
+    lines = []
+    for base, screen, list_name, title, rows, buttons in [
+            (f"{st}/hub", f"{st}/hub_screen", "setup_list", "CONTENT SETUP", SETUP_HUB_ROWS, []),
+            (f"{st}/xbox", f"{st}/xbox_screen", "setup_xbox_list", "XBOX MAPS", SETUP_PART_ROWS, []),
+            (f"{st}/spv3_maps", f"{st}/spv3_maps_screen", "setup_spv3_list", "SPV3 MAPS", SETUP_PART_ROWS, []),
+            (f"{st}/folders", f"{st}/folders_screen", "setup_folders_list", "CUSTOM DIRECTORIES",
+             SETUP_FOLDER_ROWS, [("button_default", "USE DEFAULT", "port setup folder default", 370)])]:
+        lines += _hub_screen(base, screen, list_name, [f'<child widget="{base}/header"/>'], rows,
+                             back_run="port setup hub back", buttons=buttons)
+        lines += _hub_header(f"{base}/header", title)
+    return lines
+
+
 def _quit_select() -> list:
-    """Three-way Exit Modal: QUIT, LAUNCHPAD, BACK."""
+    """Three-way Exit Modal: QUIT, LAUNCHPAD, BACK (LAUNCHPAD and BACK on a
+    console)."""
     qs = "main_menu/quit_select"
     lines = []
     lines += _widget(f"{qs}/quit_button_bar", [("type", "column_list"), ("width", 420), ("height", 24),
                                                ("flags", "pass_unhandled_to_focused_child up_down_tabs_items left_right_tabs_items")],
-                     [f'<child widget="{qs}/quit_button_ok" x="0"/>',
-                      f'<child widget="{qs}/quit_button_launchpad" x="146"/>',
-                      '<child widget="common_button_back" x="292"/>'])
+                     [f'<child widget="{qs}/quit_button_ok" x="0" platform="desktop android web"/>',
+                      f'<child widget="{qs}/quit_button_launchpad" x="146" platform="desktop android web"/>',
+                      '<child widget="common_button_back" x="292" platform="desktop android web"/>',
+                      # (a console's: no QUIT, its Home button leaves; the
+                      # main menu's B opens it there too, main_menu.xml)
+                      f'<child widget="{qs}/quit_button_launchpad" x="73" platform="switch ps5"/>',
+                      '<child widget="common_button_back" x="219" platform="switch ps5"/>'])
     lines += _widget(f"{qs}/quit_button_ok", [("type", "text"), ("width", 128), ("height", 24),
                                               ("bitmap", "bitmaps/text_button_background"),
                                               ("text", "QUIT"), ("font", "ui\\small_ui"),
@@ -7139,19 +7162,24 @@ MODS_FOLDER_BUTTON_PLACE = (470, 32 - 414)
 MODS_FOLDER_BUTTON_WIDTH = 150
 
 
-def _mods_folder_bar(base: str, back_run, folder_run: str) -> list:
-    """a screen's button bar: BACK (back_run, else back=), and the
-    desktop's OPEN FOLDER (folder_run) at the screen's top right"""
+def _mods_folder_bar(base: str, back_run, folder_run: str, buttons: list = ()) -> list:
+    """a screen's button bar: BACK (back_run, else back=), the desktop's
+    OPEN FOLDER (folder_run) at the screen's top right, and buttons of its
+    own left of BACK ((name, text, run, x) each)"""
     x, y = MODS_FOLDER_BUTTON_PLACE
     lines = _widget(f"{base}/button_bar",
                     [("type", "column_list"), ("width", 640), ("height", 28),
                      ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
                     [*([f'<child widget="{base}/button_folder" x="{x}" y="{y}" platform="desktop"/>']
                        if folder_run else []),
+                     *[f'<child widget="{base}/{name}" x="{left}" y="1"/>' for name, _, _, left in buttons],
                      f'<child widget="{base}/button_back" x="510" y="1"/>'])
     back = ([f'<on event="a" run="{back_run}"/>', f'<on event="start" run="{back_run}"/>'] if back_run else
             ['<on event="a" back="true"/>', '<on event="start" back="true"/>'])
     lines += _text_button(f"{base}/button_back", "BACK", back)
+    for name, text, run, _ in buttons:
+        lines += _text_button(f"{base}/{name}", text, [f'<on event="a" run="{run}"/>',
+                                                       f'<on event="start" run="{run}"/>'])
     if folder_run:
         lines += _text_button(f"{base}/button_folder", "OPEN FOLDER",
                               [f'<on event="a" run="{folder_run}"/>', f'<on event="start" run="{folder_run}"/>'],
@@ -7166,10 +7194,13 @@ def _hub_header(name: str, text: str) -> list:
                           ("text_x", 13), ("text_y", 16)], [])
 
 
-def _hub_screen(base: str, screen: str, list_name: str, header: list, rows: int, folder_run: str = None) -> list:
+def _hub_screen(base: str, screen: str, list_name: str, header: list, rows: int, folder_run: str = None,
+                back_run: str = None, buttons: list = ()) -> list:
     """a hub's screen (screen, its widget's whole name): its rows (op_map_<n>,
-    as the Map Manager's), their details, and BACK"""
-    back = ['<on event="b" back="true"/>', '<on event="back" back="true"/>']
+    as the Map Manager's), their details, and BACK (back_run, else back=)
+    with the buttons of _mods_folder_bar"""
+    back = ([f'<on event="b" run="{back_run}"/>', f'<on event="back" run="{back_run}"/>'] if back_run else
+            ['<on event="b" back="true"/>', '<on event="back" back="true"/>'])
     lines = _widget(screen, [("width", 640), ("height", 480),
                              ("flags", "pass_unhandled_to_focused_child pause_game"), ("bitmap", "bitmaps/gradient")],
                     [*back, '<child widget="main_menu/new_select/sel_list_desc_bkd"/>',
@@ -7208,7 +7239,7 @@ def _hub_screen(base: str, screen: str, list_name: str, header: list, rows: int,
     lines += _widget(f"{base}/map_details_text",
                      [("type", "text"), ("controller", 1), ("left", 412), ("top", 130), ("width", 200),
                       ("height", 272), ("font", "ui\\small_ui"), ("color", "#FF2896FF")], [])
-    lines += _mods_folder_bar(base, None, folder_run)
+    lines += _mods_folder_bar(base, back_run, folder_run, buttons)
     return lines
 
 
@@ -7246,7 +7277,10 @@ def _mods_hub() -> list:
                       *[f'<child widget="{MAPS}/op_map_{index + 1}" x="20" y="{73 + 30 * index}"/>'
                         for index in range(MAP_MANAGER_ROWS)],
                       f'<child widget="{MODS_CE}/button_bar" y="414"/>'])
-    lines += _mods_folder_bar(MODS_CE, "port maps back", "port ce maps folder")
+    # (CHANGE FOLDER: Content Setup's MANAGE CUSTOM DIRECTORIES at its row,
+    # the folder asked for; hidden where no folder can be chosen)
+    lines += _mods_folder_bar(MODS_CE, "port maps back", "port ce maps folder",
+                              [("button_change_folder", "CHANGE FOLDER", "port setup folder ce", 370)])
     lines += _map_archive()
     return lines
 
@@ -7383,9 +7417,13 @@ def _steam_workshop() -> list:
     lines += _widget(f"{base}/button_bar",
                      [("type", "column_list"), ("width", 640), ("height", 28),
                       ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
-                     [f'<child widget="{base}/button_back" x="510" y="1"/>'])
+                     [f'<child widget="{base}/button_change_folder" x="370" y="1"/>',
+                      f'<child widget="{base}/button_back" x="510" y="1"/>'])
     lines += _text_button(f"{base}/button_back", "BACK", ['<on event="a" run="port steam back"/>',
                                                          '<on event="start" run="port steam back"/>'])
+    # (mcc_maps' folder: as CE MAPS' CHANGE FOLDER)
+    lines += _text_button(f"{base}/button_change_folder", "CHANGE FOLDER",
+                          ['<on event="a" run="port setup folder mcc"/>', '<on event="start" run="port setup folder mcc"/>'])
     return lines
 
 

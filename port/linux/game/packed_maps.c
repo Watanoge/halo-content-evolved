@@ -154,10 +154,16 @@ int packed_maps_install_available(void)
 
 int packed_maps_install_start(char const *spv3_folder)
 {
+	return packed_maps_install_start_part(0, spv3_folder);
+}
+
+int packed_maps_install_start_part(int part, char const *spv3_folder)
+{
 	/* (the folders as the host has them: told with the setting, again) */
 	packed_maps.told = FALSE;
 	packed_maps_update();
-	return host_packed_maps_install(1, (unsigned int)(uintptr_t)(spv3_folder ? spv3_folder : "")) != 0;
+	return host_packed_maps_install(part == 1 ? 3 : part == 2 ? 4 : 1,
+		(unsigned int)(uintptr_t)(spv3_folder ? spv3_folder : "")) != 0;
 }
 
 void packed_maps_install_cancel(void)
@@ -249,6 +255,13 @@ int packed_maps_install_available(void)
 
 int packed_maps_install_start(char const *spv3_folder)
 {
+	(void)spv3_folder;
+	return FALSE;
+}
+
+int packed_maps_install_start_part(int part, char const *spv3_folder)
+{
+	(void)part;
 	(void)spv3_folder;
 	return FALSE;
 }

@@ -39,7 +39,12 @@ holds 4096 images (DK_TEXTURE_LIMIT) for everything drawn */
 #define SPV3_BRIDGE_BYTES (1024ULL * 1024ULL * 1024ULL)
 #define SPV3_BRIDGE_COUNT 8192
 #elif defined(HALO_SWITCH)
-#define SPV3_BRIDGE_BYTES (512ULL * 1024ULL * 1024ULL)
+/* (the Switch's images share 768 MB of image memory, host_dk.c's
+TEXTURE_BLOCK_SIZE by TEXTURE_BLOCK_LIMIT, with the Xbox texture cache's 256 MB:
+at 512 MB of compressed bytes against 384 MB a co-op level's ran out, and an
+image not made was drawn as whatever its slot held; at 224 MB a co-op level's
+textures were let go and read again from the card every frame, under 1 fps) */
+#define SPV3_BRIDGE_BYTES (448ULL * 1024ULL * 1024ULL)
 #define SPV3_BRIDGE_COUNT 1536
 #else
 #define SPV3_BRIDGE_BYTES (384ULL * 1024ULL * 1024ULL)
@@ -121,6 +126,29 @@ static void bridge_touch(struct spv3_bridge_texture *entry)
 	entry->last_frame = bridge_frame;
 }
 
+/* what its image takes on the GPU, as near as can be said here: compressed
+ones as their blocks, the others decoded to four bytes a texel (deko3d's
+and Vulkan's BGRA), mip levels and cube faces included */
+static unsigned long long bridge_image_bytes(struct xgpu_texture_description const *description,
+	unsigned long raw_bytes)
+{
+	unsigned long long total = 0;
+	unsigned long level;
+
+	if (description->compressed)
+		return raw_bytes;
+	for (level = 0; level < description->levels; level++)
+	{
+		unsigned long long width = description->width >> level ? description->width >> level : 1;
+		unsigned long long height = description->height >> level ? description->height >> level : 1;
+		unsigned long long depth = description->depth >> level ? description->depth >> level : 1;
+
+		total += width * height * depth * 4;
+	}
+	total *= description->cube_map ? 6 : 1;
+	return total > raw_bytes ? total : raw_bytes;
+}
+
 static void bridge_release(struct spv3_bridge_texture *entry)
 {
 	struct spv3_bridge_texture **link;
@@ -185,6 +213,20 @@ void spv3_texture_bridge_uploaded(DWORD const *resource)
 	}
 }
 
+void *spv3_texture_bridge_take(DWORD const *resource, unsigned long *bytes)
+{
+	struct spv3_bridge_texture *entry = bridge_resource(resource);
+	void *pixels;
+
+	if (!entry || !entry->pixels)
+		return NULL;
+	pixels = entry->pixels;
+	if (bytes)
+		*bytes = entry->bytes;
+	entry->pixels = NULL;
+	return pixels;
+}
+
 /* the texture cache's pixels for these renderers are the Xbox's layout */
 int xgpu_spv3_texture_supported(void)
 {
@@ -217,6 +259,7 @@ void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD s
 	struct xgpu_texture_description description;
 	struct spv3_bridge_texture *entry;
 	unsigned long bucket;
+	unsigned long long charged;
 	void *existing;
 
 	if (!bitmap || !raw_pixels || !raw_bytes)
@@ -231,15 +274,18 @@ void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD s
 		(unsigned long long)xgpu_texture_face_size(&description) * (description.cube_map ? 6 : 1) > raw_bytes ||
 		raw_bytes > SPV3_BRIDGE_BYTES)
 		return NULL;
+	charged = bridge_image_bytes(&description, raw_bytes);
+	if (charged > SPV3_BRIDGE_BYTES)
+		return NULL;
 
 	/* the stalest let go for it, never one drawn this frame */
 	while (bridge_oldest && bridge_oldest->last_frame != bridge_frame &&
-		(bridge_bytes + raw_bytes > SPV3_BRIDGE_BYTES || bridge_count >= SPV3_BRIDGE_COUNT))
+		(bridge_bytes + charged > SPV3_BRIDGE_BYTES || bridge_count >= SPV3_BRIDGE_COUNT))
 	{
 		bridge_release(bridge_oldest);
 		bridge_evictions++;
 	}
-	if (bridge_bytes + raw_bytes > SPV3_BRIDGE_BYTES || bridge_count >= SPV3_BRIDGE_COUNT)
+	if (bridge_bytes + charged > SPV3_BRIDGE_BYTES || bridge_count >= SPV3_BRIDGE_COUNT)
 		return NULL;
 
 	entry = malloc(sizeof(*entry));
@@ -268,7 +314,7 @@ void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD s
 	}
 	entry->bitmap = bitmap;
 	entry->channel_order = channel_order;
-	entry->charged = raw_bytes;
+	entry->charged = charged;
 	/* Outside the guest's physical arena and never read: the renderer finds
 	the header itself here (spv3_texture_bridge_source) */
 	entry->header[0] = D3DCOMMON_TYPE_TEXTURE | 1;

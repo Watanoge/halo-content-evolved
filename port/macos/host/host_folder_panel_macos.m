@@ -10,8 +10,9 @@ SDL's folder dialog cannot. Run on the main thread, before the game starts.
 
 #include <stdio.h>
 
-/* the folder chosen from start (or none), its path in path; 1 if one was */
-int host_macos_choose_folder(const char *start, char *path, size_t size)
+/* the folder chosen from start (or none), its path in path; 1 if one was;
+title and message the panel's (NULL: the game folder's) */
+static int choose_folder(const char *start, NSString *title, NSString *message, char *path, size_t size)
 {
 	@autoreleasepool
 	{
@@ -24,9 +25,8 @@ int host_macos_choose_folder(const char *start, char *path, size_t size)
 		panel.canChooseFiles = NO;
 		panel.canCreateDirectories = YES;
 		panel.allowsMultipleSelection = NO;
-		panel.title = @"Game Folder";
-		panel.message = @"Choose or make the folder for Halo's maps (any drive). "
-			"maps, custom_maps and mcc_maps are made in it.";
+		panel.title = title;
+		panel.message = message;
 		panel.prompt = @"Use This Folder";
 		if (start && start[0])
 			panel.directoryURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:start] isDirectory:YES];
@@ -35,4 +35,17 @@ int host_macos_choose_folder(const char *start, char *path, size_t size)
 		snprintf(path, size, "%s", panel.URL.fileSystemRepresentation);
 		return 1;
 	}
+}
+
+int host_macos_choose_folder(const char *start, char *path, size_t size)
+{
+	return choose_folder(start, @"Game Folder", @"Choose or make the folder for Halo's maps (any drive). "
+		"maps, custom_maps and mcc_maps are made in it.", path, size);
+}
+
+/* a folder chosen in the game (the guest's SDL_ShowOpenFolderDialog: the
+Launchpad's SPV3 FOLDER, Content Setup's folders) */
+int host_macos_choose_any_folder(const char *start, char *path, size_t size)
+{
+	return choose_folder(start, @"Choose a Folder", @"Choose or make a folder.", path, size);
 }

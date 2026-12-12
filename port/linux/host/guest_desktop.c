@@ -66,6 +66,7 @@ int host_sdl_render_debug_text(unsigned int renderer, float x, float y, const ch
 int host_sdl_render_present(unsigned int renderer);
 int host_sdl_open_file_dialog(int filter_count, const char *filter_names, const char *filter_patterns,
 	char *path, unsigned int size);
+int host_sdl_open_folder_dialog(const char *start, char *path, unsigned int size);
 int host_update_download(const char *url, const char *path, unsigned int progress, unsigned int context,
 	char *error, int error_size);
 int host_update_executable_path(char *path, int size);
@@ -995,17 +996,20 @@ void SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void *userdata, SDL
 		callback(userdata, files + 1, -1);
 }
 
-/* (a folder: the host has no folder dialog for the guest yet, so the choice is
-none: the Launchpad's SPV3 FOLDER, sdl_platform.c's platform_pick_folder) */
+/* (a folder: the host's dialog, answered before it returns: the Launchpad's
+SPV3 FOLDER and Content Setup's folders, sdl_platform.c's platform_pick_folder) */
 void SDL_ShowOpenFolderDialog(SDL_DialogFileCallback callback, void *userdata, SDL_Window *window,
 	const char *default_location, bool allow_many)
 {
-	static const char *const none[1] = { NULL };
+	static char path[1024];
+	static const char *files[2] = { path, NULL };
 
 	(void)window;
-	(void)default_location;
 	(void)allow_many;
-	callback(userdata, none, -1);
+	if (host_sdl_open_folder_dialog(default_location ? default_location : "", path, sizeof(path)))
+		callback(userdata, files, -1);
+	else
+		callback(userdata, files + 1, -1);
 }
 
 /* ---------- the self-updater (update.h): the host's posix_update.c */

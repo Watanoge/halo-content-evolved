@@ -540,6 +540,7 @@ static char const *const port_function_names[] =
 	"port setup pick spv3 folder", "port setup start", "port setup delete spv3",
 	"port setup delete xbox", "port setup back",
 	"port setup compress",
+	"port setup hub back", "port setup folder default", "port setup folder ce", "port setup folder mcc",
 	"port spv3 coop mp",
 	"port lan direct init", "port lan direct submit", "port lan direct dispose",
 };

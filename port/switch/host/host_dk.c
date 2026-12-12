@@ -2090,7 +2090,12 @@ GPU has finished the submission they were let go in (releases_collect). */
 the ranges in them that are free, since images come and go (a render target's
 image, which stays, comes out of image_memory) */
 #define TEXTURE_BLOCK_SIZE (32 * 1024 * 1024)
-#define TEXTURE_BLOCK_LIMIT 12
+/* 768 MB at most, made a block at a time as images want them (a map that needs
+little takes little): the Xbox texture cache's own 256 MB, SPV3's textures from
+outside it (spv3_render_disabled.c's SPV3_BRIDGE_BYTES, 448 MB here) and some
+room for what is let go but not yet released; 384 MB was too little for SPV3's
+co-op levels, whose images then failed (black pause menu, garbage textures) */
+#define TEXTURE_BLOCK_LIMIT 24
 #define FREE_RANGES 256
 #define RELEASE_LIMIT 1024
 #define IMAGE_SLOTS 8192
@@ -2321,6 +2326,10 @@ static int texture_memory_take(uint32_t size, uint32_t alignment, uint32_t *bloc
 			block->free[0].size = TEXTURE_BLOCK_SIZE;
 			block->free_count = 1;
 			tex.block_count++;
+			if (tex.block_count > 12)
+				host_logf(HOST_LOG_INFO, "deko3d: image memory grown to %u MB (of %u MB at most)",
+					(unsigned)(tex.block_count * (TEXTURE_BLOCK_SIZE >> 20)),
+					(unsigned)(TEXTURE_BLOCK_LIMIT * (TEXTURE_BLOCK_SIZE >> 20)));
 		}
 		block = &tex.blocks[block_index];
 		for (index = 0; index < block->free_count; index++)
@@ -3003,7 +3012,9 @@ static void texture_rows_receive(const struct dk_command_texture_rows *command)
 	event->a[4] = command->source;
 	event->a[5] = command->source_bytes;
 	texture = &tex.table[command->id];
-	if (!texture->present || texture->kind != DK_TEXTURE_2D || command->level >= texture->levels)
+	if (!texture->present)
+		return; /* (its image could not be made: said once, as "no image memory", not for each of its rows) */
+	if (texture->kind != DK_TEXTURE_2D || command->level >= texture->levels)
 	{
 		texture_problem("rows for image %u, which is not a 2D one with level %u", (unsigned)command->id,
 			(unsigned)command->level);

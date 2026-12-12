@@ -32,6 +32,9 @@ the screen asks for what it shows each frame.
 
 /* the screen opened and closed (a sign-in kept is resumed at the opening) */
 void steam_downloads_open(void);
+/* opened at MCC FILE STATUS alone, which needs no sign-in (Content Setup's
+MANAGE MCC MAPS): B leaves the screen from it */
+void steam_downloads_open_files(void);
 void steam_downloads_close(void);
 /* each frame the screen is up: nonzero once when files were put in
 mcc_maps (the caller rescans the MCC catalog: mcc_maps_rescan) */

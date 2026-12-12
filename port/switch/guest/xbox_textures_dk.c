@@ -1606,8 +1606,19 @@ static struct texture_entry *mcc_texture_entry(const DWORD *resource, const D3DC
 		{
 			upload(entry->id, entry->kind, &entry->description, (const unsigned char *)pixels, palette,
 				spv3 ? channel_order_swizzle(channel_order) : 0);
+			/* (a compressed one's texels are named by address and read on
+			the render thread: freed once the GPU is done with the
+			submission, not here - freed at once, every DXT texture of 4 MB
+			or less drew whatever took its memory: HUD sheets as plain
+			boxes, foliage as black squares) */
 			if (spv3)
-				spv3_texture_bridge_uploaded(resource);
+			{
+				unsigned long taken_bytes = 0;
+				void *taken = spv3_texture_bridge_take(resource, &taken_bytes);
+
+				if (taken)
+					dk_stream_free_after_handover(taken, taken_bytes);
+			}
 		}
 		else
 			/* (made when it is drawn without its replacement: the setting turned off) */

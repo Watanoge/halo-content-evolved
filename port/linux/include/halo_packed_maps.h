@@ -33,6 +33,9 @@ struct packed_maps_install_progress
 int packed_maps_install_available(void);
 /* starts it (spv3_folder: SPV3's maps folder, or NULL): FALSE if it cannot */
 int packed_maps_install_start(char const *spv3_folder);
+/* one part of it (Content Setup's MANAGE XBOX MAPS and MANAGE SPV3 MAPS): 0
+the whole install, 1 the Xbox maps alone, 2 SPV3's folder alone */
+int packed_maps_install_start_part(int part, char const *spv3_folder);
 void packed_maps_install_cancel(void);
 /* FALSE where it is not available */
 int packed_maps_install_poll(struct packed_maps_install_progress *progress);

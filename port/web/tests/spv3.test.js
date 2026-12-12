@@ -125,3 +125,56 @@ test('an empty file: its package gives no length, and the manifest\'s 0 is kept 
   const files = await spv3.readManifest(await spv3.entrySource(zip, spv3.findEntry(entries, 'manifest.bin')));
   assert.deepStrictEqual(files, [{ bin: 'ddd', dest: 'lua/CMT/vehicles.lua', size: 0 }]);
 });
+
+// a ZipWriter's write() into memory, and the zip it made
+function memoryZip() {
+  let buffer = Buffer.alloc(0);
+  return {
+    write: async (bytes, position) => {
+      const end = position + bytes.length;
+      if (end > buffer.length) buffer = Buffer.concat([buffer, Buffer.alloc(end - buffer.length)]);
+      buffer.set(bytes, position);
+    },
+    bytes: () => buffer,
+  };
+}
+
+test('spv3_maps.zip for a console: the release zip\'s files, stored under spv3_maps/', async () => {
+  const ui = Buffer.from('ui map bytes '.repeat(100));
+  const loc = Buffer.from('loc');
+  const xml = packageXml('aaa', 'maps', 'ui.yelo', ui.length) + packageXml('bbb', 'maps', 'loc.map', loc.length) +
+    packageXml('ddd', 'lua/CMT', 'vehicles.lua', 0);
+  const empty = Buffer.concat([localHeader('vehicles.lua', 0, 0, 0, 0), Buffer.from('PK\x01\x02 trailing directory bytes')]);
+  const release = zipOf({
+    'data/manifest.bin': zlib.deflateRawSync(Buffer.from(xml)),
+    'data/aaa': packageOf('ui.yelo', ui, true),
+    'data/bbb': packageOf('loc.map', loc, false),
+    'data/ddd': empty,
+  });
+  const out = memoryZip();
+  const result = await spv3.fromZip(release, {
+    sink: async (jobs) => {
+      const zip = new spv3.ZipWriter(out.write);
+      for (const job of jobs) {
+        const opened = await job.open();
+        await zip.add(`spv3_maps/${job.dest}`, opened.stream, { size: job.size, crc: job.size === 0 ? null : opened.crc });
+      }
+      await zip.addBytes('spv3_maps/spv3_installed.txt', Buffer.from('SPV3 extracted=3\n'));
+      return zip.finish();
+    },
+  });
+  assert.strictEqual(result, out.bytes().length);
+  const made = new Blob([out.bytes()]);
+  const entries = await spv3.zipEntries(made);
+  const names = entries.map((entry) => entry.name);
+  for (const name of ['spv3_maps/ui.yelo', 'spv3_maps/loc.map', 'spv3_maps/lua/CMT/vehicles.lua', 'spv3_maps/spv3_installed.txt']) {
+    assert.ok(names.some((entry) => entry.toLowerCase() === name.toLowerCase()), name);
+  }
+  for (const [name, data] of [['ui.yelo', ui], ['loc.map', loc]]) {
+    const entry = entries.find((item) => item.name.endsWith(name));
+    assert.strictEqual(entry.method, 0);
+    assert.strictEqual(entry.compressedSize, data.length);
+    const source = await spv3.entrySource(made, entry);
+    assert.deepStrictEqual(Buffer.from(await made.slice(source.offset, source.offset + source.size).arrayBuffer()), data);
+  }
+});

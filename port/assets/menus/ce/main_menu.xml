@@ -17,6 +17,10 @@
 		<on event="created" run="main menu intialize" label="ring_loop"/>
 		<on event="back" open="main_menu/quit_select/quit_screen" platform="desktop android web"/>
 		<on event="b" open="main_menu/quit_select/quit_screen" platform="desktop android web"/>
+		<!-- (a console has no QUIT, its Home button leaves: B opens the box with
+		LAUNCHPAD and BACK only, as the Original Xbox menus' B does) -->
+		<on event="back" open="main_menu/quit_select/quit_screen" platform="switch ps5"/>
+		<on event="b" open="main_menu/quit_select/quit_screen" platform="switch ps5"/>
 		<child widget="main_menu/halo_logo" y="-44"/>
 		<child widget="main_menu/main_menu_select_list"/>
 		<child widget="main_menu/social/social_home"/>

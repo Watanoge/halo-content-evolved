@@ -66,8 +66,8 @@
 		<child widget="main_menu/launchpad/btn_quit" x="413" y="1"/>
 	</widget>
 	<widget name="main_menu/launchpad/btn_setup" width="144" height="26" bitmap="launchpad/btn_setup">
-		<on event="a" open="main_menu/setup/screen"/>
-		<on event="start" open="main_menu/setup/screen"/>
+		<on event="a" open="main_menu/setup/hub_screen"/>
+		<on event="start" open="main_menu/setup/hub_screen"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
 	<widget name="main_menu/launchpad/btn_quit" width="144" height="26" bitmap="launchpad/btn_quit">
@@ -207,6 +207,288 @@
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
 	<widget name="main_menu/setup/spv3/header_spv3" type="text" controller="1" left="35" top="11" width="363" height="59" text="GET SPV3" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
+	<widget name="main_menu/setup/hub_screen" width="640" height="480" flags="pass_unhandled_to_focused_child pause_game" bitmap="bitmaps/gradient">
+		<on event="b" run="port setup hub back"/>
+		<on event="back" run="port setup hub back"/>
+		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
+		<child widget="main_menu/setup/hub/setup_list"/>
+		<child widget="main_menu/setup/hub/header"/>
+	</widget>
+	<widget name="main_menu/setup/hub/setup_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/setup/hub/details">
+		<data input="port hub update"/>
+		<on event="created" run="port hub init"/>
+		<on event="deleted" run="port hub close"/>
+		<child widget="main_menu/setup/hub/op_map_1" x="20" y="73"/>
+		<child widget="main_menu/setup/hub/op_map_2" x="20" y="103"/>
+		<child widget="main_menu/setup/hub/op_map_3" x="20" y="133"/>
+		<child widget="main_menu/setup/hub/op_map_4" x="20" y="163"/>
+		<child widget="main_menu/setup/hub/op_map_5" x="20" y="193"/>
+		<child widget="main_menu/setup/hub/button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/setup/hub/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/hub/map_name" x="12"/>
+		<child widget="main_menu/setup/hub/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/hub/op_map_2" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/hub/map_name" x="12"/>
+		<child widget="main_menu/setup/hub/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/hub/op_map_3" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/hub/map_name" x="12"/>
+		<child widget="main_menu/setup/hub/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/hub/op_map_4" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/hub/map_name" x="12"/>
+		<child widget="main_menu/setup/hub/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/hub/op_map_5" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/hub/map_name" x="12"/>
+		<child widget="main_menu/setup/hub/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/hub/map_name" type="text" controller="1" width="372" height="22" font="ui\large_ui" color="#FF2896FF" text_y="4">
+	</widget>
+	<widget name="main_menu/setup/hub/map_state" type="text" controller="1" width="100" height="22" font="ui\small_ui" color="#FF2896FF" align="right" text_y="6" text_flags="no_focus_test">
+	</widget>
+	<widget name="main_menu/setup/hub/details" width="640" height="480">
+		<child widget="main_menu/setup/hub/map_details_name"/>
+		<child widget="main_menu/setup/hub/map_details_text"/>
+	</widget>
+	<widget name="main_menu/setup/hub/map_details_name" type="text" controller="1" left="412" top="84" width="200" height="44" font="ui\large_ui" color="#FFFFFFFF">
+	</widget>
+	<widget name="main_menu/setup/hub/map_details_text" type="text" controller="1" left="412" top="130" width="200" height="272" font="ui\small_ui" color="#FF2896FF">
+	</widget>
+	<widget name="main_menu/setup/hub/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/hub/button_back" x="510" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/hub/button_back" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="BACK" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup hub back"/>
+		<on event="start" run="port setup hub back"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/hub/header" type="text" controller="1" left="35" top="11" width="363" height="59" text="CONTENT SETUP" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
+	<widget name="main_menu/setup/xbox_screen" width="640" height="480" flags="pass_unhandled_to_focused_child pause_game" bitmap="bitmaps/gradient">
+		<on event="b" run="port setup hub back"/>
+		<on event="back" run="port setup hub back"/>
+		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
+		<child widget="main_menu/setup/xbox/setup_xbox_list"/>
+		<child widget="main_menu/setup/xbox/header"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/setup_xbox_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/setup/xbox/details">
+		<data input="port hub update"/>
+		<on event="created" run="port hub init"/>
+		<on event="deleted" run="port hub close"/>
+		<child widget="main_menu/setup/xbox/op_map_1" x="20" y="73"/>
+		<child widget="main_menu/setup/xbox/op_map_2" x="20" y="103"/>
+		<child widget="main_menu/setup/xbox/op_map_3" x="20" y="133"/>
+		<child widget="main_menu/setup/xbox/op_map_4" x="20" y="163"/>
+		<child widget="main_menu/setup/xbox/button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/xbox/map_name" x="12"/>
+		<child widget="main_menu/setup/xbox/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/op_map_2" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/xbox/map_name" x="12"/>
+		<child widget="main_menu/setup/xbox/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/op_map_3" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/xbox/map_name" x="12"/>
+		<child widget="main_menu/setup/xbox/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/op_map_4" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/xbox/map_name" x="12"/>
+		<child widget="main_menu/setup/xbox/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/map_name" type="text" controller="1" width="372" height="22" font="ui\large_ui" color="#FF2896FF" text_y="4">
+	</widget>
+	<widget name="main_menu/setup/xbox/map_state" type="text" controller="1" width="100" height="22" font="ui\small_ui" color="#FF2896FF" align="right" text_y="6" text_flags="no_focus_test">
+	</widget>
+	<widget name="main_menu/setup/xbox/details" width="640" height="480">
+		<child widget="main_menu/setup/xbox/map_details_name"/>
+		<child widget="main_menu/setup/xbox/map_details_text"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/map_details_name" type="text" controller="1" left="412" top="84" width="200" height="44" font="ui\large_ui" color="#FFFFFFFF">
+	</widget>
+	<widget name="main_menu/setup/xbox/map_details_text" type="text" controller="1" left="412" top="130" width="200" height="272" font="ui\small_ui" color="#FF2896FF">
+	</widget>
+	<widget name="main_menu/setup/xbox/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/xbox/button_back" x="510" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/button_back" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="BACK" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup hub back"/>
+		<on event="start" run="port setup hub back"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/xbox/header" type="text" controller="1" left="35" top="11" width="363" height="59" text="XBOX MAPS" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
+	<widget name="main_menu/setup/spv3_maps_screen" width="640" height="480" flags="pass_unhandled_to_focused_child pause_game" bitmap="bitmaps/gradient">
+		<on event="b" run="port setup hub back"/>
+		<on event="back" run="port setup hub back"/>
+		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
+		<child widget="main_menu/setup/spv3_maps/setup_spv3_list"/>
+		<child widget="main_menu/setup/spv3_maps/header"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/setup_spv3_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/setup/spv3_maps/details">
+		<data input="port hub update"/>
+		<on event="created" run="port hub init"/>
+		<on event="deleted" run="port hub close"/>
+		<child widget="main_menu/setup/spv3_maps/op_map_1" x="20" y="73"/>
+		<child widget="main_menu/setup/spv3_maps/op_map_2" x="20" y="103"/>
+		<child widget="main_menu/setup/spv3_maps/op_map_3" x="20" y="133"/>
+		<child widget="main_menu/setup/spv3_maps/op_map_4" x="20" y="163"/>
+		<child widget="main_menu/setup/spv3_maps/button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/spv3_maps/map_name" x="12"/>
+		<child widget="main_menu/setup/spv3_maps/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/op_map_2" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/spv3_maps/map_name" x="12"/>
+		<child widget="main_menu/setup/spv3_maps/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/op_map_3" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/spv3_maps/map_name" x="12"/>
+		<child widget="main_menu/setup/spv3_maps/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/op_map_4" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/spv3_maps/map_name" x="12"/>
+		<child widget="main_menu/setup/spv3_maps/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/map_name" type="text" controller="1" width="372" height="22" font="ui\large_ui" color="#FF2896FF" text_y="4">
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/map_state" type="text" controller="1" width="100" height="22" font="ui\small_ui" color="#FF2896FF" align="right" text_y="6" text_flags="no_focus_test">
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/details" width="640" height="480">
+		<child widget="main_menu/setup/spv3_maps/map_details_name"/>
+		<child widget="main_menu/setup/spv3_maps/map_details_text"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/map_details_name" type="text" controller="1" left="412" top="84" width="200" height="44" font="ui\large_ui" color="#FFFFFFFF">
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/map_details_text" type="text" controller="1" left="412" top="130" width="200" height="272" font="ui\small_ui" color="#FF2896FF">
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/spv3_maps/button_back" x="510" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/button_back" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="BACK" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup hub back"/>
+		<on event="start" run="port setup hub back"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/spv3_maps/header" type="text" controller="1" left="35" top="11" width="363" height="59" text="SPV3 MAPS" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
+	</widget>
+	<widget name="main_menu/setup/folders_screen" width="640" height="480" flags="pass_unhandled_to_focused_child pause_game" bitmap="bitmaps/gradient">
+		<on event="b" run="port setup hub back"/>
+		<on event="back" run="port setup hub back"/>
+		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
+		<child widget="main_menu/setup/folders/setup_folders_list"/>
+		<child widget="main_menu/setup/folders/header"/>
+	</widget>
+	<widget name="main_menu/setup/folders/setup_folders_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/setup/folders/details">
+		<data input="port hub update"/>
+		<on event="created" run="port hub init"/>
+		<on event="deleted" run="port hub close"/>
+		<child widget="main_menu/setup/folders/op_map_1" x="20" y="73"/>
+		<child widget="main_menu/setup/folders/op_map_2" x="20" y="103"/>
+		<child widget="main_menu/setup/folders/op_map_3" x="20" y="133"/>
+		<child widget="main_menu/setup/folders/op_map_4" x="20" y="163"/>
+		<child widget="main_menu/setup/folders/button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/setup/folders/op_map_1" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd_top" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/folders/map_name" x="12"/>
+		<child widget="main_menu/setup/folders/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/folders/op_map_2" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/folders/map_name" x="12"/>
+		<child widget="main_menu/setup/folders/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/folders/op_map_3" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/folders/map_name" x="12"/>
+		<child widget="main_menu/setup/folders/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/folders/op_map_4" width="390" height="28" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/sel_list_item_bkd" color="#FF2896FF">
+		<on event="a" run="port hub choose"/>
+		<on event="start" run="port hub choose"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+		<child widget="main_menu/setup/folders/map_name" x="12"/>
+		<child widget="main_menu/setup/folders/map_state" x="282"/>
+	</widget>
+	<widget name="main_menu/setup/folders/map_name" type="text" controller="1" width="372" height="22" font="ui\large_ui" color="#FF2896FF" text_y="4">
+	</widget>
+	<widget name="main_menu/setup/folders/map_state" type="text" controller="1" width="100" height="22" font="ui\small_ui" color="#FF2896FF" align="right" text_y="6" text_flags="no_focus_test">
+	</widget>
+	<widget name="main_menu/setup/folders/details" width="640" height="480">
+		<child widget="main_menu/setup/folders/map_details_name"/>
+		<child widget="main_menu/setup/folders/map_details_text"/>
+	</widget>
+	<widget name="main_menu/setup/folders/map_details_name" type="text" controller="1" left="412" top="84" width="200" height="44" font="ui\large_ui" color="#FFFFFFFF">
+	</widget>
+	<widget name="main_menu/setup/folders/map_details_text" type="text" controller="1" left="412" top="130" width="200" height="272" font="ui\small_ui" color="#FF2896FF">
+	</widget>
+	<widget name="main_menu/setup/folders/button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/setup/folders/button_default" x="370" y="1"/>
+		<child widget="main_menu/setup/folders/button_back" x="510" y="1"/>
+	</widget>
+	<widget name="main_menu/setup/folders/button_back" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="BACK" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup hub back"/>
+		<on event="start" run="port setup hub back"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/folders/button_default" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="USE DEFAULT" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port setup folder default"/>
+		<on event="start" run="port setup folder default"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/setup/folders/header" type="text" controller="1" left="35" top="11" width="363" height="59" text="CUSTOM DIRECTORIES" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
 	</widget>
 	<widget name="main_menu/setup/spv3/coming_soon" type="text" controller="1" left="32" top="103" width="372" height="22" text="SPV3 3.4 (COMING SOON)" font="ui\large_ui" color="#FF4C5866" text_y="4" text_flags="no_focus_test">
 	</widget>

@@ -403,6 +403,9 @@ static struct
 	short home_chosen;
 	int confirm;
 	int open;
+	/* opened at MCC FILE STATUS alone (Content Setup's MANAGE MCC MAPS:
+	steam_downloads_open_files), signed in or not; B leaves the screen */
+	int files_only;
 
 	/* the session itself (session_lock) */
 	struct steam_cm *cm;
@@ -426,14 +429,17 @@ static void data_path(char *path, size_t size, char const *relative)
 	snprintf(path, size, "%s/%s", platform_data_root(), relative);
 }
 
+/* mcc_maps, in the folder holding it (game.mcc.path's, else the data root's:
+platform_mcc_root), where the game reads the MCC maps from */
 static void mcc_root_find(char *path, size_t size)
 {
 	char found[256];
+	char const *holder = platform_mcc_root();
 
-	if (posix_find_entry_case_insensitive(platform_data_root(), "mcc_maps", found, sizeof(found)))
-		snprintf(path, size, "%s/%s", platform_data_root(), found);
+	if (posix_find_entry_case_insensitive(holder, "mcc_maps", found, sizeof(found)))
+		snprintf(path, size, "%s/%s", holder, found);
 	else
-		snprintf(path, size, "%s/mcc_maps", platform_data_root());
+		snprintf(path, size, "%s/mcc_maps", holder);
 }
 
 static int path_exists(char const *path, int *directory)
@@ -2734,6 +2740,7 @@ void steam_downloads_open(void)
 {
 	pthread_mutex_lock(&steam.state_lock);
 	steam.open = 1;
+	steam.files_only = 0;
 	steam.view = VIEW_HOME;
 	steam.confirm = -1;
 	steam.first = steam.chosen = steam.home_first = steam.home_chosen = 0;
@@ -2745,6 +2752,15 @@ void steam_downloads_open(void)
 		steam.want_resume = 1;
 	steam.want_refresh = 1;
 	wake();
+	pthread_mutex_unlock(&steam.state_lock);
+}
+
+void steam_downloads_open_files(void)
+{
+	steam_downloads_open();
+	pthread_mutex_lock(&steam.state_lock);
+	steam.files_only = 1;
+	view_open(VIEW_FILES);
 	pthread_mutex_unlock(&steam.state_lock);
 }
 
@@ -3579,8 +3595,9 @@ static void download_ask(int what, struct steam_workshop_file const *item)
 
 	if (steam.state != SESSION_IN)
 	{
-		snprintf(steam.message, sizeof(steam.message), "Sign in with Steam to download: B to the hub, then a SIGN IN "
-			"row.");
+		snprintf(steam.message, sizeof(steam.message), "%s", steam.files_only ?
+			"Sign in with Steam to download: MAPS & MODS > MCC MAPS > STEAM WORKSHOP." :
+			"Sign in with Steam to download: B to the hub, then a SIGN IN row.");
 		return;
 	}
 	if (steam.owns_halo1 == 0)
@@ -3811,7 +3828,7 @@ int steam_downloads_back(void)
 		steam.chosen = steam.lists_chosen;
 		taken = 1;
 	}
-	else if (steam.view != VIEW_HOME)
+	else if (steam.view != VIEW_HOME && !(steam.files_only && steam.view == VIEW_FILES))
 	{
 		view_open(VIEW_HOME);
 		taken = 1;
@@ -3915,7 +3932,7 @@ int steam_downloads_poll(void)
 	rescan = steam.rescan;
 	steam.rescan = 0;
 	/* (signed out, or never in: the hub alone; the servers' lists wait for the sign-in) */
-	if (steam.state != SESSION_IN && steam.view != VIEW_HOME)
+	if (steam.state != SESSION_IN && steam.view != VIEW_HOME && !(steam.files_only && steam.view == VIEW_FILES))
 		view_open(VIEW_HOME);
 	/* (a host's item asked for: its download shown, at the top of MCC FILE
 	STATUS, as soon as the account is in) */

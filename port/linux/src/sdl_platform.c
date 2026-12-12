@@ -392,20 +392,20 @@ static int file_exists_nonempty_lp(const char *path)
 	return sz > 0ULL;
 }
 
+static void content_folder_under(int kind, const char *data_root, char *folder, int size, int *custom);
+static int content_remove_tree(const char *path, int only_maps);
+
+/* (the Xbox maps' folder: game.maps.path's, else the data root's maps) */
 int platform_has_xbox_maps(const char *data_root)
 {
 	char maps_dir[512];
-	char ui_map[512];
+	char ui_map[600];
 
 	if (!data_root || !data_root[0])
 		return 0;
-	if (!posix_find_entry_case_insensitive(data_root, "maps", maps_dir, sizeof(maps_dir)))
-		return 0;
-	snprintf(ui_map, sizeof(ui_map), "%s/maps/ui.map", data_root);
-	if (file_exists_nonempty_lp(ui_map))
-		return 1;
-	(void)maps_dir;
-	return 0;
+	content_folder_under(_platform_content_xbox, data_root, maps_dir, (int)sizeof(maps_dir), NULL);
+	snprintf(ui_map, sizeof(ui_map), "%s/ui.map", maps_dir);
+	return file_exists_nonempty_lp(ui_map);
 }
 
 static int spv3_dir_valid_lp(const char *dir)
@@ -513,7 +513,7 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 		posix_find_entry_case_insensitive(data_root, "spv3_maps", found_entry, sizeof(found_entry)))
 	{
 		snprintf(local_spv3, sizeof(local_spv3), "%s/%s", data_root, found_entry);
-		if (!SDL_RemovePath(local_spv3))
+		if (content_remove_tree(local_spv3, 0))
 		{
 			if (note_out && note_cap > 0)
 				snprintf(note_out, (size_t)note_cap, "Could not delete spv3_maps/ (close active SPV3 maps first).");
@@ -529,7 +529,7 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 	if (data_root && data_root[0])
 	{
 		if (note_out && note_cap > 0)
-			snprintf(note_out, (size_t)note_cap, "Deleting map folders from Launchpad is desktop-only.");
+			snprintf(note_out, (size_t)note_cap, "Deleting these maps works on desktop builds only.");
 		return 0;
 	}
 #endif
@@ -546,30 +546,554 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 int platform_delete_xbox_maps(const char *data_root, char *note_out, int note_cap)
 {
 #if !defined(HALO_ANDROID) && !defined(HALO_WEB)
-	char found_entry[512];
 	char maps_path[512];
+	int custom = 0;
+	int left;
 
 	if (note_out && note_cap > 0)
 		note_out[0] = '\0';
 	if (!data_root || !data_root[0])
 		return 0;
-	if (!posix_find_entry_case_insensitive(data_root, "maps", found_entry, sizeof(found_entry)))
+	content_folder_under(_platform_content_xbox, data_root, maps_path, (int)sizeof(maps_path), &custom);
+	if (!platform_content_folder_has_files(maps_path))
 		return 0;
-	snprintf(maps_path, sizeof(maps_path), "%s/%s", data_root, found_entry);
-	if (!SDL_RemovePath(maps_path))
+	/* (a folder of the player's choosing keeps whatever else is in it: its
+	maps alone go; the data root's maps goes whole) */
+	left = content_remove_tree(maps_path, custom);
+	if (left)
 	{
 		if (note_out && note_cap > 0)
-			snprintf(note_out, (size_t)note_cap, "Could not delete maps/ while Xbox maps are open in-game.");
+			snprintf(note_out, (size_t)note_cap, "%d file%s could not be deleted while the game has them open: "
+				"delete again after restarting.", left, left == 1 ? "" : "s");
 		return 0;
 	}
 	if (note_out && note_cap > 0)
-		snprintf(note_out, (size_t)note_cap, "Deleted extracted Xbox maps/ folder.");
+		snprintf(note_out, (size_t)note_cap, "Deleted the extracted Xbox maps.");
 	return 1;
 #else
 	(void)data_root;
 	if (note_out && note_cap > 0)
-		snprintf(note_out, (size_t)note_cap, "Deleting map folders from Launchpad is desktop-only.");
+		snprintf(note_out, (size_t)note_cap, "Deleting these maps works on desktop builds only.");
 	return 0;
+#endif
+}
+
+/* ---------- Content Setup's folders (launchpad_bridge.h's platform_content_*)
+
+Where each kind of maps is: a setting's folder (a relative one under the
+data root), else the data root's own; MCC's setting names the folder holding
+mcc_maps. A folder changed with its files is moved by a thread of its own,
+file by file: renamed where it can be (the same storage), else copied and
+the old one deleted (a file the game has open, which Windows will not
+delete, is left where it was and counted). */
+
+static const char *const content_settings[NUMBER_OF_PLATFORM_CONTENT_KINDS] =
+	{ "game.maps.path", "paths.spv3", "game.custom_maps.path", "game.mcc.path" };
+static const char *const content_default_names[NUMBER_OF_PLATFORM_CONTENT_KINDS] =
+	{ "maps", "spv3_maps", "custom_maps", "mcc_maps" };
+
+static void content_trim(char *path)
+{
+	size_t length = strlen(path);
+
+	while (length > 1 && (path[length - 1] == '/' || path[length - 1] == '\\'))
+		path[--length] = 0;
+}
+
+/* whether the first length characters match, whatever their case (and
+either slash); a shorter one matches only up to its end, at the same place */
+static int content_same_name(const char *a, const char *b, size_t length)
+{
+	size_t index;
+
+	for (index = 0; index < length; index++)
+	{
+		char x = a[index] == '\\' ? '/' : a[index];
+		char y = b[index] == '\\' ? '/' : b[index];
+
+		if (x >= 'A' && x <= 'Z')
+			x = (char)(x - 'A' + 'a');
+		if (y >= 'A' && y <= 'Z')
+			y = (char)(y - 'A' + 'a');
+		if (x != y)
+			return 0;
+		if (!x)
+			return 1;
+	}
+	return 1;
+}
+
+static int content_path_absolute(const char *path)
+{
+	return path[0] == '/' || path[0] == '\\' || strstr(path, ":/") || strstr(path, ":\\");
+}
+
+/* the folder a kind's setting's value names, under data_root ("" for the
+data root's own) */
+static void content_folder_of_value(int kind, const char *setting, const char *data_root, char *folder, int size)
+{
+	char found[256];
+
+	if (setting && setting[0])
+	{
+		if (content_path_absolute(setting))
+			snprintf(folder, (size_t)size, "%s", setting);
+		else
+			snprintf(folder, (size_t)size, "%s/%s", data_root, setting);
+		content_trim(folder);
+		if (kind == _platform_content_mcc)
+		{
+			char holder[512];
+
+			snprintf(holder, sizeof(holder), "%s", folder);
+			if (posix_find_entry_case_insensitive(holder, "mcc_maps", found, sizeof(found)))
+				snprintf(folder, (size_t)size, "%s/%s", holder, found);
+			else
+				snprintf(folder, (size_t)size, "%s/mcc_maps", holder);
+		}
+		return;
+	}
+	if (kind < 0 || kind >= NUMBER_OF_PLATFORM_CONTENT_KINDS)
+	{
+		folder[0] = 0;
+		return;
+	}
+	if (posix_find_entry_case_insensitive(data_root, content_default_names[kind], found, sizeof(found)))
+		snprintf(folder, (size_t)size, "%s/%s", data_root, found);
+	else
+		snprintf(folder, (size_t)size, "%s/%s", data_root, content_default_names[kind]);
+}
+
+/* a kind's folder, under data_root (custom: whether a setting names it) */
+static void content_folder_under(int kind, const char *data_root, char *folder, int size, int *custom)
+{
+	const char *setting = kind >= 0 && kind < NUMBER_OF_PLATFORM_CONTENT_KINDS ? config_string(content_settings[kind]) : "";
+
+	if (custom)
+		*custom = setting && setting[0];
+	content_folder_of_value(kind, setting, data_root, folder, size);
+}
+
+void platform_content_folder_of(int kind, const char *value, char *folder, int size)
+{
+	content_folder_of_value(kind, value, platform_data_root(), folder, size);
+}
+
+int platform_content_same_folder(const char *a, const char *b)
+{
+	char first[1024];
+	char second[1024];
+
+	snprintf(first, sizeof(first), "%s", a ? a : "");
+	snprintf(second, sizeof(second), "%s", b ? b : "");
+	content_trim(first);
+	content_trim(second);
+	return content_same_name(first, second, sizeof(first));
+}
+
+int platform_content_folder(int kind, char *folder, int size)
+{
+	int custom = 0;
+
+	content_folder_under(kind, platform_data_root(), folder, size, &custom);
+	return custom;
+}
+
+const char *platform_content_setting(int kind)
+{
+	return kind >= 0 && kind < NUMBER_OF_PLATFORM_CONTENT_KINDS ? content_settings[kind] : "";
+}
+
+void platform_content_setting_value(int kind, const char *chosen, char *value, int size)
+{
+	char holder[512];
+	size_t length;
+
+	snprintf(value, (size_t)size, "%s", chosen ? chosen : "");
+	content_trim(value);
+	/* (MCC's setting is the folder holding mcc_maps: a folder chosen that is
+	itself named mcc_maps is taken as mcc_maps) */
+	if (kind == _platform_content_mcc && value[0])
+	{
+		length = strlen(value);
+		if (length >= 9 && (value[length - 9] == '/' || value[length - 9] == '\\') &&
+			content_same_name(value + length - 8, "mcc_maps", 9))
+		{
+			snprintf(holder, sizeof(holder), "%.*s", (int)(length - 9), value);
+			snprintf(value, (size_t)size, "%s", holder);
+		}
+	}
+}
+
+int platform_content_folder_has_files(const char *folder)
+{
+	void *directory = folder && folder[0] ? posix_directory_open(folder) : NULL;
+	char name[256];
+	int found = 0;
+
+	if (!directory)
+		return 0;
+	while (!found && posix_directory_next(directory, name, sizeof(name)))
+	{
+		char child[1024];
+		struct posix_file_information information;
+
+		snprintf(child, sizeof(child), "%s/%s", folder, name);
+		if (posix_stat(child, &information) != 0)
+			continue;
+		found = (information.flags & _posix_file_is_directory) ? platform_content_folder_has_files(child) : 1;
+	}
+	posix_directory_close(directory);
+	return found;
+}
+
+/* a map's file (what a custom folder's DELETE takes): .map, .yelo, and
+their packed copies */
+static int content_map_file(const char *name)
+{
+	return strstr(name, ".map") != NULL || strstr(name, ".yelo") != NULL;
+}
+
+/* a tree deleted: the files left, which could not be (only_maps: the maps
+at its top alone, and the folder kept) */
+static int content_remove_tree(const char *path, int only_maps)
+{
+	void *directory = posix_directory_open(path);
+	char name[256];
+	int left = 0;
+
+	if (!directory)
+		return 0;
+	while (posix_directory_next(directory, name, sizeof(name)))
+	{
+		char child[1024];
+		struct posix_file_information information;
+
+		snprintf(child, sizeof(child), "%s/%s", path, name);
+		if (posix_stat(child, &information) != 0)
+			continue;
+		if (information.flags & _posix_file_is_directory)
+		{
+			if (!only_maps)
+				left += content_remove_tree(child, 0);
+		}
+		else if ((!only_maps || content_map_file(name)) && remove(child) != 0)
+			left++;
+	}
+	posix_directory_close(directory);
+	if (!only_maps)
+		SDL_RemovePath(path);
+	return left;
+}
+
+static struct
+{
+	pthread_mutex_t lock;
+	int running;
+	struct platform_content_transfer progress;
+} content_transfer = { PTHREAD_MUTEX_INITIALIZER };
+
+/* (lock held, or the thread's own) the files and bytes of a tree */
+static void content_count(const char *path, int *files, unsigned long long *bytes)
+{
+	void *directory = posix_directory_open(path);
+	char name[256];
+
+	if (!directory)
+		return;
+	while (posix_directory_next(directory, name, sizeof(name)))
+	{
+		char child[1024];
+		struct posix_file_information information;
+
+		snprintf(child, sizeof(child), "%s/%s", path, name);
+		if (posix_stat(child, &information) != 0)
+			continue;
+		if (information.flags & _posix_file_is_directory)
+			content_count(child, files, bytes);
+		else
+		{
+			(*files)++;
+			*bytes += ((unsigned long long)information.size_high << 32) | information.size_low;
+		}
+	}
+	posix_directory_close(directory);
+}
+
+static void content_make_folders(const char *path)
+{
+	char partial[1024];
+	size_t index;
+	struct posix_file_information information;
+
+	snprintf(partial, sizeof(partial), "%s", path);
+	for (index = 1; partial[index]; index++)
+	{
+		if (partial[index] != '/' && partial[index] != '\\')
+			continue;
+		partial[index] = 0;
+		if (posix_stat(partial, &information) != 0)
+			posix_make_directory(partial);
+		partial[index] = '/';
+	}
+	if (posix_stat(partial, &information) != 0)
+		posix_make_directory(partial);
+}
+
+/* a file copied as <to>.part, then renamed: 1 once whole */
+static int content_copy_file(const char *from, const char *to, unsigned long long size)
+{
+	char part[1100];
+	FILE *in = platform_fopen64(from, "rb");
+	FILE *out;
+	char *buffer;
+	size_t count;
+	int whole;
+	unsigned long long copied = 0;
+
+	snprintf(part, sizeof(part), "%s.part", to);
+	out = in ? platform_fopen64(part, "wb") : NULL;
+	buffer = out ? malloc(1 << 20) : NULL;
+	whole = in && out && buffer;
+	while (whole && (count = fread(buffer, 1, 1 << 20, in)) > 0)
+	{
+		whole = fwrite(buffer, 1, count, out) == count;
+		copied += count;
+		pthread_mutex_lock(&content_transfer.lock);
+		content_transfer.progress.bytes_done += count;
+		whole = whole && !content_transfer.progress.cancel;
+		pthread_mutex_unlock(&content_transfer.lock);
+	}
+	if (whole && (ferror(in) || copied != size))
+		whole = 0;
+	if (in)
+		fclose(in);
+	if (out && fclose(out) != 0)
+		whole = 0;
+	free(buffer);
+	if (!whole || rename(part, to) != 0)
+	{
+		remove(part);
+		/* (its bytes counted again by the next try, or never) */
+		pthread_mutex_lock(&content_transfer.lock);
+		content_transfer.progress.bytes_done -= copied <= content_transfer.progress.bytes_done ? copied :
+			content_transfer.progress.bytes_done;
+		pthread_mutex_unlock(&content_transfer.lock);
+		return 0;
+	}
+	return 1;
+}
+
+/* a tree moved into another, file by file; FALSE once cancelled or a file
+could not be put there */
+static int content_move_tree(const char *from, const char *to)
+{
+	void *directory = posix_directory_open(from);
+	char name[256];
+	int moved = 1;
+
+	if (!directory)
+		return 1;
+	content_make_folders(to);
+	while (moved && posix_directory_next(directory, name, sizeof(name)))
+	{
+		char source[1024];
+		char target[1024];
+		struct posix_file_information information;
+		struct posix_file_information there;
+		unsigned long long size;
+		int cancel;
+
+		pthread_mutex_lock(&content_transfer.lock);
+		cancel = content_transfer.progress.cancel;
+		pthread_mutex_unlock(&content_transfer.lock);
+		if (cancel)
+		{
+			moved = 0;
+			break;
+		}
+		snprintf(source, sizeof(source), "%s/%s", from, name);
+		snprintf(target, sizeof(target), "%s/%s", to, name);
+		if (posix_stat(source, &information) != 0)
+			continue;
+		if (information.flags & _posix_file_is_directory)
+		{
+			moved = content_move_tree(source, target);
+			SDL_RemovePath(source);
+			continue;
+		}
+		size = ((unsigned long long)information.size_high << 32) | information.size_low;
+		pthread_mutex_lock(&content_transfer.lock);
+		snprintf(content_transfer.progress.current, sizeof(content_transfer.progress.current), "%s", name);
+		pthread_mutex_unlock(&content_transfer.lock);
+		/* (one already there is kept, the one here with it: nothing is
+		written over) */
+		if (posix_stat(target, &there) == 0)
+		{
+			pthread_mutex_lock(&content_transfer.lock);
+			content_transfer.progress.files_done++;
+			content_transfer.progress.files_left++;
+			content_transfer.progress.bytes_done += size;
+			pthread_mutex_unlock(&content_transfer.lock);
+			continue;
+		}
+		if (rename(source, target) == 0)
+		{
+			pthread_mutex_lock(&content_transfer.lock);
+			content_transfer.progress.bytes_done += size;
+			content_transfer.progress.files_done++;
+			pthread_mutex_unlock(&content_transfer.lock);
+			continue;
+		}
+		if (!content_copy_file(source, target, size))
+		{
+			pthread_mutex_lock(&content_transfer.lock);
+			if (!content_transfer.progress.cancel)
+				snprintf(content_transfer.progress.error, sizeof(content_transfer.progress.error),
+					"%s could not be copied there (is there room?).", name);
+			pthread_mutex_unlock(&content_transfer.lock);
+			moved = 0;
+			break;
+		}
+		pthread_mutex_lock(&content_transfer.lock);
+		content_transfer.progress.files_done++;
+		/* (open in the game, where the system keeps it: left, the copy there) */
+		if (remove(source) != 0)
+			content_transfer.progress.files_left++;
+		pthread_mutex_unlock(&content_transfer.lock);
+	}
+	posix_directory_close(directory);
+	return moved;
+}
+
+static void *content_transfer_thread(void *unused)
+{
+	char from[512];
+	char to[512];
+	int files = 0;
+	unsigned long long bytes = 0;
+	int moved;
+	int keep;
+	int done, left;
+
+	(void)unused;
+	pthread_mutex_lock(&content_transfer.lock);
+	snprintf(from, sizeof(from), "%s", content_transfer.progress.from);
+	snprintf(to, sizeof(to), "%s", content_transfer.progress.to);
+	keep = content_transfer.progress.keep_from_folder;
+	pthread_mutex_unlock(&content_transfer.lock);
+	content_count(from, &files, &bytes);
+	pthread_mutex_lock(&content_transfer.lock);
+	content_transfer.progress.files_total = files;
+	content_transfer.progress.bytes_total = bytes;
+	pthread_mutex_unlock(&content_transfer.lock);
+	moved = content_move_tree(from, to);
+	/* (the old folder, now empty, gone; one of the player's own kept) */
+	if (moved && !keep)
+		SDL_RemovePath(from);
+	pthread_mutex_lock(&content_transfer.lock);
+	content_transfer.progress.current[0] = 0;
+	content_transfer.progress.state = moved ? 2 : 3;
+	if (!moved && !content_transfer.progress.error[0])
+		snprintf(content_transfer.progress.error, sizeof(content_transfer.progress.error), "%s",
+			content_transfer.progress.cancel ? "Stopped: the files moved so far are in the new folder." :
+			"The files could not be moved.");
+	content_transfer.running = 0;
+	done = content_transfer.progress.files_done;
+	left = content_transfer.progress.files_left;
+	pthread_mutex_unlock(&content_transfer.lock);
+	platform_log("content setup: %s moved to %s: %s (%d files, %d left)", from, to, moved ? "done" : "failed",
+		done, left);
+	return NULL;
+}
+
+/* whether a path is the other or inside it */
+static int content_path_within(const char *path, const char *folder)
+{
+	size_t length = strlen(folder);
+
+	while (length && (folder[length - 1] == '/' || folder[length - 1] == '\\'))
+		length--;
+	if (!content_same_name(path, folder, length))
+		return 0;
+	return path[length] == 0 || path[length] == '/' || path[length] == '\\';
+}
+
+int platform_content_transfer_start(int kind, const char *from, const char *to, int keep_from_folder,
+	char *why, int why_size)
+{
+	pthread_t thread;
+
+	if (why && why_size > 0)
+		why[0] = 0;
+	if (!from || !to || !from[0] || !to[0])
+		return 0;
+	if (content_path_within(to, from) || content_path_within(from, to))
+	{
+		if (why && why_size > 0)
+			snprintf(why, (size_t)why_size, "The new folder can't be inside the old one, nor hold it.");
+		return 0;
+	}
+	pthread_mutex_lock(&content_transfer.lock);
+	if (content_transfer.running)
+	{
+		pthread_mutex_unlock(&content_transfer.lock);
+		if (why && why_size > 0)
+			snprintf(why, (size_t)why_size, "Another folder's files are being moved.");
+		return 0;
+	}
+	memset(&content_transfer.progress, 0, sizeof(content_transfer.progress));
+	content_transfer.progress.state = 1;
+	content_transfer.progress.kind = kind;
+	content_transfer.progress.keep_from_folder = keep_from_folder;
+	snprintf(content_transfer.progress.from, sizeof(content_transfer.progress.from), "%s", from);
+	snprintf(content_transfer.progress.to, sizeof(content_transfer.progress.to), "%s", to);
+	content_transfer.running = 1;
+	if (pthread_create(&thread, NULL, content_transfer_thread, NULL) != 0)
+	{
+		content_transfer.running = 0;
+		content_transfer.progress.state = 0;
+		pthread_mutex_unlock(&content_transfer.lock);
+		if (why && why_size > 0)
+			snprintf(why, (size_t)why_size, "The move could not be started.");
+		return 0;
+	}
+	pthread_detach(thread);
+	pthread_mutex_unlock(&content_transfer.lock);
+	return 1;
+}
+
+void platform_content_transfer_poll(struct platform_content_transfer *progress)
+{
+	pthread_mutex_lock(&content_transfer.lock);
+	*progress = content_transfer.progress;
+	pthread_mutex_unlock(&content_transfer.lock);
+}
+
+void platform_content_transfer_cancel(void)
+{
+	pthread_mutex_lock(&content_transfer.lock);
+	if (content_transfer.running)
+		content_transfer.progress.cancel = 1;
+	pthread_mutex_unlock(&content_transfer.lock);
+}
+
+void platform_content_transfer_reset(void)
+{
+	pthread_mutex_lock(&content_transfer.lock);
+	if (!content_transfer.running)
+		memset(&content_transfer.progress, 0, sizeof(content_transfer.progress));
+	pthread_mutex_unlock(&content_transfer.lock);
+}
+
+int platform_content_folder_pickable(void)
+{
+#if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
+	return 1;
+#elif defined(HALO_ANDROID) || defined(HALO_WEB) || defined(HALO_PS5) || defined(HALO_SWITCH)
+	return 0;
+#else
+	return 1;
 #endif
 }
 

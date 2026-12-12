@@ -32,6 +32,13 @@ Messages from the page: { type: 'zip', file }, { type: 'folder', files }
 (a chosen folder's File objects, with webkitRelativePath) or
 { type: 'remove' }. To the page: { type: 'progress', file, done, total },
 then { type: 'done', files, bytes, kept, leftOut } or { type: 'error', message }.
+{ type: 'export', file, handle } (or files, from a folder) makes a zip of
+spv3_maps instead, for a device whose game cannot take SPV3 apart itself (the
+Switch, the PS5): the same files, stored, under spv3_maps/, with its
+spv3_installed.txt; written to handle (the page's showSaveFilePicker) or,
+without one, to this site's storage (spv3_export/spv3_maps.zip) for the page
+to download. Its progress as the copy's, then { type: 'done', files, bytes,
+saved: 'handle' or 'storage' }.
 When the browser's room is short of all of it: { type: 'room', room, needed,
 fits, leftOut } (the levels that would fit, and the others), and nothing is
 copied; the same message again with fit: true copies what fits (the menus
@@ -576,12 +583,222 @@ async function copyJobs(jobs, options) {
   return { files: plan.chosen.length + kept, bytes: total, kept, leftOut: missing };
 }
 
+// ---------- the export: a zip of spv3_maps to take to another device
+
+const EXPORT_FOLDER = 'spv3_export';
+const EXPORT_NAME = 'spv3_maps.zip';
+const ZIP_FLAG_UTF8 = 0x0800;
+const U32_MAX = 0xFFFFFFFF;
+
+function dosStamp(date) {
+  return {
+    time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
+    date: ((Math.max(1980, date.getFullYear()) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+  };
+}
+
+// A zip written front to back through write(bytes, position), every file
+// stored: a local header with its CRC and sizes put back once the file has
+// gone by, then the central directory, zip64's records when the offsets pass
+// 4 GB (every file is smaller: none of SPV3's is near it).
+class ZipWriter {
+  constructor(write) {
+    this.write = write;
+    this.position = 0;
+    this.entries = [];
+    this.stamp = dosStamp(new Date());
+  }
+
+  async put(bytes) {
+    await this.write(bytes, this.position);
+    this.position += bytes.length;
+  }
+
+  // a file from a stream; expected.size (when known) caps it, expected.crc
+  // (when known) checks it
+  async add(name, stream, expected, progress) {
+    const nameBytes = new TextEncoder().encode(name);
+    const offset = this.position;
+    const header = new Uint8Array(30 + nameBytes.length);
+    const headerView = view(header);
+    headerView.setUint32(0, ZIP_LOCAL_SIG, true);
+    headerView.setUint16(4, 20, true);
+    headerView.setUint16(6, ZIP_FLAG_UTF8, true);
+    headerView.setUint16(8, METHOD_STORED, true);
+    headerView.setUint16(10, this.stamp.time, true);
+    headerView.setUint16(12, this.stamp.date, true);
+    headerView.setUint16(26, nameBytes.length, true);
+    header.set(nameBytes, 30);
+    await this.put(header);
+    const known = typeof expected.size === 'number';
+    const reader = stream.getReader();
+    let size = 0;
+    let crc = 0;
+    while (!known || size < expected.size) {
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        // (as writeFile: a deflated file followed by its data descriptor)
+        if (known && size === expected.size) break;
+        throw error;
+      }
+      if (chunk.done) break;
+      const bytes = known ? chunk.value.subarray(0, expected.size - size) : chunk.value;
+      await this.put(bytes);
+      crc = crc32(crc, bytes);
+      size += bytes.length;
+      if (progress) progress(bytes.length);
+    }
+    reader.cancel().catch(() => {});
+    if (known && size !== expected.size) throw new Error(`${name} came out ${size} bytes, not ${expected.size}.`);
+    if (expected.crc !== null && expected.crc !== undefined && crc !== expected.crc) throw new Error(`${name} is damaged (CRC).`);
+    if (size >= U32_MAX) throw new Error(`${name} is too large for this zip.`);
+    const sizes = new Uint8Array(12);
+    view(sizes).setUint32(0, crc, true);
+    view(sizes).setUint32(4, size, true);
+    view(sizes).setUint32(8, size, true);
+    await this.write(sizes, offset + 14);
+    this.entries.push({ nameBytes, offset, size, crc });
+  }
+
+  async addBytes(name, bytes) {
+    await this.add(name, new Blob([bytes]).stream(), { size: bytes.length, crc: crc32(0, bytes) });
+  }
+
+  async finish() {
+    const start = this.position;
+    for (const entry of this.entries) {
+      const far = entry.offset >= U32_MAX;
+      const record = new Uint8Array(46 + entry.nameBytes.length + (far ? 12 : 0));
+      const recordView = view(record);
+      recordView.setUint32(0, ZIP_CD_SIG, true);
+      recordView.setUint16(4, 45, true);
+      recordView.setUint16(6, far ? 45 : 20, true);
+      recordView.setUint16(8, ZIP_FLAG_UTF8, true);
+      recordView.setUint16(10, METHOD_STORED, true);
+      recordView.setUint16(12, this.stamp.time, true);
+      recordView.setUint16(14, this.stamp.date, true);
+      recordView.setUint32(16, entry.crc, true);
+      recordView.setUint32(20, entry.size, true);
+      recordView.setUint32(24, entry.size, true);
+      recordView.setUint16(28, entry.nameBytes.length, true);
+      recordView.setUint16(30, far ? 12 : 0, true);
+      recordView.setUint32(42, far ? U32_MAX : entry.offset, true);
+      record.set(entry.nameBytes, 46);
+      if (far) {
+        const extra = 46 + entry.nameBytes.length;
+        recordView.setUint16(extra, 0x0001, true);
+        recordView.setUint16(extra + 2, 8, true);
+        recordView.setBigUint64(extra + 4, BigInt(entry.offset), true);
+      }
+      await this.put(record);
+    }
+    const size = this.position - start;
+    const count = this.entries.length;
+    const zip64 = start >= U32_MAX || this.position >= U32_MAX || count >= 0xFFFF;
+    if (zip64) {
+      const recordAt = this.position;
+      const record = new Uint8Array(56 + 20);
+      const recordView = view(record);
+      recordView.setUint32(0, ZIP64_EOCD_SIG, true);
+      recordView.setBigUint64(4, 44n, true);
+      recordView.setUint16(12, 45, true);
+      recordView.setUint16(14, 45, true);
+      recordView.setBigUint64(24, BigInt(count), true);
+      recordView.setBigUint64(32, BigInt(count), true);
+      recordView.setBigUint64(40, BigInt(size), true);
+      recordView.setBigUint64(48, BigInt(start), true);
+      recordView.setUint32(56, ZIP64_LOCATOR_SIG, true);
+      recordView.setBigUint64(56 + 8, BigInt(recordAt), true);
+      recordView.setUint32(56 + 16, 1, true);
+      await this.put(record);
+    }
+    const end = new Uint8Array(22);
+    const endView = view(end);
+    endView.setUint32(0, ZIP_EOCD_SIG, true);
+    endView.setUint16(8, Math.min(count, 0xFFFF), true);
+    endView.setUint16(10, Math.min(count, 0xFFFF), true);
+    endView.setUint32(12, Math.min(size, U32_MAX), true);
+    endView.setUint32(16, Math.min(start, U32_MAX), true);
+    await this.put(end);
+    return this.position;
+  }
+}
+
+// Where the export goes: the player's file (a FileSystemFileHandle the page
+// asked for), else this site's storage. { write, close, saved }
+async function exportTarget(handle, needed) {
+  if (handle) {
+    const writable = await handle.createWritable({ keepExistingData: false });
+    return {
+      write: (bytes, position) => writable.write({ type: 'write', position, data: bytes }),
+      close: () => writable.close(),
+      abort: () => writable.abort().catch(() => {}),
+      saved: 'handle',
+    };
+  }
+  const storage = await navigator.storage.getDirectory();
+  await storage.removeEntry(EXPORT_FOLDER, { recursive: true }).catch(() => {});
+  const room = await roomLeft();
+  if (needed > room) {
+    throw new Error(`The browser lets this site keep ${gb(room)} more, and the zip needs ${gb(needed)}. ` +
+      'A browser that can save straight to a file (Chrome, Edge) needs no room here.');
+  }
+  const folder = await storage.getDirectoryHandle(EXPORT_FOLDER, { create: true });
+  const access = await (await folder.getFileHandle(EXPORT_NAME, { create: true })).createSyncAccessHandle();
+  access.truncate(0);
+  return {
+    write: async (bytes, position) => writeAll(access, bytes, position, EXPORT_NAME),
+    close: async () => { access.flush(); access.close(); },
+    abort: async () => {
+      access.close();
+      await storage.removeEntry(EXPORT_FOLDER, { recursive: true }).catch(() => {});
+    },
+    saved: 'storage',
+  };
+}
+
+// The jobs (as copyJobs takes them) into a zip: spv3_maps/<dest> each, and
+// the stamp the game's own extractor writes last.
+async function exportJobs(jobs, options) {
+  const total = jobs.reduce((sum, job) => sum + (job.size || 0), 0);
+  const target = await exportTarget(options.handle, total + 64 * 1024 * 1024);
+  let ok = false;
+  try {
+    const zip = new ZipWriter(target.write);
+    let done = 0;
+    let lastReport = 0;
+    for (const job of jobs) {
+      const opened = await job.open();
+      await zip.add(`${FOLDER}/${job.dest}`, opened.stream,
+        { size: typeof job.size === 'number' ? job.size : opened.size, crc: job.size === 0 ? null : opened.crc }, (count) => {
+          done += count;
+          const now = Date.now();
+          if (now - lastReport > 150) {
+            lastReport = now;
+            postMessage({ type: 'progress', file: job.dest, done, total, verb: 'Zipping' });
+          }
+        });
+    }
+    const levels = jobs.filter((job) => isLevel(job.dest)).length;
+    await zip.addBytes(`${FOLDER}/spv3_installed.txt`,
+      new TextEncoder().encode(`SPV3 extracted=${jobs.length} maps=${levels} (web export)\n`));
+    const bytes = await zip.finish();
+    await target.close();
+    ok = true;
+    return { files: jobs.length, bytes, saved: target.saved };
+  } finally {
+    if (!ok) await target.abort();
+  }
+}
+
 async function fromZip(file, options) {
   const entries = await zipEntries(file);
   const manifest = findEntry(entries, 'manifest.bin');
   if (!manifest) throw new Error('data/manifest.bin is not in this zip: choose the SPV3 3.3 release zip.');
   const files = await readManifest(await entrySource(file, manifest));
-  return copyJobs(files.map((entry) => ({
+  return ((options && options.sink) || copyJobs)(files.map((entry) => ({
     dest: entry.dest,
     size: entry.size,
     open: async () => {
@@ -603,7 +820,7 @@ async function fromFolder(chosen, options) {
     const dir = manifest.slice(0, manifest.length - 'manifest.bin'.length);
     const manifestFile = byPath.get(manifest);
     const files = await readManifest({ file: manifestFile, offset: 0, size: manifestFile.size, method: 0 });
-    return copyJobs(files.map((entry) => ({
+    return ((options && options.sink) || copyJobs)(files.map((entry) => ({
       dest: entry.dest,
       size: entry.size,
       open: async () => {
@@ -627,12 +844,13 @@ async function fromFolder(chosen, options) {
   for (const name of RESOURCE_MAPS) {
     if (!jobs.some((job) => lower(job.dest) === name)) throw new Error(`The folder with ui.yelo has no ${name}.`);
   }
-  return copyJobs(jobs, options);
+  return ((options && options.sink) || copyJobs)(jobs, options);
 }
 
 async function remove() {
   const storage = await navigator.storage.getDirectory();
   await storage.removeEntry(FOLDER, { recursive: true }).catch(() => {});
+  await storage.removeEntry(EXPORT_FOLDER, { recursive: true }).catch(() => {});
   return { files: 0, bytes: 0, kept: 0 };
 }
 
@@ -641,8 +859,14 @@ if (typeof WorkerGlobalScope !== 'undefined') {
     try {
       const message = event.data;
       const options = { fit: !!message.fit };
-      const result = message.type === 'zip' ? await fromZip(message.file, options) :
-        message.type === 'folder' ? await fromFolder(message.files, options) : await remove();
+      if (message.type === 'export') {
+        options.sink = exportJobs;
+        options.handle = message.handle || null;
+      }
+      const result = message.type === 'zip' || (message.type === 'export' && message.file) ?
+        await fromZip(message.file, options) :
+        message.type === 'folder' || message.type === 'export' ? await fromFolder(message.files, options) :
+          await remove();
       postMessage({ type: 'done', ...result });
     } catch (error) {
       if (error && error.room) { postMessage({ type: 'room', ...error.room }); return; }
@@ -653,5 +877,5 @@ if (typeof WorkerGlobalScope !== 'undefined') {
 
 // (for the tests: port/web/tests)
 if (typeof module !== 'undefined') {
-  module.exports = { planRoom, zipEntries, findEntry, entrySource, readManifest, manifestEntries, packageFile, classify, crc32 };
+  module.exports = { ZipWriter, exportJobs, fromZip, planRoom, zipEntries, findEntry, entrySource, readManifest, manifestEntries, packageFile, classify, crc32 };
 }

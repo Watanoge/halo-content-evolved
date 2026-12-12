@@ -12,6 +12,7 @@ for OpenCE. Uses posix.h and pthreads across Windows/Linux without OS-specific U
 #include "port_config.h"
 
 #include <ctype.h>
+#include <stdarg.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -362,6 +363,22 @@ static void spv3_zip_cd_free(struct spv3_zip_cd *cd)
 	cd->count = 0;
 }
 
+/* why spv3_zip_cd_open last refused a .zip: shown in the probe's error, and
+in debug.txt (a console's copy can fail where a desktop's reads) */
+static char spv3_zip_cd_why[160];
+
+static int spv3_zip_cd_fail(const char *format, ...) __attribute__((format(printf, 1, 2)));
+static int spv3_zip_cd_fail(const char *format, ...)
+{
+	va_list arguments;
+
+	va_start(arguments, format);
+	vsnprintf(spv3_zip_cd_why, sizeof(spv3_zip_cd_why), format, arguments);
+	va_end(arguments);
+	platform_log("spv3 zip: %s", spv3_zip_cd_why);
+	return 0;
+}
+
 static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 {
 	unsigned long long fsize = 0;
@@ -378,25 +395,32 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 	int cap = 0;
 
 	memset(cd, 0, sizeof(*cd));
+	spv3_zip_cd_why[0] = 0;
 	if (!file_exists_nonempty(zip_path, &fsize) || fsize < 22ULL)
-		return 0;
+		return spv3_zip_cd_fail("its size could not be read (%llu bytes)", fsize);
 	f = platform_fopen64(zip_path, "rb");
 	if (!f)
-		return 0;
+		return spv3_zip_cd_fail("it could not be opened (%llu bytes)", fsize);
 
 	tail_len = fsize < 65557ULL ? (size_t)fsize : 65557U;
 	tail = (unsigned char *)malloc(tail_len);
 	if (!tail)
 	{
 		fclose(f);
-		return 0;
+		return spv3_zip_cd_fail("out of memory for its end (%lu bytes)", (unsigned long)tail_len);
 	}
-	if (!spv3_fseek64(f, fsize - (unsigned long long)tail_len, SEEK_SET) ||
-		fread(tail, 1, tail_len, f) != tail_len)
+	if (!spv3_fseek64(f, fsize - (unsigned long long)tail_len, SEEK_SET))
 	{
 		free(tail);
 		fclose(f);
-		return 0;
+		return spv3_zip_cd_fail("seeking to its end failed (offset %llu of %llu)",
+			fsize - (unsigned long long)tail_len, fsize);
+	}
+	if (fread(tail, 1, tail_len, f) != tail_len)
+	{
+		free(tail);
+		fclose(f);
+		return spv3_zip_cd_fail("reading its end failed (%llu bytes)", fsize);
 	}
 
 	for (rel_off = (long)tail_len - 22; rel_off >= 0; rel_off--)
@@ -419,7 +443,7 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 	if (!found_eocd)
 	{
 		fclose(f);
-		return 0;
+		return spv3_zip_cd_fail("no end record: an incomplete or cut copy? (%llu bytes)", fsize);
 	}
 
 	if (eocd_off >= 20ULL)
@@ -446,21 +470,21 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 		cd_offset + cd_size > fsize)
 	{
 		fclose(f);
-		return 0;
+		return spv3_zip_cd_fail("bad directory (%llu bytes at %llu, file %llu)", cd_size, cd_offset, fsize);
 	}
 
 	cd_buf = (unsigned char *)malloc((size_t)cd_size);
 	if (!cd_buf)
 	{
 		fclose(f);
-		return 0;
+		return spv3_zip_cd_fail("out of memory for its directory (%llu bytes)", cd_size);
 	}
 	if (!spv3_fseek64(f, cd_offset, SEEK_SET) ||
 		fread(cd_buf, 1, (size_t)cd_size, f) != (size_t)cd_size)
 	{
 		free(cd_buf);
 		fclose(f);
-		return 0;
+		return spv3_zip_cd_fail("reading its directory failed (%llu bytes at %llu)", cd_size, cd_offset);
 	}
 	fclose(f);
 
@@ -541,7 +565,7 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 			{
 				free(cd_buf);
 				spv3_zip_cd_free(cd);
-				return 0;
+				return spv3_zip_cd_fail("out of memory for its entries (%d)", next_cap);
 			}
 			cd->items = grown;
 			cap = next_cap;
@@ -551,7 +575,9 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 	}
 
 	free(cd_buf);
-	return cd->count > 0;
+	if (cd->count <= 0)
+		return spv3_zip_cd_fail("its directory lists nothing (%llu bytes)", cd_size);
+	return 1;
 }
 
 static const struct spv3_zip_cd_entry *spv3_zip_cd_find(
@@ -991,13 +1017,24 @@ int spv3_extract_probe(
 		const struct spv3_zip_cd_entry *me;
 		unsigned long long payload_off = 0;
 
-		if (!spv3_zip_cd_open(out_plan->source_data_dir, &cd) ||
-			(me = spv3_zip_cd_find(&cd, "manifest.bin")) == NULL ||
-			me->uncomp_size == 0ULL || me->uncomp_size >= SPV3_MANIFEST_MAX_BYTES)
+		if (!spv3_zip_cd_open(out_plan->source_data_dir, &cd))
 		{
 			spv3_zip_cd_free(&cd);
 			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "data/manifest.bin not found inside .zip");
+			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+				"The .zip could not be read: %s", spv3_zip_cd_why);
+			return 0;
+		}
+		if ((me = spv3_zip_cd_find(&cd, "manifest.bin")) == NULL ||
+			me->uncomp_size == 0ULL || me->uncomp_size >= SPV3_MANIFEST_MAX_BYTES)
+		{
+			int entries = cd.count;
+
+			platform_log("spv3 zip: %d entries, no usable data/manifest.bin", entries);
+			spv3_zip_cd_free(&cd);
+			free(xml);
+			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+				"data/manifest.bin not found inside .zip (%d entries)", entries);
 			return 0;
 		}
 		f = platform_fopen64(out_plan->source_data_dir, "rb");

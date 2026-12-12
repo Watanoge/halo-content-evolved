@@ -391,6 +391,39 @@ int host_sdl_open_file_dialog(int filter_count, const char *filter_names, const 
 	return path[0] != 0;
 }
 
+#ifdef HALO_MACOS
+/* host_folder_panel_macos.m: an NSOpenPanel, which can make a new folder */
+int host_macos_choose_any_folder(const char *start, char *path, size_t size);
+#endif
+
+/* the folder the player picks, from start ("" anywhere), once the dialog
+closes; 1 with its path, 0 if none */
+int host_sdl_open_folder_dialog(const char *start, char *path, uint32_t size)
+{
+#ifdef HALO_MACOS
+	if (!size)
+		return 0;
+	path[0] = 0;
+	return host_macos_choose_any_folder(start, path, size) && path[0];
+#else
+	struct file_dialog dialog;
+
+	if (!size)
+		return 0;
+	path[0] = 0;
+	memset(&dialog, 0, sizeof(dialog));
+	dialog.path = path;
+	dialog.size = size;
+	SDL_ShowOpenFolderDialog(file_dialog_chosen, &dialog, NULL, start && start[0] ? start : NULL, false);
+	while (!SDL_GetAtomicInt(&dialog.done))
+	{
+		SDL_PumpEvents();
+		SDL_Delay(50);
+	}
+	return path[0] != 0;
+#endif
+}
+
 /* ---------- the self-updater (update.h, posix_update.c) */
 
 struct download_progress

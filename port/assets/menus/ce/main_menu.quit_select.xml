@@ -2,9 +2,11 @@
 <!-- The port's settings screen, in the PC version's style (tools/port_settings.py) -->
 <menus>
 	<widget name="main_menu/quit_select/quit_button_bar" type="column_list" width="420" height="24" flags="pass_unhandled_to_focused_child up_down_tabs_items left_right_tabs_items">
-		<child widget="main_menu/quit_select/quit_button_ok" x="0"/>
-		<child widget="main_menu/quit_select/quit_button_launchpad" x="146"/>
-		<child widget="common_button_back" x="292"/>
+		<child widget="main_menu/quit_select/quit_button_ok" x="0" platform="desktop android web"/>
+		<child widget="main_menu/quit_select/quit_button_launchpad" x="146" platform="desktop android web"/>
+		<child widget="common_button_back" x="292" platform="desktop android web"/>
+		<child widget="main_menu/quit_select/quit_button_launchpad" x="73" platform="switch ps5"/>
+		<child widget="common_button_back" x="219" platform="switch ps5"/>
 	</widget>
 	<widget name="main_menu/quit_select/quit_button_ok" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="QUIT" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
 		<on event="a" run="main menu quit game"/>

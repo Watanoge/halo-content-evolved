@@ -33,6 +33,59 @@ int platform_has_spv3_maps(const char *data_root, char *resolved_dir, int cap);
 int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_cap);
 int platform_delete_xbox_maps(const char *data_root, char *note_out, int note_cap);
 
+/* Content Setup's folders: the Xbox maps (game.maps.path), SPV3's
+(paths.spv3), Custom Edition's (game.custom_maps.path) and MCC's mcc_maps
+(game.mcc.path names the folder holding it); a setting's empty for the data
+root's own */
+enum
+{
+	_platform_content_xbox,
+	_platform_content_spv3,
+	_platform_content_custom_edition,
+	_platform_content_mcc,
+	NUMBER_OF_PLATFORM_CONTENT_KINDS
+};
+
+struct platform_content_transfer
+{
+	int state; /* 0 = idle, 1 = running, 2 = done, 3 = failed or stopped */
+	int kind;
+	int cancel;
+	int keep_from_folder;
+	char from[512];
+	char to[512];
+	char current[128];
+	char error[256];
+	int files_total, files_done;
+	/* files left in the old folder: open in the game, or one of the same
+	name already in the new one */
+	int files_left;
+	unsigned long long bytes_total, bytes_done;
+};
+
+/* the kind's folder now (whole), nonzero when a setting names it */
+int platform_content_folder(int kind, char *folder, int size);
+/* the folder a value of the kind's setting would name ("" its default) */
+void platform_content_folder_of(int kind, const char *value, char *folder, int size);
+/* whether two folders are the same (case and slashes aside) */
+int platform_content_same_folder(const char *a, const char *b);
+/* the kind's setting's name, and the value to write for a folder chosen */
+const char *platform_content_setting(int kind);
+void platform_content_setting_value(int kind, const char *chosen, char *value, int size);
+/* whether a folder holds a file, in it or below it */
+int platform_content_folder_has_files(const char *folder);
+/* whether this device can choose a folder (the desktop's dialog, Android's
+picker) */
+int platform_content_folder_pickable(void);
+/* a folder's files moved into another on a thread (keep_from_folder: the
+old folder itself stays, one of the player's choosing); FALSE, and why, if
+it cannot start */
+int platform_content_transfer_start(int kind, const char *from, const char *to, int keep_from_folder,
+	char *why, int why_size);
+void platform_content_transfer_poll(struct platform_content_transfer *progress);
+void platform_content_transfer_cancel(void);
+void platform_content_transfer_reset(void);
+
 /* Desktop native file/folder pickers and background Xbox ISO extractor. */
 int platform_pick_file(const char *filter_name, const char *filter_ext,
 	const char *default_dir, char *out_path, unsigned long out_cap);

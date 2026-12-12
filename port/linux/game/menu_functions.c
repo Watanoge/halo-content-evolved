@@ -14535,6 +14535,34 @@ static boolean maps_screen_reset(boolean opening)
 /* "port maps update": what was typed taken, the rows (the list moving on
 at its ends while there are more past them), each one's name (cut short
 where it is too long) and state, and the details of the one chosen */
+/* CE MAPS' and the Steam Workshop's CHANGE FOLDER (Content Setup's: "port
+setup folder ce" and "mcc"), shown where a folder can be chosen; its bar's
+focus moved off it while it is hidden */
+static void change_folder_button_show(struct widget_instance *list)
+{
+	struct widget_instance *button = named(list, "button_change_folder", 0);
+	struct widget_instance *bar = button ? button->parent : NULL;
+
+	if (!button)
+		return;
+	button->visible = platform_content_folder_pickable() != 0;
+	if (!button->visible && bar && bar->focused_child == button)
+	{
+		struct widget_instance *child;
+		short index = 0;
+
+		for (child = bar->child; child; child = child->next, index++)
+		{
+			if (child != button && child->visible)
+			{
+				bar->focused_child = child;
+				bar->parameters.list.selected_index = index;
+				break;
+			}
+		}
+	}
+}
+
 static void maps_update(struct widget_instance *list)
 {
 	struct widget_instance *row;
@@ -14545,6 +14573,7 @@ static void maps_update(struct widget_instance *list)
 	short count;
 	short focused_index;
 
+	change_folder_button_show(list);
 	/* (what an import from the library did) */
 	{
 		char report[MCC_IMPORT_TEXT_SIZE];
@@ -14685,14 +14714,21 @@ static short steam_row_place(struct widget_instance *row)
 	return place >= 0 && place < steam_downloads_count() ? place : NONE;
 }
 
+/* Content Setup's MANAGE MCC MAPS: the screen's next opening at MCC FILE
+STATUS alone (steam_downloads_open_files) */
+static boolean steam_open_files_next = FALSE;
+
 /* "port steam init" and "port steam close" */
 static boolean steam_screen_reset(boolean opening)
 {
 	short index;
 
-	if (opening)
+	if (opening && steam_open_files_next)
+		steam_downloads_open_files();
+	else if (opening)
 		steam_downloads_open();
-	else
+	steam_open_files_next = FALSE;
+	if (!opening)
 		steam_downloads_close();
 	steam_screen.list_shown = NONE;
 	steam_screen.shown[0] = 0;
@@ -14717,6 +14753,7 @@ static void steam_update(struct widget_instance *list)
 	short count;
 	short focused_index;
 
+	change_folder_button_show(list);
 	if (steam_downloads_poll())
 		mcc_maps_rescan();
 	/* (what was typed, once the keyboard has closed; else the keyboard, if
@@ -15282,7 +15319,70 @@ enum
 	_hub_mcc_steam,
 	/* (Content Setup's GET SPV3: its releases) */
 	_hub_spv3_3_3,
+	/* (Content Setup's own: its hub, MANAGE XBOX MAPS', MANAGE SPV3
+	MAPS', MANAGE CUSTOM DIRECTORIES', and a folder's question and move:
+	setup_hub_*) */
+	_hub_setup_xbox,
+	_hub_setup_spv3,
+	_hub_setup_ce,
+	_hub_setup_mcc,
+	_hub_setup_folders,
+	_hub_xbox_delete,
+	_hub_xbox_compress,
+	_hub_xbox_folder,
+	_hub_spv3_import,
+	_hub_spv3_delete,
+	_hub_spv3_compress,
+	_hub_spv3_folder,
+	_hub_folder_xbox,
+	_hub_folder_spv3,
+	_hub_folder_ce,
+	_hub_folder_mcc,
+	_hub_ask_move,
+	_hub_ask_use,
+	_hub_ask_cancel,
+	_hub_move_status,
 };
+
+/* the hubs, by their lists' names */
+enum
+{
+	_hub_list_mods,
+	_hub_list_mcc,
+	_hub_list_get_spv3,
+	_hub_list_setup,
+	_hub_list_setup_xbox,
+	_hub_list_setup_spv3,
+	_hub_list_setup_folders,
+};
+
+static short hub_list_of(char const *name)
+{
+	if (!name)
+		return _hub_list_mods;
+	if (!strcmp(name, "mcc_list"))
+		return _hub_list_mcc;
+	if (!strcmp(name, "spv3_list"))
+		return _hub_list_get_spv3;
+	if (!strcmp(name, "setup_list"))
+		return _hub_list_setup;
+	if (!strcmp(name, "setup_xbox_list"))
+		return _hub_list_setup_xbox;
+	if (!strcmp(name, "setup_spv3_list"))
+		return _hub_list_setup_spv3;
+	if (!strcmp(name, "setup_folders_list"))
+		return _hub_list_setup_folders;
+	return _hub_list_mods;
+}
+
+/* Content Setup's rows, their words, details and A, and its each frame
+(below, by Content Setup's code) */
+static short setup_hub_items(short list, short *items, short maximum);
+static boolean setup_hub_row_text(short item, char *name, size_t name_size, char *state, size_t state_size);
+static boolean setup_hub_details(short item, char *title, size_t title_size, char *text, size_t text_size);
+static boolean setup_hub_choose(struct widget_instance *widget, short item, boolean *widget_deleted);
+static void setup_hub_update(struct widget_instance *list, short hub_list);
+static void setup_hub_opened(short hub_list);
 
 /* GET SPV3's release, opened in the browser, and its screen's closing (Content
 Setup's, below) */
@@ -15299,6 +15399,8 @@ static struct
 	Setup's), and its rows' items */
 	boolean mcc;
 	boolean spv3;
+	/* the list's hub (_hub_list_*) */
+	short list;
 	short items[HUB_ROWS];
 	short count;
 	short chosen;
@@ -15361,6 +15463,11 @@ static void hub_look(void)
 static void hub_items(void)
 {
 	hub_screen.count = 0;
+	if (hub_screen.list >= _hub_list_setup)
+	{
+		hub_screen.count = setup_hub_items(hub_screen.list, hub_screen.items, HUB_ROWS);
+		return;
+	}
 	if (hub_screen.spv3)
 	{
 		hub_screen.items[hub_screen.count++] = _hub_spv3_3_3;
@@ -15444,7 +15551,8 @@ static void hub_row_text(short item, char *name, size_t name_size, char *state, 
 		snprintf(state, state_size, "MODDB");
 		break;
 	default:
-		name[0] = 0;
+		if (!setup_hub_row_text(item, name, name_size, state, state_size))
+			name[0] = 0;
 		break;
 	}
 }
@@ -15521,6 +15629,9 @@ static void hub_details(short item, char *title, size_t title_size, char *text, 
 			"A takes in a .zip of MCC's halo1 folder, or of its files: halo1/maps/bitmaps.map, and "
 			"halo1/maps/custom_edition/bitmaps.map and sounds.map. They go into mcc_maps/_shared.");
 		break;
+	default:
+		setup_hub_details(item, title, title_size, about, sizeof(about));
+		break;
 	}
 	if (hub_screen.message[0] && (system_milliseconds() - hub_screen.message_time > HUB_MESSAGE_MILLISECONDS ||
 		hub_screen.message_row != hub_screen.chosen))
@@ -15545,8 +15656,11 @@ static boolean hub_screen_reset(struct widget_instance *list, boolean opening)
 	{
 		hub_screen.mcc = list && !strcmp(list->name, "mcc_list");
 		hub_screen.spv3 = list && !strcmp(list->name, "spv3_list");
+		hub_screen.list = hub_list_of(list ? list->name : NULL);
 		hub_screen.chosen = 0;
 		hub_look();
+		if (hub_screen.list >= _hub_list_setup)
+			setup_hub_opened(hub_screen.list);
 		hub_items();
 	}
 	hub_screen.shown[0] = 0;
@@ -15572,6 +15686,9 @@ static void hub_update(struct widget_instance *list)
 
 	hub_screen.mcc = !strcmp(list->name, "mcc_list");
 	hub_screen.spv3 = !strcmp(list->name, "spv3_list");
+	hub_screen.list = hub_list_of(list->name);
+	if (hub_screen.list >= _hub_list_setup)
+		setup_hub_update(list, hub_screen.list);
 	if (map_import_report_take(report, sizeof(report)))
 	{
 		hub_say(report);
@@ -15723,8 +15840,9 @@ static boolean hub_choose(struct widget_instance *widget, boolean *widget_delete
 		lp_setup_download_spv3();
 		hub_say("Its page opened in the browser.");
 		return TRUE;
+	default:
+		return setup_hub_choose(widget, hub_screen.items[index], widget_deleted);
 	}
-	return TRUE;
 }
 
 /* "port ce maps folder" and "port mcc maps folder" (the desktop's OPEN
@@ -30395,6 +30513,22 @@ int host_spv3_pick_result(char *buffer, unsigned int size);
 #define LP_SETUP_ANDROID_PICKERS 1
 #endif
 
+#if defined(HALO_SWITCH)
+/* the Switch takes no SPV3 source at all: its card cannot hold the release
+zip (FAT32, 4 GB a file) and the game cannot take it apart there, so SPV3
+.ZIP and SPV3 FOLDER are hidden and spv3_maps is copied in whole, made by the
+web launcher's Game data (spv3-worker.js's export) or another device's */
+#define LP_SETUP_NO_SPV3_SOURCE 1
+#elif defined(HALO_PS5)
+/* the PS5 has no file dialog (sdl_platform.c's platform_pick_file is a
+stub there): SPV3 .ZIP and SPV3 FOLDER take what lies in the data folder
+instead, the next one on each press (lp_setup_scan_spv3). Listed through
+posix.h's directory calls: the Switch guest's own getdents64 is not answered
+(port/switch/host/host_syscall.c), so opendir finds nothing there. */
+#include <strings.h>
+#define LP_SETUP_SCAN_PICKER 1
+#endif
+
 static struct
 {
 	struct spv3_extract_plan plan;
@@ -30604,6 +30738,890 @@ static boolean lp_setup_compress(void)
 	return TRUE;
 }
 
+/* ---------- Content Setup's hub (tools/port_settings.py's _content_setup;
+the hub_* functions above draw it): MANAGE XBOX MAPS and MANAGE SPV3 MAPS
+(DELETE, COMPRESS where the host reads packed maps, CHANGE FOLDER, and
+SPV3's IMPORT, which opens the SPV3 installer above), MANAGE CUSTOM EDITION
+MAPS (MAPS & MODS' CE MAPS), MANAGE MCC MAPS (the Steam Workshop at MCC FILE
+STATUS; MCC MAPS' hub where the build can't reach Steam) and MANAGE CUSTOM
+DIRECTORIES: each kind's folder (launchpad_bridge.h's platform_content_*),
+chosen with the desktop's dialog or Android's picker. A folder chosen while
+the old one holds files asks first: TRANSFER FILES THERE (moved by
+sdl_platform.c's thread, then the setting written; a move that fails is
+moved back), USE IT, FILES STAY, or CANCEL (B too). CE MAPS' and the Steam
+Workshop's CHANGE FOLDER open MANAGE CUSTOM DIRECTORIES at their row and ask
+for its folder at once. */
+
+#define SETUP_XBOX_SCREEN "pc\\main_menu\\setup\\xbox_screen"
+#define SETUP_SPV3_SCREEN "pc\\main_menu\\setup\\spv3_maps_screen"
+#define SETUP_FOLDERS_SCREEN "pc\\main_menu\\setup\\folders_screen"
+#define SETUP_INSTALLER_SCREEN "pc\\main_menu\\setup\\screen"
+#define SETUP_PATH_LENGTH 512
+
+static struct
+{
+	/* a kind whose new folder is asked about (NONE: none), the setting's
+	value chosen ("" its default) and the folder its files would go to */
+	short asking;
+	char value[SETUP_PATH_LENGTH];
+	char target[SETUP_PATH_LENGTH];
+	/* Android's picker open, for a kind */
+	short picking;
+	/* CHANGE FOLDER of CE MAPS or the Steam Workshop: MANAGE CUSTOM
+	DIRECTORIES opened at the kind's row, its folder asked for once */
+	short open_at;
+	boolean pick_on_open;
+	/* a move under way (NONE: none): its kind, the value to write once it
+	is done, and whether it is moving files back after a failure */
+	short moving;
+	char moving_value[SETUP_PATH_LENGTH];
+	boolean reverting;
+	/* DELETE pressed once: its item */
+	short confirm;
+	/* the rows changed (a question, a move): the first focused */
+	boolean refocus;
+} setup_hub = { NONE, "", "", NONE, NONE, FALSE, NONE, "", FALSE, NONE, FALSE };
+
+static char const *setup_kind_name(short kind)
+{
+	switch (kind)
+	{
+	case _platform_content_xbox: return "Xbox maps";
+	case _platform_content_spv3: return "SPV3 maps";
+	case _platform_content_custom_edition: return "Custom Edition maps";
+	case _platform_content_mcc: return "MCC maps";
+	}
+	return "maps";
+}
+
+/* a path shortened from its start to fit a line of the details */
+static void setup_path_short(char const *path, char *out, size_t size)
+{
+	size_t length = strlen(path);
+	size_t keep = size > 4 ? size - 4 : 0;
+
+	if (length < size)
+		snprintf(out, size, "%s", path);
+	else
+		snprintf(out, size, "...%s", path + length - keep);
+}
+
+/* why nothing is deleted, compressed or moved now (NULL: nothing busy) */
+static char const *setup_busy(void)
+{
+	struct spv3_extract_progress p;
+	struct platform_xiso_progress xp;
+	struct packed_maps_install_progress cp;
+	struct platform_content_transfer tp;
+
+	spv3_extract_poll(&p);
+	if (p.state == SPV3_EXTRACT_RUNNING)
+		return "SPV3 is being extracted: wait for it to finish.";
+	platform_extract_xbox_iso_poll(&xp);
+	if (xp.state == 1)
+		return "The Xbox maps are being extracted: wait for them.";
+	if (packed_maps_install_poll(&cp) && cp.active)
+		return "Maps are being compressed: wait, or STOP it.";
+	platform_content_transfer_poll(&tp);
+	if (tp.state == 1 || setup_hub.moving != NONE)
+		return "Files are being moved: wait for them.";
+	return NULL;
+}
+
+/* COMPRESS's line: going on, or what the last one did ("" none) */
+static void lp_compress_line(char *line, size_t size)
+{
+	struct packed_maps_install_progress cp;
+	char bar[32];
+
+	line[0] = '\0';
+	if (!packed_maps_install_poll(&cp) || (!cp.active && !cp.scanned))
+		return;
+	if (cp.active && !cp.scanned)
+		snprintf(line, size, "COMPRESSING: looking for maps...");
+	else if (cp.active)
+	{
+		int done = cp.files_done + cp.files_failed;
+		int pct = cp.files_total ? (done * 100) / cp.files_total : 0;
+
+		lp_format_bar(bar, sizeof(bar), pct);
+		snprintf(line, size, "COMPRESSING: %s %d/%d files (%.2f GB to %.2f GB)\n  Now: %s",
+			bar, done, cp.files_total, (double)cp.megabytes_before / 1024.0,
+			(double)cp.megabytes_after / 1024.0, cp.current[0] ? cp.current : "-");
+	}
+	else
+		snprintf(line, size, "COMPRESSED: %d files, %.2f GB to %.2f GB%s%s",
+			cp.files_done, (double)cp.megabytes_before / 1024.0, (double)cp.megabytes_after / 1024.0,
+			cp.files_failed ? " (some failed: left as they were)" : "",
+			cp.files_already ? " (others were already)" : "");
+}
+
+static void setup_art_changed(void)
+{
+	launchpad_art_clear_cached_sources();
+	halo_menus_art_invalidate_launchpad();
+}
+
+/* the kind's setting written: its folder from now on */
+static void setup_folder_write(short kind, char const *value)
+{
+	char folder[SETUP_PATH_LENGTH];
+	char shown[64];
+	char said[256];
+
+	if (!config_write(platform_content_setting(kind), value))
+	{
+		platform_log("content setup: could not write %s", platform_content_setting(kind));
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say("The setting could not be written to config.toml.");
+		return;
+	}
+	platform_log("content setup: %s = \"%s\"", platform_content_setting(kind), value);
+	setup_art_changed();
+	platform_content_folder_of(kind, value, folder, (int)sizeof(folder));
+	setup_path_short(folder, shown, sizeof(shown));
+	/* (mcc_maps' folder is read once, as the game starts: platform_mcc_root) */
+	snprintf(said, sizeof(said), "The %s are now in %s%s.%s", setup_kind_name(kind), value[0] ? "" : "the app's ",
+		value[0] ? shown : "folder", kind == _platform_content_mcc ? " Restart the game to use it." : "");
+	hub_say(said);
+}
+
+/* a folder chosen for a kind (NULL: its default): written, or asked about
+when the old one holds files */
+static void setup_folder_chosen(short kind, char const *chosen)
+{
+	char current[SETUP_PATH_LENGTH];
+	char value[SETUP_PATH_LENGTH];
+	char target[SETUP_PATH_LENGTH];
+	char const *busy = setup_busy();
+
+	if (busy)
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(busy);
+		return;
+	}
+	platform_content_folder(kind, current, (int)sizeof(current));
+	value[0] = 0;
+	if (chosen)
+		platform_content_setting_value(kind, chosen, value, (int)sizeof(value));
+	platform_content_folder_of(kind, value, target, (int)sizeof(target));
+	if (platform_content_same_folder(current, target))
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(chosen ? "That is already their folder." : "They are in the app's folder already.");
+		return;
+	}
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	if (!platform_content_folder_has_files(current))
+	{
+		setup_folder_write(kind, value);
+		return;
+	}
+	setup_hub.asking = kind;
+	snprintf(setup_hub.value, sizeof(setup_hub.value), "%s", value);
+	snprintf(setup_hub.target, sizeof(setup_hub.target), "%s", target);
+	setup_hub.refocus = TRUE;
+	hub_screen.message[0] = 0;
+}
+
+/* a kind's folder asked for: the desktop's dialog, at once; Android's
+picker, answered later (setup_hub_update) */
+static void setup_folder_pick(short kind)
+{
+	char const *busy = setup_busy();
+
+	setup_hub.confirm = NONE;
+	if (busy)
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(busy);
+		return;
+	}
+	if (!platform_content_folder_pickable())
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say("This device can't choose folders: the maps stay in the app's own.");
+		return;
+	}
+#if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
+	if (setup_hub.picking == NONE)
+	{
+		if (host_folder_pick_begin())
+			setup_hub.picking = kind;
+		else
+		{
+			ui_play_audio_feedback_sound(SOUND_ERROR);
+			hub_say("The folder picker could not be opened.");
+		}
+	}
+#else
+	{
+		char current[SETUP_PATH_LENGTH];
+		char picked[SETUP_PATH_LENGTH];
+
+		platform_content_folder(kind, current, (int)sizeof(current));
+		if (platform_pick_folder(platform_content_folder_has_files(current) ? current : platform_data_root(),
+			picked, sizeof(picked)) && picked[0])
+		{
+			setup_folder_chosen(kind, picked);
+		}
+	}
+#endif
+}
+
+/* TRANSFER FILES THERE: the asked kind's files moved to its new folder */
+static void setup_move_start(void)
+{
+	char current[SETUP_PATH_LENGTH];
+	char why[160];
+	short kind = setup_hub.asking;
+	int custom;
+
+	if (kind == NONE)
+		return;
+	custom = platform_content_folder(kind, current, (int)sizeof(current));
+	/* (a folder of the player's choosing stays, emptied; the app's own goes) */
+	if (!platform_content_transfer_start(kind, current, setup_hub.target, custom, why, (int)sizeof(why)))
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(why[0] ? why : "The files could not be moved.");
+		return;
+	}
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	setup_hub.moving = kind;
+	snprintf(setup_hub.moving_value, sizeof(setup_hub.moving_value), "%s", setup_hub.value);
+	setup_hub.reverting = FALSE;
+	setup_hub.asking = NONE;
+	setup_hub.refocus = TRUE;
+	hub_screen.message[0] = 0;
+}
+
+/* each frame of a move: once it is done, the setting written; one that
+failed has what it moved moved back, the setting as it was */
+static void setup_move_poll(void)
+{
+	struct platform_content_transfer progress;
+	char said[512];
+
+	if (setup_hub.moving == NONE)
+		return;
+	platform_content_transfer_poll(&progress);
+	if (progress.state == 1)
+		return;
+	if (progress.state == 2 && !setup_hub.reverting)
+	{
+		short kind = setup_hub.moving;
+
+		setup_hub.moving = NONE;
+		setup_hub.refocus = TRUE;
+		setup_folder_write(kind, setup_hub.moving_value);
+		if (progress.files_left)
+		{
+			snprintf(said, sizeof(said), "%s\n \n%d file%s stayed in the old folder: open in the game, or one of "
+				"the same name was there already.", hub_screen.message, progress.files_left,
+				progress.files_left == 1 ? "" : "s");
+			hub_say(said);
+		}
+		platform_content_transfer_reset();
+		return;
+	}
+	if (progress.state == 2)
+	{
+		setup_hub.moving = NONE;
+		setup_hub.reverting = FALSE;
+		setup_hub.refocus = TRUE;
+		hub_say("The files were moved back: their folder is as it was.");
+		platform_content_transfer_reset();
+		return;
+	}
+	/* (failed: what it moved goes back, into the old folder) */
+	if (!setup_hub.reverting && progress.files_done)
+	{
+		char why[160];
+
+		snprintf(said, sizeof(said), "%s Moving the files back...", progress.error);
+		if (platform_content_transfer_start(progress.kind, progress.to, progress.from, 1, why, (int)sizeof(why)))
+		{
+			setup_hub.reverting = TRUE;
+			hub_say(said);
+			return;
+		}
+	}
+	snprintf(said, sizeof(said), "%s%s", progress.error, setup_hub.reverting ?
+		" Some files may still be in the new folder." : "");
+	setup_hub.moving = NONE;
+	setup_hub.reverting = FALSE;
+	setup_hub.refocus = TRUE;
+	ui_play_audio_feedback_sound(SOUND_ERROR);
+	hub_say(said);
+	platform_content_transfer_reset();
+}
+
+/* COMPRESS of a part (1 the Xbox maps, 2 SPV3's); pressed while it goes on, it stops */
+static void setup_compress(int part)
+{
+	struct packed_maps_install_progress progress;
+	struct spv3_extract_progress p;
+	struct platform_xiso_progress xp;
+	char spv3_dir[SETUP_PATH_LENGTH];
+	char const *root = platform_data_root();
+	int spv3_ok;
+
+	setup_hub.confirm = NONE;
+	if (!packed_maps_install_available())
+		return;
+	packed_maps_install_poll(&progress);
+	if (progress.active)
+	{
+		packed_maps_install_cancel();
+		hub_say("Compressing stopped: the maps compressed stay so.");
+		return;
+	}
+	spv3_extract_poll(&p);
+	platform_extract_xbox_iso_poll(&xp);
+	if (p.state == SPV3_EXTRACT_RUNNING || xp.state == 1 || setup_hub.moving != NONE)
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(setup_busy() ? setup_busy() : "Wait for what is under way.");
+		return;
+	}
+	spv3_ok = platform_has_spv3_maps(root, spv3_dir, (int)sizeof(spv3_dir));
+	if (part == 1 ? !platform_has_xbox_maps(root) : !spv3_ok)
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(part == 1 ? "There are no Xbox maps to compress." : "There is no SPV3 to compress.");
+		return;
+	}
+	if (packed_maps_install_start_part(part, spv3_ok ? spv3_dir : NULL))
+		hub_screen.message[0] = 0;
+	else
+		hub_say("Could not start compressing.");
+}
+
+/* DELETE (A twice) of the Xbox maps, or SPV3's (unlinked when it is a
+folder of the player's own) */
+static void setup_delete(short item)
+{
+	char note[160];
+	char const *busy = setup_busy();
+	char const *root = platform_data_root();
+	boolean spv3 = item == _hub_spv3_delete;
+
+	if (busy)
+	{
+		setup_hub.confirm = NONE;
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(busy);
+		return;
+	}
+	if (spv3 ? !platform_has_spv3_maps(root, NULL, 0) : !platform_has_xbox_maps(root))
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say(spv3 ? "SPV3 is not installed." : "There are no Xbox maps.");
+		return;
+	}
+	if (setup_hub.confirm != item)
+	{
+		setup_hub.confirm = item;
+		hub_say("Press A again to delete them.");
+		return;
+	}
+	setup_hub.confirm = NONE;
+	note[0] = 0;
+	if (spv3 ? platform_delete_spv3_maps(root, note, (int)sizeof(note)) :
+		platform_delete_xbox_maps(root, note, (int)sizeof(note)))
+	{
+		if (spv3)
+		{
+			memset(&lp_setup_ui.plan, 0, sizeof(lp_setup_ui.plan));
+			lp_setup_ui.found = FALSE;
+		}
+		setup_art_changed();
+	}
+	else
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+	hub_say(note[0] ? note : "Deleted.");
+}
+
+static short setup_hub_items(short list, short *items, short maximum)
+{
+	char const *root = platform_data_root();
+	short count = 0;
+
+	if (list != _hub_list_setup && setup_hub.moving != NONE)
+	{
+		items[count++] = _hub_move_status;
+		return count;
+	}
+	if (list != _hub_list_setup && setup_hub.asking != NONE)
+	{
+		items[count++] = _hub_ask_move;
+		items[count++] = _hub_ask_use;
+		items[count++] = _hub_ask_cancel;
+		return count;
+	}
+	switch (list)
+	{
+	case _hub_list_setup:
+		items[count++] = _hub_setup_xbox;
+		items[count++] = _hub_setup_spv3;
+		items[count++] = _hub_setup_ce;
+		items[count++] = _hub_setup_mcc;
+		items[count++] = _hub_setup_folders;
+		break;
+	case _hub_list_setup_xbox:
+		items[count++] = _hub_xbox_delete;
+		if (packed_maps_install_available())
+			items[count++] = _hub_xbox_compress;
+		items[count++] = _hub_xbox_folder;
+		break;
+	case _hub_list_setup_spv3:
+	{
+		boolean installed = platform_has_spv3_maps(root, NULL, 0) != 0;
+
+		items[count++] = installed ? _hub_spv3_delete : _hub_spv3_import;
+		if (installed && packed_maps_install_available())
+			items[count++] = _hub_spv3_compress;
+		items[count++] = _hub_spv3_folder;
+		break;
+	}
+	case _hub_list_setup_folders:
+		items[count++] = _hub_folder_xbox;
+		items[count++] = _hub_folder_spv3;
+		items[count++] = _hub_folder_ce;
+		items[count++] = _hub_folder_mcc;
+		break;
+	}
+	return (short)MIN(count, maximum);
+}
+
+/* the kind a row's folder is, NONE for another row */
+static short setup_item_kind(short item)
+{
+	switch (item)
+	{
+	case _hub_xbox_folder:
+	case _hub_folder_xbox:
+		return _platform_content_xbox;
+	case _hub_spv3_folder:
+	case _hub_folder_spv3:
+		return _platform_content_spv3;
+	case _hub_folder_ce:
+		return _platform_content_custom_edition;
+	case _hub_folder_mcc:
+		return _platform_content_mcc;
+	}
+	return NONE;
+}
+
+static boolean setup_hub_row_text(short item, char *name, size_t name_size, char *state, size_t state_size)
+{
+	char const *root = platform_data_root();
+	char folder[SETUP_PATH_LENGTH];
+	struct packed_maps_install_progress cp;
+	struct platform_content_transfer tp;
+	short kind = setup_item_kind(item);
+
+	state[0] = 0;
+	switch (item)
+	{
+	case _hub_setup_xbox:
+		snprintf(name, name_size, "MANAGE XBOX MAPS");
+		snprintf(state, state_size, "%s", platform_has_xbox_maps(root) ? "READY" : "MISSING");
+		break;
+	case _hub_setup_spv3:
+		snprintf(name, name_size, "MANAGE SPV3 MAPS");
+		snprintf(state, state_size, "%s", platform_has_spv3_maps(root, NULL, 0) ? "READY" : "NOT INSTALLED");
+		break;
+	case _hub_setup_ce:
+		snprintf(name, name_size, "MANAGE CUSTOM EDITION MAPS");
+		break;
+	case _hub_setup_mcc:
+		snprintf(name, name_size, "MANAGE MCC MAPS");
+		if (hub_mcc_missing())
+			snprintf(state, state_size, "FILES MISSING");
+		break;
+	case _hub_setup_folders:
+		snprintf(name, name_size, "MANAGE CUSTOM DIRECTORIES");
+		break;
+	case _hub_xbox_delete:
+	case _hub_spv3_delete:
+		snprintf(name, name_size, "%s", item == _hub_xbox_delete ? "DELETE XBOX MAPS" : "DELETE SPV3");
+		if (setup_hub.confirm == item)
+			snprintf(state, state_size, "A AGAIN");
+		else if (item == _hub_xbox_delete && !platform_has_xbox_maps(root))
+			snprintf(state, state_size, "NONE");
+		break;
+	case _hub_xbox_compress:
+	case _hub_spv3_compress:
+		snprintf(name, name_size, "COMPRESS");
+		if (packed_maps_install_poll(&cp) && cp.active)
+		{
+			int done = cp.files_done + cp.files_failed;
+
+			snprintf(state, state_size, "%d%% (A: STOP)", cp.files_total ? (done * 100) / cp.files_total : 0);
+		}
+		break;
+	case _hub_spv3_import:
+		snprintf(name, name_size, "IMPORT SPV3");
+		snprintf(state, state_size, "NOT INSTALLED");
+		break;
+	case _hub_xbox_folder:
+	case _hub_spv3_folder:
+		snprintf(name, name_size, "CHANGE FOLDER");
+		snprintf(state, state_size, "%s", platform_content_folder(kind, folder, (int)sizeof(folder)) ? "CUSTOM" :
+			"DEFAULT");
+		break;
+	case _hub_folder_xbox:
+	case _hub_folder_spv3:
+	case _hub_folder_ce:
+	case _hub_folder_mcc:
+		snprintf(name, name_size, "%s", item == _hub_folder_xbox ? "XBOX MAPS" : item == _hub_folder_spv3 ?
+			"SPV3 MAPS" : item == _hub_folder_ce ? "CUSTOM EDITION MAPS" : "MCC MAPS");
+		snprintf(state, state_size, "%s", platform_content_folder(kind, folder, (int)sizeof(folder)) ? "CUSTOM" :
+			"DEFAULT");
+		break;
+	case _hub_ask_move:
+		snprintf(name, name_size, "TRANSFER FILES THERE");
+		break;
+	case _hub_ask_use:
+		snprintf(name, name_size, "USE IT, FILES STAY");
+		break;
+	case _hub_ask_cancel:
+		snprintf(name, name_size, "CANCEL");
+		break;
+	case _hub_move_status:
+		platform_content_transfer_poll(&tp);
+		snprintf(name, name_size, "%s", setup_hub.reverting ? "MOVING FILES BACK" : "MOVING FILES");
+		snprintf(state, state_size, "%d%%", tp.bytes_total ? (int)((tp.bytes_done * 100ULL) / tp.bytes_total) : 0);
+		break;
+	default:
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* the details of a folder's row: where it is, and how it changes */
+static void setup_folder_details(short kind, char *text, size_t text_size)
+{
+	char folder[SETUP_PATH_LENGTH];
+	int custom = platform_content_folder(kind, folder, (int)sizeof(folder));
+
+	snprintf(text, text_size, "%s folder:\n%s\n \n%s", custom ? "Your" : "The app's", folder,
+		!platform_content_folder_pickable() ? "This device can't choose another folder." :
+		kind == _platform_content_mcc ?
+			"A chooses another folder: mcc_maps goes in it. If the old one holds files, you're asked whether to "
+			"move them there. The game uses it once restarted." :
+			"A chooses another folder. If the old one holds files, you're asked whether to move them there. "
+			"USE DEFAULT goes back to the app's folder.");
+}
+
+static boolean setup_hub_details(short item, char *title, size_t title_size, char *text, size_t text_size)
+{
+	char const *root = platform_data_root();
+	char line[256];
+	char folder[SETUP_PATH_LENGTH];
+	struct platform_content_transfer tp;
+	struct platform_xiso_progress xp;
+	struct spv3_extract_progress sp;
+	short kind = setup_item_kind(item);
+
+	text[0] = 0;
+	switch (item)
+	{
+	case _hub_setup_xbox:
+		snprintf(title, title_size, "Xbox maps");
+		platform_content_folder(_platform_content_xbox, folder, (int)sizeof(folder));
+		platform_extract_xbox_iso_poll(&xp);
+		snprintf(text, text_size, "The Original Xbox's maps, which the game runs on: delete them, compress them, or "
+			"keep them in another folder.\n \n%s\n%s%s", platform_has_xbox_maps(root) ? "Installed in:" :
+			"Not found in:", folder, xp.state == 1 ? "\n \nExtracting the .ISO..." : "");
+		break;
+	case _hub_setup_spv3:
+		snprintf(title, title_size, "SPV3 maps");
+		platform_content_folder(_platform_content_spv3, folder, (int)sizeof(folder));
+		spv3_extract_poll(&sp);
+		snprintf(text, text_size, "SPV3's maps: import SPV3 from its .zip or a folder, delete it, compress it, or "
+			"keep it in another folder.\n \n%s\n%s%s", platform_has_spv3_maps(root, NULL, 0) ? "Installed in:" :
+			"Not installed. Its folder:", folder, sp.state == SPV3_EXTRACT_RUNNING ? "\n \nBeing extracted..." : "");
+		break;
+	case _hub_setup_ce:
+		snprintf(title, title_size, "Custom Edition maps");
+		snprintf(text, text_size, "%s", "Halo Custom Edition's maps: the files they require, importing maps, and "
+			"sorting them into folders, as MAPS & MODS' CE MAPS has them.");
+		break;
+	case _hub_setup_mcc:
+		snprintf(title, title_size, "MCC maps");
+		snprintf(text, text_size, "%s%s", steam_downloads_supported() ?
+			"MCC FILE STATUS: MCC's shared files, the Workshop maps downloading or queued, and the packages "
+			"installed in mcc_maps (A twice removes one)." :
+			"Halo: Combat Evolved maps of the Master Chief Collection: the files they require and importing maps.",
+			hub_mcc_missing() ? "\n \nSome required files are missing." : "");
+		break;
+	case _hub_setup_folders:
+		snprintf(title, title_size, "Custom directories");
+		snprintf(text, text_size, "%s", "Where the Xbox maps, SPV3, Custom Edition's maps and MCC's are kept: the "
+			"app's own folders, or ones you choose. Files already there can be moved over.");
+		break;
+	case _hub_xbox_delete:
+		snprintf(title, title_size, "Delete Xbox maps");
+		snprintf(text, text_size, "%s", "Deletes the Xbox maps (A twice). The game needs them to run: extract them "
+			"again from the .ISO before playing.");
+		break;
+	case _hub_spv3_delete:
+		snprintf(title, title_size, "Delete SPV3");
+		snprintf(text, text_size, "%s", config_string("paths.spv3")[0] ?
+			"Unlinks your SPV3 folder (A twice): its files stay on disk." :
+			"Deletes the SPV3 maps extracted into the app's folder (A twice).");
+		break;
+	case _hub_xbox_compress:
+	case _hub_spv3_compress:
+		snprintf(title, title_size, "Compress");
+		lp_compress_line(line, sizeof(line));
+		snprintf(text, text_size, "Packs the %s with zstd: about half the room, and faster loads from a slow card. "
+			"A again stops it; what is packed stays so.%s%s", item == _hub_xbox_compress ? "Xbox maps" : "SPV3 maps",
+			line[0] ? "\n \n" : "", line);
+		break;
+	case _hub_spv3_import:
+		snprintf(title, title_size, "Import SPV3");
+		snprintf(text, text_size, "%s", "Opens the SPV3 installer: pick SPV3's .zip, its installer's folder or an "
+			"installed SPV3, then EXTRACT (or LINK SPV3).");
+		break;
+	case _hub_xbox_folder:
+	case _hub_spv3_folder:
+	case _hub_folder_xbox:
+	case _hub_folder_spv3:
+	case _hub_folder_ce:
+	case _hub_folder_mcc:
+		snprintf(title, title_size, "%s", setup_kind_name(kind));
+		title[0] = (char)toupper((unsigned char)title[0]);
+		setup_folder_details(kind, text, text_size);
+		break;
+	case _hub_ask_move:
+	case _hub_ask_use:
+	case _hub_ask_cancel:
+	{
+		char from_shown[96];
+		char to_shown[96];
+
+		snprintf(title, title_size, "Move the files?");
+		platform_content_folder(setup_hub.asking, folder, (int)sizeof(folder));
+		setup_path_short(folder, from_shown, sizeof(from_shown));
+		setup_path_short(setup_hub.target, to_shown, sizeof(to_shown));
+		snprintf(text, text_size, "The %s's folder holds files:\n%s\n \nTRANSFER FILES THERE moves them into\n%s\n"
+			"then uses it.\nUSE IT, FILES STAY uses the new folder alone.\nCANCEL (or B) keeps the folder.",
+			setup_kind_name(setup_hub.asking), from_shown, to_shown);
+		break;
+	}
+	case _hub_move_status:
+	{
+		char from_shown[96];
+		char to_shown[96];
+		int pct;
+
+		platform_content_transfer_poll(&tp);
+		snprintf(title, title_size, "Moving files");
+		pct = tp.bytes_total ? (int)((tp.bytes_done * 100ULL) / tp.bytes_total) : 0;
+		lp_format_bar(line, sizeof(line), pct);
+		setup_path_short(tp.from, from_shown, sizeof(from_shown));
+		setup_path_short(tp.to, to_shown, sizeof(to_shown));
+		snprintf(text, text_size, "From: %s\nTo: %s\n \n%s %d%%\n%d of %d files (%.2f of %.2f GB)\n%s",
+			from_shown, to_shown, line, pct, tp.files_done, tp.files_total, (double)tp.bytes_done / 1073741824.0,
+			(double)tp.bytes_total / 1073741824.0, tp.current);
+		break;
+	}
+	default:
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static boolean setup_hub_choose(struct widget_instance *widget, short item, boolean *widget_deleted)
+{
+	short kind = setup_item_kind(item);
+
+	if (item != _hub_xbox_delete && item != _hub_spv3_delete)
+		setup_hub.confirm = NONE;
+	switch (item)
+	{
+	case _hub_setup_xbox:
+		return hub_open(widget, SETUP_XBOX_SCREEN, widget_deleted);
+	case _hub_setup_spv3:
+		return hub_open(widget, SETUP_SPV3_SCREEN, widget_deleted);
+	case _hub_setup_ce:
+		return hub_open(widget, HUB_CE_MAPS_SCREEN, widget_deleted);
+	case _hub_setup_mcc:
+		if (!steam_downloads_supported())
+			return hub_open(widget, HUB_MCC_MAPS_SCREEN, widget_deleted);
+		steam_open_files_next = TRUE;
+		return hub_open(widget, HUB_STEAM_SCREEN, widget_deleted);
+	case _hub_setup_folders:
+		return hub_open(widget, SETUP_FOLDERS_SCREEN, widget_deleted);
+	case _hub_xbox_delete:
+	case _hub_spv3_delete:
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		setup_delete(item);
+		return TRUE;
+	case _hub_xbox_compress:
+	case _hub_spv3_compress:
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		setup_compress(item == _hub_xbox_compress ? 1 : 2);
+		return TRUE;
+	case _hub_spv3_import:
+	{
+		char const *busy = setup_busy();
+
+		if (busy)
+		{
+			ui_play_audio_feedback_sound(SOUND_ERROR);
+			hub_say(busy);
+			return TRUE;
+		}
+		lp_setup_ui.open_as_spv3_only = TRUE;
+		return hub_open(widget, SETUP_INSTALLER_SCREEN, widget_deleted);
+	}
+	case _hub_ask_move:
+		setup_move_start();
+		return TRUE;
+	case _hub_ask_use:
+	{
+		short asked = setup_hub.asking;
+
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		setup_hub.asking = NONE;
+		setup_hub.refocus = TRUE;
+		if (asked != NONE)
+			setup_folder_write(asked, setup_hub.value);
+		return TRUE;
+	}
+	case _hub_ask_cancel:
+		ui_play_audio_feedback_sound(SOUND_BACK);
+		setup_hub.asking = NONE;
+		setup_hub.refocus = TRUE;
+		return TRUE;
+	case _hub_move_status:
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say("Wait for the files to be moved.");
+		return TRUE;
+	}
+	if (kind != NONE)
+	{
+		setup_folder_pick(kind);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* (a setup hub's list created) */
+static void setup_hub_opened(short hub_list)
+{
+	setup_hub.confirm = NONE;
+	if (hub_list == _hub_list_setup_folders && setup_hub.open_at != NONE)
+		setup_hub.pick_on_open = TRUE;
+}
+
+/* each frame of a setup hub: Android's picker's answer, a move's, a
+question's rows focused, and CHANGE FOLDER's folder asked for */
+static void setup_hub_update(struct widget_instance *list, short hub_list)
+{
+	struct widget_instance *button = named(list, "button_default", 0);
+
+	if (button)
+		button->visible = platform_content_folder_pickable() && setup_hub.asking == NONE &&
+			setup_hub.moving == NONE;
+#if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
+	if (setup_hub.picking != NONE)
+	{
+		char picked[SETUP_PATH_LENGTH];
+		int result = host_folder_pick_result(picked, sizeof(picked));
+		short kind = setup_hub.picking;
+
+		if (result)
+			setup_hub.picking = NONE;
+		if (result > 0)
+			setup_folder_chosen(kind, picked);
+	}
+#endif
+	setup_move_poll();
+	if (hub_list == _hub_list_setup_folders && setup_hub.open_at != NONE)
+	{
+		short kind = setup_hub.open_at;
+		short row = kind == _platform_content_custom_edition ? 2 : kind == _platform_content_mcc ? 3 :
+			kind == _platform_content_spv3 ? 1 : 0;
+
+		setup_hub.open_at = NONE;
+		if (setup_hub.asking == NONE && setup_hub.moving == NONE)
+		{
+			focus_row(list, row);
+			hub_screen.chosen = row;
+		}
+		if (setup_hub.pick_on_open)
+		{
+			setup_hub.pick_on_open = FALSE;
+			setup_folder_pick(kind);
+		}
+	}
+	if (setup_hub.refocus)
+	{
+		setup_hub.refocus = FALSE;
+		focus_row(list, 0);
+		hub_screen.chosen = 0;
+	}
+}
+
+/* "port setup hub back" (B and BACK of Content Setup's hubs): a question
+dropped, else away; not while files are moved */
+static boolean setup_hub_back(struct widget_instance *widget, boolean *widget_deleted)
+{
+	setup_hub.confirm = NONE;
+	if (setup_hub.asking != NONE)
+	{
+		ui_play_audio_feedback_sound(SOUND_BACK);
+		setup_hub.asking = NONE;
+		setup_hub.refocus = TRUE;
+		return TRUE;
+	}
+	if (setup_hub.moving != NONE)
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		hub_say("Wait for the files to be moved.");
+		return TRUE;
+	}
+	ui_play_audio_feedback_sound(SOUND_BACK);
+	ui_widget_port_go_back(widget);
+	*widget_deleted = TRUE;
+	return TRUE;
+}
+
+/* "port setup folder default" (MANAGE CUSTOM DIRECTORIES' USE DEFAULT: the
+chosen row's kind), "port setup folder ce" and "port setup folder mcc" (CE
+MAPS' and the Steam Workshop's CHANGE FOLDER) */
+static boolean setup_folder_button(struct widget_instance *widget, char const *which, boolean *widget_deleted)
+{
+	short kind;
+
+	if (!strcmp(which, "default"))
+	{
+		hub_items();
+		kind = hub_screen.count ? setup_item_kind(hub_screen.items[hub_screen.chosen]) : NONE;
+		if (kind == NONE)
+		{
+			ui_play_audio_feedback_sound(SOUND_ERROR);
+			return TRUE;
+		}
+		setup_folder_chosen(kind, NULL);
+		return TRUE;
+	}
+	if (!platform_content_folder_pickable())
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		return TRUE;
+	}
+	setup_hub.open_at = !strcmp(which, "mcc") ? _platform_content_mcc : _platform_content_custom_edition;
+	return hub_open(widget, SETUP_FOLDERS_SCREEN, widget_deleted);
+}
+
 static boolean lp_setup_open(void)
 {
 	/* (made again under GET SPV3's menu as it closed: kept as it was) */
@@ -30659,6 +31677,131 @@ static void lp_setup_take_spv3_source(char const *picked)
 	spv3_extract_probe(picked, dst, &lp_setup_ui.plan);
 }
 
+#ifdef LP_SETUP_SCAN_PICKER
+static boolean lp_name_has_ci(char const *name, char const *needle)
+{
+	size_t n = strlen(needle);
+
+	for (; *name; name++)
+	{
+		if (!strncasecmp(name, needle, n))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* SPV3 .ZIP (zip) or SPV3 FOLDER on a console: the data folder's .zip files
+(or folders holding an installer's manifest.bin, or data/manifest.bin, or an
+installed SPV3's maps), those named SPV3 first, then by name; each press takes
+the one after the last taken, so a card holding several goes round them.
+FALSE, with the note set, when there is none. */
+static boolean lp_setup_scan_spv3(boolean zip, char *picked, size_t cap)
+{
+	static char last[2][256];
+	char names[16][256];
+	char const *root = platform_data_root();
+	char path[768];
+	char dest[512];
+	int count = 0;
+	int i, j, next;
+	char entry_name[256];
+	void *dir = posix_directory_open(root);
+
+	spv3_extract_default_dest_dir(dest, sizeof(dest));
+	if (dir)
+	{
+		while (count < (int)NUMBEROF(names) && posix_directory_next(dir, entry_name, sizeof(entry_name)))
+		{
+			char const *dot = strrchr(entry_name, '.');
+			void *inside;
+
+			if (entry_name[0] == '.')
+				continue;
+			snprintf(path, sizeof(path), "%s/%s", root, entry_name);
+			inside = posix_directory_open(path);
+			if (inside)
+				posix_directory_close(inside);
+			if (zip)
+			{
+				if (inside || !dot || strcasecmp(dot, ".zip"))
+					continue;
+			}
+			else
+			{
+				char probe[800];
+				FILE *inner;
+				size_t dest_length = strlen(dest);
+				size_t path_length = strlen(path);
+
+				if (!inside)
+					continue;
+				/* (the install's own folder is no source) */
+				if (dest_length <= path_length && !strcasecmp(path + path_length - dest_length, dest))
+					continue;
+				snprintf(probe, sizeof(probe), "%s/manifest.bin", path);
+				inner = fopen(probe, "rb");
+				if (!inner)
+				{
+					snprintf(probe, sizeof(probe), "%s/data/manifest.bin", path);
+					inner = fopen(probe, "rb");
+				}
+				if (inner)
+					fclose(inner);
+				else if (!lp_name_has_ci(entry_name, "spv3"))
+					continue;
+			}
+			snprintf(names[count++], sizeof(names[0]), "%s", entry_name);
+		}
+		posix_directory_close(dir);
+	}
+	if (!count)
+	{
+		/* (an earlier pick's plan would show over the note) */
+		memset(&lp_setup_ui.plan, 0, sizeof(lp_setup_ui.plan));
+		lp_setup_ui.found = FALSE;
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+			zip ? "No .zip in the data folder: copy the SPV3 release .zip into %s" :
+				"No SPV3 folder in the data folder: copy one into %s",
+			root);
+		return FALSE;
+	}
+	/* (SPV3-named first, then by name) */
+	for (i = 1; i < count; i++)
+	{
+		for (j = i; j > 0; j--)
+		{
+			boolean a = lp_name_has_ci(names[j - 1], "spv3");
+			boolean b = lp_name_has_ci(names[j], "spv3");
+			char swap[256];
+
+			if (a > b || (a == b && strcasecmp(names[j - 1], names[j]) <= 0))
+				break;
+			memcpy(swap, names[j], sizeof(swap));
+			memcpy(names[j], names[j - 1], sizeof(swap));
+			memcpy(names[j - 1], swap, sizeof(swap));
+		}
+	}
+	next = 0;
+	for (i = 0; i < count; i++)
+	{
+		if (!strcmp(names[i], last[zip ? 0 : 1]))
+		{
+			next = (i + 1) % count;
+			break;
+		}
+	}
+	snprintf(last[zip ? 0 : 1], sizeof(last[0]), "%s", names[next]);
+	snprintf(picked, cap, "%s/%s", root, names[next]);
+	if (count > 1)
+	{
+		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
+			"Picked %s (%d of %d): press %s again for the next.",
+			names[next], next + 1, count, zip ? "SPV3 .ZIP" : "SPV3 FOLDER");
+	}
+	return TRUE;
+}
+#endif
+
 /* SPV3 .ZIP (zip) or SPV3 FOLDER: the system's dialog (desktop), at once;
 Android's picker, answered later (lp_setup_poll_pick) */
 static boolean lp_setup_pick_spv3(boolean zip)
@@ -30683,6 +31826,16 @@ static boolean lp_setup_pick_spv3(boolean zip)
 	(void)zip;
 	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
 		"Add SPV3 on the launcher page: Game data > SPV3, then restart.");
+#elif defined(LP_SETUP_SCAN_PICKER)
+	if (lp_setup_scan_spv3(zip, picked, sizeof(picked)))
+	{
+		char note[sizeof(lp_setup_ui.status_note)];
+
+		/* (the take clears the note: "n of m" kept) */
+		memcpy(note, lp_setup_ui.status_note, sizeof(note));
+		lp_setup_take_spv3_source(picked);
+		memcpy(lp_setup_ui.status_note, note, sizeof(note));
+	}
 #else
 	if (zip ? !platform_pick_file("SPV3 Archive", "zip", platform_data_root(), picked, sizeof(picked)) :
 		!platform_pick_folder(platform_data_root(), picked, sizeof(picked)))
@@ -30929,12 +32082,20 @@ static void lp_setup_update(struct widget_instance *screen)
 	}
 	if (pick_zip)
 	{
+#ifdef LP_SETUP_NO_SPV3_SOURCE
+		pick_zip->visible = FALSE;
+#else
 		pick_zip->visible = lp_setup_ui.spv3_only && !busy;
+#endif
 		pick_zip->disabled = !pick_zip->visible;
 	}
 	if (pick_dir)
 	{
+#ifdef LP_SETUP_NO_SPV3_SOURCE
+		pick_dir->visible = FALSE;
+#else
 		pick_dir->visible = lp_setup_ui.spv3_only && !busy;
+#endif
 		pick_dir->disabled = !pick_dir->visible;
 	}
 	if (done_setup_btn)
@@ -30996,7 +32157,6 @@ static void lp_setup_text(struct widget_instance *widget)
 	char bar[32];
 	char spv3_dir[512];
 	char compress_line[192];
-	struct packed_maps_install_progress cp;
 	char const *root = platform_data_root();
 	int xbox_ok = platform_has_xbox_maps(root);
 	int spv3_ok = platform_has_spv3_maps(root, spv3_dir, (int)sizeof(spv3_dir));
@@ -31004,29 +32164,7 @@ static void lp_setup_text(struct widget_instance *widget)
 	spv3_extract_poll(&sp);
 	platform_extract_xbox_iso_poll(&xp);
 	/* (COMPRESS's line: going on, or what the last one did) */
-	compress_line[0] = '\0';
-	if (packed_maps_install_poll(&cp) && (cp.active || cp.scanned))
-	{
-		if (cp.active && !cp.scanned)
-			snprintf(compress_line, sizeof(compress_line), "COMPRESSING: looking for maps...");
-		else if (cp.active)
-		{
-			int done = cp.files_done + cp.files_failed;
-			int pct = cp.files_total ? (done * 100) / cp.files_total : 0;
-
-			lp_format_bar(bar, sizeof(bar), pct);
-			snprintf(compress_line, sizeof(compress_line),
-				"COMPRESSING: %s %d/%d files (%.2f GB to %.2f GB)\n  Now: %s",
-				bar, done, cp.files_total, (double)cp.megabytes_before / 1024.0,
-				(double)cp.megabytes_after / 1024.0, cp.current[0] ? cp.current : "-");
-		}
-		else
-			snprintf(compress_line, sizeof(compress_line),
-				"COMPRESSED: %d files, %.2f GB to %.2f GB%s%s",
-				cp.files_done, (double)cp.megabytes_before / 1024.0, (double)cp.megabytes_after / 1024.0,
-				cp.files_failed ? " (some failed: left as they were)" : "",
-				cp.files_already ? " (others were already)" : "");
-	}
+	lp_compress_line(compress_line, sizeof(compress_line));
 	if (xp.state == 1)
 	{
 		int pct = xp.total ? (int)((xp.done * 100ULL) / xp.total) : 0;
@@ -31111,19 +32249,34 @@ static void lp_setup_text(struct widget_instance *widget)
 		else
 		{
 			lp_shorten_path(spv3_ok ? spv3_dir : "-", src_short, sizeof(src_short), 48);
+#ifdef LP_SETUP_NO_SPV3_SOURCE
+			snprintf(buf, sizeof(buf),
+				"HALO SPV3: %s (%s)\n\n"
+				"Copy an extracted spv3_maps folder into the game's folder,\n"
+				"beside maps:\n  %s/spv3_maps\n\n"
+				"Make it on the web launcher (Game data > SPV3 >\n"
+				"Make spv3_maps.zip for a console) and unzip it there, or copy\n"
+				"spv3_maps from a PC, Mac or Android install.\n%s",
+				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short, dst_short,
+				lp_setup_ui.status_note);
+#else
 			snprintf(buf, sizeof(buf),
 				"HALO SPV3: %s (%s)\n\n"
 				"Pick your SPV3 .ZIP archive, unpacked SPV3 installer folder,\n"
 				"or an already-installed SPV3 directory."
-#if defined(HALO_SWITCH) || defined(HALO_PS5)
-				"\n\n"
+#if defined(HALO_PS5)
+				"\nSPV3 .ZIP and SPV3 FOLDER take what is in the data folder:\n  %s\n\n"
 #else
 				" No SPV3 yet?\n"
 				"GET SPV3 opens its download page in the browser.\n\n"
 #endif
 				"EXTRACT unlocks once a valid SPV3 source is selected.\n%s",
 				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short,
+#if defined(HALO_PS5)
+				dst_short,
+#endif
 				lp_setup_ui.plan.error_message[0] ? lp_setup_ui.plan.error_message : lp_setup_ui.status_note);
+#endif
 		}
 	}
 	else
@@ -32327,6 +33480,14 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port setup compress"))
 		{
 			return lp_setup_compress();
+		}
+		else if (!strcmp(name, "port setup hub back"))
+		{
+			return setup_hub_back(widget, widget_deleted);
+		}
+		else if (!strncmp(name, "port setup folder ", 18))
+		{
+			return setup_folder_button(widget, name + 18, widget_deleted);
 		}
 		else if (!strcmp(name, "port setup back"))
 		{

@@ -692,6 +692,15 @@ static int is_disc_image(const char *name)
 		(length > 5 && !strcasecmp(name + length - 5, ".xiso"));
 }
 
+/* (no folder dialog on the console: Content Setup's folders stay the app's) */
+int host_sdl_open_folder_dialog(const char *start, char *path, uint32_t size)
+{
+	(void)start;
+	if (size)
+		path[0] = 0;
+	return 0;
+}
+
 /* the first disc image in the data folder, for the first start's question
 (sdl_platform.c's data_choose_image) */
 int host_sdl_open_file_dialog(int filter_count, const char *filter_names, const char *filter_patterns, char *path,

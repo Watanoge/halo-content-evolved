@@ -222,6 +222,16 @@
             </label>
             <button id="spv3-remove" class="danger" disabled>Remove SPV3</button>
           </div>
+          <p class="help">For a Switch or a PS5, whose game cannot take SPV3's zip apart: the release zip made into
+            spv3_maps.zip here, the files the game runs as they are (about 11 GB). Unzip it into the game's folder
+            (on a Switch, sdmc:/switch/halo), so that spv3_maps sits beside maps. Chrome and Edge save it straight to
+            a file; other browsers build it in this site's storage first, and need the room for it.</p>
+          <div class="button-bar">
+            <label class="button" id="spv3-export-label">Make spv3_maps.zip for a console…
+              <input type="file" id="spv3-export-input" accept=".zip,application/zip" hidden>
+            </label>
+            <button id="spv3-export-save" hidden>Save spv3_maps.zip…</button>
+          </div>
         </section>
 
         <section class="screen" id="mcc-panel" data-page-view="game-data" aria-labelledby="mcc-title">
