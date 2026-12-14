@@ -1610,6 +1610,64 @@ static short hud_edits_deepest(
 	return deepest;
 }
 
+/* whether every edit of a weapon's HUD is of something the one it has now
+has */
+static boolean hud_edits_fit(
+	long profile,
+	long tag,
+	long weapon)
+{
+	long count = port_tag_profiles_tag_edit_count(profile, tag);
+	long edit;
+
+	for (edit = 0; edit < count; edit++)
+	{
+		char const *key = port_tag_profiles_tag_edit_key(profile, tag, edit);
+		struct edit_key parsed;
+		short kind;
+
+		if (!strncmp(key, "hud.", 4) && key_parse(key, &parsed) && !key_address(weapon, &parsed, &kind))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+/* a weapon's HUD (what `reference`, its own, names) given its edits */
+static void weapon_hud_edit(
+	long profile,
+	long tag,
+	long weapon_datum,
+	struct tag_reference *reference)
+{
+	boolean made_before = FALSE;
+	boolean first_made_before = FALSE;
+	short deepest = hud_edits_deepest(profile, tag);
+	short level;
+
+	edits_write(profile, tag, weapon_datum, "hud.", _target_hud, FALSE);
+	/* (its HUD a copy, and each parent up to the last edited, each copy
+	naming the next's: one made before names its own already) */
+	for (level = 0; level <= deepest && !made_before && reference && reference->index != NONE; level++)
+	{
+		long copy = edited_copy(reference->index, profile, tag, "hud.", TRUE, &made_before);
+		struct weapon_hud_interface_definition *copied;
+
+		if (copy == NONE)
+		{
+			error(_error_silent, "tag editor: no copy of %s for %s", tag_get_name(reference->index),
+				tag_get_name(weapon_datum));
+			break;
+		}
+		reference_set(reference, copy);
+		if (level == 0)
+			first_made_before = made_before;
+		copied = (struct weapon_hud_interface_definition *)tag_root(WEAPON_HUD_GROUP_TAG, copy);
+		reference = copied ? &copied->parent_hud : NULL;
+	}
+	if (level > 0 && !first_made_before)
+		edits_write(profile, tag, weapon_datum, "hud.", _target_hud, TRUE);
+}
+
 /* a projectile's damage effect of a part given the weapon's copy of it */
 static void projectile_damage_edit(
 	long profile,
@@ -1767,33 +1825,25 @@ void tag_editor_weapon_loaded(
 	if (edits_any(profile, tag, "hud.") && weapon_hud(weapon_datum, 0) != NONE)
 	{
 		struct tag_reference *reference = &definition->weapon.interface_definition.hud_interface;
-		boolean made_before = FALSE;
-		boolean first_made_before = FALSE;
-		short deepest = hud_edits_deepest(profile, tag);
-		short level;
+		long own = tag_injector_weapon_own_hud(weapon_datum);
+		long shown = reference->index;
 
-		edits_write(profile, tag, weapon_datum, "hud.", _target_hud, FALSE);
-		/* (its HUD a copy, and each parent up to the last edited, each copy
-		naming the next's: one made before names its own already) */
-		for (level = 0; level <= deepest && !made_before && reference && reference->index != NONE; level++)
+		/* (its elements were moved on its own HUD, and it is drawn with a
+		campaign's, which has not got them all: made on its own, kept for
+		when it is chosen again, and the campaign's left as it is) */
+		if (own != NONE && shown != own && !hud_edits_fit(profile, tag, weapon_datum))
 		{
-			long copy = edited_copy(reference->index, profile, tag, "hud.", TRUE, &made_before);
-			struct weapon_hud_interface_definition *copied;
-
-			if (copy == NONE)
-			{
-				error(_error_silent, "tag editor: no copy of %s for %s", tag_get_name(reference->index),
-					tag_get_name(weapon_datum));
-				break;
-			}
-			reference_set(reference, copy);
-			if (level == 0)
-				first_made_before = made_before;
-			copied = (struct weapon_hud_interface_definition *)tag_root(WEAPON_HUD_GROUP_TAG, copy);
-			reference = copied ? &copied->parent_hud : NULL;
+			reference_set(reference, own);
+			weapon_hud_edit(profile, tag, weapon_datum, reference);
+			tag_injector_weapon_own_hud_set(weapon_datum, reference->index);
+			reference_set(reference, shown);
 		}
-		if (level > 0 && !first_made_before)
-			edits_write(profile, tag, weapon_datum, "hud.", _target_hud, TRUE);
+		else
+		{
+			weapon_hud_edit(profile, tag, weapon_datum, reference);
+			if (shown == own)
+				tag_injector_weapon_own_hud_set(weapon_datum, reference->index);
+		}
 	}
 }
 

@@ -5146,6 +5146,9 @@ static void game_engine_update_teleporter(
 		return;
 
 	unit = unit_get(player->unit_index);
+	/* port: guard against out-of-range teleporter_index in single player or after live edits */
+	if (player->teleporter_index < 0 || player->teleporter_index >= scenario->netgame_flags.count)
+		player->teleporter_index = NONE;
 	if (player->teleporter_index != NONE)
 	{
 		struct scenario_netgame_flag *previous_flag = TAG_BLOCK_GET_ELEMENT(
@@ -5759,6 +5762,16 @@ void game_engine_update(
 			break;
 		}
 	}
+	/* port: single-player teleporters and queued sounds */
+	else if (global_scenario_try_and_get() && !main_menu_is_active())
+	{
+		struct data_iterator player_iterator;
+
+		game_engine_update_multiplayer_sound();
+		data_iterator_new(&player_iterator, player_data);
+		while (data_iterator_next(&player_iterator))
+			game_engine_update_teleporter(player_iterator.datum_index);
+	}
 
 	return;
 }
@@ -6020,7 +6033,8 @@ void game_engine_player_killed(
 			message,
 			killing_player_index);
 	}
-	else
+	/* port: keep the HUD quit message when chat did not show the departure */
+	else if (!network_chat_shows_player_leave(dead_player))
 	{
 		struct data_iterator iterator;
 
@@ -8210,6 +8224,16 @@ boolean game_engine_man_out(
 	return man_out;
 }
 
+/* port: whether units wear their team's color. Not in a campaign, which has
+no engine, and where global_variant is still the last multiplayer game's: its
+teams painted the Chief red or blue (2026-12-13). Nor in Firefight, which uses
+each player's profile armor color */
+static boolean game_engine_team_colors(
+	void)
+{
+	return game_engine_running() && !firefight_active() && global_variant.universal_variant.teams;
+}
+
 /* port: the armor color index a player's unit wears outside team games: its
 profile's for a local player (firefight and campaign too), else the one the
 network gave it; NONE (a new or default profile's: no color chosen) or any
@@ -8247,8 +8271,13 @@ boolean game_engine_player_has_change_color(
 	long color_index;
 	real_rgb_color probe;
 
-	if (global_variant.universal_variant.teams && !firefight_active())
+	if (game_engine_team_colors())
 		return TRUE;
+	/* (Video Setup's CAMPAIGN ARMOR at STOCK: the Chief's green, in a campaign
+	of this machine's own; a network co-op game's tells its players apart) */
+	if (!game_engine_running() && game_connection() == _game_connection_local &&
+		!config_boolean("game.campaign_armor_color"))
+		return FALSE;
 	color_index = game_engine_player_color_index(player);
 	if (color_index >= 0 && color_index < (long)player_profile_number_of_available_primary_colors())
 		return TRUE;
@@ -8264,8 +8293,7 @@ real_rgb_color *game_engine_player_get_change_color(
 	struct player_datum *player = player_get(player_index);
 	real_rgb_color result;
 
-	/* port: firefight uses each player's profile armor color */
-	if (global_variant.universal_variant.teams && !firefight_active())
+	if (game_engine_team_colors())
 	{
 		if (player->team_index == 0)
 			result = *global_real_rgb_red;

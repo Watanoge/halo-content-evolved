@@ -150,7 +150,7 @@ enum
 };
 void p2p_set_game_listing_map_source(int source);
 void p2p_set_game_listing(const char *name, const char *map, const char *gametype, int engine_type, int kind,
-	int open, int in_progress, int has_teams, int randomized, int modded);
+	int open, int in_progress, int has_teams, int randomized, int modded, unsigned int version);
 /* the server browser: while on, the public games are gathered (asked for
 when turned on, and by p2p_lobby_refresh) */
 void p2p_lobby_browse(int on);

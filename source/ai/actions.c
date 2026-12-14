@@ -3734,6 +3734,12 @@ boolean actor_action_try_to_enter_vehicle(
 	short local_seat_indices[16];
 	short seat_count;
 
+	/* port: an actor without a unit of its own (a swarm's, as the infection
+	forms the campaign randomizer may place in a squad its script sends to a
+	vehicle) rides nothing */
+	if (actor->meta.unit_index == NONE)
+		return FALSE;
+
 	if (!precomputed_seat_indices)
 	{
 		precomputed_seat_indices = local_seat_indices;

@@ -22,6 +22,7 @@ symbols in this file:
 #include "effects/particles.h"
 #include "game/players.h"
 #include "interface/first_person_weapons.h"
+#include "physics/point_physics.h" /* port: identify particles that collide with the world */
 #include "render.h"
 #include "render_cameras_internal.h"
 #include "render_particles.h"
@@ -54,14 +55,12 @@ struct rendered_particle_datum
 	short particle_index;
 	short definition_index;
 	short cluster_index;
-	boolean attached_to_first_person_weapon;
+	byte sprite_flags; /* port: weapon projection and depth are independent */
 	byte pad;
 };
 
 typedef char rendered_particle_size_assert[
 	sizeof(struct rendered_particle_datum) == 8 ? 1 : -1];
-
-/* ---------- prototypes */
 
 /* ---------- globals */
 
@@ -128,9 +127,7 @@ static int __cdecl compare_rendered_particles(
 		result = left->cluster_index - right->cluster_index;
 		if (!result)
 		{
-			result =
-				left->attached_to_first_person_weapon -
-				right->attached_to_first_person_weapon;
+			result = left->sprite_flags - right->sprite_flags;
 		}
 	}
 
@@ -138,8 +135,8 @@ static int __cdecl compare_rendered_particles(
 }
 
 /* port: the visible particles in compare_rendered_particles' order, by a
-radix sort on the same key (definition, cluster, attached to the
-first-person weapon) a byte at a time, each pass skipped when every particle
+radix sort on the same key (definition, cluster, how the first-person
+weapon's are drawn) a byte at a time, each pass skipped when every particle
 has the same byte: qsort's (musl's smoothsort, swapping the records by
 memcpy) was a third of the particles' drawing in a 64-player match. It is
 stable, so a group's particles keep the order they were listed in, which
@@ -154,7 +151,7 @@ static void rendered_particles_sort(
 	long index;
 	short pass;
 
-	/* (least significant first: the flag, the cluster's two bytes, the
+	/* (least significant first: the flags, the cluster's two bytes, the
 	definition's two; the signed values offset so that they sort as numbers) */
 	for (pass = 0; pass < 5; pass++)
 	{
@@ -166,7 +163,7 @@ static void rendered_particles_sort(
 		for (index = 0; index < count; index++)
 		{
 			struct rendered_particle_datum const *particle = &from[index];
-			unsigned long key = pass == 0 ? (unsigned long)(particle->attached_to_first_person_weapon != 0) :
+			unsigned long key = pass == 0 ? (unsigned long)particle->sprite_flags :
 				pass < 3 ? (unsigned long)(word)(particle->cluster_index ^ 0x8000) >> (8 * (pass - 1)) :
 				(unsigned long)(word)(particle->definition_index ^ 0x8000) >> (8 * (pass - 3));
 
@@ -189,7 +186,7 @@ static void rendered_particles_sort(
 		for (index = 0; index < count; index++)
 		{
 			struct rendered_particle_datum const *particle = &from[index];
-			unsigned long key = pass == 0 ? (unsigned long)(particle->attached_to_first_person_weapon != 0) :
+			unsigned long key = pass == 0 ? (unsigned long)particle->sprite_flags :
 				pass < 3 ? (unsigned long)(word)(particle->cluster_index ^ 0x8000) >> (8 * (pass - 1)) :
 				(unsigned long)(word)(particle->definition_index ^ 0x8000) >> (8 * (pass - 3));
 
@@ -208,6 +205,33 @@ static void rendered_particles_sort(
 	return;
 }
 
+/* port: a detached particle can keep its weapon FOV but use world depth.
+An attached charge still follows its marker through the weapon pass. */
+static byte render_particle_sprite_flags(
+	struct particle_datum const *particle,
+	boolean owned_by_local_player,
+	boolean legs_drawn)
+{
+	byte flags = 0;
+
+	if (owned_by_local_player &&
+		(TEST_FLAG(particle->flags, _particle_datum_dont_draw_third_person_bit) ||
+		TEST_FLAG(particle->flags, _particle_datum_attached_to_local_player_bit)))
+	{
+		flags = FLAG(_build_sprites_first_person_bit);
+		if (legs_drawn && particle->object_index == NONE)
+		{
+			struct particle_definition const *definition = particle_definition_get(particle->definition_index);
+			struct point_physics_definition const *physics = definition->physics.index == NONE ? NULL :
+				point_physics_definition_get(definition->physics.index);
+
+			if (physics && TEST_FLAG(physics->flags, _point_physics_structure_collisions_bit))
+				flags |= FLAG(_build_sprites_world_depth_bit);
+		}
+	}
+	return flags;
+}
+
 void render_particles(
 	void)
 {
@@ -224,6 +248,9 @@ void render_particles(
 	if (render_particles_enabled)
 	{
 		short local_player_index = render.local_player_index;
+		/* port: only this view's own submitted legs can hide a casing. */
+		boolean legs_drawn = render.first_person_legs_unit_index != NONE && local_player_index != NONE &&
+			render.first_person_legs_unit_index == player_control_get_unit_index(local_player_index);
 		long particle_index;
 
 		if (local_player_index == NONE ||
@@ -264,17 +291,8 @@ void render_particles(
 					(short)particle->definition_index;
 				rendered_particle->cluster_index =
 					particle->location.cluster_index;
-				/* port: a charge stuck to the viewmodel is drawn with it.
-				One that also shows on the body was left on the world's
-				view, and the near plane cut it down. */
-				rendered_particle->attached_to_first_person_weapon =
-					owned_by_local_player &&
-					(TEST_FLAG(
-						particle->flags,
-						_particle_datum_dont_draw_third_person_bit) ||
-					TEST_FLAG(
-						particle->flags,
-						_particle_datum_attached_to_local_player_bit));
+				rendered_particle->sprite_flags =
+					render_particle_sprite_flags(particle, owned_by_local_player, legs_drawn);
 			}
 		}
 
@@ -290,7 +308,7 @@ void render_particles(
 				short *current_sprite_group = NULL;
 				short previous_definition_index = NONE;
 				short previous_cluster_index = NONE;
-				boolean previous_attached_to_first_person_weapon = FALSE;
+				byte previous_sprite_flags = 0;
 
 				while (rendered_particle_count-- > 0)
 				{
@@ -298,8 +316,8 @@ void render_particles(
 							previous_definition_index &&
 						rendered_particle->cluster_index ==
 							previous_cluster_index &&
-						rendered_particle->attached_to_first_person_weapon ==
-							previous_attached_to_first_person_weapon)
+						rendered_particle->sprite_flags ==
+							previous_sprite_flags)
 					{
 						(*current_sprite_group)++;
 					}
@@ -315,8 +333,8 @@ void render_particles(
 							rendered_particle->definition_index;
 						previous_cluster_index =
 							rendered_particle->cluster_index;
-						previous_attached_to_first_person_weapon =
-							rendered_particle->attached_to_first_person_weapon;
+						previous_sprite_flags =
+							rendered_particle->sprite_flags;
 					}
 
 					rendered_particle++;
@@ -342,9 +360,7 @@ void render_particles(
 						particle_count,
 						definition->bitmap.index,
 						&definition->shader,
-						rendered_particle->attached_to_first_person_weapon
-							? FLAG(_build_sprites_first_person_bit)
-							: 0);
+						rendered_particle->sprite_flags);
 
 					while (particle_count-- > 0)
 					{

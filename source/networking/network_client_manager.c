@@ -619,6 +619,9 @@ void player_link_join_reset(void);
 not a new one; and one made while the refused connection's end is handled
 (its idle failed: the join goes on) */
 static boolean network_game_client_joining_with_link;
+/* port: the host joined takes this build's version with optional features in
+the join's version word (HALO_PORT_ADVERTISED_CAPABILITIES_FLAG) */
+static boolean network_game_client_join_extensions;
 static boolean network_game_client_joined_again_with_link;
 
 struct message_client_join_game_request
@@ -2253,6 +2256,25 @@ boolean network_game_client_initiate_join_game(
 		&client->join_parameters,
 		join_parameters,
 		sizeof(*join_parameters));
+	/* port: whether its host takes optional features. A Discord retry uses a
+	temporary game and what was chosen for the original join. A new direct
+	join offers none */
+	if (!network_game_client_joining_with_link)
+	{
+		long index;
+
+		/* (our own local host has no advertisement) */
+		network_game_client_join_extensions = global_network_game_server_get() != NULL;
+		for (index = 0; index < MAXIMUM_NETWORK_ADVERTISED_GAMES; index++)
+		{
+			if (game == &client->available_games[index])
+			{
+				network_game_client_join_extensions = (network_game_client_advertised_versions[index].flags &
+					HALO_PORT_ADVERTISED_CAPABILITIES_FLAG) != 0;
+				break;
+			}
+		}
+	}
 	success = network_connection_connect(client->connection, address, 0);
 
 	if (success == TRUE)
@@ -2680,6 +2702,29 @@ void network_game_client_rejected_by_game(
 
 /* ---------- private code */
 
+/* port: the bytes of a letter outside ASCII a map's file name may have, in
+UTF-8 (musée, карта), or 0: Latin, Greek, Cyrillic, Japanese, Chinese and
+Korean letters, none of which any platform reads as part of a path */
+static long network_game_client_map_name_letter(
+	char const *text)
+{
+	unsigned char const *bytes = (unsigned char const *)text;
+	unsigned long code;
+
+	if (bytes[0] >= 0xC3 && bytes[0] <= 0xDF && (bytes[1] & 0xC0) == 0x80)
+	{
+		code = (unsigned long)(bytes[0] & 0x1F) << 6 | (bytes[1] & 0x3F);
+		return code <= 0x24F || (code >= 0x386 && code <= 0x481) || (code >= 0x48A && code <= 0x52F) ? 2 : 0;
+	}
+	if (bytes[0] >= 0xE3 && bytes[0] <= 0xED && (bytes[1] & 0xC0) == 0x80 && (bytes[2] & 0xC0) == 0x80)
+	{
+		code = (unsigned long)(bytes[0] & 0x0F) << 12 | (unsigned long)(bytes[1] & 0x3F) << 6 | (bytes[2] & 0x3F);
+		return (code >= 0x3041 && code <= 0x30FA) || (code >= 0x4E00 && code <= 0x9FFF) ||
+			(code >= 0xAC00 && code <= 0xD7A3) ? 3 : 0;
+	}
+	return 0;
+}
+
 /* a map name from the host ends within its field and names a map in the maps
 folder: it goes into the map's path (cache_files_windows.c) */
 static boolean network_game_client_map_name_is_valid(
@@ -2695,8 +2740,21 @@ static boolean network_game_client_map_name_is_valid(
 
 	if (!memchr(map_name, '\0', size))
 		return FALSE;
+	/* (this machine's own game: the name of a file it has, whatever the
+	letters) */
+	if (global_network_game_server_get())
+		return map_name[0] != 0;
+	leaf = strrchr(map_name, '\\');
+	leaf = leaf ? leaf + 1 : map_name;
 	for (character = map_name; *character; character++)
 	{
+		long letter = character >= leaf ? network_game_client_map_name_letter(character) : 0;
+
+		if (letter)
+		{
+			character += letter - 1;
+			continue;
+		}
 		if (!((*character >= 'a' && *character <= 'z') || (*character >= 'A' && *character <= 'Z') ||
 			(*character >= '0' && *character <= '9') || *character == '_' || *character == '-' ||
 			*character == '.' || *character == ' ' || *character == '\\' ||
@@ -2707,8 +2765,6 @@ static boolean network_game_client_map_name_is_valid(
 	}
 	if (strstr(map_name, ".."))
 		return FALSE;
-	leaf = strrchr(map_name, '\\');
-	leaf = leaf ? leaf + 1 : map_name;
 	/* port: and not one of Windows's devices (con, nul, com1...), whatever
 	follows it: maps\com1.map opens the serial port there */
 	{
@@ -3311,6 +3367,14 @@ static boolean network_game_client_idle_joining(
 				/* port: explicit shared agreement: the host's version, which a host
 				of another version than this build's is played by (network_legacy.c) */
 				join_game_request.network_version = (word)network_legacy_host_version();
+				/* port: a host that takes optional features is told this build's
+				version and them, whichever version it advertises (not a Forge
+				game's, whose version is its own) */
+				if (network_game_client_join_extensions &&
+					join_game_request.network_version < HALO_PORT_FORGE_VERSIONS)
+				{
+					join_game_request.network_version = (word)(HALO_PORT_NETWORK_VERSION | HALO_PORT_JOIN_FEATURES);
+				}
 				network_game_generate_local_machine_name(join_game_request.machine_name);
 				/* port: marked for a Delta host, which then waits for this machine's HELLO */
 				network_delta_mark_join(join_game_request.machine_name, MAXIMUM_MACHINE_NAME_LENGTH);

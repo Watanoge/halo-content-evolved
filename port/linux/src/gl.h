@@ -281,6 +281,7 @@ the desktop guest builds' desktop renderer (tools/linux_guest_build.py) */
 	X(glGetQueryObjectuiv) \
 	X(glMemoryBarrier) \
 	X(glCreateQueries) \
+	X(glDeleteQueries) \
 	X(glIsQuery) \
 	X(glGetQueryBufferObjectuiv) \
 	X(glFenceSync) \
@@ -541,6 +542,7 @@ pointers, sees the declarations without these aliases */
 #define glGetQueryObjectuiv halo_glGetQueryObjectuiv
 #define glMemoryBarrier halo_glMemoryBarrier
 #define glCreateQueries halo_glCreateQueries
+#define glDeleteQueries halo_glDeleteQueries
 #define glIsQuery halo_glIsQuery
 #define glGetQueryBufferObjectuiv halo_glGetQueryBufferObjectuiv
 #define glFenceSync halo_glFenceSync

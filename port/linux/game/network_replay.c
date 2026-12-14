@@ -483,6 +483,9 @@ static void replay_level_setup_build(
 		if (record[3] & HALO_PORT_ADVERTISED_SKULLS_FLAG)
 			csmemcpy(record + 16, reserved + HALO_PORT_ADVERTISED_SKULLS_OFFSET, HALO_PORT_ADVERTISED_SKULLS_SIZE);
 	}
+	/* (the file's own bit for the skulls, whatever the advertisement's is now) */
+	if (record[3] & HALO_PORT_ADVERTISED_SKULLS_FLAG)
+		record[3] = (byte)((record[3] & ~HALO_PORT_ADVERTISED_SKULLS_FLAG) | NETWORK_REPLAY_SKULLS_FLAG);
 	if (tag_multiplayer_game_share(share_hash, &share_size, &share_kind))
 	{
 		record[24] = 1;
@@ -692,6 +695,9 @@ boolean network_replay_level_setup_read(
 	setup->randomizer_on = bytes[1] != 0;
 	setup->randomizer_crazy = bytes[2];
 	setup->skulls_flags = bytes[3];
+	if (setup->skulls_flags & NETWORK_REPLAY_SKULLS_FLAG)
+		setup->skulls_flags = (unsigned char)((setup->skulls_flags & ~NETWORK_REPLAY_SKULLS_FLAG) |
+			HALO_PORT_ADVERTISED_SKULLS_FLAG);
 	csmemcpy(setup->randomizer_setup, bytes + 4, sizeof(setup->randomizer_setup));
 	csmemcpy(setup->skulls, bytes + 16, sizeof(setup->skulls));
 	setup->share_active = bytes[24] != 0;

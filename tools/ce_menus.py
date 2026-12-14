@@ -111,6 +111,10 @@ CHILD_OFFSETS = {
         (0, port_settings.MAIN_MENU_LOGO_TOP),
     ("ui\\shell\\main_menu\\campaign_select\\campaign_menu_select_list",
      "ui\\shell\\main_menu\\campaign_select\\menu_item_back"): port_settings.CAMPAIGN_BACK_ITEM_PLACE,
+    # Vehicle Options' eleven rows fit above the help and button bar.
+    **{(f"ui\\shell\\{port_settings.VEHICLE_EDIT}\\vehicle_options_menu".replace("/", "\\"),
+        f"ui\\shell\\{port_settings.VEHICLE_EDIT}\\op_{row}".replace("/", "\\")): (54, y)
+       for row, y in port_settings.VEHICLE_OPTION_ROW_Y.items()},
     ("ui\\shell\\main_menu\\multiplayer_type_select\\multiplayer_type_select_list",
      "ui\\shell\\main_menu\\multiplayer_type_select\\multiplayer_type_gametypes_item"): (0, 358),
     # (Multiplayer's rows closer, for Create Game's LOCAL and Co-op:

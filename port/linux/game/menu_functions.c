@@ -407,6 +407,18 @@ boolean pc_menu_custom_reticle_size(char *value, char *label, unsigned int capac
 	return TRUE;
 }
 
+/* Both Draw Distance spinners offer 1024, 2048 and 4096. Keep a distance from
+config.toml that is none of them selectable as a choice of its own, shown by its
+number (shown as one of them, Defaults then OK could leave it in place). */
+boolean pc_menu_custom_draw_distance(char *value, unsigned int capacity)
+{
+	double distance;
+
+	if (!config_text("display.draw_distance", value, capacity) || !text_is_number(value, &distance))
+		return FALSE;
+	return distance != 1024.0 && distance != 2048.0 && distance != 4096.0;
+}
+
 /* whether the widget is one of a spinner's items, which the game makes of
 its strings from its own definition, handlers and all (ui_widget.c,
 ui_widget_load_children_recursive) */
@@ -3955,7 +3967,9 @@ static void shadow_rows_show(struct widget_instance *list)
 	{
 		if (strncmp(row->name, "op_", 3)) continue;
 		if (sun && row == sun->parent) sun_index = index;
-		if (!strcmp(row->name, "op_environment_distant_sun") || !strcmp(row->name, "op_sun_colour_tint") ||
+		if (!strcmp(row->name, "op_soft_shadow_filter"))
+			row->visible = modern && environment && !strcmp(mode_choice, "soft");
+		else if (!strcmp(row->name, "op_environment_distant_sun") || !strcmp(row->name, "op_sun_colour_tint") ||
 			!strcmp(row->name, "op_sun_shadow_detail_range"))
 			row->visible = show_sun_options;
 		else if (row == mode->parent)
@@ -3966,12 +3980,13 @@ static void shadow_rows_show(struct widget_instance *list)
 		{
 			if (first_index == NONE) first_index = index;
 			row->vertical_offset = top;
-			top += 30;
+			top += 29;
 		}
 	}
 	if (list->focused_child && !list->focused_child->visible)
 	{
-		if (modern && environment && sun_index != NONE)
+		if (modern && environment && sun_index != NONE &&
+			strcmp(list->focused_child->name, "op_soft_shadow_filter"))
 			focus_row(list, sun_index);
 		else
 			focus_row(list, first_index != NONE ? first_index : 0);
@@ -6602,28 +6617,41 @@ static void hdr_calibration_row_show(struct widget_instance *list)
 	}
 }
 
-/* Dynamic Lighting's LIGHTING (tools/port_settings.py): at STOCK, every added
-light is off, so the other rows are hidden; they follow the spinner as it is,
-Defaults included. The list passes over hidden rows */
+/* where Dynamic Lighting's rows start, and how far apart they are
+(tools/port_settings.py's "spacing") */
+#define DYNAMIC_LIGHTING_ROWS_TOP 73
+#define DYNAMIC_LIGHTING_ROWS_PITCH 28
+
+/* Dynamic Lighting's rows (tools/port_settings.py): BLOOM where the renderer
+has it (the OpenGL one), the added lights' where the image has them (not
+Android's OpenGL one), one under the other without gaps. The list passes over
+hidden rows */
 static void dynamic_lighting_rows_show(struct widget_instance *list)
 {
-	struct widget_instance *spinner = named(list, "shield_glow_intensity_spinner", 0);
-	struct pc_menu_setting *setting = spinner ? pc_menu_setting_get(spinner->definition_tag_index) : NULL;
-	struct widget_instance *row = spinner ? spinner->parent : NULL;
-	struct widget_instance *child;
-	short index;
-	boolean shown;
+	struct widget_instance *bloom = named(list, "op_bloom", 0);
+	struct widget_instance *row;
+	short index, first_index = NONE, top;
 
-	if (!setting || !row)
+	if (!bloom)
 		return;
-	index = spinner->parameters.list.selected_index;
-	shown = !(index >= 0 && index < setting->value_count && !strcmp(setting->values[index], "stock"));
-	for (child = list->child; child; child = child->next)
-		if (child != row && !strncmp(child->name, "op_", 3))
-			child->visible = shown;
+	top = DYNAMIC_LIGHTING_ROWS_TOP;
+	for (index = 0, row = list->child; row; row = row->next, index++)
+	{
+		if (strncmp(row->name, "op_", 3))
+			continue;
+		row->visible = row == bloom ? halo_screen_bloom_available() : lighting_menu_available() != 0;
+		if (!row->visible)
+			continue;
+		if (first_index == NONE)
+			first_index = index;
+		row->vertical_offset = top;
+		top += DYNAMIC_LIGHTING_ROWS_PITCH;
+	}
+	if (list->focused_child && !list->focused_child->visible && first_index != NONE)
+		focus_row(list, first_index);
 }
 
-/* "op_dynamic_lighting": not in an image without the feature (Android's OpenGL one) */
+/* "op_dynamic_lighting": not in an image with neither the added lights nor bloom */
 static void dynamic_lighting_row_show(struct widget_instance *list)
 {
 	struct widget_instance *row = named(list, "op_dynamic_lighting", 0);
@@ -6632,7 +6660,7 @@ static void dynamic_lighting_row_show(struct widget_instance *list)
 
 	if (!row)
 		return;
-	row->visible = lighting_menu_available() != 0;
+	row->visible = lighting_menu_available() || halo_screen_bloom_available();
 	/* (the rows below moved up into its place, so it leaves no gap: once,
 	as the next row is then where it is) */
 	for (child = row->next; child && strncmp(child->name, "op_", 3); child = child->next)
@@ -23917,6 +23945,26 @@ unsigned char menu_port_pointer_taken(struct halo_ui_pointer const *pointer)
 		social_chat_pointer(pointer);
 		return TRUE;
 	}
+	/* (the wheel over the friends, or with the focus on the column: the row
+	chosen, up and down. The menu's own wheel steps only as far as the items
+	behind have room, so that with PLAY chosen nothing went up) */
+	if (pointer->wheel_steps && social_home_shown() && social_enabled() &&
+		(social_home.focused || social_menu_home_inside(pointer->x, pointer->y)) &&
+		!(pointer->x >= social_home.chat.x0 && pointer->x < social_home.chat.x1 &&
+			pointer->y >= social_home.chat.y0 && pointer->y < social_home.chat.y1))
+	{
+		short last = (short)(social_menu_home_rows() - 1);
+
+		if (last >= 0)
+		{
+			social_home.chosen = (short)PIN(social_home.focused ? social_home.chosen - pointer->wheel_steps :
+				social_home.chosen, 0, last);
+			social_home.focused = TRUE;
+			ui_play_audio_feedback_sound(SOUND_CURSOR);
+		}
+		if (!pointer->left_clicks)
+			return TRUE;
+	}
 	if (!pointer->left_clicks || !social_home_shown() || !social_home.screen)
 		return FALSE;
 	if (pointer->click_x >= social_home.chat.x0 && pointer->click_x < social_home.chat.x1 &&
@@ -25610,6 +25658,7 @@ static struct gametype_option const gametype_options[] =
 	{ "ffo_bomb_spinner", _option_setting, 0, 0, 2, { 0 }, "game.firefight_objective_bomb", { "true", "false" } },
 	/* the vehicle options' VEHICLE RIDING, the gametype's (vehicle_riding.c) */
 	{ "vehicle_riding_spinner", _option_flag, 0, FLAG(_game_variant_vehicle_riding_bit), 2, { 1, 0 } },
+	{ "enemy_vehicle_entry_spinner", _option_flag, 0, FLAG(_game_variant_enemy_vehicle_entry_bit), 2, { 1, 0 } },
 	/* vehicle options (the side's set and counts: vehicles_update) */
 	{ "vehicles_respawn_spinner", _option_short, OPTIONS_FIELD(vehicle_respawn_time), 0, 7,
 		{ 0, 30, 60, 90, 120, 180, 300 } },
