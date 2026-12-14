@@ -55,6 +55,7 @@ enum
 	VK_COMMAND_SHADOW_CUBE,
 	VK_COMMAND_SHADOW_RECEIVER,
 	VK_COMMAND_SHADOW_RESET,
+	VK_COMMAND_SPV3_POST,
 };
 
 /* a surface's kind, as the host makes its image */
@@ -532,6 +533,52 @@ struct vk_command_anti_alias
 	struct vk_command_header header;
 	struct vk_surface target;
 	int32_t rectangle[4];
+};
+
+/* ---------- SPV3's post-processing (xgpu_spv3_post_params)
+
+Over a rectangle of a colour target, in place, as the anti-aliasing pass: the composite first, if it is asked for, then the
+overlays in their order (the visor's layers, the armor ability's icon, the boot-up), each blended onto the view. The shaders
+are the OpenGL renderers' (port/linux/include/spv3_post_glsl.h). */
+
+#define VK_SPV3_OVERLAYS 16
+
+/* the composite's flags (its spv3_post_b.w) that say it has the depth buffer, which the host takes away if it has not */
+#define VK_SPV3_FLAG_DEPTH 256
+#define VK_SPV3_FLAG_PREVIOUS_CAMERA 512
+
+enum
+{
+	VK_SPV3_OVERLAY_BLENDED = 0, /* a visor layer, by its alpha */
+	VK_SPV3_OVERLAY_ADDED, /* a visor layer, added, times its alpha */
+	VK_SPV3_OVERLAY_ICON, /* added as it is */
+	VK_SPV3_OVERLAY_BOOT, /* the boot-up's crossfade from the first image to the second, added as it is */
+	NUMBER_OF_VK_SPV3_OVERLAYS
+};
+
+struct vk_spv3_overlay
+{
+	uint32_t kind;
+	/* the guest's images, 2D (the second the boot-up's alone) */
+	uint32_t images[2];
+	float rect[4], tint[4], fx[4];
+};
+
+struct vk_command_spv3_post
+{
+	struct vk_command_header header;
+	struct vk_surface target;
+	/* the view's depth buffer (VK_SURFACE_NONE where the composite reads none) */
+	struct vk_surface depth;
+	int32_t rectangle[4];
+	uint32_t composite;
+	uint32_t flags;
+	/* the noise texture's image, or 0 */
+	uint32_t noise;
+	/* the shader's uniforms of these names (the flags in post_b[3] are the host's to put) */
+	float params[4], extra[4], extra_b[4], post_a[4], post_b[4], post_c[4], post_d[4], prev_clip[16];
+	uint32_t overlay_count;
+	struct vk_spv3_overlay overlays[VK_SPV3_OVERLAYS];
 };
 
 #endif

@@ -6,7 +6,8 @@ cache of xbox_textures.c and the full-screen post-processing of d3d8_gl.c)
 for the renderers launchpad has none for: Vulkan (Android's and macOS's
 Vulkan image, xbox_textures_vk.c and d3d8_vk.c) and deko3d (the Switch).
 
-The screen is drawn without SPV3's post-processing.
+On the Switch the screen is drawn without SPV3's post-processing. Vulkan has
+its own (d3d8_vk.c's halo_screen_spv3_postprocess, host_vk_spv3.c).
 
 The textures are not the Xbox texture arena's. SPV3's levels draw more in a
 frame than its 256 MB hold (a weapon's sheets alone are 11 MB each): what no
@@ -404,6 +405,8 @@ int xgpu_spv3_texture_cpu_sample_info(void const *bitmap, void const **out_pixel
 	return 0;
 }
 
+/* (Vulkan's: d3d8_vk.c) */
+#if defined(HALO_SWITCH)
 void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 	struct xgpu_spv3_post_params const *params)
 {
@@ -413,3 +416,4 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 void halo_screen_spv3_postprocess_reset(void)
 {
 }
+#endif

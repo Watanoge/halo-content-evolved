@@ -156,6 +156,8 @@ struct host_vk_target
 	rendering of the next draw that samples it need not end to make it so - an object's shadow map, cast onto the
 	level in the screen's rendering */
 	int sampled;
+	/* a depth buffer's depth alone, for sampling (host_vk_target_depth_view) */
+	VkImageView depth_view;
 	struct host_vk_target *next_in_bucket;
 };
 
@@ -383,6 +385,17 @@ VkShaderModule host_vk_shader_module(const char *source, int fragment, const cha
 
 /* host_vk_post.c: display.anti_aliasing's FXAA over a rectangle of a target (VK_COMMAND_ANTI_ALIAS) */
 void host_vk_anti_alias_command(const struct vk_command_anti_alias *command);
+/* the target's pixels in a rectangle of it (within it, not empty), copied into an image of the same size that a pass may
+read while it draws into the target: its view, readable in the fragment shader, or VK_NULL_HANDLE. Ends the rendering */
+VkImageView host_vk_post_copy(struct host_vk_target *target, int32_t x, int32_t y, uint32_t width, uint32_t height);
+
+/* host_vk_spv3.c: SPV3's post-processing over a rectangle of a target (VK_COMMAND_SPV3_POST) */
+void host_vk_spv3_post_command(const struct vk_command_spv3_post *command);
+/* host_vk_render.c: the target made ready for a pass to draw into, over what it holds, as the game's draws do (its samples
+too, where it has an image of them): the attachment is filled in. The samples a pixel a pipeline for it has */
+uint32_t host_vk_target_attach(VkCommandBuffer command, struct host_vk_target *target, VkRenderingAttachmentInfo *color);
+/* a depth buffer's view for sampling, or VK_NULL_HANDLE where its format cannot be or its samples are elsewhere */
+VkImageView host_vk_target_depth_view(struct host_vk_target *target);
 
 /* a memory type allowed by bits with the properties wanted, else the first allowed; UINT32_MAX if none */
 uint32_t host_vk_memory_type(uint32_t bits, VkMemoryPropertyFlags preferred);

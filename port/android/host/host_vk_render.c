@@ -590,8 +590,8 @@ With display.anti_aliasing's multisampling the guest names the samples a pixel o
 (vk_command_targets): the screen's, and any target drawn together with one of them, from then on (d3d8_vk.c). Such a
 target gets a multisampled image beside its own, which its renderings draw into; the colour's samples are resolved into
 the target's image as each rendering ends, so that everything else - a draw sampling the target, the mip composites, the
-anti-aliasing pass, the present - reads the target's image as before. A depth buffer is not resolved: nothing samples a
-depth buffer, and the game clears the screen's at the start of each frame. A multisampled image is cleared when it is
+anti-aliasing pass, the present - reads the target's image as before. A depth buffer is not resolved: only SPV3's
+post-processing samples one, which does without here (host_vk_target_depth_view), and the game clears the screen's at the start of each frame. A multisampled image is cleared when it is
 made (black; depth 1, stencil 0), as the OpenGL ES renderer clears its multisampled renderbuffers: the setting changes
 between frames, and the frame clears the screen's targets before it draws.
 
@@ -812,6 +812,46 @@ fail:
 	target->multisample_view = VK_NULL_HANDLE;
 	target->samples = 0;
 	return 0;
+}
+
+uint32_t host_vk_target_attach(VkCommandBuffer command, struct host_vk_target *target, VkRenderingAttachmentInfo *color)
+{
+	memset(color, 0, sizeof(*color));
+	color->sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+	host_vk_target_transition(command, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+	color->imageView = target->view;
+	color->imageLayout = target->layout;
+	color->loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	color->storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	/* (with its samples in tile memory, its image holds the pixels, and is drawn into as it is) */
+	if (!target->samples || !target->multisample_image)
+		return 1;
+	multisample_transition(command, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+	color->imageView = target->multisample_view;
+	color->imageLayout = target->multisample_layout;
+	color->resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+	color->resolveImageView = target->view;
+	color->resolveImageLayout = target->layout;
+	return target->samples;
+}
+
+VkImageView host_vk_target_depth_view(struct host_vk_target *target)
+{
+	VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+
+	if (target->key.kind != VK_SURFACE_DEPTH || target->samples || !(depth_usage & VK_IMAGE_USAGE_SAMPLED_BIT))
+		return VK_NULL_HANDLE;
+	if (target->depth_view)
+		return target->depth_view;
+	view.image = target->image;
+	view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	view.format = B.depth_format;
+	view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+	view.subresourceRange.levelCount = 1;
+	view.subresourceRange.layerCount = 1;
+	if (!HOST_VK_CHECK(vkCreateImageView(B.device, &view, NULL, &target->depth_view)))
+		target->depth_view = VK_NULL_HANDLE;
+	return target->depth_view;
 }
 
 /* ---------- rendering */
@@ -2355,6 +2395,10 @@ static void submit_run(uint32_t commands, uint32_t size)
 		case VK_COMMAND_ANTI_ALIAS:
 			if (header->size >= sizeof(struct vk_command_anti_alias))
 				host_vk_anti_alias_command((const struct vk_command_anti_alias *)header);
+			break;
+		case VK_COMMAND_SPV3_POST:
+			if (header->size >= sizeof(struct vk_command_spv3_post))
+				host_vk_spv3_post_command((const struct vk_command_spv3_post *)header);
 			break;
 		case VK_COMMAND_BLIT:
 			if (header->size >= sizeof(struct vk_command_blit))

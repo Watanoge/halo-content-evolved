@@ -30,7 +30,10 @@ static struct
 	VkSampler sampler;
 	VkDescriptorPool pool;
 	VkDescriptorSet set;
-	/* the target's pixels before the pass, at the size of the target last passed over */
+	/* the copy's view the set has */
+	VkImageView set_view;
+	/* the target's pixels before the pass, at the size of the target last passed over (SPV3's post-processing's too:
+	host_vk_post_copy) */
 	VkImage copy;
 	VkDeviceMemory copy_memory;
 	VkImageView copy_view;
@@ -289,17 +292,15 @@ failed:
 	return 0;
 }
 
-/* the copy image at the target's size, its view in the pass's descriptor set; 0 if it cannot be made */
+/* the copy image at the target's size; 0 if it cannot be made */
 static int copy_fit(uint32_t width, uint32_t height)
 {
 	VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
 	VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
 	VkMemoryRequirements requirements;
 	VkMemoryAllocateInfo allocation = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
-	VkDescriptorImageInfo image;
-	VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
 
-	if (post.copy && post.width == width && post.height == height)
+	if (post.copy_view && post.width == width && post.height == height)
 		return 1;
 	/* (a new size comes with a new screen, between frames: what used the old image has only to finish) */
 	if (post.copy)
@@ -309,6 +310,7 @@ static int copy_fit(uint32_t width, uint32_t height)
 		vkDestroyImage(B.device, post.copy, NULL);
 		vkFreeMemory(B.device, post.copy_memory, NULL);
 		post.copy_view = VK_NULL_HANDLE;
+		post.set_view = VK_NULL_HANDLE;
 		post.copy = VK_NULL_HANDLE;
 		post.copy_memory = VK_NULL_HANDLE;
 	}
@@ -344,6 +346,45 @@ static int copy_fit(uint32_t width, uint32_t height)
 	post.copy_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	post.width = width;
 	post.height = height;
+	return 1;
+}
+
+VkImageView host_vk_post_copy(struct host_vk_target *target, int32_t x, int32_t y, uint32_t width, uint32_t height)
+{
+	VkCommandBuffer cmd;
+	VkImageCopy copy;
+
+	host_vk_rendering_end();
+	if (!copy_fit(target->key.pixel_width, target->key.pixel_height))
+		return VK_NULL_HANDLE;
+	cmd = host_vk_frame_command();
+	host_vk_target_transition(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+	barrier(cmd, post.copy, post.copy_layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+	memset(&copy, 0, sizeof(copy));
+	copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	copy.srcSubresource.layerCount = 1;
+	copy.srcOffset.x = x;
+	copy.srcOffset.y = y;
+	copy.dstSubresource = copy.srcSubresource;
+	copy.dstOffset = copy.srcOffset;
+	copy.extent.width = width;
+	copy.extent.height = height;
+	copy.extent.depth = 1;
+	vkCmdCopyImage(cmd, target->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, post.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+		&copy);
+	barrier(cmd, post.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	post.copy_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	return post.copy_view;
+}
+
+/* the copy in the pass's descriptor set (a new one comes with the device idle, or before the pass's first use) */
+static void set_fit(void)
+{
+	VkDescriptorImageInfo image;
+	VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+
+	if (post.set_view == post.copy_view)
+		return;
 	image.sampler = post.sampler;
 	image.imageView = post.copy_view;
 	image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -353,14 +394,13 @@ static int copy_fit(uint32_t width, uint32_t height)
 	write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 	write.pImageInfo = &image;
 	vkUpdateDescriptorSets(B.device, 1, &write, 0, NULL);
-	return 1;
+	post.set_view = post.copy_view;
 }
 
 void host_vk_anti_alias_command(const struct vk_command_anti_alias *command)
 {
 	struct host_vk_target *target;
 	VkCommandBuffer cmd;
-	VkImageCopy copy;
 	VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
 	VkRenderingInfo info = { VK_STRUCTURE_TYPE_RENDERING_INFO };
 	VkViewport viewport;
@@ -390,28 +430,11 @@ void host_vk_anti_alias_command(const struct vk_command_anti_alias *command)
 		return;
 	if (!pass_make())
 		return;
-	host_vk_rendering_end();
-	if (!copy_fit(target->key.pixel_width, target->key.pixel_height))
-		return;
-	cmd = host_vk_frame_command();
-
 	/* the target's pixels in the rectangle, read while it is drawn into */
-	host_vk_target_transition(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-	barrier(cmd, post.copy, post.copy_layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-	memset(&copy, 0, sizeof(copy));
-	copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	copy.srcSubresource.layerCount = 1;
-	copy.srcOffset.x = (int32_t)x0;
-	copy.srcOffset.y = (int32_t)y0;
-	copy.dstSubresource = copy.srcSubresource;
-	copy.dstOffset = copy.srcOffset;
-	copy.extent.width = (uint32_t)(x1 - x0);
-	copy.extent.height = (uint32_t)(y1 - y0);
-	copy.extent.depth = 1;
-	vkCmdCopyImage(cmd, target->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, post.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-		&copy);
-	barrier(cmd, post.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-	post.copy_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	if (!host_vk_post_copy(target, (int32_t)x0, (int32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0)))
+		return;
+	set_fit();
+	cmd = host_vk_frame_command();
 
 	/* the pass, into the rectangle */
 	host_vk_target_transition(cmd, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
