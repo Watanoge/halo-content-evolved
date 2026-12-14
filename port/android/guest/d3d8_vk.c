@@ -1483,8 +1483,8 @@ void halo_screen_anti_alias(short x0, short y0, short x1, short y1)
 
 /* ---------- SPV3's post-processing (render.c, after the anti-aliasing pass: host_vk_spv3.c draws it)
 
-As d3d8_gl.c's, without what needs passes of its own before the composite: bloom, lens flare and dirt, ambient occlusion,
-reflections, light shafts and adaptive HDR. */
+As d3d8_gl.c's, without ambient occlusion, reflections, light shafts and adaptive HDR, which need passes of their own
+before the composite. */
 
 /* the host keeps nothing of it from one frame to the next */
 void halo_screen_spv3_postprocess_reset(void)
@@ -1578,7 +1578,8 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 		local.motion_blur_level > 0);
 	post.composite = local.visr > 0.001f || local.visr_flare > 0.001f || local.thermal > 0.001f || local.reflex > 0.001f ||
 		local.sprint > 0.001f || local.film_grain > 0.001f || local.sharpening > 0.001f || local.deband > 0.001f ||
-		local.rain > 0.001f || local.vignette > 0.001f || local.colorblind_mode > 0 || fabsf(local.gamma - 1.0f) > 0.005f ||
+		local.rain > 0.001f || local.vignette > 0.001f || local.bloom > 0.001f || local.lens_flare > 0.001f ||
+		local.lens_dirt > 0.001f || local.colorblind_mode > 0 || fabsf(local.gamma - 1.0f) > 0.005f ||
 		(local.visor > 0.001f && !has_visor) || deep;
 	if (!post.composite && !post.overlay_count)
 		return;
@@ -1588,9 +1589,11 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 			surface_describe(&device.depth_buffer, TRUE, &post.depth, depth_scale);
 		if (local.rain > 0.001f || local.film_grain > 0.001f)
 			post.noise = spv3_image(local.noise_texture);
+		if (local.lens_dirt > 0.001f)
+			post.dirt = spv3_image(local.lens_dirt_texture);
 		post.flags = (uint32_t)(((local.dof_level & 3) << 2) | ((local.motion_blur_level & 3) << 4) |
 			((local.colorblind_mode & 3) << 6) | (local.deband > 0.001f ? 2048 : 0) | (has_visor ? 4096 : 0) |
-			(post.noise ? 131072 : 0));
+			(post.dirt ? VK_SPV3_FLAG_DIRT : 0) | (post.noise ? VK_SPV3_FLAG_NOISE : 0));
 		if (post.depth.kind == VK_SURFACE_DEPTH)
 			post.flags |= VK_SPV3_FLAG_DEPTH | (local.has_prev_camera ? VK_SPV3_FLAG_PREVIOUS_CAMERA : 0);
 		post.params[0] = local.visr;
@@ -1603,6 +1606,9 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 		post.extra[3] = (float)(bottom - top);
 		post.extra_b[0] = local.rain;
 		post.extra_b[1] = local.vignette;
+		post.post_a[0] = local.bloom;
+		post.post_a[1] = local.lens_flare;
+		post.post_a[2] = local.lens_dirt;
 		post.post_a[3] = local.visor;
 		post.post_b[0] = local.z_near;
 		post.post_b[1] = local.z_far;
@@ -1610,6 +1616,7 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 		post.post_c[0] = local.film_grain;
 		post.post_c[1] = local.sharpening;
 		post.post_c[2] = local.gamma;
+		post.post_c[3] = local.bloom_exposure;
 		post.post_d[0] = local.tan_half_fov_x > 0.05f ? local.tan_half_fov_x : 0.9f;
 		post.post_d[1] = local.tan_half_fov_y > 0.05f ? local.tan_half_fov_y : 0.55f;
 		memcpy(post.prev_clip, local.curr_to_prev_clip, sizeof(post.prev_clip));

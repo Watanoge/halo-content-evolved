@@ -537,15 +537,19 @@ struct vk_command_anti_alias
 
 /* ---------- SPV3's post-processing (xgpu_spv3_post_params)
 
-Over a rectangle of a colour target, in place, as the anti-aliasing pass: the composite first, if it is asked for, then the
+Over a rectangle of a colour target, in place, as the anti-aliasing pass: the composite first, if it is asked for (the
+bloom made before it, where post_a asks for bloom, lens flare or lens dirt: its x, y and z), then the
 overlays in their order (the visor's layers, the armor ability's icon, the boot-up), each blended onto the view. The shaders
 are the OpenGL renderers' (port/linux/include/spv3_post_glsl.h). */
 
 #define VK_SPV3_OVERLAYS 16
 
-/* the composite's flags (its spv3_post_b.w) that say it has the depth buffer, which the host takes away if it has not */
+/* the composite's flags (its spv3_post_b.w) that say it has the depth buffer, the lens dirt's texture or the noise's, which
+the host takes away if it has not */
 #define VK_SPV3_FLAG_DEPTH 256
 #define VK_SPV3_FLAG_PREVIOUS_CAMERA 512
+#define VK_SPV3_FLAG_DIRT 65536
+#define VK_SPV3_FLAG_NOISE 131072
 
 enum
 {
@@ -573,8 +577,8 @@ struct vk_command_spv3_post
 	int32_t rectangle[4];
 	uint32_t composite;
 	uint32_t flags;
-	/* the noise texture's image, or 0 */
-	uint32_t noise;
+	/* the noise texture's image, and the lens dirt's, or 0 */
+	uint32_t noise, dirt;
 	/* the shader's uniforms of these names (the flags in post_b[3] are the host's to put) */
 	float params[4], extra[4], extra_b[4], post_a[4], post_b[4], post_c[4], post_d[4], prev_clip[16];
 	uint32_t overlay_count;

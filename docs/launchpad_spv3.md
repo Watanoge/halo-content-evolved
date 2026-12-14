@@ -107,13 +107,15 @@ Post-processing on Vulkan (`port/android/host/host_vk_spv3.c`, drawn by
 - the visor's 13 layers, the low shield alert, the armor ability icons and the
   boot-up overlay;
 - VISR, thermal, reflex and sprint;
+- bloom, lens flare and lens dirt, made of the view's bright parts in three
+  passes at half its size;
 - depth of field, motion blur, sharpening, film grain, rain, vignette, gamma,
   debanding and the colourblind modes.
 
-It doesn't yet have bloom, lens flare and dirt, ambient occlusion (MXAO),
-reflections (SSR), light shafts or adaptive HDR, which need passes of their
-own first. With MSAA on, the depth buffer can't be read: VISR then finds its
-outlines from colour alone, and depth of field and motion blur are off.
+It doesn't yet have ambient occlusion (MXAO), reflections (SSR), light shafts
+or adaptive HDR, which need passes of their own first. With MSAA on, the depth
+buffer can't be read: VISR then finds its outlines from colour alone, and depth
+of field and motion blur are off.
 
 Notes for every platform:
 

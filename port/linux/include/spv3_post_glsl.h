@@ -66,6 +66,41 @@ static const char spv3_ctn_body[] =
 	"\tresult = vec4(col, 1.0);\n"
 	"}\n";
 
+/* the bright parts of the view, for bloom, at half its size: color_texture, metrics, bounds, spv3_post_a (the exposure in x) */
+static const char spv3_bright_body[] =
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 e = metrics.xy * 0.5;\n"
+	"\tvec3 c0 = textureLod(color_texture, clamp(uv + vec2(-e.x, -e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 c1 = textureLod(color_texture, clamp(uv + vec2( e.x, -e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 c2 = textureLod(color_texture, clamp(uv + vec2(-e.x,  e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 c3 = textureLod(color_texture, clamp(uv + vec2( e.x,  e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\tvec3 avg = (c0 + c1 + c2 + c3) * 0.25;\n"
+	"\tfloat peak = max(avg.r, max(avg.g, avg.b));\n"
+	"\tfloat thresh = 0.72 / clamp(spv3_post_a.x, 0.35, 2.5);\n"
+	"\tfloat knee = max(0.0, peak - thresh + 0.12);\n"
+	"\tfloat soft = min(knee, 0.24);\n"
+	"\tfloat weight = max(0.0, peak - thresh + (soft * soft) / 0.48) / max(peak, 0.0001);\n"
+	"\tresult = vec4(avg * clamp(weight, 0.0, 2.5), 1.0);\n"
+	"}\n";
+
+/* a pass of their blur, across or down: color_texture, metrics, bounds, spv3_post_a (the direction in xy) */
+static const char spv3_blur_body[] =
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 step_uv = spv3_post_a.xy * metrics.xy;\n"
+	"\tvec3 sum = textureLod(color_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rgb * 0.227027;\n"
+	"\tsum += (textureLod(color_texture, clamp(uv + step_uv * 1.3846, bounds.xy, bounds.zw), 0.0).rgb +\n"
+	"\t        textureLod(color_texture, clamp(uv - step_uv * 1.3846, bounds.xy, bounds.zw), 0.0).rgb) * 0.316216;\n"
+	"\tsum += (textureLod(color_texture, clamp(uv + step_uv * 3.2308, bounds.xy, bounds.zw), 0.0).rgb +\n"
+	"\t        textureLod(color_texture, clamp(uv - step_uv * 3.2308, bounds.xy, bounds.zw), 0.0).rgb) * 0.070270;\n"
+	"\tresult = vec4(sum, 1.0);\n"
+	"}\n";
+
 /* the composite: color_texture, bloom_texture, ao_texture, depth_texture, vol_texture, ssr_texture, luma_texture,
 dirt_texture, noise_texture, metrics, bounds, spv3_params, spv3_extra, spv3_extra_b, spv3_post_a to spv3_post_d,
 spv3_prev_clip (what each holds is said where xgpu_post.c declares it) */

@@ -544,24 +544,7 @@ static const char spv3_bright_source[] =
 	"uniform vec4 bounds;\n"
 	"/* x: bloom_exposure */\n"
 	"uniform vec4 spv3_post_a;\n"
-	"out vec4 result;\n"
-	"\n"
-	"void main()\n"
-	"{\n"
-	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
-	"\tvec2 e = metrics.xy * 0.5;\n"
-	"\tvec3 c0 = textureLod(color_texture, clamp(uv + vec2(-e.x, -e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
-	"\tvec3 c1 = textureLod(color_texture, clamp(uv + vec2( e.x, -e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
-	"\tvec3 c2 = textureLod(color_texture, clamp(uv + vec2(-e.x,  e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
-	"\tvec3 c3 = textureLod(color_texture, clamp(uv + vec2( e.x,  e.y), bounds.xy, bounds.zw), 0.0).rgb;\n"
-	"\tvec3 avg = (c0 + c1 + c2 + c3) * 0.25;\n"
-	"\tfloat peak = max(avg.r, max(avg.g, avg.b));\n"
-	"\tfloat thresh = 0.72 / clamp(spv3_post_a.x, 0.35, 2.5);\n"
-	"\tfloat knee = max(0.0, peak - thresh + 0.12);\n"
-	"\tfloat soft = min(knee, 0.24);\n"
-	"\tfloat weight = max(0.0, peak - thresh + (soft * soft) / 0.48) / max(peak, 0.0001);\n"
-	"\tresult = vec4(avg * clamp(weight, 0.0, 2.5), 1.0);\n"
-	"}\n";
+	"out vec4 result;\n";
 
 /* OpenSauce/SPV3 9-tap separable Gaussian blur */
 static const char spv3_blur_source[] =
@@ -569,19 +552,7 @@ static const char spv3_blur_source[] =
 	"uniform vec4 metrics;\n"
 	"uniform vec4 bounds;\n"
 	"uniform vec4 spv3_post_a;\n"
-	"out vec4 result;\n"
-	"\n"
-	"void main()\n"
-	"{\n"
-	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
-	"\tvec2 step_uv = spv3_post_a.xy * metrics.xy;\n"
-	"\tvec3 sum = textureLod(color_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rgb * 0.227027;\n"
-	"\tsum += (textureLod(color_texture, clamp(uv + step_uv * 1.3846, bounds.xy, bounds.zw), 0.0).rgb +\n"
-	"\t        textureLod(color_texture, clamp(uv - step_uv * 1.3846, bounds.xy, bounds.zw), 0.0).rgb) * 0.316216;\n"
-	"\tsum += (textureLod(color_texture, clamp(uv + step_uv * 3.2308, bounds.xy, bounds.zw), 0.0).rgb +\n"
-	"\t        textureLod(color_texture, clamp(uv - step_uv * 3.2308, bounds.xy, bounds.zw), 0.0).rgb) * 0.070270;\n"
-	"\tresult = vec4(sum, 1.0);\n"
-	"}\n";
+	"out vec4 result;\n";
 
 /* OpenSauce/SPV3 half-res depth-buffer SSAO (MXAO Low / High) */
 static const char spv3_mxao_source[] =
@@ -1163,7 +1134,7 @@ static GLuint program_build(int which)
 	}
 	else if (which == _post_program_spv3_bright)
 	{
-		xgpu_text_append(&text, "%s", spv3_bright_source);
+		xgpu_text_append(&text, "%s%s", spv3_bright_source, spv3_bright_body);
 	}
 	else if (which == _post_program_spv3_luma)
 	{
@@ -1171,7 +1142,7 @@ static GLuint program_build(int which)
 	}
 	else if (which == _post_program_spv3_blur)
 	{
-		xgpu_text_append(&text, "%s", spv3_blur_source);
+		xgpu_text_append(&text, "%s%s", spv3_blur_source, spv3_blur_body);
 	}
 	else if (which == _post_program_spv3_mxao)
 	{
