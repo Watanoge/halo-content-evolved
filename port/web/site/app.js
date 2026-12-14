@@ -475,7 +475,7 @@ $('custom-remove').addEventListener('click', () => {
   }
 });
 
-// ---------- SPV3 (spv3-worker.js): /data/spv3_maps, which the game's
+// ---------- SPV3 (spv3-worker.js): /data/spv34_maps, which the game's
 // Launchpad offers once ui.yelo and the resource maps are there
 // (port/linux/src/sdl_platform.c's platform_has_spv3_maps)
 
@@ -485,7 +485,7 @@ async function refreshSpv3() {
   let present = false;
   try {
     const root = await navigator.storage.getDirectory();
-    const folder = await root.getDirectoryHandle('spv3_maps');
+    const folder = await root.getDirectoryHandle('spv34_maps');
     let maps = 0;
     let resources = 0;
     for await (const [name, handle] of folder.entries()) {
@@ -497,7 +497,7 @@ async function refreshSpv3() {
     let installed = false;
     let leftOut = '';
     try {
-      const stamp = await (await folder.getFileHandle('spv3_installed.txt')).getFile();
+      const stamp = await (await folder.getFileHandle('spv34_installed.txt')).getFile();
       installed = true;
       const match = /^left_out=(.*)$/m.exec(await stamp.text());
       if (match) leftOut = match[1].split(',').filter(Boolean).length + ' levels left out for room: add SPV3 again to add them.';
@@ -552,7 +552,7 @@ async function spv3Task(message) {
   $('import-progress').hidden = false;
   $('import-bar').style.width = '0';
   $('import-text').textContent = message.type === 'remove' ? 'Removing SPV3…' :
-    message.type === 'export' ? 'Reading SPV3 for spv3_maps.zip…' : 'Reading SPV3…';
+    message.type === 'export' ? 'Reading SPV3 for spv34_maps.zip…' : 'Reading SPV3…';
   const finish = async (text) => {
     worker.terminate();
     busy(false);
@@ -587,7 +587,7 @@ async function spv3Task(message) {
     } else if (message.type === 'remove') {
       await finish('Removed SPV3.');
     } else if (message.type === 'export') {
-      logLine(`spv3: spv3_maps.zip, ${data.files} files, ${data.bytes} bytes, to ${data.saved}`);
+      logLine(`spv3: spv34_maps.zip, ${data.files} files, ${data.bytes} bytes, to ${data.saved}`);
       if (data.saved === 'storage') {
         // (built in this site's storage: downloaded from there, and kept
         // until the next one or Remove SPV3, since the download reads it
@@ -595,22 +595,22 @@ async function spv3Task(message) {
         try {
           const storage = await navigator.storage.getDirectory();
           const folder = await storage.getDirectoryHandle('spv3_export');
-          const zip = await (await folder.getFileHandle('spv3_maps.zip')).getFile();
+          const zip = await (await folder.getFileHandle('spv34_maps.zip')).getFile();
           const link = document.createElement('a');
           link.href = URL.createObjectURL(zip);
-          link.download = 'spv3_maps.zip';
+          link.download = 'spv34_maps.zip';
           document.body.append(link);
           link.click();
           link.remove();
           setTimeout(() => URL.revokeObjectURL(link.href), 60 * 60 * 1000);
         } catch (error) {
-          await finish('spv3_maps.zip was made but could not be downloaded: ' + error.message);
+          await finish('spv34_maps.zip was made but could not be downloaded: ' + error.message);
           return;
         }
       }
-      await finish(`spv3_maps.zip is ${data.saved === 'storage' ? 'downloading' : 'saved'}: ${data.files} files, ` +
+      await finish(`spv34_maps.zip is ${data.saved === 'storage' ? 'downloading' : 'saved'}: ${data.files} files, ` +
         `${formatBytes(data.bytes)}. Unzip it into the console's game folder (sdmc:/switch/halo on a Switch), ` +
-        'so that spv3_maps sits beside maps.' +
+        'so that spv34_maps sits beside maps.' +
         (data.saved === 'storage' ? ' Its copy here goes at the next one, or with Remove SPV3.' : ''));
     } else {
       logLine(`spv3: ${data.files} files, ${data.bytes} bytes, ${data.kept} kept, left out ${data.leftOut.join(' ')}`);
@@ -637,7 +637,7 @@ $('spv3-folder-input').addEventListener('change', (event) => {
 $('spv3-remove').addEventListener('click', () => {
   if (confirm('Remove SPV3 from this browser?')) spv3Task({ type: 'remove' });
 });
-// spv3_maps.zip for a console: the release zip chosen, then a second press
+// spv34_maps.zip for a console: the release zip chosen, then a second press
 // to save it (showSaveFilePicker wants a press of its own: the file chooser's
 // has passed by the time it closes)
 let spv3ExportSource = null;
@@ -647,10 +647,10 @@ $('spv3-export-input').addEventListener('change', (event) => {
   if (!file) return;
   spv3ExportSource = file;
   $('spv3-export-save').hidden = false;
-  $('spv3-export-save').textContent = `Save spv3_maps.zip from ${file.name}…`;
+  $('spv3-export-save').textContent = `Save spv34_maps.zip from ${file.name}…`;
   $('import-progress').hidden = false;
   $('import-bar').style.width = '0';
-  $('import-text').textContent = `${file.name} chosen: press Save spv3_maps.zip to make it.`;
+  $('import-text').textContent = `${file.name} chosen: press Save spv34_maps.zip to make it.`;
 });
 $('spv3-export-save').addEventListener('click', async () => {
   const file = spv3ExportSource;
@@ -659,7 +659,7 @@ $('spv3-export-save').addEventListener('click', async () => {
   if (window.showSaveFilePicker) {
     try {
       handle = await window.showSaveFilePicker({
-        suggestedName: 'spv3_maps.zip',
+        suggestedName: 'spv34_maps.zip',
         types: [{ description: 'Zip archive', accept: { 'application/zip': ['.zip'] } }],
       });
     } catch (error) {

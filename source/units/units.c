@@ -701,6 +701,7 @@ symbols in this file:
 #include "biped_ragdoll.h" /* port: port/linux/game/biped_ragdoll.c */
 #include "mcc_grenades.h" /* port: port/linux/game/mcc_grenades.h */
 #include "opensauce_hs.h"
+#include "spv3_ragdolls.h"
 
 /* port: Firefight's PLASMA FLINCH, a player's share of a hit's stun
 (port/linux/game/firefight.c) */
@@ -2946,6 +2947,9 @@ void unit_died(
 	unit->unit.melee_attack_state = 0;
 	if (unit->unit.grenade_throw_state == 1)
 		unit->unit.grenade_throw_state = 0;
+
+	if (!feigned)
+		spv3_ragdoll_on_unit_died(unit_index);
 
 	return;
 }

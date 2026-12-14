@@ -223,7 +223,7 @@ static void benchmark_read_settings(void)
 			continue;
 		}
 		stage->campaign = campaign_name(stage->map);
-		/* (a level named by its folder and file, a campaign level: spv3_maps\spv3a10) */
+		/* (a level named by its folder and file, a campaign level: spv34\spv3a10) */
 		if (strchr(stage->map, '\\'))
 		{
 			stage->campaign = TRUE;

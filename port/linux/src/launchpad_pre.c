@@ -234,6 +234,8 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 	int result = 0;
 	int done = 0;
 	char status_banner[256] = "";
+	SDL_Texture *banner_tex = NULL;
+	char banner_cached[256] = "";
 	struct spv3_extract_plan spv3_plan;
 
 	lp_pre_initial_title = _launchpad_title_none;
@@ -378,7 +380,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 								break;
 							}
 							snprintf(status_banner, sizeof(status_banner),
-								"SPV3 linked! Extract Original Halo Xbox .ISO (Original Xbox / Content Evolved) to boot.");
+								"SPV3.4 READY  |  IMPORT ORIGINAL HALO XBOX .ISO TO LAUNCH");
 						}
 						else
 						{
@@ -567,12 +569,12 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 					else if (setup_focus == 1 && sp.state != SPV3_EXTRACT_RUNNING)
 					{
 						char zip_path[1024] = "";
-						if (platform_pick_file("SPV3 Archive", "zip", destination,
+						if (platform_pick_file("SPV3.4 Archive", "zip", destination,
 							zip_path, sizeof(zip_path)))
 						{
 							char dest_spv3[512];
 							spv3_extract_set_source_dir(zip_path);
-							snprintf(dest_spv3, sizeof(dest_spv3), "%s/spv3_maps", destination);
+							snprintf(dest_spv3, sizeof(dest_spv3), "%s/spv34_maps", destination);
 							spv3_extract_probe(zip_path, dest_spv3, &spv3_plan);
 						}
 					}
@@ -583,7 +585,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 						{
 							char dest_spv3[512];
 							spv3_extract_set_source_dir(dir_path);
-							snprintf(dest_spv3, sizeof(dest_spv3), "%s/spv3_maps", destination);
+							snprintf(dest_spv3, sizeof(dest_spv3), "%s/spv34_maps", destination);
 							spv3_extract_probe(dir_path, dest_spv3, &spv3_plan);
 						}
 					}
@@ -629,7 +631,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 							{
 								confirm_delete = 1;
 								snprintf(status_banner, sizeof(status_banner),
-									"Click CONFIRM DEL again to remove/unlink SPV3.");
+									"Click CONFIRM DEL again to remove/unlink SPV3.4.");
 							}
 							else
 							{
@@ -696,7 +698,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 				launchpad_art_clear_cached_sources();
 				lp_pre_build_tex_set(renderer, destination, &tex);
 				snprintf(status_banner, sizeof(status_banner),
-					spv3_plan.source_is_existing ? "Linked existing SPV3 installation!" : "SPV3 extracted cleanly!");
+					spv3_plan.source_is_existing ? "Linked existing SPV3.4 installation!" : "SPV3.4 extracted cleanly!");
 			}
 			last_spv3_state = sp.state;
 		}
@@ -723,17 +725,50 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 				SDL_RenderTexture(renderer, tex.btn_setup[focus == LP_PRE_SETUP ? 1 : 0], NULL, &r_setup);
 			if (tex.btn_quit[focus == LP_PRE_QUIT ? 1 : 0])
 				SDL_RenderTexture(renderer, tex.btn_quit[focus == LP_PRE_QUIT ? 1 : 0], NULL, &r_quit);
-			if (tex.footer) SDL_RenderTexture(renderer, tex.footer, NULL, &r_footer);
+			if (!status_banner[0] && tex.footer)
+				SDL_RenderTexture(renderer, tex.footer, NULL, &r_footer);
 
 			if (status_banner[0])
 			{
-				SDL_FRect msg_box = { 57.0f, 444.0f, 526.0f, 22.0f };
-				SDL_SetRenderDrawColor(renderer, 16, 28, 48, 235);
-				SDL_RenderFillRect(renderer, &msg_box);
-				SDL_SetRenderDrawColor(renderer, 120, 218, 255, 255);
-				SDL_RenderRect(renderer, &msg_box);
-				SDL_SetRenderDrawColor(renderer, 255, 240, 180, 255);
-				SDL_RenderDebugText(renderer, msg_box.x + 10.0f, msg_box.y + 7.0f, status_banner);
+				SDL_FRect msg_box = { 57.0f, 443.0f, 526.0f, 24.0f };
+				if (strcmp(banner_cached, status_banner) != 0)
+				{
+					unsigned long bw = 0, bh = 0;
+					unsigned char *rgba;
+
+					if (banner_tex)
+					{
+						SDL_DestroyTexture(banner_tex);
+						banner_tex = NULL;
+					}
+					rgba = launchpad_art_render_banner_rgba(status_banner, &bw, &bh);
+					if (rgba)
+					{
+						banner_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+							SDL_TEXTUREACCESS_STATIC, (int)bw, (int)bh);
+						if (banner_tex)
+						{
+							SDL_UpdateTexture(banner_tex, NULL, rgba, (int)(bw * 4UL));
+							SDL_SetTextureScaleMode(banner_tex, SDL_SCALEMODE_LINEAR);
+							SDL_SetTextureBlendMode(banner_tex, SDL_BLENDMODE_BLEND);
+						}
+						free(rgba);
+					}
+					snprintf(banner_cached, sizeof(banner_cached), "%s", status_banner);
+				}
+				if (banner_tex)
+				{
+					SDL_RenderTexture(renderer, banner_tex, NULL, &msg_box);
+				}
+				else
+				{
+					SDL_SetRenderDrawColor(renderer, 16, 28, 48, 235);
+					SDL_RenderFillRect(renderer, &msg_box);
+					SDL_SetRenderDrawColor(renderer, 120, 218, 255, 255);
+					SDL_RenderRect(renderer, &msg_box);
+					SDL_SetRenderDrawColor(renderer, 255, 240, 180, 255);
+					SDL_RenderDebugText(renderer, msg_box.x + 10.0f, msg_box.y + 8.0f, status_banner);
+				}
 			}
 		}
 		else if (screen == LP_SCREEN_XISO_PROGRESS)
@@ -790,7 +825,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 
 			SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
 			SDL_RenderDebugText(renderer, 64.0f, 64.0f,
-				setup_spv3_only ? "HALO SPV3 INSTALLER" : "CONTENT EVOLVED SETUP & IMPORTER");
+				setup_spv3_only ? "HALO SPV3.4 INSTALLER" : "CONTENT EVOLVED SETUP & IMPORTER");
 
 			if (!setup_spv3_only)
 			{
@@ -802,13 +837,13 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 
 			SDL_SetRenderDrawColor(renderer, spv3_ok ? 132 : 220, spv3_ok ? 245 : 220, spv3_ok ? 160 : 228, 255);
 			SDL_RenderDebugText(renderer, 64.0f, setup_spv3_only ? 94.0f : 114.0f,
-				spv3_ok ? "HALO SPV3: READY" : "HALO SPV3: NOT INSTALLED (Pick SPV3 .ZIP or Folder)");
+				spv3_ok ? "HALO SPV3.4: READY" : "HALO SPV3.4: NOT INSTALLED (Pick SPV3.4 .ZIP or Folder)");
 
 			SDL_SetRenderDrawColor(renderer, 196, 224, 245, 255);
 			if (sp.state == SPV3_EXTRACT_RUNNING)
 			{
 				float frac = sp.bytes_total ? (float)((double)sp.bytes_done / (double)sp.bytes_total) : 0.0f;
-				snprintf(line, sizeof(line), "SPV3: %s (%d/%d files, %.1f / %.1f GB)",
+				snprintf(line, sizeof(line), "SPV3.4: %s (%d/%d files, %.1f / %.1f GB)",
 					sp.current_file[0] ? sp.current_file : "...",
 					sp.files_done, sp.files_total,
 					(double)sp.bytes_done / 1073741824.0,
@@ -830,13 +865,13 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 				{
 					SDL_SetRenderDrawColor(renderer, 255, 214, 132, 255);
 					SDL_RenderDebugText(renderer, 64.0f, 174.0f,
-						"SPV3 is already installed. Delete SPV3 in Content Setup to reinstall.");
+						"SPV3.4 is already installed. Delete SPV3.4 in Content Setup to reinstall.");
 				}
 				else if (spv3_plan.source_is_existing)
 				{
 					SDL_SetRenderDrawColor(renderer, 132, 245, 160, 255);
 					SDL_RenderDebugText(renderer, 64.0f, 174.0f,
-						"Existing SPV3 folder detected - click LINK SPV3 to use in-place (0 bytes copied).");
+						"Existing SPV3.4 folder detected - click LINK SPV3.4 to use in-place (0 bytes copied).");
 				}
 				else
 				{
@@ -849,16 +884,17 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 			else if (setup_spv3_only)
 			{
 				SDL_RenderDebugText(renderer, 64.0f, 152.0f,
-					"Pick your SPV3 .ZIP archive, unpacked SPV3 installer folder,");
+					spv3_plan.error_message[0] ? spv3_plan.error_message :
+					"Pick your SPV3.4 .ZIP archive or an unpacked SPV3.4 directory.");
 				SDL_RenderDebugText(renderer, 64.0f, 172.0f,
-					"or an existing installed SPV3 directory. EXTRACT unlocks once selected.");
+					"SPV3.3 archives/folders are rejected. EXTRACT unlocks once selected.");
 			}
 			else
 			{
 				SDL_RenderDebugText(renderer, 64.0f, 152.0f,
-					"Manage installed Xbox and SPV3 content directories below.");
+					"Manage installed Xbox and SPV3.4 content directories below.");
 				SDL_RenderDebugText(renderer, 64.0f, 172.0f,
-					"Use DELETE XBOX / DELETE SPV3 to remove or unlink an install.");
+					"Use DELETE XBOX / DELETE SPV3.4 to remove or unlink an install.");
 			}
 
 			if (status_banner[0])
@@ -879,7 +915,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 			}
 			else if (spv3_plan.valid && spv3_plan.source_is_existing)
 			{
-				action_lbl = "LINK SPV3";
+				action_lbl = "LINK SPV3.4";
 				action_enabled = 1;
 			}
 			else if (spv3_plan.valid && !spv3_plan.insufficient_space && spv3_plan.remaining_count > 0)
@@ -898,8 +934,8 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 				lp_draw_button_pill(renderer, &r_spv3_btns[2], action_lbl, setup_focus == 4, action_enabled);
 				if (sp.state != SPV3_EXTRACT_RUNNING)
 				{
-					lp_draw_button_pill(renderer, &r_spv3_btns[0], "PICK SPV3 .ZIP", setup_focus == 1, 1);
-					lp_draw_button_pill(renderer, &r_spv3_btns[1], "PICK SPV3 FOLDER", setup_focus == 2, 1);
+					lp_draw_button_pill(renderer, &r_spv3_btns[0], "PICK SPV3.4 .ZIP", setup_focus == 1, 1);
+					lp_draw_button_pill(renderer, &r_spv3_btns[1], "PICK SPV3.4 DIR", setup_focus == 2, 1);
 					lp_draw_button_pill(renderer, &r_spv3_btns[3], "BACK", setup_focus == 6, 1);
 				}
 			}
@@ -909,7 +945,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 					confirm_delete == 2 ? "CONFIRM DEL" : "DELETE XBOX",
 					setup_focus == 3, xbox_ok && sp.state != SPV3_EXTRACT_RUNNING);
 				lp_draw_button_pill(renderer, &r_set_btns[1],
-					confirm_delete == 1 ? "CONFIRM DEL" : "DELETE SPV3",
+					confirm_delete == 1 ? "CONFIRM DEL" : "DELETE SPV3.4",
 					setup_focus == 5, spv3_ok && sp.state != SPV3_EXTRACT_RUNNING);
 				lp_draw_button_pill(renderer, &r_set_btns[2], "BACK", setup_focus == 6, 1);
 			}
@@ -919,6 +955,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 		SDL_Delay(16);
 	}
 
+	if (banner_tex) SDL_DestroyTexture(banner_tex);
 	lp_pre_destroy_tex_set(&tex);
 	SDL_DestroyRenderer(renderer);
 	SDL_DestroyWindow(window);

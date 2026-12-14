@@ -11965,10 +11965,10 @@ static struct hs_function_definition_with_2_parameters const os_bit_test_definit
 	{ _hs_type_boolean, 0, "bit_test", hs_macro_function_parse, opensauce_hs_bit_test_evaluate, "tests a bit in a 32-bit integer flag mask", NULL, 2, { _hs_type_long_integer } },
 	{ _hs_type_short_integer },
 };
-static struct hs_function_definition_with_2_parameters const os_bit_toggle_definition=
+static struct hs_function_definition_with_3_parameters const os_bit_toggle_definition=
 {
-	{ _hs_type_long_integer, 0, "bit_toggle", hs_macro_function_parse, opensauce_hs_bit_toggle_evaluate, "toggles a bit in a 32-bit integer flag mask", NULL, 2, { _hs_type_long_integer } },
-	{ _hs_type_short_integer },
+	{ _hs_type_long_integer, 0, "bit_toggle", hs_macro_function_parse, opensauce_hs_bit_toggle_evaluate, "sets or clears a bit in a 32-bit integer flag mask", NULL, 3, { _hs_type_long_integer } },
+	{ _hs_type_short_integer, _hs_type_boolean },
 };
 static struct hs_function_definition_with_3_parameters const os_object_data_set_vector_definition=
 {
@@ -12011,7 +12011,7 @@ static struct hs_function_definition_with_1_parameter const os_ai_actor_is_trans
 static struct hs_function_definition_with_5_parameters const os_runtime_vector_set_definition=
 {
 	{ _hs_type_boolean, 0, "runtime_vector_set", hs_macro_function_parse, opensauce_hs_runtime_vector_set_evaluate, "sets or modifies a runtime vector", NULL, 5, { _hs_type_short_integer } },
-	{ _hs_type_short_integer, _hs_type_real, _hs_type_real, _hs_type_real },
+	{ _hs_type_string, _hs_type_real, _hs_type_real, _hs_type_real },
 };
 static struct hs_function_definition const os_opence_ui_definition=
 {

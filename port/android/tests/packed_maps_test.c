@@ -429,8 +429,8 @@ int main(int argc, char **argv)
 		int tries, active = 1;
 		unsigned messages_before;
 
-		snprintf(spv3, sizeof(spv3), "%s/spv3_maps", root);
-		snprintf(levels, sizeof(levels), "%s/spv3_maps/levels", root);
+		snprintf(spv3, sizeof(spv3), "%s/spv34_maps", root);
+		snprintf(levels, sizeof(levels), "%s/spv34_maps/levels", root);
 		mkdir(spv3, 0755);
 		mkdir(levels, 0755);
 		header(ce, 609, CE_SIZE);

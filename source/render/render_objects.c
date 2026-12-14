@@ -468,6 +468,7 @@ void render_objects(
 /* port: port/linux/game/first_person_legs.c */
 boolean first_person_legs_wanted(long object_index);
 real_matrix4x3 const *first_person_legs_node_matrices(long object_index, real_matrix4x3 const *nodes);
+boolean spv3_ragdoll_adjust_bounding_sphere(long object_index, real_point3d *center, real *radius);
 /* port: port/linux/game/shield_color.c */
 real_rgb_color const *shield_color_colors(long unit_index, real_rgb_color const *colors);
 /* port: port/linux/game/overshield_effect.c */
@@ -942,7 +943,7 @@ static void render_object_list(
 							model_effect.source_object_index = object_index;
 							model_effect.source_object_centroid =
 								object->object.bounding_sphere_center;
-							model_effect.intensity = unit->unit.active_camouflage;
+							model_effect.intensity = MIN(unit->unit.active_camouflage, 1.0f);
 							model_effect.parameter =
 								unit->unit.active_camouflage_super_amount;
 						}
@@ -1165,6 +1166,7 @@ static void render_object_shadow_port_setup(
 	edge and corner fade cut its shadow's trailing side by as much as each
 	frame's blend, flickering */
 	render_interpolation_object_point(data->object_index, &center);
+	spv3_ragdoll_adjust_bounding_sphere(data->object_index, &center, &radius);
 
 	perpendicular3d(&data->lighting->shadow_vector, &shadow_right);
 	normalize3d(&shadow_right);
@@ -1183,7 +1185,7 @@ static void render_object_shadow_port_setup(
 
 		if (unit->unit.active_camouflage > 0.f)
 		{
-			shadow_intensity = (1.f - unit->unit.active_camouflage) * level_of_detail;
+			shadow_intensity = (1.f - MIN(unit->unit.active_camouflage, 1.f)) * level_of_detail;
 		}
 	}
 

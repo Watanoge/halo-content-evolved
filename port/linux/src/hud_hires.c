@@ -25,6 +25,7 @@ zlib (port/third_party/zlib).
 
 #include "hud_hires.h"
 #include "embedded_assets.h"
+#include "launchpad_bridge.h"
 #include "platform.h"
 #include "png_decode.h"
 #include "port_config.h"
@@ -40,6 +41,7 @@ unsigned char network_chat_keyboard_open(void);
 #define HUD_HIRES_DECODE_AHEAD
 #include <pthread.h>
 #endif
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -49,6 +51,8 @@ long hud_hires_asset_stock_custom_edition(unsigned long address, long width, lon
 
 /* Include every embedded HUD and button style, including stick frames. */
 #define MAXIMUM_TEXTURES 256
+#define HUD_HIRES_SPV3_SHB_ASSET MAXIMUM_TEXTURES
+#define HUD_HIRES_SHB_HEADER_BYTES 288UL
 /* a PNG's inflated rows and its texels, which are held at once: 128 MB for
 a 4096 by 4096 sheet (the largest shipped, 2048 by 2048, takes 32 MB), and
 no more for a small file that names a large size (a menus folder's) */
@@ -85,6 +89,115 @@ static pthread_mutex_t decode_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t decode_finished = PTHREAD_COND_INITIALIZER;
 static int decode_running, decode_stopping;
 #endif
+
+static struct
+{
+	int attempted;
+	int loaded;
+	int failed;
+	char tag[256];
+	long bitmap_index;
+	unsigned long orig_w, orig_h, scale, tex_w, tex_h;
+	unsigned int texture;
+	unsigned long levels;
+	char path[560];
+} spv3_shb;
+
+static unsigned long shb_read_u32(const unsigned char *p)
+{
+	return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+		((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+
+long hud_hires_spv3_shb_asset_id(void)
+{
+	return HUD_HIRES_SPV3_SHB_ASSET;
+}
+
+int hud_hires_spv3_shb_info(char const **out_tag, long *out_bitmap, long *out_orig_w, long *out_orig_h)
+{
+	if (!launchpad_is_spv3_theme_active())
+		return 0;
+	if (!spv3_shb.attempted)
+	{
+		char spv3_dir[512];
+		char candidates[6][560];
+		const char *data_root = platform_data_root();
+		int ccount = 0;
+		int ci;
+
+		spv3_shb.attempted = 1;
+		memset(spv3_dir, 0, sizeof(spv3_dir));
+		if (data_root && platform_has_spv3_maps(data_root, spv3_dir, (int)sizeof(spv3_dir)) && spv3_dir[0])
+		{
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/controls/spv3_hires/counter_number_schematics.shb", spv3_dir);
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/../controls/spv3_hires/counter_number_schematics.shb", spv3_dir);
+		}
+		if (data_root && data_root[0])
+		{
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/spv34_maps/controls/spv3_hires/counter_number_schematics.shb", data_root);
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/controls/spv3_hires/counter_number_schematics.shb", data_root);
+		}
+		snprintf(candidates[ccount++], sizeof(candidates[0]), "spv34_maps/controls/spv3_hires/counter_number_schematics.shb");
+
+		for (ci = 0; ci < ccount && !spv3_shb.loaded; ci++)
+		{
+			FILE *f = fopen(candidates[ci], "rb");
+			unsigned char hdr[HUD_HIRES_SHB_HEADER_BYTES];
+			long fsize;
+
+			if (!f)
+				continue;
+			fseek(f, 0, SEEK_END);
+			fsize = ftell(f);
+			fseek(f, 0, SEEK_SET);
+			if (fsize > (long)HUD_HIRES_SHB_HEADER_BYTES &&
+				fread(hdr, 1, HUD_HIRES_SHB_HEADER_BYTES, f) == HUD_HIRES_SHB_HEADER_BYTES &&
+				hdr[0] == 'S' && hdr[1] == 'H' && hdr[2] == 'B' && hdr[3] == '1' &&
+				shb_read_u32(hdr + 4) == 1UL)
+			{
+				unsigned long bidx = shb_read_u32(hdr + 264);
+				unsigned long ow = shb_read_u32(hdr + 268);
+				unsigned long oh = shb_read_u32(hdr + 272);
+				unsigned long sc = shb_read_u32(hdr + 276);
+
+				if (ow > 0 && ow <= 4096 && oh > 0 && oh <= 4096 && sc >= 2 && sc <= 16)
+				{
+					unsigned long tw = ow * sc;
+					unsigned long th = oh * sc;
+					if (tw <= 4096 && th <= 4096 &&
+						(unsigned long)fsize == HUD_HIRES_SHB_HEADER_BYTES + tw * th * 4UL)
+					{
+						memcpy(spv3_shb.tag, hdr + 8, 255);
+						spv3_shb.tag[255] = '\0';
+						spv3_shb.bitmap_index = (long)bidx;
+						spv3_shb.orig_w = ow;
+						spv3_shb.orig_h = oh;
+						spv3_shb.scale = sc;
+						spv3_shb.tex_w = tw;
+						spv3_shb.tex_h = th;
+						snprintf(spv3_shb.path, sizeof(spv3_shb.path), "%s", candidates[ci]);
+						spv3_shb.loaded = 1;
+						platform_log("high-res hud: loaded runtime SPV3 SHB %s (%lux%lu -> %lux%lu)",
+							spv3_shb.path, ow, oh, tw, th);
+					}
+				}
+			}
+			fclose(f);
+		}
+	}
+	if (!spv3_shb.loaded)
+		return 0;
+	if (out_tag)
+		*out_tag = spv3_shb.tag;
+	if (out_bitmap)
+		*out_bitmap = spv3_shb.bitmap_index;
+	if (out_orig_w)
+		*out_orig_w = (long)spv3_shb.orig_w;
+	if (out_orig_h)
+		*out_orig_h = (long)spv3_shb.orig_h;
+	return 1;
+}
 
 long hud_hires_asset_count(void)
 {
@@ -210,6 +323,8 @@ int hud_hires_bitmap_affected(unsigned long address, long width, long height, un
 {
 	long asset = hud_hires_asset_at(address, width, height);
 
+	if (asset == HUD_HIRES_SPV3_SHB_ASSET)
+		return (changed & 1UL) != 0;
 	return asset >= 0 && asset < hud_hires_asset_count() &&
 		(changed & (hud_hires_embedded[asset].title ? 2UL : 1UL)) != 0;
 }
@@ -230,6 +345,8 @@ long hud_hires_override_find(unsigned long address, unsigned long width, unsigne
 	if (!hud_enabled && !titles_enabled)
 		return -1;
 	asset = hud_hires_asset_at(address, (long)width, (long)height);
+	if (asset == HUD_HIRES_SPV3_SHB_ASSET)
+		return (hud_enabled && launchpad_is_spv3_theme_active()) ? asset : -1;
 	if (asset < 0 || asset >= hud_hires_asset_count())
 		return -1;
 	if (!(hud_hires_embedded[asset].title ? titles_enabled : hud_enabled))
@@ -791,6 +908,37 @@ unsigned int hud_hires_override_texture(long asset, unsigned long *levels)
 {
 	const struct hud_hires_embedded *embedded;
 
+	if (asset == HUD_HIRES_SPV3_SHB_ASSET)
+	{
+		if (!spv3_shb.loaded || spv3_shb.failed || !xgpu_gl_ready() || !launchpad_is_spv3_theme_active())
+			return 0;
+		if (!spv3_shb.texture)
+		{
+			FILE *f = fopen(spv3_shb.path, "rb");
+			unsigned long payload = spv3_shb.tex_w * spv3_shb.tex_h * 4UL;
+			unsigned char *pixels = f ? malloc(payload) : NULL;
+
+			if (f && pixels && fseek(f, (long)HUD_HIRES_SHB_HEADER_BYTES, SEEK_SET) == 0 &&
+				fread(pixels, 1, payload, f) == payload)
+			{
+				spv3_shb.texture = png_pixels_texture(pixels, spv3_shb.tex_w, spv3_shb.tex_h, &spv3_shb.levels);
+			}
+			else
+			{
+				free(pixels);
+			}
+			if (f)
+				fclose(f);
+			if (!spv3_shb.texture)
+			{
+				spv3_shb.failed = 1;
+				return 0;
+			}
+		}
+		*levels = spv3_shb.levels;
+		return spv3_shb.texture;
+	}
+
 	if (asset < 0 || asset >= hud_hires_asset_count() || textures[asset].failed || !xgpu_gl_ready())
 		return 0;
 	if (textures[asset].texture)
@@ -916,6 +1064,8 @@ void hud_hires_map_unloaded(void)
 		textures[asset].decode_state = _decode_none;
 	}
 #endif
+	if (!spv3_shb.loaded)
+		spv3_shb.attempted = 0;
 }
 
 #if (defined(HALO_SWITCH) || defined(HALO_ANDROID)) && !defined(HUD_HIRES_DECODE_AHEAD)

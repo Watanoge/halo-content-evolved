@@ -1528,8 +1528,8 @@ long scenario_tags_load(
 		}
 		return result;
 	}
-	/* port: when the user selected SPV3 from Launchpad, load ui.yelo and route
-	native campaign/map names into d:\spv3_maps\. */
+	/* port: when the user selected SPV3.4 from Launchpad, load ui.yelo and route
+	native campaign/map names into d:\spv34_maps\. */
 	if (!custom_edition_level_name(scenario_name) && launchpad_spv3_full_ui_active())
 	{
 		char spv3_level[128];
@@ -1538,7 +1538,7 @@ long scenario_tags_load(
 		{
 			custom_edition_structure_bsp_proc_set(tag_validate_custom_edition_note_structure_bsp);
 			cache_file_globals.tag_header = custom_edition_cache_tags_load(
-				"spv3_maps\\ui",
+				SPV3_LEVEL_NAME_PREFIX "ui",
 				&cache_file_globals.header);
 			if (cache_file_globals.tag_header)
 			{
@@ -1554,10 +1554,10 @@ long scenario_tags_load(
 				mods_tags_loaded("ui");
 				return cache_file_globals.tag_header->scenario_tag_index;
 			}
-			error(_error_silent, "spv3 ui: failed to load spv3_maps\\ui; returning to Launchpad");
+			error(_error_silent, "spv3.4 ui: failed to load spv34\\ui; returning to Launchpad");
 			launchpad_return_to_screen();
 		}
-		/* port: (no ui.yelo where d:\spv3_maps leads: the stock menus with
+		/* port: (no ui.yelo where d:\spv34_maps leads: the stock menus with
 		SPV3's wiring over them were neither, and no SPV3 map would load) */
 		else if (!csstrcasecmp(stripped_scenario_name, "ui"))
 		{
@@ -1565,10 +1565,10 @@ long scenario_tags_load(
 				unsigned long host_path_size);
 			extern char const *config_string(char const *name);
 			char host_path[512];
-			char const *configured = config_string("paths.spv3");
+			char const *configured = config_string("paths.spv34");
 
-			platform_translate_data_path("d:\\spv3_maps", host_path, sizeof(host_path));
-			error(_error_silent, "spv3 ui: no ui.yelo in '%s' (paths.spv3 '%s'); returning to Launchpad",
+			platform_translate_data_path("d:\\spv34_maps", host_path, sizeof(host_path));
+			error(_error_silent, "spv3 ui: no ui.yelo in '%s' (paths.spv34 '%s'); returning to Launchpad",
 				host_path, configured ? configured : "");
 			launchpad_return_to_screen();
 		}

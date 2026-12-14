@@ -47,6 +47,17 @@ static void menu_art_apply_spv3_theme(unsigned char *rgba, unsigned long w, unsi
 	(void)w;
 	(void)h;
 }
+static char const *platform_data_root(void) { return ""; }
+static unsigned char *launchpad_art_render_spv3_menu_art_rgba(
+	char const *png_name, unsigned char const *orig_rgba, unsigned long w, unsigned long h, char const *data_root)
+{
+	(void)png_name;
+	(void)orig_rgba;
+	(void)w;
+	(void)h;
+	(void)data_root;
+	return NULL;
+}
 #define render_thread_running() 0
 static char *copy_of(const char *text)
 {

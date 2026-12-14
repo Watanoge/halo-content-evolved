@@ -47,6 +47,7 @@ LLONG_MAX and selects 64-bit long long for lua_Integer; match that ABI. */
 #include "hs/hs.h"
 #include "hs/hs_scenario_definitions.h"
 #include "interface/hud_messaging.h"
+#include "interface/terminal.h"
 #include "main/console.h"
 #include "main/main.h"
 #include "memory/data.h"
@@ -204,7 +205,7 @@ static void lua_host_console_print(char const *msg, float r, float g, float b)
 	color.red = (r >= 0.0f && r <= 1.0f) ? r : 1.0f;
 	color.green = (g >= 0.0f && g <= 1.0f) ? g : 1.0f;
 	color.blue = (b >= 0.0f && b <= 1.0f) ? b : 1.0f;
-	console_printf(&color, "%s", msg ? msg : "");
+	terminal_printf(&color, "%s", msg ? msg : "");
 #else
 	(void)r; (void)g; (void)b;
 	if (g_test_hooks.on_log)
@@ -2786,8 +2787,8 @@ void ce_lua_dispose(void)
 
 void ce_lua_on_map_load(char const *scenario_name)
 {
-	char const *roots[6];
-	char root_bufs[6][CE_LUA_PATH_CAP];
+	char const *roots[8];
+	char root_bufs[8][CE_LUA_PATH_CAP];
 	int root_count = 0;
 	int i;
 
@@ -2817,14 +2818,27 @@ void ce_lua_on_map_load(char const *scenario_name)
 		roots[root_count] = root_bufs[root_count];
 		root_count++;
 	}
-	if (scenario_name && lua_strnicmp(scenario_name, "spv3_maps\\", 10) == 0)
+	if (scenario_name && lua_strnicmp(scenario_name, "spv34\\", 6) == 0)
 	{
-		if (*config_string("paths.spv3"))
-			snprintf(root_bufs[root_count], CE_LUA_PATH_CAP, "%s/lua", config_string("paths.spv3"));
+		char const *spv34 = config_string("paths.spv34");
+		if (spv34 && spv34[0])
+		{
+			snprintf(root_bufs[root_count], CE_LUA_PATH_CAP, "%s/lua", spv34);
+			roots[root_count] = root_bufs[root_count];
+			root_count++;
+			snprintf(root_bufs[root_count], CE_LUA_PATH_CAP, "%s/../lua", spv34);
+			roots[root_count] = root_bufs[root_count];
+			root_count++;
+			snprintf(root_bufs[root_count], CE_LUA_PATH_CAP, "%s/../chimera/lua", spv34);
+			roots[root_count] = root_bufs[root_count];
+			root_count++;
+		}
 		else
-			snprintf(root_bufs[root_count], CE_LUA_PATH_CAP, "%s/spv3_maps/lua", platform_data_root());
-		roots[root_count] = root_bufs[root_count];
-		root_count++;
+		{
+			snprintf(root_bufs[root_count], CE_LUA_PATH_CAP, "%s/spv34_maps/lua", platform_data_root());
+			roots[root_count] = root_bufs[root_count];
+			root_count++;
+		}
 	}
 	else if (scenario_name && lua_strnicmp(scenario_name, "custom_maps\\", 12) == 0)
 	{

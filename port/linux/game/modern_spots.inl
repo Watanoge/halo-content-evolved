@@ -69,7 +69,8 @@ short modern_flashlight_include(short view, long *lights, short count, short cap
         return count;
     long wearer = player_control_get_unit_index(view);
     struct unit_datum *unit = wearer == NONE ? NULL : unit_get(wearer);
-    if (!unit || unit->unit.integrated_light_power <= 0.f) return count;
+    /* SPV3 drives its flashlight attachment from driver_seat_power (seat_power[0]). */
+    if (!unit || (unit->unit.integrated_light_power <= 0.f && unit->unit.seat_power[0] <= 0.f)) return count;
     const struct tag_block *attachments = &object_definition_get(unit->definition_index)->object.attachments;
     for (int i = 0; i < MIN(attachments->count, MAXIMUM_NUMBER_OF_ATTACHMENTS_PER_OBJECT); i++)
     {

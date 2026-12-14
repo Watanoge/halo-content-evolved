@@ -112,11 +112,18 @@ symbols in this file:
 #include "math/integer_math.h"
 #include "math/real_math.h"
 #include "rasterizer/rasterizer.h"
+#include "tag_files/tag_files.h"
+#include "tag_files/tag_groups.h"
 #include "text/draw_string.h"
 #include "text/font_group.h"
 #include "text/international_strings.h"
 #include "text/text_group.h"
 #include "text_filter.h" /* port: port/linux/game/text_filter.c and text_filter_match.c */
+
+/* port: SPV3 sharp-text metric scale & forced uppercase helpers (text_hires.c) */
+float text_hires_spv3_tag_scale(char const *tag_name, float native_cap_height, int *out_force_caps);
+unsigned long text_hires_generation(void);
+int text_hires_enabled(void);
 
 #include <ctype.h>
 
@@ -187,6 +194,174 @@ struct font_character
 	word pad;
 	long pixels_offset;
 };
+
+static real draw_string_spv3_metric_scale(
+	long font_index,
+	struct font_header const *font,
+	boolean *out_force_caps)
+{
+	static struct
+	{
+		unsigned long gen;
+		long font_index;
+		struct font_header const *font;
+		real scale;
+		boolean force_caps;
+	} cache[16];
+	static int next_slot = 0;
+	unsigned long gen;
+	struct font_character *capital;
+	short top = NONE, bottom = NONE, row;
+	float native_cap;
+	int fc = 0;
+	int i;
+
+	if (out_force_caps)
+		*out_force_caps = FALSE;
+	if (!font || font_index == NONE || !text_hires_enabled())
+		return 1.0f;
+	gen = text_hires_generation();
+	for (i = 0; i < 16; i++)
+	{
+		if (cache[i].gen == gen && cache[i].font_index == font_index && cache[i].font == font)
+		{
+			if (out_force_caps)
+				*out_force_caps = cache[i].force_caps;
+			return cache[i].scale;
+		}
+	}
+	capital = font_get_character_by_ascii_code((struct font_header *)font, 'H');
+	if (capital)
+	{
+		byte const *pixels = (byte const *)font->pixels.address + capital->pixels_offset;
+		for (row = 0; row < capital->bitmap_height; row++)
+		{
+			short col;
+			for (col = 0; col < capital->bitmap_width; col++)
+			{
+				if (pixels[row * capital->bitmap_width + col])
+				{
+					if (top == NONE)
+						top = row;
+					bottom = row;
+					break;
+				}
+			}
+		}
+	}
+	native_cap = (top != NONE) ? (float)(bottom - top + 1) : (float)font->ascending_height;
+	{
+		real scale = text_hires_spv3_tag_scale(tag_get_name(font_index), native_cap, &fc);
+		cache[next_slot].gen = gen;
+		cache[next_slot].font_index = font_index;
+		cache[next_slot].font = font;
+		cache[next_slot].scale = scale;
+		cache[next_slot].force_caps = fc ? TRUE : FALSE;
+		next_slot = (next_slot + 1) & 15;
+		if (out_force_caps)
+			*out_force_caps = fc ? TRUE : FALSE;
+		return scale;
+	}
+}
+
+static struct font_character *draw_string_spv3_char(
+	struct font_header *font,
+	word ch,
+	boolean force_caps)
+{
+	if (force_caps && ch >= 'a' && ch <= 'z')
+	{
+		struct font_character *up = font_get_character_by_ascii_code(font, (word)(ch - 'a' + 'A'));
+		if (up)
+			return up;
+	}
+	return font_get_character_by_ascii_code(font, ch);
+}
+
+static boolean draw_string_clip_character(
+	struct font_character const *character,
+	point2d cursor,
+	real metric_scale,
+	short clip_left,
+	short clip_top,
+	short clip_right,
+	short clip_bottom,
+	short *out_x,
+	short *out_y,
+	short *out_source_x,
+	short *out_source_y,
+	short *out_width,
+	short *out_height)
+{
+	short x = cursor.x - character->bitmap_origin_x;
+	short y = cursor.y - character->bitmap_origin_y;
+	short width = character->bitmap_width;
+	short height = character->bitmap_height;
+	short source_x = 0;
+	short source_y = 0;
+	short scaled_ox = (metric_scale == 1.0f) ? character->bitmap_origin_x :
+		(short)(character->bitmap_origin_x * metric_scale + (character->bitmap_origin_x >= 0 ? 0.5f : -0.5f));
+	short scaled_oy = (metric_scale == 1.0f) ? character->bitmap_origin_y :
+		(short)(character->bitmap_origin_y * metric_scale + (character->bitmap_origin_y >= 0 ? 0.5f : -0.5f));
+	short scaled_w = (metric_scale == 1.0f) ? width :
+		MAX(1, (short)(character->bitmap_width * metric_scale + 0.5f));
+	short scaled_h = (metric_scale == 1.0f) ? height :
+		MAX(1, (short)(character->bitmap_height * metric_scale + 0.5f));
+	short vis_x0 = (metric_scale == 1.0f) ? x : (cursor.x - scaled_ox);
+	short vis_y0 = (metric_scale == 1.0f) ? y : (cursor.y - scaled_oy);
+
+	if (vis_x0 + scaled_w <= clip_left || vis_x0 >= clip_right ||
+		vis_y0 + scaled_h <= clip_top || vis_y0 >= clip_bottom)
+		return FALSE;
+
+	if (metric_scale == 1.0f)
+	{
+		if (x + width > clip_right)
+			width = clip_right - x;
+		if (x < clip_left)
+		{
+			source_x = clip_left - x;
+			x = clip_left;
+			width -= source_x;
+		}
+		if (y + height > clip_bottom)
+			height = clip_bottom - y;
+		if (y < clip_top)
+		{
+			source_y = clip_top - y;
+			y = clip_top;
+			height -= source_y;
+		}
+	}
+	else
+	{
+		if (vis_x0 + scaled_w > clip_right && x < clip_right && clip_right - x < width)
+			width = clip_right - x;
+		if (vis_x0 < clip_left && x < clip_left)
+		{
+			source_x = clip_left - x;
+			x = clip_left;
+			width -= source_x;
+		}
+		if (vis_y0 + scaled_h > clip_bottom && y < clip_bottom && clip_bottom - y < height)
+			height = clip_bottom - y;
+		if (vis_y0 < clip_top && y < clip_top)
+		{
+			source_y = clip_top - y;
+			y = clip_top;
+			height -= source_y;
+		}
+	}
+	if (width <= 0 || height <= 0)
+		return FALSE;
+	*out_x = x;
+	*out_y = y;
+	*out_source_x = source_x;
+	*out_source_y = source_y;
+	*out_width = width;
+	*out_height = height;
+	return TRUE;
+}
 
 struct parse_string_state
 {
@@ -855,43 +1030,24 @@ static void draw_string_partial(
 				color ^ 0xFFFFFF :
 				color;
 			struct font_character *character;
+			boolean force_caps = FALSE;
+			real metric_scale;
 
 			parse_string(&state);
-			character = font_get_character_by_ascii_code(state.font_header, state.character);
+			metric_scale = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, state.font_header, &force_caps);
+			character = draw_string_spv3_char(state.font_header, state.character, force_caps);
 			if (character)
 			{
-				short x = cursor->x - character->bitmap_origin_x;
-				short y = cursor->y - character->bitmap_origin_y;
-				short width = character->bitmap_width;
-				short source_x = 0;
-				short source_y = 0;
-				short height = character->bitmap_height;
+				short x, y, width, source_x, source_y, height;
+				short advance = (metric_scale == 1.0f) ? character->character_width :
+					MAX(1, (short)(character->character_width * metric_scale + 0.5f));
+				point2d draw_cursor = *cursor;
 
-				cursor->x += character->character_width;
+				cursor->x += advance;
 
-				if (x + width > clip_right)
-				{
-					width = clip_right - x;
-				}
-				if (x < clip_left)
-				{
-					source_x = clip_left - x;
-					x = clip_left;
-					width -= source_x;
-				}
-
-				if (y + height > clip_bottom)
-				{
-					height = clip_bottom - y;
-				}
-				if (y < clip_top)
-				{
-					source_y = clip_top - y;
-					y = clip_top;
-					height -= source_y;
-				}
-
-				if (width > 0 && height > 0)
+				if (draw_string_clip_character(character, draw_cursor, metric_scale,
+					clip_left, clip_top, clip_right, clip_bottom,
+					&x, &y, &source_x, &source_y, &width, &height))
 				{
 					draw_character(&state, state.font_header, character, character_color, x, y, source_x, source_y, width, height);
 				}
@@ -960,43 +1116,24 @@ static void draw_unicode_string_partial(
 				color ^ 0xFFFFFF :
 				color;
 			struct font_character *character;
+			boolean force_caps = FALSE;
+			real metric_scale;
 
 			parse_unicode_string(&state);
-			character = font_get_character_by_ascii_code(state.font_header, state.character);
+			metric_scale = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, state.font_header, &force_caps);
+			character = draw_string_spv3_char(state.font_header, state.character, force_caps);
 			if (character)
 			{
-				short x = cursor->x - character->bitmap_origin_x;
-				short y = cursor->y - character->bitmap_origin_y;
-				short width = character->bitmap_width;
-				short source_x = 0;
-				short source_y = 0;
-				short height = character->bitmap_height;
+				short x, y, width, source_x, source_y, height;
+				short advance = (metric_scale == 1.0f) ? character->character_width :
+					MAX(1, (short)(character->character_width * metric_scale + 0.5f));
+				point2d draw_cursor = *cursor;
 
-				cursor->x += character->character_width;
+				cursor->x += advance;
 
-				if (x + width > clip_right)
-				{
-					width = clip_right - x;
-				}
-				if (x < clip_left)
-				{
-					source_x = clip_left - x;
-					x = clip_left;
-					width -= source_x;
-				}
-
-				if (y + height > clip_bottom)
-				{
-					height = clip_bottom - y;
-				}
-				if (y < clip_top)
-				{
-					source_y = clip_top - y;
-					y = clip_top;
-					height -= source_y;
-				}
-
-				if (width > 0 && height > 0)
+				if (draw_string_clip_character(character, draw_cursor, metric_scale,
+					clip_left, clip_top, clip_right, clip_bottom,
+					&x, &y, &source_x, &source_y, &width, &height))
 				{
 					draw_character(&state, state.font_header, character, character_color, x, y, source_x, source_y, width, height);
 				}
@@ -1081,10 +1218,16 @@ void draw_string(
 			line_bounds.x0 += font_drawing_globals.initial_indent;
 		}
 
-		cursor.x = state.font_header->leading_width + line_bounds.x0;
-		cursor.y = (state.font_header->leading_height + state.font_header->descending_height + state.font_header->ascending_height + height_adjust) *
-			(wrapped_line_index + paragraph_line_index) +
-			state.font_header->ascending_height + line_bounds.y0;
+		{
+			boolean force_caps = FALSE;
+			real metric_scale = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, state.font_header, &force_caps);
+			short raw_line_h = (short)(state.font_header->leading_height + state.font_header->descending_height + state.font_header->ascending_height + height_adjust);
+			short eff_line_h = (metric_scale == 1.0f) ? raw_line_h : MAX(1, (short)(raw_line_h * metric_scale + 0.5f));
+			short eff_asc = (metric_scale == 1.0f) ? state.font_header->ascending_height : MAX(1, (short)(state.font_header->ascending_height * metric_scale + 0.5f));
+
+			cursor.x = state.font_header->leading_width + line_bounds.x0;
+			cursor.y = eff_line_h * (wrapped_line_index + paragraph_line_index) + eff_asc + line_bounds.y0;
+		}
 
 		do
 		{
@@ -1097,19 +1240,24 @@ void draw_string(
 			}
 			else
 			{
-				struct font_character *character = font_get_character_by_ascii_code(state.font_header, state.character);
+				boolean force_caps = FALSE;
+				real metric_scale = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, state.font_header, &force_caps);
+				struct font_character *character = draw_string_spv3_char(state.font_header, state.character, force_caps);
 
 				if (character)
 				{
+					short eff_bmp_w = (metric_scale == 1.0f) ? character->bitmap_width : MAX(1, (short)(character->bitmap_width * metric_scale + 0.5f));
+					short eff_char_w = (metric_scale == 1.0f) ? character->character_width : MAX(1, (short)(character->character_width * metric_scale + 0.5f));
+
 					if (state.result != _parsed_end_of_word && previous_result == _parsed_end_of_word)
 					{
 						break_string_index = segment_end_index;
 						break_line_width = line_width;
 					}
 
-					if (character->bitmap_width + cursor.x + line_width < line_bounds.x1)
+					if (eff_bmp_w + cursor.x + line_width < line_bounds.x1)
 					{
-						line_width += character->character_width;
+						line_width += eff_char_w;
 					}
 					else if (TEST_FLAG(font_drawing_globals.current_flags, _draw_text_wrap_horizontally_bit))
 					{
@@ -1283,10 +1431,16 @@ void draw_unicode_string(
 			line_bounds.x0 += font_drawing_globals.initial_indent;
 		}
 
-		cursor.x = state.font_header->leading_width + line_bounds.x0;
-		cursor.y = (state.font_header->leading_height + state.font_header->descending_height + state.font_header->ascending_height + height_adjust) *
-			(wrapped_line_index + paragraph_line_index) +
-			state.font_header->ascending_height + line_bounds.y0;
+		{
+			boolean force_caps = FALSE;
+			real metric_scale = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, state.font_header, &force_caps);
+			short raw_line_h = (short)(state.font_header->leading_height + state.font_header->descending_height + state.font_header->ascending_height + height_adjust);
+			short eff_line_h = (metric_scale == 1.0f) ? raw_line_h : MAX(1, (short)(raw_line_h * metric_scale + 0.5f));
+			short eff_asc = (metric_scale == 1.0f) ? state.font_header->ascending_height : MAX(1, (short)(state.font_header->ascending_height * metric_scale + 0.5f));
+
+			cursor.x = state.font_header->leading_width + line_bounds.x0;
+			cursor.y = eff_line_h * (wrapped_line_index + paragraph_line_index) + eff_asc + line_bounds.y0;
+		}
 
 		do
 		{
@@ -1299,19 +1453,24 @@ void draw_unicode_string(
 			}
 			else
 			{
-				struct font_character *character = font_get_character_by_ascii_code(state.font_header, state.character);
+				boolean force_caps = FALSE;
+				real metric_scale = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, state.font_header, &force_caps);
+				struct font_character *character = draw_string_spv3_char(state.font_header, state.character, force_caps);
 
 				if (character)
 				{
+					short eff_bmp_w = (metric_scale == 1.0f) ? character->bitmap_width : MAX(1, (short)(character->bitmap_width * metric_scale + 0.5f));
+					short eff_char_w = (metric_scale == 1.0f) ? character->character_width : MAX(1, (short)(character->character_width * metric_scale + 0.5f));
+
 					if (state.result != _parsed_end_of_word && previous_result == _parsed_end_of_word)
 					{
 						break_string_index = segment_end_index;
 						break_line_width = line_width;
 					}
 
-					if (character->bitmap_width + cursor.x + line_width < line_bounds.x1)
+					if (eff_bmp_w + cursor.x + line_width < line_bounds.x1)
 					{
-						line_width += character->character_width;
+						line_width += eff_char_w;
 					}
 					else if (TEST_FLAG(font_drawing_globals.current_flags, _draw_text_wrap_horizontally_bit))
 					{
@@ -1429,12 +1588,19 @@ void draw_string_compute_bounds(
 		font_drawing_globals.current_style);
 	draw_string(text_bounds_draw_character, bounds, &cursor, NULL, 0, string);
 
-	cursor_bounds->x0 = cursor.x;
-	cursor_bounds->x1 = (short)(cursor.x + 1);
-	cursor_bounds->y0 = (short)(
-		cursor.y - text_bounds_globals.last_font_header->ascending_height);
-	cursor_bounds->y1 = (short)(
-		text_bounds_globals.last_font_header->descending_height + cursor.y);
+	{
+		boolean fc = FALSE;
+		real ms = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, text_bounds_globals.last_font_header, &fc);
+		short eff_asc = (ms == 1.0f) ? text_bounds_globals.last_font_header->ascending_height :
+			MAX(1, (short)(text_bounds_globals.last_font_header->ascending_height * ms + 0.5f));
+		short eff_desc = (ms == 1.0f) ? text_bounds_globals.last_font_header->descending_height :
+			MAX(1, (short)(text_bounds_globals.last_font_header->descending_height * ms + 0.5f));
+
+		cursor_bounds->x0 = cursor.x;
+		cursor_bounds->x1 = (short)(cursor.x + 1);
+		cursor_bounds->y0 = (short)(cursor.y - eff_asc);
+		cursor_bounds->y1 = (short)(eff_desc + cursor.y);
+	}
 
 	text_bounds->x0 = text_bounds_globals.bounds.x0;
 	text_bounds->y0 = bounds->y0;
@@ -1462,12 +1628,19 @@ void draw_unicode_string_compute_bounds(
 		font_drawing_globals.current_style);
 	draw_unicode_string(text_bounds_draw_character, bounds, &cursor, NULL, 0, string);
 
-	cursor_bounds->x0 = cursor.x;
-	cursor_bounds->x1 = (short)(cursor.x + 1);
-	cursor_bounds->y0 = (short)(
-		cursor.y - text_bounds_globals.last_font_header->ascending_height);
-	cursor_bounds->y1 = (short)(
-		text_bounds_globals.last_font_header->descending_height + cursor.y);
+	{
+		boolean fc = FALSE;
+		real ms = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, text_bounds_globals.last_font_header, &fc);
+		short eff_asc = (ms == 1.0f) ? text_bounds_globals.last_font_header->ascending_height :
+			MAX(1, (short)(text_bounds_globals.last_font_header->ascending_height * ms + 0.5f));
+		short eff_desc = (ms == 1.0f) ? text_bounds_globals.last_font_header->descending_height :
+			MAX(1, (short)(text_bounds_globals.last_font_header->descending_height * ms + 0.5f));
+
+		cursor_bounds->x0 = cursor.x;
+		cursor_bounds->x1 = (short)(cursor.x + 1);
+		cursor_bounds->y0 = (short)(cursor.y - eff_asc);
+		cursor_bounds->y1 = (short)(eff_desc + cursor.y);
+	}
 
 	text_bounds->x0 = text_bounds_globals.bounds.x0;
 	text_bounds->y0 = bounds->y0;
@@ -1513,28 +1686,35 @@ short draw_unicode_string_capital_middle(
 	font = text_bounds_globals.last_font_header;
 	if (!font)
 		return (short)((bounds->y0 + bounds->y1) / 2);
-	baseline = (short)(cursor_bounds.y0 + font->ascending_height);
-	capital = font_get_character_by_ascii_code(font, 'H');
-	for (row = 0; capital && row < capital->bitmap_height; row++)
 	{
-		byte const *pixels = (byte const *)font->pixels.address + capital->pixels_offset + row * capital->bitmap_width;
-		short column;
+		boolean fc = FALSE;
+		real ms = draw_string_spv3_metric_scale(font_drawing_globals.current_font_index, font, &fc);
+		short eff_asc = (ms == 1.0f) ? font->ascending_height : MAX(1, (short)(font->ascending_height * ms + 0.5f));
 
-		for (column = 0; column < capital->bitmap_width; column++)
+		baseline = (short)(cursor_bounds.y0 + eff_asc);
+		capital = font_get_character_by_ascii_code(font, 'H');
+		for (row = 0; capital && row < capital->bitmap_height; row++)
 		{
-			if (pixels[column])
+			byte const *pixels = (byte const *)font->pixels.address + capital->pixels_offset + row * capital->bitmap_width;
+			short column;
+
+			for (column = 0; column < capital->bitmap_width; column++)
 			{
-				if (top == NONE)
-					top = row;
-				bottom = row;
-				break;
+				if (pixels[column])
+				{
+					if (top == NONE)
+						top = row;
+					bottom = row;
+					break;
+				}
 			}
 		}
+		/* (no H: the middle of the font's height above the baseline) */
+		if (top == NONE)
+			return (short)(baseline - eff_asc / 2);
+		return (short)(baseline - (short)(capital->bitmap_origin_y * ms + 0.5f) +
+			(short)(((top + bottom + 1) * 0.5f) * ms + 0.5f));
 	}
-	/* (no H: the middle of the font's height above the baseline) */
-	if (top == NONE)
-		return (short)(baseline - font->ascending_height / 2);
-	return (short)(baseline - capital->bitmap_origin_y + (top + bottom + 1) / 2);
 }
 
 short draw_string_pick(

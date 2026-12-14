@@ -664,6 +664,7 @@ struct widget_instance;
 #include "profile_pictures.h" /* port: port/linux/game/profile_pictures.c */
 #include "halo_upload_popup.h" /* port: a transfer's modal panel, port/linux/game/social_menu.c */
 #include "map_manager.h" /* port: port/linux/game/map_manager.c */
+#include "launchpad_mode.h"
 #include "interface/ui_widget_event_handler_functions.h"
 #include "interface/ui_widget_text_search_and_replace_functions.h"
 #include "interface/virtual_keyboard.h"
@@ -6999,7 +7000,7 @@ static void ui_mouse_note_target(
 		}
 		return;
 	}
-	if (custom_edition_cache_tags_loaded())
+	if (launchpad_is_spv3_theme_active())
 	{
 		if (bounds.x0 < 0 && bounds.x1 > 0)
 			bounds.x0 = 0;
@@ -7153,11 +7154,46 @@ static void ui_mouse_split_overlapping_list_items(
 				continue;
 			top = a->split_y < b->split_y ? a : b;
 			bot = a->split_y < b->split_y ? b : a;
-			if (top->bounds.y1 > bot->bounds.y0)
 			{
-				mid = (short)((top->split_y + bot->split_y) / 2);
-				top->bounds.y1 = mid;
-				bot->bounds.y0 = mid;
+				boolean has_above = FALSE, has_below = FALSE, has_between = FALSE;
+				long k;
+
+				for (k = 0; k < ui_mouse_target_count; k++)
+				{
+					struct ui_mouse_target *c = &ui_mouse_targets[k];
+					if (c == top || c == bot || c->kind != _ui_mouse_target_item ||
+						c->widget->parent != top->widget->parent)
+						continue;
+					if (c->split_y > top->split_y && c->split_y < bot->split_y &&
+						!(c->bounds.x0 >= top->bounds.x1 || top->bounds.x0 >= c->bounds.x1))
+					{
+						has_between = TRUE;
+						break;
+					}
+					if (c->split_y < top->split_y &&
+						!(c->bounds.x0 >= top->bounds.x1 || top->bounds.x0 >= c->bounds.x1))
+						has_above = TRUE;
+					if (c->split_y > bot->split_y &&
+						!(c->bounds.x0 >= bot->bounds.x1 || bot->bounds.x0 >= c->bounds.x1))
+						has_below = TRUE;
+				}
+				if (has_between)
+					continue;
+				if (top->bounds.y1 > bot->bounds.y0)
+				{
+					short half_stride = (short)((bot->split_y - top->split_y) / 2);
+
+					mid = (short)((top->split_y + bot->split_y) / 2);
+					top->bounds.y1 = mid;
+					bot->bounds.y0 = mid;
+					/* port: keep first/last overlapping column_list items the same
+					half-stride height above/below their split center instead of
+					letting tall bitmaps extend outside row 0 and row N-1. */
+					if (!has_above && half_stride > 0 && top->bounds.y0 < top->split_y - half_stride)
+						top->bounds.y0 = (short)(top->split_y - half_stride);
+					if (!has_below && half_stride > 0 && bot->bounds.y1 > bot->split_y + half_stride)
+						bot->bounds.y1 = (short)(bot->split_y + half_stride);
+				}
 			}
 		}
 	}

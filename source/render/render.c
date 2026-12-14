@@ -61,6 +61,7 @@ symbols in this file:
 
 #include "cseries.h"
 #include "opence_features.h" /* port: OPENCE_ENABLE_FORGE */
+#include "cseries/cseries_windows.h"
 #include "cseries/errors.h"
 #include "render.h"
 #include "render_cameras_internal.h"
@@ -89,15 +90,28 @@ symbols in this file:
 #include "effects/weather_particle_systems.h"
 #include "main/main.h"
 #include "structures/structures.h"
+#include "bitmaps/bitmap_group.h"
+#include "cache/texture_cache.h"
+#include "camera/director.h"
+#include "cutscene/cinematics.h"
+#include "game/players.h"
+#include "interface/hud.h"
+#include "units/units.h"
 /* port: static transparent part links for the newly loaded model tags. */
 #include "models/models.h"
 #include "structure_culling.h" /* port: port/linux/game/structure_culling.c */
 #include "infection.h" /* port: port/linux/game/infection.c */
 #include "opensauce_hs.h" /* port: port/linux/game/opensauce_hs.h */
+#include "spv3_viewmodels.h" /* port: port/linux/game/spv3_viewmodels.h */
+#include "spv3_ragdolls.h" /* port: port/linux/game/spv3_ragdolls.h */
 #include "xgpu_spv3_post.h" /* port: port/linux/include/xgpu_spv3_post.h */
+
+#include <math.h>
 
 extern void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 	struct xgpu_spv3_post_params const *params);
+extern void halo_screen_spv3_postprocess_reset(void);
+extern boolean render_sky_sun(short sky_index, real_vector3d *direction, real_rgb_color *color, real *power);
 
 struct spv3_prev_camera_state
 {
@@ -109,6 +123,17 @@ struct spv3_prev_camera_state
 };
 
 static struct spv3_prev_camera_state spv3_prev_cameras[4];
+
+struct spv3_visor_sway_state
+{
+	boolean valid;
+	real_vector3d prev_fwd;
+	float sway_x, sway_y;
+	float bob_phase;
+	unsigned long last_msec;
+};
+
+static struct spv3_visor_sway_state spv3_visor_sways[4];
 
 static void spv3_build_curr_vp(
 	struct render_camera const *cam,
@@ -295,6 +320,8 @@ void render_initialize_for_new_map(
 	void)
 {
 	csmemset(spv3_prev_cameras, 0, sizeof(spv3_prev_cameras));
+	csmemset(spv3_visor_sways, 0, sizeof(spv3_visor_sways));
+	halo_screen_spv3_postprocess_reset();
 	/* port: preserve retail's energy-then-two-sided-glass compositing. */
 	models_fix_transparent_part_links();
 	render_objects_initialize_for_new_map();
@@ -621,6 +648,10 @@ static void render_window(
 					pp_cfg.thermal > 0.001f || pp_cfg.reflex > 0.001f || pp_cfg.sprint > 0.001f ||
 					pp_cfg.bloom > 0.001f || pp_cfg.lens_flare > 0.001f || pp_cfg.lens_dirt > 0.001f ||
 					pp_cfg.visor > 0.001f || pp_cfg.film_grain > 0.001f || pp_cfg.sharpening > 0.001f ||
+					pp_cfg.adaptive_hdr > 0.001f || pp_cfg.deband > 0.001f ||
+					pp_cfg.volumetric > 0.001f || pp_cfg.ssr > 0.001f ||
+					pp_cfg.aa_icon_alpha > 0.001f || pp_cfg.ctn_alpha > 0.001f ||
+					pp_cfg.rain > 0.001f || pp_cfg.vignette > 0.001f ||
 					pp_cfg.mxao_level > 0 || pp_cfg.dof_level > 0 || pp_cfg.motion_blur_level > 0 ||
 					pp_cfg.colorblind_mode > 0 || (pp_cfg.gamma - 1.0f) > 0.005f || (1.0f - pp_cfg.gamma) > 0.005f);
 				if (active)
@@ -630,8 +661,13 @@ static void render_window(
 					struct spv3_prev_camera_state *prev = &spv3_prev_cameras[widx];
 					short vw = (short)(rasterizer_camera->viewport_bounds.x1 - rasterizer_camera->viewport_bounds.x0);
 					short vh = (short)(rasterizer_camera->viewport_bounds.y1 - rasterizer_camera->viewport_bounds.y0);
+					boolean need_mb_vp, need_sun_vp;
+					float curr_vp[16];
+					float tan_hy, tan_hx;
+					float aspect;
 
 					csmemset(&pp_params, 0, sizeof(pp_params));
+					pp_params.window_index = (int)widx;
 					pp_params.visr = pp_cfg.visr;
 					pp_params.visr_flare = pp_cfg.visr_flare;
 					pp_params.thermal = pp_cfg.thermal;
@@ -645,6 +681,15 @@ static void render_window(
 					pp_params.film_grain = pp_cfg.film_grain;
 					pp_params.sharpening = pp_cfg.sharpening;
 					pp_params.gamma = pp_cfg.gamma;
+					pp_params.adaptive_hdr = pp_cfg.adaptive_hdr;
+					pp_params.deband = pp_cfg.deband;
+					pp_params.volumetric = pp_cfg.volumetric;
+					pp_params.ssr = pp_cfg.ssr;
+					pp_params.rain = pp_cfg.rain;
+					pp_params.vignette = pp_cfg.vignette;
+					pp_params.sun_color[0] = 1.0f;
+					pp_params.sun_color[1] = 0.9f;
+					pp_params.sun_color[2] = 0.9f;
 					pp_params.mxao_level = (int)pp_cfg.mxao_level;
 					pp_params.dof_level = (int)pp_cfg.dof_level;
 					pp_params.motion_blur_level = (int)pp_cfg.motion_blur_level;
@@ -654,12 +699,253 @@ static void render_window(
 					pp_params.z_far = rasterizer_camera->z_far > pp_params.z_near + 1.0f ?
 						rasterizer_camera->z_far : pp_params.z_near + 1.0f;
 
-					if (pp_params.motion_blur_level > 0 && pp_params.gbuffer_enabled && render.frustum.projection_valid)
+					tan_hy = (float)tan((double)rasterizer_camera->vertical_field_of_view * 0.5);
+					if (!(tan_hy >= 0.05f && tan_hy <= 4.0f))
+						tan_hy = 0.55f;
+					aspect = (vh > 0) ? ((float)vw / (float)vh) : (16.0f / 9.0f);
+					tan_hx = tan_hy * aspect;
+					if (rasterizer_frustum->projection_valid &&
+						fabs((double)rasterizer_frustum->projection_matrix[0][0]) > 0.05 &&
+						fabs((double)rasterizer_frustum->projection_matrix[1][1]) > 0.05)
 					{
-						float curr_vp[16];
+						float px = 1.0f / (float)fabs((double)rasterizer_frustum->projection_matrix[0][0]);
+						float py = 1.0f / (float)fabs((double)rasterizer_frustum->projection_matrix[1][1]);
+						if (px >= 0.05f && px <= 4.0f && py >= 0.05f && py <= 4.0f)
+						{
+							tan_hx = px;
+							tan_hy = py;
+						}
+					}
+					pp_params.tan_half_fov_y = tan_hy;
+					pp_params.tan_half_fov_x = tan_hx;
+
+					/* port: Gate native 13-bitmap visor overlay, sway, AA icons, and CTN bootup to living first-person SPV3 gameplay only. */
+					{
+						boolean allow_visor = FALSE;
+						struct unit_datum const *visor_unit = NULL;
+
+						if (!main_menu_is_active() &&
+							!cinematic_in_progress() &&
+							!spv3_photo_mode_active() &&
+							hud_scripted_globals && hud_scripted_globals->show_hud &&
+							render.local_player_index >= 0 &&
+							render.local_player_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS &&
+							director_get_perspective(render.local_player_index) == _director_perspective_first_person)
+						{
+							long p_idx = local_player_get_player_index(render.local_player_index);
+							if (p_idx != NONE)
+							{
+								struct player_datum const *p_dat = player_get(p_idx);
+								if (p_dat->unit_index != NONE)
+								{
+									visor_unit = unit_try_and_get(p_dat->unit_index);
+									if (visor_unit)
+									{
+										allow_visor = TRUE;
+										if (visor_unit->object.shield_vitality <= 0.15f ||
+											visor_unit->object.body_vitality <= 0.35f)
+											pp_params.visor_alert = 1.0f;
+									}
+								}
+							}
+						}
+						if (!allow_visor)
+						{
+							pp_params.visor = 0.0f;
+							pp_params.aa_icon_alpha = 0.0f;
+							pp_params.ctn_alpha = 0.0f;
+							spv3_visor_sways[widx].valid = FALSE;
+						}
+						else
+						{
+							struct spv3_visor_sway_state *sw = &spv3_visor_sways[widx];
+							real_vector3d cf = rasterizer_camera->forward;
+							real_vector3d cu = rasterizer_camera->up;
+							real_vector3d cr;
+							unsigned long now_ms = system_milliseconds();
+							float frame_dt = sw->valid ? ((float)(now_ms - sw->last_msec) * 0.001f) : (1.0f / 60.0f);
+							float vx = visor_unit->object.translational_velocity.i;
+							float vy = visor_unit->object.translational_velocity.j;
+							float vz = visor_unit->object.translational_velocity.k;
+							float hspeed = (float)sqrt((double)vx * (double)vx + (double)vy * (double)vy);
+							float walk_amp = hspeed > 0.005f ? MIN(hspeed, 0.2f) : (pp_cfg.hud_walk * 0.12f);
+							float vz_dip = vz * 0.12f;
+
+							if (!(frame_dt > 0.0005f && frame_dt <= 0.1f))
+								frame_dt = (frame_dt > 0.1f) ? 0.1f : (1.0f / 60.0f);
+							sw->last_msec = now_ms;
+
+							cr.i = cf.j * cu.k - cf.k * cu.j;
+							cr.j = cf.k * cu.i - cf.i * cu.k;
+							cr.k = cf.i * cu.j - cf.j * cu.i;
+
+							if (sw->valid)
+							{
+								float fwd_dot = cf.i * sw->prev_fwd.i + cf.j * sw->prev_fwd.j + cf.k * sw->prev_fwd.k;
+								if (fwd_dot < 0.7f)
+								{
+									sw->sway_x = 0.0f;
+									sw->sway_y = 0.0f;
+								}
+								else
+								{
+									float dfx = cf.i - sw->prev_fwd.i;
+									float dfy = cf.j - sw->prev_fwd.j;
+									float dfz = cf.k - sw->prev_fwd.k;
+									float rate_scale = (1.0f / 60.0f) / frame_dt;
+									float tx = -(dfx * cr.i + dfy * cr.j + dfz * cr.k) * 0.22f * rate_scale;
+									float ty = (dfx * cu.i + dfy * cu.j + dfz * cu.k) * 0.22f * rate_scale;
+									float smooth = 1.0f - (float)exp((double)(-frame_dt * 14.0f));
+
+									tx = PIN(tx, -0.015f, 0.015f);
+									ty = PIN(ty, -0.015f, 0.015f);
+									sw->sway_x += (tx - sw->sway_x) * smooth;
+									sw->sway_y += (ty - sw->sway_y) * smooth;
+								}
+							}
+							else
+							{
+								sw->sway_x = 0.0f;
+								sw->sway_y = 0.0f;
+								sw->valid = TRUE;
+							}
+							sw->prev_fwd = cf;
+							sw->bob_phase += 0.15f * (0.25f + walk_amp * 4.0f) * (frame_dt * 60.0f);
+							if (sw->bob_phase > 62.831853f)
+								sw->bob_phase = (float)fmod((double)sw->bob_phase, 6.283185307179586);
+							vz_dip = PIN(vz_dip, -0.01f, 0.01f);
+							pp_params.visor_sway[0] = sw->sway_x;
+							pp_params.visor_sway[1] = sw->sway_y;
+							pp_params.visor_sway[2] = (float)cos((double)sw->bob_phase) * walk_amp * 0.020f;
+							pp_params.visor_sway[3] = (float)sin((double)(sw->bob_phase * 2.0f)) * walk_amp * 0.025f + vz_dip;
+
+							if (pp_params.visor > 0.001f && opensauce_hs_has_visor_bitmaps())
+							{
+								int slot;
+								for (slot = 0; slot < XGPU_SPV3_VISOR_LAYERS; slot++)
+								{
+									long btag = opensauce_hs_get_visor_bitmap_tag(slot);
+									if (btag != NONE)
+									{
+										struct bitmap_group const *bgrp = bitmap_group_get(btag);
+										if (bgrp && bgrp->bitmaps.count > 0)
+										{
+											struct bitmap_data *bdat = TAG_BLOCK_GET_ELEMENT(
+												&bgrp->bitmaps, 0, struct bitmap_data);
+											pp_params.visor_textures[slot] =
+												_texture_cache_bitmap_get_hardware_format(bdat, TRUE, TRUE);
+										}
+									}
+								}
+							}
+
+							if (pp_cfg.aa_icon_alpha > 0.001f &&
+								pp_cfg.aa_icon_index >= 1L && pp_cfg.aa_icon_index <= 7L)
+							{
+								long atag = opensauce_hs_get_aa_icons_bitmap_tag();
+								if (atag != NONE)
+								{
+									struct bitmap_group const *agrp = bitmap_group_get(atag);
+									if (agrp && pp_cfg.aa_icon_index < agrp->bitmaps.count)
+									{
+										struct bitmap_data *adat = TAG_BLOCK_GET_ELEMENT(
+											&agrp->bitmaps, (short)pp_cfg.aa_icon_index, struct bitmap_data);
+										pp_params.aa_icon_texture =
+											_texture_cache_bitmap_get_hardware_format(adat, TRUE, TRUE);
+										pp_params.aa_icon_alpha = pp_cfg.aa_icon_alpha;
+									}
+								}
+							}
+
+							if (pp_cfg.ctn_alpha > 0.001f)
+							{
+								long ctag = opensauce_hs_get_ctn_bitmap_tag();
+								if (ctag != NONE)
+								{
+									struct bitmap_group const *cgrp = bitmap_group_get(ctag);
+									if (cgrp && cgrp->bitmaps.count >= 2)
+									{
+										struct bitmap_data *c0 = TAG_BLOCK_GET_ELEMENT(&cgrp->bitmaps, 0, struct bitmap_data);
+										struct bitmap_data *c1 = TAG_BLOCK_GET_ELEMENT(&cgrp->bitmaps, 1, struct bitmap_data);
+										pp_params.ctn_textures[0] = _texture_cache_bitmap_get_hardware_format(c0, TRUE, TRUE);
+										pp_params.ctn_textures[1] = _texture_cache_bitmap_get_hardware_format(c1, TRUE, TRUE);
+										pp_params.ctn_alpha = pp_cfg.ctn_alpha;
+										pp_params.ctn_time = pp_cfg.ctn_time;
+									}
+								}
+							}
+						}
+					}
+
+					if (pp_params.lens_dirt > 0.001f)
+					{
+						long dtag = opensauce_hs_get_lens_dirt_bitmap_tag();
+						if (dtag != NONE)
+						{
+							struct bitmap_group const *dgrp = bitmap_group_get(dtag);
+							if (dgrp && dgrp->bitmaps.count > 0)
+							{
+								struct bitmap_data *ddat = TAG_BLOCK_GET_ELEMENT(&dgrp->bitmaps, 0, struct bitmap_data);
+								pp_params.lens_dirt_texture = _texture_cache_bitmap_get_hardware_format(ddat, TRUE, TRUE);
+							}
+						}
+					}
+					if (pp_params.rain > 0.001f || pp_params.film_grain > 0.001f)
+					{
+						long ntag = opensauce_hs_get_noise_bitmap_tag();
+						if (ntag != NONE)
+						{
+							struct bitmap_group const *ngrp = bitmap_group_get(ntag);
+							if (ngrp && ngrp->bitmaps.count > 0)
+							{
+								struct bitmap_data *ndat = TAG_BLOCK_GET_ELEMENT(&ngrp->bitmaps, 0, struct bitmap_data);
+								pp_params.noise_texture = _texture_cache_bitmap_get_hardware_format(ndat, TRUE, TRUE);
+							}
+						}
+					}
+
+					need_mb_vp = (pp_params.motion_blur_level > 0 && pp_params.gbuffer_enabled && rasterizer_frustum->projection_valid);
+					need_sun_vp = (pp_params.volumetric > 0.001f && rasterizer_frustum->projection_valid);
+					if (need_mb_vp || need_sun_vp)
+						spv3_build_curr_vp(rasterizer_camera, rasterizer_frustum, curr_vp);
+
+					if (need_sun_vp && render.visible_sky_index != NONE)
+					{
+						real_vector3d sun_dir;
+						real_rgb_color sun_col;
+						real sun_power;
+						if (render_sky_sun((short)render.visible_sky_index, &sun_dir, &sun_col, &sun_power))
+						{
+							float facing = sun_dir.i * rasterizer_camera->forward.i +
+								sun_dir.j * rasterizer_camera->forward.j +
+								sun_dir.k * rasterizer_camera->forward.k;
+							float px = rasterizer_camera->position.x + sun_dir.i * 500.0f;
+							float py = rasterizer_camera->position.y + sun_dir.j * 500.0f;
+							float pz = rasterizer_camera->position.z + sun_dir.k * 500.0f;
+							float cx = curr_vp[0] * px + curr_vp[4] * py + curr_vp[8] * pz + curr_vp[12];
+							float cy = curr_vp[1] * px + curr_vp[5] * py + curr_vp[9] * pz + curr_vp[13];
+							float cw = curr_vp[3] * px + curr_vp[7] * py + curr_vp[11] * pz + curr_vp[15];
+
+							if (facing > 0.15f && cw > 0.05f)
+							{
+								pp_params.sun_screen[0] = (cx / cw) * 0.5f + 0.5f;
+								pp_params.sun_screen[1] = (cy / cw) * 0.5f + 0.5f;
+								pp_params.sun_screen[2] = facing > 1.0f ? 1.0f : facing;
+								pp_params.sun_screen[3] = 1.0f;
+								if (sun_col.red + sun_col.green + sun_col.blue > 0.05f)
+								{
+									pp_params.sun_color[0] = sun_col.red;
+									pp_params.sun_color[1] = sun_col.green;
+									pp_params.sun_color[2] = sun_col.blue;
+								}
+							}
+						}
+					}
+
+					if (need_mb_vp)
+					{
 						float inv_curr[16];
 
-						spv3_build_curr_vp(rasterizer_camera, &render.frustum, curr_vp);
 						if (prev->valid && prev->w == vw && prev->h == vh)
 						{
 							real dx = rasterizer_camera->position.x - prev->pos.x;
@@ -693,6 +979,12 @@ static void render_window(
 						rasterizer_camera->viewport_bounds.x1,
 						rasterizer_camera->viewport_bounds.y1,
 						&pp_params);
+				}
+				else
+				{
+					short widx = render.window_index >= 0 && render.window_index < 4 ? render.window_index : 0;
+					spv3_prev_cameras[widx].valid = FALSE;
+					spv3_visor_sways[widx].valid = FALSE;
 				}
 			}
 		}
@@ -906,6 +1198,8 @@ void render_frame(
 	memset(&parameters, 0, sizeof(parameters));
 	/* continuous between ticks (render_interpolation.c) */
 	parameters.game_time_sec = render_interpolation_game_time_sec(game_time_get());
+	spv3_ragdoll_step(parameters.game_time_sec);
+	spv3_ragdoll_set_rendering(TRUE);
 	rasterizer_frame_begin(&parameters);
 	halo_render_marker("frame");
 	rasterizer_windows_begin();
@@ -951,6 +1245,7 @@ void render_frame(
 	render_ui_widgets_over_split_screen();
 	halo_render_marker("frame end");
 	rasterizer_windows_end();
+	spv3_ragdoll_set_rendering(FALSE);
 	rasterizer_frame_end();
 
 	return;

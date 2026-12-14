@@ -1806,22 +1806,17 @@ static void main_change_map_name(
 	return;
 }
 
-static boolean main_resolve_spv3_bare_map_name(
+static boolean main_spv3_clean_map_leaf(
 	char const *map_name,
-	char *resolved,
-	size_t size)
+	char *clean,
+	size_t clean_size)
 {
 	char const *leaf = map_name;
 	char const *cursor;
 	size_t length;
-	char clean[65];
-	int written;
 
-	if (!map_name || !map_name[0] || !launchpad_spv3_full_ui_active() ||
-		custom_edition_level_name(map_name) || mcc_level_name(map_name))
-	{
+	if (!map_name || !map_name[0] || !clean || clean_size < 2)
 		return FALSE;
-	}
 	for (cursor = map_name; *cursor; cursor++)
 	{
 		if (*cursor == '\\' || *cursor == '/')
@@ -1832,9 +1827,27 @@ static boolean main_resolve_spv3_bare_map_name(
 		length -= 5;
 	else if (length > 4 && !_stricmp(leaf + length - 4, ".map"))
 		length -= 4;
-	if (!length || length > 64)
+	if (!length || length >= clean_size)
 		return FALSE;
-	snprintf(clean, sizeof(clean), "%.*s", (int)length, leaf);
+	snprintf(clean, clean_size, "%.*s", (int)length, leaf);
+	return TRUE;
+}
+
+static boolean main_resolve_spv3_bare_map_name(
+	char const *map_name,
+	char *resolved,
+	size_t size)
+{
+	char clean[65];
+	int written;
+
+	if (!map_name || !map_name[0] || !launchpad_spv3_full_ui_active() ||
+		custom_edition_level_name(map_name) || mcc_level_name(map_name))
+	{
+		return FALSE;
+	}
+	if (!main_spv3_clean_map_leaf(map_name, clean, sizeof(clean)))
+		return FALSE;
 	if (!custom_edition_spv3_map_present(clean))
 		return FALSE;
 	written = snprintf(resolved, size, "%s%s", SPV3_LEVEL_NAME_PREFIX, clean);
@@ -2146,6 +2159,12 @@ void main_load_last_solo_map(
 	if (main_globals.load_last_solo_level && !bink_playback_active())
 	{
 		FILE *file;
+
+		if (launchpad_spv3_full_ui_active())
+		{
+			main_globals.load_last_solo_level = FALSE;
+			return;
+		}
 
 		file = fopen("z:\\last_solo.txt", "r");
 
@@ -2887,6 +2906,27 @@ void main_script_set_map_name(
 	main_set_map_name(level_name);
 }
 
+static void main_spv3_reject_missing_map(
+	char const *map_name)
+{
+	char clean[65];
+	char message[256];
+	static wchar_t error_text[256];
+	size_t index;
+
+	if (!main_spv3_clean_map_leaf(map_name, clean, sizeof(clean)))
+		snprintf(clean, sizeof(clean), "%.64s", map_name ? map_name : "");
+	error(_error_silent, "spv3 ui: map '%s' not found in spv34_maps; staying at menu", map_name);
+	snprintf(message, sizeof(message), "Map '%.64s.yelo' is not included in this SPV3.4 install.", clean);
+	for (index = 0; message[index] && index < NUMBEROF(error_text) - 1; index++)
+		error_text[index] = (wchar_t)(unsigned char)message[index];
+	error_text[index] = 0;
+	if (main_globals.main_menu_scenario_loaded)
+		display_error_text_deferred(error_text, 0);
+	else
+		display_error_text_when_main_menu_loaded(error_text);
+}
+
 void main_set_map_name(
 	char const *map_name)
 {
@@ -2900,6 +2940,12 @@ void main_set_map_name(
 	{
 		error(_error_silent, "spv3 ui: routing map '%s' -> '%s'", map_name, spv3_resolved);
 		map_name = spv3_resolved;
+	}
+	else if (launchpad_spv3_full_ui_active() && map_name && map_name[0] &&
+		!custom_edition_level_name(map_name) && !mcc_level_name(map_name))
+	{
+		main_spv3_reject_missing_map(map_name);
+		return;
 	}
 	main_globals.want_to_be_at_main_menu = FALSE;
 	csstrncpy(main_globals.soloplayer_map_name, map_name, NUMBEROF(main_globals.soloplayer_map_name) - 1);

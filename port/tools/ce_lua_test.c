@@ -340,7 +340,7 @@ int main(int argc, char **argv)
 	ce_lua_vmem_set_host(&g_mock_vmem_host);
 	ce_lua_set_test_hooks(&g_mock_hooks);
 	ce_lua_initialize();
-	ce_lua_on_map_load("spv3_maps\\spv3a10");
+	ce_lua_on_map_load("spv34\\spv3a10");
 	ce_lua_vmem_reset_stats();
 
 	/* 1. Lua 5.4.9 + 5.3 back-compat + Chimera virtual memory + Modern opence.* API */
@@ -428,7 +428,7 @@ int main(int argc, char **argv)
 			"set_callback('command', function(cmd) if cmd == 'testcmd' then opence.console.hud('CMD_OK') return false end end)\n"
 			"GLOBAL_TICK_CHECK = function() return tick_n, timer_n end\n";
 
-		ASSERT_TRUE(ce_lua_load_buffer("test_main", test_main, sizeof(test_main) - 1, script_root, "spv3_maps\\spv3a10"));
+		ASSERT_TRUE(ce_lua_load_buffer("test_main", test_main, sizeof(test_main) - 1, script_root, "spv34\\spv3a10"));
 		ASSERT_TRUE(ce_lua_vmem_get_denied_ops() > 0);
 		ASSERT_TRUE(fabs(get_f32(g_tag_cache + 0x400 + 0x2D0) - 48.0f) < 0.01f);
 		ASSERT_TRUE(fabs(get_f32(g_obj_buf + 0x0C) - 12.5f) < 0.01f);

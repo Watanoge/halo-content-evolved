@@ -191,6 +191,7 @@ struct game_options;
 #include "mcc_loading.h" /* port: port/linux/game/mcc_loading.c */
 #include "opensauce_hs.h" /* port: port/linux/game/opensauce_hs.c */
 #include "spv3_coop.h" /* port: port/linux/game/spv3_coop.c */
+#include "spv3_ragdolls.h" /* port: port/linux/game/spv3_ragdolls.c */
 #include "ce_lua.h" /* port: port/linux/game/ce_lua.c */
 #include "map_loading.h" /* port: port/linux/game/map_loading.c */
 #ifdef HALO_PROFILE
@@ -780,6 +781,7 @@ void game_initialize_for_new_map(
 	render_interpolation_reset();
 	/* port: nor of the last map's ragdolls (port/linux/game/biped_ragdoll.c) */
 	biped_ragdoll_reset();
+	spv3_ragdoll_reset();
 	render_initialize_for_new_map();
 	structures_initialize_for_new_map();
 	breakable_surfaces_initialize_for_new_map();

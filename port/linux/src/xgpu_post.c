@@ -37,6 +37,7 @@ one colour each, in scRGB, which may be far brighter than the menus' white.
 
 #include "xgpu.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -65,10 +66,15 @@ enum
 	_post_program_fill,
 	_post_program_shadow_blur,
 	_post_program_spv3_bright,
+	_post_program_spv3_luma,
 	_post_program_spv3_blur,
 	_post_program_spv3_mxao,
 	_post_program_spv3_ao_blur,
+	_post_program_spv3_volumetric,
+	_post_program_spv3_ssr,
 	_post_program_spv3,
+	_post_program_spv3_visor,
+	_post_program_spv3_ctn,
 	_post_program_bloom_downsample,
 	_post_program_bloom_extract,
 	_post_program_bloom_blur,
@@ -123,12 +129,27 @@ static struct
 	GLint spv3_post_a[NUMBER_OF_POST_PROGRAMS];
 	GLint spv3_post_b[NUMBER_OF_POST_PROGRAMS];
 	GLint spv3_post_c[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_post_d[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_sun[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_sun_color[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_extra_b[NUMBER_OF_POST_PROGRAMS];
 	GLint spv3_prev_clip[NUMBER_OF_POST_PROGRAMS];
+	GLint spv3_visor_rect;
+	GLint spv3_visor_tint;
+	GLint spv3_visor_fx;
+	GLint spv3_ctn_rect;
+	GLint spv3_ctn_tint;
 	unsigned long spv3_half_width, spv3_half_height;
 	GLenum spv3_half_format;
-	GLuint spv3_half_a, spv3_half_b, spv3_ao_a, spv3_ao_b;
-	GLuint spv3_half_a_fbo, spv3_half_b_fbo, spv3_ao_a_fbo, spv3_ao_b_fbo;
+	GLuint spv3_half_a, spv3_half_b, spv3_ao_a, spv3_ao_b, spv3_vol, spv3_ssr;
+	GLuint spv3_half_a_fbo, spv3_half_b_fbo, spv3_ao_a_fbo, spv3_ao_b_fbo, spv3_vol_fbo, spv3_ssr_fbo;
+	GLenum spv3_luma_format;
+	GLuint spv3_luma_a[4], spv3_luma_b[4], spv3_luma_a_fbo[4], spv3_luma_b_fbo[4];
+	int spv3_luma_index[4];
+	BOOL spv3_luma_valid[4];
+	float spv3_prev_time_sec[4];
 	GLuint spv3_depth_sampler;
+	GLuint spv3_repeat_sampler;
 	/* each set's programs or textures could not be made */
 	BOOL failed[NUMBER_OF_POST_SETS];
 	/* the size of the textures below, and color's internal format */
@@ -654,24 +675,342 @@ static const char spv3_ao_blur_source[] =
 	"\tresult = vec4(sum / wsum, center_val.g, 0.0, 1.0);\n"
 	"}\n";
 
-/* OpenSauce/SPV3 composite post-process: DoF, Motion Blur, MXAO, CAS, Bloom/Flare/Dirt, Abilities, Visor, Grain, Gamma, Colorblind */
+/* OpenSauce/SPV3 1x1 temporal log-average luminance pass for adaptive HDR (tone_mapping_darker.asm) */
+static const char spv3_luma_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform sampler2D luma_texture;\n"
+	"uniform vec4 bounds;\n"
+	"/* rain, vignette, dt_sec, prev_valid */\n"
+	"uniform vec4 spv3_extra_b;\n"
+	"out vec4 result;\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 span = max(bounds.zw - bounds.xy, vec2(0.0001));\n"
+	"\tfloat log_sum = 0.0;\n"
+	"\tfor (int y = 0; y < 5; y++)\n"
+	"\t{\n"
+	"\t\tfloat fy = (float(y) + 0.5) * 0.2;\n"
+	"\t\tfor (int x = 0; x < 5; x++)\n"
+	"\t\t{\n"
+	"\t\t\tfloat fx = (float(x) + 0.5) * 0.2;\n"
+	"\t\t\tvec3 c = textureLod(color_texture, bounds.xy + vec2(fx, fy) * span, 0.0).rgb;\n"
+	"\t\t\tfloat l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
+	"\t\t\tlog_sum += log(max(l, 0.001));\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\tfloat scene_lum = clamp(exp(log_sum / 25.0), 0.03, 4.0);\n"
+	"\tfloat adapted = scene_lum;\n"
+	"\tif (spv3_extra_b.w > 0.5)\n"
+	"\t{\n"
+	"\t\tfloat prev_lum = clamp(textureLod(luma_texture, vec2(0.5), 0.0).r * 4.0, 0.03, 4.0);\n"
+	"\t\tfloat dt = clamp(spv3_extra_b.z, 0.001, 0.25);\n"
+	"\t\tfloat alpha = 1.0 - exp(-dt * 1.8);\n"
+	"\t\tadapted = mix(prev_lum, scene_lum, alpha);\n"
+	"\t}\n"
+	"\tresult = vec4(adapted * 0.25, scene_lum * 0.25, 0.0, 1.0);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 half-res screen-space volumetric light shafts (volumetric_lighting_a30_gameplay.asm) */
+static const char spv3_volumetric_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform sampler2D bloom_texture;\n"
+	"uniform sampler2D depth_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"/* z_near, z_far, reversed_depth, has_depth */\n"
+	"uniform vec4 spv3_post_b;\n"
+	"/* sun_u, sun_v, sun_facing, has_sun */\n"
+	"uniform vec4 spv3_sun;\n"
+	"/* sun_r, sun_g, sun_b, valid */\n"
+	"uniform vec4 spv3_sun_color;\n"
+	"out vec4 result;\n"
+	"\n"
+	"float read_fwd_depth(vec2 uv)\n"
+	"{\n"
+	"\tfloat d = textureLod(depth_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).r;\n"
+	"\treturn spv3_post_b.z > 0.5 ? (1.0 - d) : d;\n"
+	"}\n"
+	"\n"
+	"float ign(vec2 p)\n"
+	"{\n"
+	"\treturn fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));\n"
+	"}\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 span = max(bounds.zw - bounds.xy, vec2(0.0001));\n"
+	"\tbool has_depth = spv3_post_b.w > 0.5;\n"
+	"\tfloat jitter = ign(gl_FragCoord.xy);\n"
+	"\tvec3 accum = vec3(0.0);\n"
+	"\tvec3 sun_tint = spv3_sun_color.w > 0.5 ? clamp(spv3_sun_color.rgb, vec3(0.35), vec3(1.8)) : vec3(1.0, 0.94, 0.82);\n"
+	"\tif (spv3_sun.w > 0.5 && spv3_sun.z > 0.15)\n"
+	"\t{\n"
+	"\t\tfloat facing = smoothstep(0.15, 0.50, spv3_sun.z);\n"
+	"\t\tvec2 sun_uv = bounds.xy + spv3_sun.xy * span;\n"
+	"\t\tvec2 delta = (uv - sun_uv);\n"
+	"\t\tfloat max_d = length(span) * 0.72;\n"
+	"\t\tfloat cur_d = length(delta);\n"
+	"\t\tif (cur_d > max_d && cur_d > 0.0001)\n"
+	"\t\t\tdelta *= max_d / cur_d;\n"
+	"\t\tdelta /= 20.0;\n"
+	"\t\tvec2 cuv = uv - delta * jitter;\n"
+	"\t\tfloat decay = 1.0;\n"
+	"\t\tfor (int i = 0; i < 20; i++)\n"
+	"\t\t{\n"
+	"\t\t\tcuv -= delta;\n"
+	"\t\t\tvec2 suv = clamp(cuv, bounds.xy, bounds.zw);\n"
+	"\t\t\tfloat sky_mask = has_depth ? (read_fwd_depth(suv) >= 0.9985 ? 1.0 : 0.05) : 0.35;\n"
+	"\t\t\tvec3 sc = textureLod(color_texture, suv, 0.0).rgb;\n"
+	"\t\t\tfloat luma = dot(sc, vec3(0.2126, 0.7152, 0.0722));\n"
+	"\t\t\tfloat bright = smoothstep(0.42, 1.05, luma);\n"
+	"\t\t\taccum += sc * sun_tint * (bright * sky_mask * decay * 0.085);\n"
+	"\t\t\tdecay *= 0.93;\n"
+	"\t\t}\n"
+	"\t\tfloat rad = smoothstep(1.25, 0.06, length((uv - sun_uv) / span));\n"
+	"\t\taccum *= facing * (0.35 + 0.65 * rad);\n"
+	"\t}\n"
+	"\telse\n"
+	"\t{\n"
+	"\t\tvec2 sky_uv = bounds.xy + vec2(0.5 * span.x, 0.12 * span.y);\n"
+	"\t\tvec2 delta = (uv - sky_uv) * (0.45 / 10.0);\n"
+	"\t\tvec2 cuv = uv - delta * jitter;\n"
+	"\t\tfloat decay = 1.0;\n"
+	"\t\tfor (int i = 0; i < 10; i++)\n"
+	"\t\t{\n"
+	"\t\t\tcuv -= delta;\n"
+	"\t\t\tvec2 suv = clamp(cuv, bounds.xy + metrics.xy * 0.25, bounds.zw - metrics.xy * 0.25);\n"
+	"\t\t\tfloat mask = has_depth ? (read_fwd_depth(suv) >= 0.9985 ? 0.85 : 0.22) : 0.32;\n"
+	"\t\t\tvec3 blm = textureLod(bloom_texture, suv, 0.0).rgb;\n"
+	"\t\t\taccum += blm * (mask * decay * 0.065);\n"
+	"\t\t\tdecay *= 0.88;\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\tresult = vec4(clamp(accum, vec3(0.0), vec3(1.2)), 1.0);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 half-res screen-space reflections (SSR) */
+static const char spv3_ssr_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform sampler2D depth_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"/* z_near, z_far, reversed_depth, has_depth */\n"
+	"uniform vec4 spv3_post_b;\n"
+	"/* tan_half_fov_x, tan_half_fov_y, vol_strength, ssr_strength */\n"
+	"uniform vec4 spv3_post_d;\n"
+	"out vec4 result;\n"
+	"\n"
+	"float read_fwd_depth(vec2 uv)\n"
+	"{\n"
+	"\tfloat d = textureLod(depth_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).r;\n"
+	"\treturn spv3_post_b.z > 0.5 ? (1.0 - d) : d;\n"
+	"}\n"
+	"\n"
+	"float linearize_depth(float d_fwd)\n"
+	"{\n"
+	"\tfloat zn = max(spv3_post_b.x, 0.01);\n"
+	"\tfloat zf = max(spv3_post_b.y, zn + 1.0);\n"
+	"\treturn (zn * zf) / max(zf - d_fwd * (zf - zn), 0.0001);\n"
+	"}\n"
+	"\n"
+	"vec3 view_pos_at(vec2 uv, float z)\n"
+	"{\n"
+	"\tvec2 nrm = (uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001));\n"
+	"\tvec2 ndc = nrm * 2.0 - 1.0;\n"
+	"\treturn vec3(ndc.x * spv3_post_d.x * z, -ndc.y * spv3_post_d.y * z, -z);\n"
+	"}\n"
+	"\n"
+	"vec2 uv_from_view(vec3 p)\n"
+	"{\n"
+	"\tfloat pz = max(-p.z, 0.05);\n"
+	"\tvec2 ndc = vec2(p.x / (pz * max(spv3_post_d.x, 0.05)), -p.y / (pz * max(spv3_post_d.y, 0.05)));\n"
+	"\tvec2 nrm = ndc * 0.5 + 0.5;\n"
+	"\treturn bounds.xy + nrm * (bounds.zw - bounds.xy);\n"
+	"}\n"
+	"\n"
+	"float ign(vec2 p)\n"
+	"{\n"
+	"\treturn fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));\n"
+	"}\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tif (spv3_post_b.w < 0.5)\n"
+	"\t{\n"
+	"\t\tresult = vec4(0.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tfloat d0 = read_fwd_depth(uv);\n"
+	"\tif (d0 >= 0.999)\n"
+	"\t{\n"
+	"\t\tresult = vec4(0.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tfloat z0 = linearize_depth(d0);\n"
+	"\tif (z0 < 0.35 || z0 > 90.0)\n"
+	"\t{\n"
+	"\t\tresult = vec4(0.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tvec2 dx = vec2(metrics.x * 1.5, 0.0);\n"
+	"\tvec2 dy = vec2(0.0, metrics.y * 1.5);\n"
+	"\tfloat zR = linearize_depth(read_fwd_depth(uv + dx));\n"
+	"\tfloat zL = linearize_depth(read_fwd_depth(uv - dx));\n"
+	"\tfloat zU = linearize_depth(read_fwd_depth(uv - dy));\n"
+	"\tfloat zD = linearize_depth(read_fwd_depth(uv + dy));\n"
+	"\tvec3 p0 = view_pos_at(uv, z0);\n"
+	"\tvec3 dpdx = (abs(zR - z0) <= abs(z0 - zL)) ? (view_pos_at(uv + dx, zR) - p0) : (p0 - view_pos_at(uv - dx, zL));\n"
+	"\tvec3 dpdy = (abs(zU - z0) <= abs(z0 - zD)) ? (view_pos_at(uv - dy, zU) - p0) : (p0 - view_pos_at(uv + dy, zD));\n"
+	"\tvec3 N = normalize(cross(dpdx, dpdy));\n"
+	"\tvec3 V = normalize(-p0);\n"
+	"\tif (dot(N, V) < 0.0) N = -N;\n"
+	"\tvec3 R = reflect(-V, N);\n"
+	"\tif (R.z > 0.2)\n"
+	"\t{\n"
+	"\t\tresult = vec4(0.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tfloat step_len = 0.45;\n"
+	"\tfloat jitter = ign(gl_FragCoord.xy);\n"
+	"\tvec3 ray = p0 + R * (0.15 + jitter * 0.25);\n"
+	"\tvec2 hit_uv = vec2(0.0);\n"
+	"\tfloat conf = 0.0;\n"
+	"\tfor (int i = 0; i < 16; i++)\n"
+	"\t{\n"
+	"\t\tray += R * (step_len * (1.0 + float(i) * 0.09));\n"
+	"\t\tif (ray.z > -0.35) break;\n"
+	"\t\tvec2 ruv = uv_from_view(ray);\n"
+	"\t\tif (ruv.x < bounds.x || ruv.x > bounds.z || ruv.y < bounds.y || ruv.y > bounds.w) break;\n"
+	"\t\tfloat sd = read_fwd_depth(ruv);\n"
+	"\t\tfloat sz = linearize_depth(sd);\n"
+	"\t\tfloat rz = -ray.z;\n"
+	"\t\tfloat dz = rz - sz;\n"
+	"\t\tfloat thick = clamp(0.18 + float(i) * 0.08, 0.18, 1.4);\n"
+	"\t\tif (sz >= 0.35 && dz > 0.0 && dz < thick)\n"
+	"\t\t{\n"
+	"\t\t\thit_uv = ruv;\n"
+	"\t\t\tvec2 hnrm = (hit_uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001));\n"
+	"\t\t\tvec2 edge = smoothstep(vec2(0.0), vec2(0.10), hnrm) * smoothstep(vec2(1.0), vec2(0.90), hnrm);\n"
+	"\t\t\tfloat fresnel = 0.20 + 0.80 * pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.5);\n"
+	"\t\t\tfloat back_fade = smoothstep(0.2, -0.25, R.z);\n"
+	"\t\t\tconf = edge.x * edge.y * fresnel * back_fade;\n"
+	"\t\t\tbreak;\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\tif (conf <= 0.001)\n"
+	"\t{\n"
+	"\t\tresult = vec4(0.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tvec3 hit_col = textureLod(color_texture, hit_uv, 0.0).rgb;\n"
+	"\tresult = vec4(hit_col, conf);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 13-bitmap native visor overlay + AA icon pass (1 texture unit per draw) */
+static const char spv3_visor_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"/* x0, y0, x1, y1 in normalized [0..1] viewport coords */\n"
+	"uniform vec4 spv3_visor_rect;\n"
+	"/* rgb tint, alpha scale */\n"
+	"uniform vec4 spv3_visor_tint;\n"
+	"/* sway_x, sway_y, chroma, scan_time_or_neg_aa */\n"
+	"uniform vec4 spv3_visor_fx;\n"
+	"out vec4 result;\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 norm_uv = (uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001));\n"
+	"\tvec2 tuv = (norm_uv - spv3_visor_rect.xy - spv3_visor_fx.xy) / max(spv3_visor_rect.zw - spv3_visor_rect.xy, vec2(0.0001));\n"
+	"\tif (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0)\n"
+	"\t\tdiscard;\n"
+	"\tvec4 tex = textureLod(color_texture, tuv, 0.0);\n"
+	"\tif (spv3_visor_fx.w < -0.5)\n"
+	"\t{\n"
+	"\t\tfloat g = max(tex.r, tex.g);\n"
+	"\t\tfloat b = tex.b;\n"
+	"\t\tif (g <= 0.003 && b <= 0.003)\n"
+	"\t\t\tdiscard;\n"
+	"\t\tresult = vec4(0.0, g * spv3_visor_tint.a, b * spv3_visor_tint.a, 1.0);\n"
+	"\t\treturn;\n"
+	"\t}\n"
+	"\tif (spv3_visor_fx.z > 0.0001)\n"
+	"\t{\n"
+	"\t\tvec2 uv_r = clamp((tuv - 0.5) * (1.0 - spv3_visor_fx.z) + 0.5, vec2(0.0), vec2(1.0));\n"
+	"\t\tvec2 uv_b = clamp((tuv - 0.5) * (1.0 + spv3_visor_fx.z) + 0.5, vec2(0.0), vec2(1.0));\n"
+	"\t\ttex.r = textureLod(color_texture, uv_r, 0.0).r;\n"
+	"\t\ttex.b = textureLod(color_texture, uv_b, 0.0).b;\n"
+	"\t}\n"
+	"\tfloat a_mul = spv3_visor_tint.a;\n"
+	"\tif (spv3_visor_fx.w > 0.001)\n"
+	"\t{\n"
+	"\t\tfloat rad = length(norm_uv - vec2(0.5)) * 1.4142135;\n"
+	"\t\tfloat phase = fract(spv3_visor_fx.w * 0.4);\n"
+	"\t\tfloat wave = smoothstep(0.18, 0.0, abs(rad - phase));\n"
+	"\t\ta_mul *= (1.0 + wave * 0.22);\n"
+	"\t}\n"
+	"\tif (tex.a <= 0.003)\n"
+	"\t\tdiscard;\n"
+	"\tresult = vec4(tex.rgb * spv3_visor_tint.rgb, tex.a * a_mul);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 ctn_bootup crossfade pass (ctn[0] -> ctn[1]) */
+static const char spv3_ctn_source[] =
+	"uniform sampler2D color_texture;\n"
+	"uniform sampler2D bloom_texture;\n"
+	"uniform vec4 metrics;\n"
+	"uniform vec4 bounds;\n"
+	"/* x: aspect_scale = 0.75 * (w/h) */\n"
+	"uniform vec4 spv3_visor_rect;\n"
+	"/* x: ctn_time, y: ctn_alpha */\n"
+	"uniform vec4 spv3_visor_tint;\n"
+	"out vec4 result;\n"
+	"\n"
+	"void main()\n"
+	"{\n"
+	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
+	"\tvec2 norm_uv = (uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001));\n"
+	"\tvec2 cuv = vec2((norm_uv.x - 0.5) * spv3_visor_rect.x + 0.5, norm_uv.y);\n"
+	"\tif (cuv.x < 0.0 || cuv.x > 1.0 || cuv.y < 0.0 || cuv.y > 1.0)\n"
+	"\t\tdiscard;\n"
+	"\tvec4 c0 = textureLod(color_texture, cuv, 0.0);\n"
+	"\tvec4 c1 = textureLod(bloom_texture, cuv, 0.0);\n"
+	"\tvec3 col = mix(c0.rgb * c0.a, c1.rgb * c1.a, clamp(spv3_visor_tint.x, 0.0, 1.0)) * spv3_visor_tint.y;\n"
+	"\tresult = vec4(col, 1.0);\n"
+	"}\n";
+
+/* OpenSauce/SPV3 composite post-process: DoF, Motion Blur, MXAO, SSR, Volumetrics, Rain, CAS, Bloom/Chapman Flare/Map Dirt, Abilities (VISR/Thermal/Reflex), Adaptive ACES HDR, Vignette, Deband, Box-Muller Grain, Gamma, Colorblind */
 static const char spv3_source[] =
 	"uniform sampler2D color_texture;\n"
 	"uniform sampler2D bloom_texture;\n"
 	"uniform sampler2D ao_texture;\n"
 	"uniform sampler2D depth_texture;\n"
+	"uniform sampler2D vol_texture;\n"
+	"uniform sampler2D ssr_texture;\n"
+	"uniform sampler2D luma_texture;\n"
+	"uniform sampler2D dirt_texture;\n"
+	"uniform sampler2D noise_texture;\n"
 	"uniform vec4 metrics;\n"
 	"uniform vec4 bounds;\n"
 	"/* visr, visr_flare, thermal, reflex */\n"
 	"uniform vec4 spv3_params;\n"
 	"/* sprint, time_sec, viewport_w, viewport_h */\n"
 	"uniform vec4 spv3_extra;\n"
+	"/* rain, vignette, dt_sec, 0 */\n"
+	"uniform vec4 spv3_extra_b;\n"
 	"/* bloom_strength, lens_flare, lens_dirt, visor */\n"
 	"uniform vec4 spv3_post_a;\n"
-	"/* z_near, z_far, reversed_depth, (mxao + 4*dof + 16*mblur + 64*colorblind + 256*has_depth + 512*has_prev) */\n"
+	"/* z_near, z_far, reversed_depth, flags */\n"
 	"uniform vec4 spv3_post_b;\n"
 	"/* film_grain, sharpening, gamma, bloom_exposure */\n"
 	"uniform vec4 spv3_post_c;\n"
+	"/* tan_hx, tan_hy, vol_strength, ssr_strength */\n"
+	"uniform vec4 spv3_post_d;\n"
 	"uniform mat4 spv3_prev_clip;\n"
 	"out vec4 result;\n"
 	"\n"
@@ -693,12 +1032,39 @@ static const char spv3_source[] =
 	"\treturn (zn * zf) / max(zf - d_fwd * (zf - zn), 0.0001);\n"
 	"}\n"
 	"\n"
+	"vec3 spv3_view_pos(vec2 nuv, float z)\n"
+	"{\n"
+	"\tvec2 ndc = nuv * 2.0 - 1.0;\n"
+	"\treturn vec3(ndc.x * spv3_post_d.x * z, ndc.y * spv3_post_d.y * z, z);\n"
+	"}\n"
+	"\n"
+	"float spv3_ign(vec2 p)\n"
+	"{\n"
+	"\treturn fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));\n"
+	"}\n"
+	"\n"
+	"/* Stephen Hill ACES RRT+ODT fitted curve (tone_mapping_darker.asm) */\n"
+	"vec3 aces_hill_fitted(vec3 c)\n"
+	"{\n"
+	"\tvec3 v = vec3(\n"
+	"\t\tdot(c, vec3(0.59719, 0.35458, 0.04823)),\n"
+	"\t\tdot(c, vec3(0.07600, 0.90834, 0.01566)),\n"
+	"\t\tdot(c, vec3(0.02840, 0.13383, 0.83777)));\n"
+	"\tvec3 a = v * (v + 0.0245786) - 0.000090537;\n"
+	"\tvec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;\n"
+	"\tvec3 q = a / max(b, vec3(0.0001));\n"
+	"\tvec3 o = vec3(\n"
+	"\t\tdot(q, vec3( 1.60475, -0.53108, -0.07367)),\n"
+	"\t\tdot(q, vec3(-0.10208,  1.10813, -0.00605)),\n"
+	"\t\tdot(q, vec3(-0.00327, -0.07276,  1.07602)));\n"
+	"\treturn clamp(o, vec3(0.0), vec3(1.0));\n"
+	"}\n"
+	"\n"
 	"void main()\n"
 	"{\n"
 	"\tvec2 uv = gl_FragCoord.xy * metrics.xy;\n"
-	"\tvec2 norm_uv = clamp((uv - bounds.xy) / max(bounds.zw - bounds.xy, vec2(0.0001)), 0.0, 1.0);\n"
-	"\tvec3 base = sample_clamped(uv);\n"
-	"\tvec3 col = base;\n"
+	"\tvec2 span = max(bounds.zw - bounds.xy, vec2(0.0001));\n"
+	"\tvec2 norm_uv = clamp((uv - bounds.xy) / span, 0.0, 1.0);\n"
 	"\tint flags = int(spv3_post_b.w + 0.5);\n"
 	"\tint mxao_lvl = flags & 3;\n"
 	"\tint dof_lvl = (flags >> 2) & 3;\n"
@@ -706,7 +1072,54 @@ static const char spv3_source[] =
 	"\tint cb_mode = (flags >> 6) & 3;\n"
 	"\tbool has_depth = ((flags & 256) != 0);\n"
 	"\tbool has_prev = ((flags & 512) != 0);\n"
-	"\tfloat d_fwd = has_depth ? read_fwd_depth(uv) : 1.0;\n"
+	"\tbool adaptive_hdr = ((flags & 1024) != 0);\n"
+	"\tbool deband = ((flags & 2048) != 0);\n"
+	"\tbool has_native_visor = ((flags & 4096) != 0);\n"
+	"\tbool vol_on = ((flags & 8192) != 0);\n"
+	"\tbool ssr_on = ((flags & 16384) != 0);\n"
+	"\tbool has_luma_tex = ((flags & 32768) != 0);\n"
+	"\tbool has_dirt_tex = ((flags & 65536) != 0);\n"
+	"\tbool has_noise_tex = ((flags & 131072) != 0);\n"
+	"\tfloat rain_amt = clamp(spv3_extra_b.x, 0.0, 1.0);\n"
+	"\tvec2 scene_uv = uv;\n"
+	"\tif (rain_amt > 0.001)\n"
+	"\t{\n"
+	"\t\tvec2 ruv = norm_uv * vec2(5.5, 3.2) + vec2(0.0, spv3_extra.y * 0.24);\n"
+	"\t\tvec2 ruv2 = norm_uv * vec2(11.0, 6.5) + vec2(0.37, spv3_extra.y * 0.41);\n"
+	"\t\tvec2 drop_n;\n"
+	"\t\tif (has_noise_tex)\n"
+	"\t\t{\n"
+	"\t\t\tvec2 n1 = textureLod(noise_texture, ruv, 0.0).rg * 2.0 - 1.0;\n"
+	"\t\t\tvec2 n2 = textureLod(noise_texture, ruv2, 0.0).rg * 2.0 - 1.0;\n"
+	"\t\t\tdrop_n = n1 * 0.65 + n2 * 0.35;\n"
+	"\t\t}\n"
+	"\t\telse\n"
+	"\t\t{\n"
+	"\t\t\tfloat h1 = fract(sin(dot(floor(ruv * 8.0), vec2(12.9898, 78.233))) * 43758.5453) * 2.0 - 1.0;\n"
+	"\t\t\tfloat h2 = fract(sin(dot(floor(ruv2 * 8.0), vec2(39.346, 11.135))) * 24634.6345) * 2.0 - 1.0;\n"
+	"\t\t\tdrop_n = vec2(h1, h2);\n"
+	"\t\t}\n"
+	"\t\tfloat edge_mask = smoothstep(0.15, 0.95, length((norm_uv - 0.5) * vec2(1.1, 1.0)));\n"
+	"\t\tscene_uv = clamp(uv + drop_n * metrics.xy * (rain_amt * (3.0 + 4.5 * edge_mask)), bounds.xy, bounds.zw);\n"
+	"\t}\n"
+	"\tvec3 base = sample_clamped(scene_uv);\n"
+	"\tvec3 col = base;\n"
+	"\tif (deband)\n"
+	"\t{\n"
+	"\t\tfloat jit = spv3_ign(gl_FragCoord.xy);\n"
+	"\t\tfor (int pass_i = 0; pass_i < 2; pass_i++)\n"
+	"\t\t{\n"
+	"\t\t\tfloat rad_px = (pass_i == 0 ? 6.0 : 12.0) * (0.5 + jit);\n"
+	"\t\t\tfloat thr = (pass_i == 0 ? 0.022 : 0.014);\n"
+	"\t\t\tvec2 o1 = vec2(rad_px, 0.0) * metrics.xy;\n"
+	"\t\t\tvec2 o2 = vec2(0.0, rad_px) * metrics.xy;\n"
+	"\t\t\tvec3 avg = (sample_clamped(scene_uv + o1) + sample_clamped(scene_uv - o1) + sample_clamped(scene_uv + o2) + sample_clamped(scene_uv - o2)) * 0.25;\n"
+	"\t\t\tvec3 df = abs(avg - col);\n"
+	"\t\t\tif (max(df.r, max(df.g, df.b)) < thr)\n"
+	"\t\t\t\tcol = mix(col, avg, 0.5);\n"
+	"\t\t}\n"
+	"\t}\n"
+	"\tfloat d_fwd = has_depth ? read_fwd_depth(scene_uv) : 1.0;\n"
 	"\tfloat lin_z = has_depth ? linearize_depth(d_fwd) : 100.0;\n"
 	"\n"
 	"\tif (dof_lvl > 0 && has_depth && lin_z >= 0.35)\n"
@@ -725,7 +1138,7 @@ static const char spv3_source[] =
 	"\t\t\t\tif (i >= taps) break;\n"
 	"\t\t\t\tfloat th = float(i) * 2.3999632 + 0.5;\n"
 	"\t\t\t\tfloat rr = sqrt((float(i) + 0.5) / float(taps)) * rad;\n"
-	"\t\t\t\tvec2 suv = clamp(uv + vec2(cos(th), sin(th)) * rr * metrics.xy, bounds.xy, bounds.zw);\n"
+	"\t\t\t\tvec2 suv = clamp(scene_uv + vec2(cos(th), sin(th)) * rr * metrics.xy, bounds.xy, bounds.zw);\n"
 	"\t\t\t\tif (linearize_depth(read_fwd_depth(suv)) >= 0.35)\n"
 	"\t\t\t\t{\n"
 	"\t\t\t\t\tdof_acc += sample_clamped(suv);\n"
@@ -755,7 +1168,7 @@ static const char spv3_source[] =
 	"\t\t\t\t{\n"
 	"\t\t\t\t\tif (i >= taps) break;\n"
 	"\t\t\t\t\tfloat t = float(i) / float(taps - 1) - 0.5;\n"
-	"\t\t\t\t\tmb_acc += sample_clamped(uv + vel * t);\n"
+	"\t\t\t\t\tmb_acc += sample_clamped(scene_uv + vel * t);\n"
 	"\t\t\t\t}\n"
 	"\t\t\t\tcol = mb_acc / float(taps);\n"
 	"\t\t\t}\n"
@@ -764,10 +1177,10 @@ static const char spv3_source[] =
 	"\n"
 	"\tif (spv3_post_c.y > 0.001)\n"
 	"\t{\n"
-	"\t\tvec3 n = sample_clamped(uv + vec2(0.0, -metrics.y));\n"
-	"\t\tvec3 s = sample_clamped(uv + vec2(0.0,  metrics.y));\n"
-	"\t\tvec3 w = sample_clamped(uv + vec2(-metrics.x, 0.0));\n"
-	"\t\tvec3 e = sample_clamped(uv + vec2( metrics.x, 0.0));\n"
+	"\t\tvec3 n = sample_clamped(scene_uv + vec2(0.0, -metrics.y));\n"
+	"\t\tvec3 s = sample_clamped(scene_uv + vec2(0.0,  metrics.y));\n"
+	"\t\tvec3 w = sample_clamped(scene_uv + vec2(-metrics.x, 0.0));\n"
+	"\t\tvec3 e = sample_clamped(scene_uv + vec2( metrics.x, 0.0));\n"
 	"\t\tvec3 mn = min(col, min(min(n, s), min(w, e)));\n"
 	"\t\tvec3 mx = max(col, max(max(n, s), max(w, e)));\n"
 	"\t\tvec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.0001)), vec3(0.0), vec3(1.0));\n"
@@ -776,12 +1189,27 @@ static const char spv3_source[] =
 	"\t\tcol = clamp(sharp, mn * 0.92, mx * 1.08 + vec3(0.02));\n"
 	"\t}\n"
 	"\n"
+	"\tvec2 half_px = 1.0 / max(floor(metrics.zw * 0.5), vec2(1.0));\n"
+	"\tvec2 half_lo = bounds.xy + half_px * 0.25;\n"
+	"\tvec2 half_hi = max(half_lo, bounds.zw - half_px * 0.25);\n"
+	"\n"
 	"\tif (mxao_lvl > 0 && has_depth && d_fwd < 0.9994)\n"
 	"\t{\n"
-	"\t\tfloat ao = textureLod(ao_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).r;\n"
+	"\t\tfloat ao = textureLod(ao_texture, clamp(scene_uv, half_lo, half_hi), 0.0).r;\n"
 	"\t\tfloat lum = dot(col, vec3(0.299, 0.587, 0.114));\n"
 	"\t\tfloat protect = 1.0 - smoothstep(0.60, 1.15, lum);\n"
 	"\t\tcol *= mix(1.0, ao, 0.85 * protect);\n"
+	"\t}\n"
+	"\n"
+	"\tif (ssr_on && has_depth && d_fwd < 0.9994 && lin_z >= 0.35)\n"
+	"\t{\n"
+	"\t\tvec4 ssr = textureLod(ssr_texture, clamp(scene_uv, half_lo, half_hi), 0.0);\n"
+	"\t\tcol = mix(col, max(col, ssr.rgb), clamp(ssr.a * 0.38 * spv3_post_d.w, 0.0, 0.45));\n"
+	"\t}\n"
+	"\tif (vol_on && lin_z >= 0.35)\n"
+	"\t{\n"
+	"\t\tvec3 vol = textureLod(vol_texture, clamp(scene_uv, half_lo, half_hi), 0.0).rgb;\n"
+	"\t\tcol += vol * (0.28 * spv3_post_d.z);\n"
 	"\t}\n"
 	"\n"
 	"\tfloat bloom_on = spv3_post_a.x;\n"
@@ -789,26 +1217,43 @@ static const char spv3_source[] =
 	"\tfloat dirt_on = spv3_post_a.z;\n"
 	"\tif (bloom_on > 0.001 || flare_on > 0.001 || dirt_on > 0.001)\n"
 	"\t{\n"
-	"\t\tvec3 blm = textureLod(bloom_texture, clamp(uv, bounds.xy, bounds.zw), 0.0).rgb;\n"
+	"\t\tvec3 blm = textureLod(bloom_texture, clamp(scene_uv, half_lo, half_hi), 0.0).rgb;\n"
+	"\t\tvec3 flare_acc = vec3(0.0);\n"
 	"\t\tif (bloom_on > 0.001)\n"
 	"\t\t\tcol += blm * (0.42 * bloom_on * clamp(spv3_post_c.w, 0.25, 2.5));\n"
 	"\t\tif (flare_on > 0.001)\n"
 	"\t\t{\n"
 	"\t\t\tvec2 mid = (bounds.xy + bounds.zw) * 0.5;\n"
-	"\t\t\tvec2 ghost_vec = (mid - uv) * 0.45;\n"
-	"\t\t\tvec3 g0 = textureLod(bloom_texture, clamp(uv + ghost_vec * 1.0, bounds.xy, bounds.zw), 0.0).rgb * vec3(0.45, 0.70, 1.0);\n"
-	"\t\t\tvec3 g1 = textureLod(bloom_texture, clamp(uv + ghost_vec * 2.1, bounds.xy, bounds.zw), 0.0).rgb * vec3(0.75, 0.55, 1.0);\n"
-	"\t\t\tvec3 g2 = textureLod(bloom_texture, clamp(uv + ghost_vec * 3.4, bounds.xy, bounds.zw), 0.0).rgb * vec3(0.35, 0.85, 0.90);\n"
-	"\t\t\tfloat radial = smoothstep(0.95, 0.15, length(norm_uv * 2.0 - 1.0));\n"
-	"\t\t\tcol += (g0 * 0.45 + g1 * 0.30 + g2 * 0.25) * (0.38 * flare_on * radial);\n"
+	"\t\t\tvec2 ghost_vec = (mid - scene_uv) * 0.42;\n"
+	"\t\t\tvec2 ch = normalize(ghost_vec + vec2(0.0001)) * metrics.xy * 2.5;\n"
+	"\t\t\tvec3 g0 = vec3(\n"
+	"\t\t\t\ttextureLod(bloom_texture, clamp(scene_uv + ghost_vec * 0.9 + ch, half_lo, half_hi), 0.0).r,\n"
+	"\t\t\t\ttextureLod(bloom_texture, clamp(scene_uv + ghost_vec * 0.9, half_lo, half_hi), 0.0).g,\n"
+	"\t\t\t\ttextureLod(bloom_texture, clamp(scene_uv + ghost_vec * 0.9 - ch, half_lo, half_hi), 0.0).b) * vec3(0.55, 0.72, 1.0);\n"
+	"\t\t\tvec3 g1 = textureLod(bloom_texture, clamp(scene_uv + ghost_vec * 1.9, half_lo, half_hi), 0.0).rgb * vec3(0.80, 0.62, 1.0);\n"
+	"\t\t\tvec3 g2 = textureLod(bloom_texture, clamp(scene_uv + ghost_vec * 3.1, half_lo, half_hi), 0.0).rgb * vec3(0.45, 0.85, 0.95);\n"
+	"\t\t\tvec2 halo_dir = normalize(mid - scene_uv + vec2(0.0001)) * span * 0.24;\n"
+	"\t\t\tvec3 halo = textureLod(bloom_texture, clamp(scene_uv + halo_dir, half_lo, half_hi), 0.0).rgb;\n"
+	"\t\t\tfloat halo_w = pow(clamp(1.0 - abs(length(norm_uv * 2.0 - 1.0) - 0.52) * 2.4, 0.0, 1.0), 3.0);\n"
+	"\t\t\tfloat radial = smoothstep(0.98, 0.12, length(norm_uv * 2.0 - 1.0));\n"
+	"\t\t\tflare_acc = (g0 * 0.40 + g1 * 0.28 + g2 * 0.22 + halo * halo_w * 0.35) * (0.40 * flare_on * radial);\n"
+	"\t\t\tcol += flare_acc;\n"
 	"\t\t}\n"
 	"\t\tif (dirt_on > 0.001)\n"
 	"\t\t{\n"
-	"\t\t\tvec2 dv = norm_uv * vec2(11.0, 7.0);\n"
-	"\t\t\tfloat smudge = sin(dv.x + sin(dv.y * 1.3)) * cos(dv.y - cos(dv.x * 0.9));\n"
-	"\t\t\tfloat speck = fract(sin(dot(floor(norm_uv * 28.0), vec2(12.9898, 78.233))) * 43758.5453);\n"
-	"\t\t\tfloat dirt = smoothstep(0.25, 0.90, smudge * 0.5 + 0.5) * (0.45 + 0.55 * speck);\n"
-	"\t\t\tcol += blm * (dirt * 0.42 * dirt_on);\n"
+	"\t\t\tvec3 dirt_texel;\n"
+	"\t\t\tif (has_dirt_tex)\n"
+	"\t\t\t{\n"
+	"\t\t\t\tdirt_texel = textureLod(dirt_texture, norm_uv, 0.0).rgb;\n"
+	"\t\t\t}\n"
+	"\t\t\telse\n"
+	"\t\t\t{\n"
+	"\t\t\t\tvec2 dv = norm_uv * vec2(11.0, 7.0);\n"
+	"\t\t\t\tfloat smudge = sin(dv.x + sin(dv.y * 1.3)) * cos(dv.y - cos(dv.x * 0.9));\n"
+	"\t\t\t\tfloat speck = fract(sin(dot(floor(norm_uv * 28.0), vec2(12.9898, 78.233))) * 43758.5453);\n"
+	"\t\t\t\tdirt_texel = vec3(smoothstep(0.25, 0.90, smudge * 0.5 + 0.5) * (0.45 + 0.55 * speck));\n"
+	"\t\t\t}\n"
+	"\t\t\tcol += (blm + flare_acc * 1.35) * dirt_texel * (0.55 * dirt_on);\n"
 	"\t\t}\n"
 	"\t}\n"
 	"\n"
@@ -820,33 +1265,51 @@ static const char spv3_source[] =
 	"\n"
 	"\tif (visr > 0.001 || flare > 0.001)\n"
 	"\t{\n"
-	"\t\tvec2 step_uv = metrics.xy * 1.45;\n"
-	"\t\tvec3 c00 = sample_clamped(uv + vec2(-step_uv.x, -step_uv.y));\n"
-	"\t\tvec3 c10 = sample_clamped(uv + vec2(0.0, -step_uv.y));\n"
-	"\t\tvec3 c20 = sample_clamped(uv + vec2(step_uv.x, -step_uv.y));\n"
-	"\t\tvec3 c01 = sample_clamped(uv + vec2(-step_uv.x, 0.0));\n"
-	"\t\tvec3 c21 = sample_clamped(uv + vec2(step_uv.x, 0.0));\n"
-	"\t\tvec3 c02 = sample_clamped(uv + vec2(-step_uv.x, step_uv.y));\n"
-	"\t\tvec3 c12 = sample_clamped(uv + vec2(0.0, step_uv.y));\n"
-	"\t\tvec3 c22 = sample_clamped(uv + vec2(step_uv.x, step_uv.y));\n"
-	"\t\tvec3 gx = -c00 - 2.0 * c01 - c02 + c20 + 2.0 * c21 + c22;\n"
-	"\t\tvec3 gy = -c00 - 2.0 * c10 - c20 + c02 + 2.0 * c12 + c22;\n"
-	"\t\tfloat lum = dot(base, vec3(0.299, 0.587, 0.114));\n"
-	"\t\tfloat grad = length(gx) * 0.45 + length(gy) * 0.45;\n"
-	"\t\tfloat edge = smoothstep(0.055, 0.30, grad);\n"
-	"\t\tfloat nv_gain = pow(max(lum, 0.001), 0.54) * 1.18 + 0.055;\n"
-	"\t\tvec3 nv_rgb = mix(base * vec3(0.76, 0.90, 1.04), vec3(nv_gain * 0.70, nv_gain * 0.88, nv_gain * 1.05), 0.52);\n"
+	"\t\tvec2 step_uv = metrics.xy * 1.35;\n"
+	"\t\tvec3 c00 = sample_clamped(scene_uv + vec2(-step_uv.x, -step_uv.y));\n"
+	"\t\tvec3 c20 = sample_clamped(scene_uv + vec2(step_uv.x, -step_uv.y));\n"
+	"\t\tvec3 c02 = sample_clamped(scene_uv + vec2(-step_uv.x, step_uv.y));\n"
+	"\t\tvec3 c22 = sample_clamped(scene_uv + vec2(step_uv.x, step_uv.y));\n"
+	"\t\tfloat lum = dot(base, vec3(0.2126, 0.7152, 0.0722));\n"
+	"\t\tfloat color_edge = smoothstep(0.07, 0.30, length(c22 - c00) + length(c20 - c02));\n"
+	"\t\tfloat geom_edge = color_edge * 0.45;\n"
+	"\t\tif (has_depth && lin_z >= 0.35 && d_fwd < 0.999)\n"
+	"\t\t{\n"
+	"\t\t\tfloat zx = linearize_depth(read_fwd_depth(scene_uv + vec2(metrics.x, 0.0)));\n"
+	"\t\t\tfloat zy = linearize_depth(read_fwd_depth(scene_uv + vec2(0.0, metrics.y)));\n"
+	"\t\t\tfloat zxm = linearize_depth(read_fwd_depth(scene_uv - vec2(metrics.x, 0.0)));\n"
+	"\t\t\tfloat zym = linearize_depth(read_fwd_depth(scene_uv - vec2(0.0, metrics.y)));\n"
+	"\t\t\tvec3 pc = spv3_view_pos(norm_uv, lin_z);\n"
+	"\t\t\tvec3 px = spv3_view_pos(norm_uv + vec2(metrics.x / span.x, 0.0), zx);\n"
+	"\t\t\tvec3 py = spv3_view_pos(norm_uv + vec2(0.0, metrics.y / span.y), zy);\n"
+	"\t\t\tvec3 c1 = cross(px - pc, py - pc);\n"
+	"\t\t\tfloat lc1 = length(c1);\n"
+	"\t\t\tvec3 nc = lc1 > 0.00001 ? (c1 / lc1) : vec3(0.0, 0.0, 1.0);\n"
+	"\t\t\tvec3 px2 = spv3_view_pos(norm_uv - vec2(metrics.x / span.x, 0.0), zxm);\n"
+	"\t\t\tvec3 py2 = spv3_view_pos(norm_uv - vec2(0.0, metrics.y / span.y), zym);\n"
+	"\t\t\tvec3 c2 = cross(pc - px2, pc - py2);\n"
+	"\t\t\tfloat lc2 = length(c2);\n"
+	"\t\t\tvec3 n2 = lc2 > 0.00001 ? (c2 / lc2) : vec3(0.0, 0.0, 1.0);\n"
+	"\t\t\tfloat d_jump = (abs(zx - lin_z) + abs(zy - lin_z)) / max(lin_z * 0.09, 0.12);\n"
+	"\t\t\tfloat n_jump = 1.0 - clamp(dot(nc, n2), 0.0, 1.0);\n"
+	"\t\t\tgeom_edge = max(geom_edge, clamp(d_jump * 0.7 + smoothstep(0.18, 0.65, n_jump) * 1.1, 0.0, 1.35));\n"
+	"\t\t}\n"
+	"\t\tfloat pulse_r = fract(spv3_extra.y * 0.35);\n"
+	"\t\tfloat sonar = smoothstep(0.06, 0.0, abs(length(norm_uv * 2.0 - 1.0) - pulse_r * 1.65)) * (1.0 - pulse_r);\n"
+	"\t\tfloat nv_gain = pow(max(lum, 0.002), 0.56) * 1.24 + 0.04;\n"
+	"\t\tvec3 nv_rgb = mix(base * vec3(0.68, 0.86, 1.06), vec3(nv_gain * 0.62, nv_gain * 0.85, nv_gain * 1.08), 0.54);\n"
 	"\t\tfloat scan = 0.985 + 0.015 * sin(gl_FragCoord.y * 1.57 + spv3_extra.y * 6.0);\n"
-	"\t\tvec3 visr_col = nv_rgb * scan + vec3(1.0, 0.78, 0.16) * (edge * 1.10);\n"
+	"\t\tvec3 edge_tint = vec3(1.0, 0.78, 0.16) * (geom_edge * 1.05) + vec3(0.35, 0.78, 1.0) * (sonar * (0.28 + 0.45 * geom_edge));\n"
+	"\t\tvec3 visr_col = nv_rgb * scan + edge_tint;\n"
 	"\t\tcol = mix(col, visr_col, visr);\n"
-	"\t\tcol += vec3(0.42, 0.82, 1.0) * (flare * 0.24);\n"
+	"\t\tcol += vec3(0.42, 0.82, 1.0) * (flare * 0.28);\n"
 	"\t}\n"
 	"\tif (thermal > 0.001)\n"
 	"\t{\n"
 	"\t\tvec2 step_uv = metrics.xy * 1.5;\n"
 	"\t\tfloat lum = dot(col, vec3(0.299, 0.587, 0.114));\n"
-	"\t\tfloat dx = abs(dot(sample_clamped(uv + vec2(step_uv.x, 0.0)) - sample_clamped(uv - vec2(step_uv.x, 0.0)), vec3(0.333)));\n"
-	"\t\tfloat dy = abs(dot(sample_clamped(uv + vec2(0.0, step_uv.y)) - sample_clamped(uv - vec2(0.0, step_uv.y)), vec3(0.333)));\n"
+	"\t\tfloat dx = abs(dot(sample_clamped(scene_uv + vec2(step_uv.x, 0.0)) - sample_clamped(scene_uv - vec2(step_uv.x, 0.0)), vec3(0.333)));\n"
+	"\t\tfloat dy = abs(dot(sample_clamped(scene_uv + vec2(0.0, step_uv.y)) - sample_clamped(scene_uv - vec2(0.0, step_uv.y)), vec3(0.333)));\n"
 	"\t\tfloat edge = smoothstep(0.04, 0.24, dx + dy);\n"
 	"\t\tvec3 cold = vec3(0.06, 0.12, 0.36) + col * vec3(0.18, 0.28, 0.58);\n"
 	"\t\tvec3 warm = mix(vec3(0.95, 0.35, 0.08), vec3(1.0, 0.95, 0.72), smoothstep(0.48, 0.92, lum));\n"
@@ -863,7 +1326,7 @@ static const char spv3_source[] =
 	"\t\t\tcol = mix(col, col * (1.0 - rad * 0.14) + vec3(0.03, 0.08, 0.14) * rad, sprint * 0.60);\n"
 	"\t}\n"
 	"\n"
-	"\tif (spv3_post_a.w > 0.001)\n"
+	"\tif (spv3_post_a.w > 0.001 && !has_native_visor)\n"
 	"\t{\n"
 	"\t\tvec2 p = norm_uv * 2.0 - 1.0;\n"
 	"\t\tfloat lum_v = dot(col, vec3(0.299, 0.587, 0.114));\n"
@@ -872,16 +1335,43 @@ static const char spv3_source[] =
 	"\t\tfloat line = smoothstep(0.025, 0.0, abs(length(p * vec2(0.82, 1.0)) - 0.96));\n"
 	"\t\tcol = col * (1.0 - rim * 0.18 * spv3_post_a.w) + vec3(0.08, 0.18, 0.28) * (line * 0.16 * spv3_post_a.w * vis_fade);\n"
 	"\t}\n"
+	"\tif (adaptive_hdr)\n"
+	"\t{\n"
+	"\t\tfloat adapted_lum = has_luma_tex ? clamp(textureLod(luma_texture, vec2(0.5), 0.0).r * 4.0, 0.03, 4.0) : 0.24;\n"
+	"\t\tfloat auto_exp = clamp(0.24 / max(adapted_lum, 0.05), 0.55, 1.75);\n"
+	"\t\tvec3 aces = aces_hill_fitted(max(col, vec3(0.0)) * auto_exp);\n"
+	"\t\tcol = mix(col, aces, 0.48);\n"
+	"\t}\n"
+	"\tif (spv3_extra_b.y > 0.001)\n"
+	"\t{\n"
+	"\t\tfloat vig_d = length((norm_uv - 0.5) * vec2(1.15, 1.0));\n"
+	"\t\tfloat vig = smoothstep(0.48, 1.18, vig_d);\n"
+	"\t\tcol *= 1.0 - vig * (0.42 * clamp(spv3_extra_b.y, 0.0, 1.0));\n"
+	"\t}\n"
 	"\tif (spv3_post_c.x > 0.001)\n"
 	"\t{\n"
-	"\t\tfloat n = fract(sin(dot(gl_FragCoord.xy + vec2(spv3_extra.y * 61.0), vec2(12.9898, 78.233))) * 43758.5453);\n"
-	"\t\tfloat luma = dot(col, vec3(0.299, 0.587, 0.114));\n"
-	"\t\tcol += (n - 0.5) * (0.035 * spv3_post_c.x * (1.0 - luma * 0.45));\n"
+	"\t\tfloat u1, u2;\n"
+	"\t\tif (has_noise_tex)\n"
+	"\t\t{\n"
+	"\t\t\tvec2 nuv = norm_uv * vec2(8.0, 4.5) + vec2(fract(spv3_extra.y * 0.37), fract(spv3_extra.y * 0.61));\n"
+	"\t\t\tvec2 ns = textureLod(noise_texture, nuv, 0.0).rg;\n"
+	"\t\t\tu1 = max(ns.r, 0.001);\n"
+	"\t\t\tu2 = ns.g;\n"
+	"\t\t}\n"
+	"\t\telse\n"
+	"\t\t{\n"
+	"\t\t\tu1 = max(fract(sin(dot(gl_FragCoord.xy + vec2(spv3_extra.y * 61.0), vec2(12.9898, 78.233))) * 43758.5453), 0.001);\n"
+	"\t\t\tu2 = fract(sin(dot(gl_FragCoord.xy + vec2(spv3_extra.y * 37.0), vec2(39.346, 11.135))) * 24634.6345);\n"
+	"\t\t}\n"
+	"\t\tfloat gauss = sqrt(-2.0 * log(u1)) * cos(6.2831853 * u2);\n"
+	"\t\tfloat luma = dot(col, vec3(0.2126, 0.7152, 0.0722));\n"
+	"\t\tcol += gauss * (0.014 * spv3_post_c.x * clamp(1.0 - luma * 0.50, 0.0, 1.0));\n"
 	"\t}\n"
-	"\tif (abs(spv3_post_c.z - 1.0) > 0.005)\n"
+	"\tif (abs(spv3_post_c.z - 1.0) > 0.005) /* gamma */\n"
 	"\t{\n"
 	"\t\tfloat inv_g = 1.0 / clamp(spv3_post_c.z, 0.5, 2.5);\n"
-	"\t\tcol = pow(max(col, vec3(0.0001)), vec3(inv_g));\n"
+	"\t\tvec3 pos = max(col, vec3(0.0));\n"
+	"\t\tcol = mix(vec3(0.0), pow(max(pos, vec3(1e-6)), vec3(inv_g)), step(vec3(1e-6), pos));\n"
 	"\t}\n"
 	"\tif (cb_mode > 0)\n"
 	"\t{\n"
@@ -898,8 +1388,14 @@ static const char spv3_source[] =
 	"\t\tsim.g = -0.0102485 * l + 0.0540193 * m - 0.113615 * s;\n"
 	"\t\tsim.b = -0.0003653 * l - 0.0041216 * m + 0.693511 * s;\n"
 	"\t\tvec3 err = c - sim;\n"
-	"\t\tvec3 corr = vec3(0.0, 0.7 * err.r + err.g, 0.7 * err.r + err.b);\n"
+	"\t\tvec3 corr = (cb_mode == 3)\n"
+	"\t\t\t? vec3(err.r + 0.7 * err.b, err.g + 0.7 * err.b, 0.0)\n"
+	"\t\t\t: vec3(0.0, 0.7 * err.r + err.g, 0.7 * err.r + err.b);\n"
 	"\t\tcol = max(col + corr, vec3(0.0));\n"
+	"\t}\n"
+	"\tif (deband)\n"
+	"\t{\n"
+	"\t\tcol += (spv3_ign(gl_FragCoord.xy) - 0.5) / 255.0;\n"
 	"\t}\n"
 	"\tresult = vec4(max(col, vec3(0.0)), 1.0);\n"
 	"}\n";
@@ -1047,7 +1543,8 @@ static GLuint program_build(int which)
 	{
 		"FXAA", "SMAA edge detection", "SMAA blending weight", "SMAA neighborhood blending",
 		"HDR tone mapping", "HDR presentation", "HDR calibration", "shadow blur",
-		"SPV3 bright pass", "SPV3 blur", "SPV3 MXAO", "SPV3 AO blur", "SPV3 post-process",
+		"SPV3 bright pass", "SPV3 luma", "SPV3 blur", "SPV3 MXAO", "SPV3 AO blur",
+		"SPV3 volumetric", "SPV3 SSR", "SPV3 post-process", "SPV3 visor", "SPV3 CTN",
 		"bloom downsample", "bloom highlights", "bloom blur", "bloom composite",
 		"HDR bloom scene", "HDR bloom highlights", "HDR bloom tone mapping"
 	};
@@ -1061,6 +1558,8 @@ static GLuint program_build(int which)
 		{ "search_texture", 2 }, { "weights_texture", 1 },
 		{ "bloom_texture", 1 }, { "ao_texture", 2 }, { "depth_texture", 3 },
 		{ "near_texture", 2 }, { "wide_texture", 1 }, { "scene_texture", 2 },
+		{ "vol_texture", 4 }, { "ssr_texture", 5 },
+		{ "luma_texture", 6 }, { "dirt_texture", 7 }, { "noise_texture", 8 },
 	};
 	struct xgpu_text text = { 0 };
 	GLuint fragment_shader, program;
@@ -1100,6 +1599,10 @@ static GLuint program_build(int which)
 	{
 		xgpu_text_append(&text, "%s", spv3_bright_source);
 	}
+	else if (which == _post_program_spv3_luma)
+	{
+		xgpu_text_append(&text, "%s", spv3_luma_source);
+	}
 	else if (which == _post_program_spv3_blur)
 	{
 		xgpu_text_append(&text, "%s", spv3_blur_source);
@@ -1111,6 +1614,14 @@ static GLuint program_build(int which)
 	else if (which == _post_program_spv3_ao_blur)
 	{
 		xgpu_text_append(&text, "%s", spv3_ao_blur_source);
+	}
+	else if (which == _post_program_spv3_volumetric)
+	{
+		xgpu_text_append(&text, "%s", spv3_volumetric_source);
+	}
+	else if (which == _post_program_spv3_ssr)
+	{
+		xgpu_text_append(&text, "%s", spv3_ssr_source);
 	}
 	else if (which == _post_program_spv3)
 	{
@@ -1126,6 +1637,14 @@ static GLuint program_build(int which)
 	{
 		xgpu_text_append(&text, "%s", bloom_brightness);
 		xgpu_text_append(&text, "%s", bloom_sources[which - _post_program_bloom_downsample]);
+	}
+	else if (which == _post_program_spv3_visor)
+	{
+		xgpu_text_append(&text, "%s", spv3_visor_source);
+	}
+	else if (which == _post_program_spv3_ctn)
+	{
+		xgpu_text_append(&text, "%s", spv3_ctn_source);
 	}
 #ifndef HALO_GLES
 	else if (xgpu_smaa_shader_size)
@@ -1185,7 +1704,7 @@ static GLuint program_build(int which)
 	{
 		post.shadow_blur = glGetUniformLocation(program, "blur");
 	}
-	else if (which >= _post_program_spv3_bright && which <= _post_program_spv3)
+	else if (which >= _post_program_spv3_bright && which <= _post_program_spv3_ctn)
 	{
 		post.spv3_bounds[which] = glGetUniformLocation(program, "bounds");
 		post.spv3_params[which] = glGetUniformLocation(program, "spv3_params");
@@ -1193,7 +1712,22 @@ static GLuint program_build(int which)
 		post.spv3_post_a[which] = glGetUniformLocation(program, "spv3_post_a");
 		post.spv3_post_b[which] = glGetUniformLocation(program, "spv3_post_b");
 		post.spv3_post_c[which] = glGetUniformLocation(program, "spv3_post_c");
+		post.spv3_post_d[which] = glGetUniformLocation(program, "spv3_post_d");
+		post.spv3_sun[which] = glGetUniformLocation(program, "spv3_sun");
+		post.spv3_sun_color[which] = glGetUniformLocation(program, "spv3_sun_color");
+		post.spv3_extra_b[which] = glGetUniformLocation(program, "spv3_extra_b");
 		post.spv3_prev_clip[which] = glGetUniformLocation(program, "spv3_prev_clip");
+		if (which == _post_program_spv3_visor)
+		{
+			post.spv3_visor_rect = glGetUniformLocation(program, "spv3_visor_rect");
+			post.spv3_visor_tint = glGetUniformLocation(program, "spv3_visor_tint");
+			post.spv3_visor_fx = glGetUniformLocation(program, "spv3_visor_fx");
+		}
+		else if (which == _post_program_spv3_ctn)
+		{
+			post.spv3_ctn_rect = glGetUniformLocation(program, "spv3_visor_rect");
+			post.spv3_ctn_tint = glGetUniformLocation(program, "spv3_visor_tint");
+		}
 	}
 	return program;
 }
@@ -1254,21 +1788,38 @@ static void textures_fit(BOOL smaa, GLenum format, unsigned long width, unsigned
 }
 
 static void spv3_textures_fit(GLenum format, unsigned long width, unsigned long height,
-	BOOL need_bloom, BOOL need_ao)
+	BOOL need_bloom, BOOL need_ao, BOOL need_vol, BOOL need_ssr)
 {
-	unsigned long hw = width > 1UL ? width / 2UL : 1UL;
-	unsigned long hh = height > 1UL ? height / 2UL : 1UL;
+	unsigned long hw = (width + 1UL) / 2UL;
+	unsigned long hh = (height + 1UL) / 2UL;
 	GLenum half_fmt = (format == GL_RGBA16F) ? GL_RGBA16F : GL_RGBA8;
+#ifdef HALO_GLES
+	GLenum luma_fmt = half_fmt;
+#else
+	GLenum luma_fmt = GL_RGBA16F;
+#endif
+	int w;
+
+	if (hw < 1UL) hw = 1UL;
+	if (hh < 1UL) hh = 1UL;
 
 	if (post.spv3_half_width != hw || post.spv3_half_height != hh || post.spv3_half_format != half_fmt)
 	{
-		GLuint textures[4] = { post.spv3_half_a, post.spv3_half_b, post.spv3_ao_a, post.spv3_ao_b };
-		GLuint framebuffers[4] = { post.spv3_half_a_fbo, post.spv3_half_b_fbo, post.spv3_ao_a_fbo, post.spv3_ao_b_fbo };
+		GLuint textures[6] = {
+			post.spv3_half_a, post.spv3_half_b, post.spv3_ao_a, post.spv3_ao_b,
+			post.spv3_vol, post.spv3_ssr
+		};
+		GLuint framebuffers[6] = {
+			post.spv3_half_a_fbo, post.spv3_half_b_fbo, post.spv3_ao_a_fbo, post.spv3_ao_b_fbo,
+			post.spv3_vol_fbo, post.spv3_ssr_fbo
+		};
 
-		glDeleteFramebuffers(4, framebuffers);
-		glDeleteTextures(4, textures);
+		glDeleteFramebuffers(6, framebuffers);
+		glDeleteTextures(6, textures);
 		post.spv3_half_a = post.spv3_half_b = post.spv3_ao_a = post.spv3_ao_b = 0;
+		post.spv3_vol = post.spv3_ssr = 0;
 		post.spv3_half_a_fbo = post.spv3_half_b_fbo = post.spv3_ao_a_fbo = post.spv3_ao_b_fbo = 0;
+		post.spv3_vol_fbo = post.spv3_ssr_fbo = 0;
 		post.spv3_half_width = hw;
 		post.spv3_half_height = hh;
 		post.spv3_half_format = half_fmt;
@@ -1287,6 +1838,34 @@ static void spv3_textures_fit(GLenum format, unsigned long width, unsigned long 
 		post.spv3_ao_a_fbo = framebuffer_new(post.spv3_ao_a);
 		post.spv3_ao_b_fbo = framebuffer_new(post.spv3_ao_b);
 	}
+	if (need_vol && !post.spv3_vol)
+	{
+		post.spv3_vol = texture_new(half_fmt, hw, hh, GL_RGBA, NULL);
+		post.spv3_vol_fbo = framebuffer_new(post.spv3_vol);
+	}
+	if (need_ssr && !post.spv3_ssr)
+	{
+		post.spv3_ssr = texture_new(half_fmt, hw, hh, GL_RGBA, NULL);
+		post.spv3_ssr_fbo = framebuffer_new(post.spv3_ssr);
+	}
+	if (post.spv3_luma_format != luma_fmt || !post.spv3_luma_a[0])
+	{
+		glDeleteFramebuffers(4, post.spv3_luma_a_fbo);
+		glDeleteFramebuffers(4, post.spv3_luma_b_fbo);
+		glDeleteTextures(4, post.spv3_luma_a);
+		glDeleteTextures(4, post.spv3_luma_b);
+		for (w = 0; w < 4; w++)
+		{
+			post.spv3_luma_a[w] = texture_new(luma_fmt, 1UL, 1UL, GL_RGBA, NULL);
+			post.spv3_luma_b[w] = texture_new(luma_fmt, 1UL, 1UL, GL_RGBA, NULL);
+			post.spv3_luma_a_fbo[w] = framebuffer_new(post.spv3_luma_a[w]);
+			post.spv3_luma_b_fbo[w] = framebuffer_new(post.spv3_luma_b[w]);
+			post.spv3_luma_valid[w] = FALSE;
+			post.spv3_luma_index[w] = 0;
+			post.spv3_prev_time_sec[w] = 0.0f;
+		}
+		post.spv3_luma_format = luma_fmt;
+	}
 	if (!post.spv3_depth_sampler)
 	{
 		glGenSamplers(1, &post.spv3_depth_sampler);
@@ -1295,6 +1874,14 @@ static void spv3_textures_fit(GLenum format, unsigned long width, unsigned long 
 		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		glSamplerParameteri(post.spv3_depth_sampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+	}
+	if (!post.spv3_repeat_sampler)
+	{
+		glGenSamplers(1, &post.spv3_repeat_sampler);
+		glSamplerParameteri(post.spv3_repeat_sampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glSamplerParameteri(post.spv3_repeat_sampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glSamplerParameteri(post.spv3_repeat_sampler, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glSamplerParameteri(post.spv3_repeat_sampler, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	}
 }
 
@@ -1787,22 +2374,79 @@ BOOL xgpu_post_shadow_blur(GLuint source_texture, unsigned long source_width, GL
 }
 #endif
 
+void xgpu_post_spv3_reset(void)
+{
+	int w;
+
+	for (w = 0; w < 4; w++)
+	{
+		post.spv3_luma_valid[w] = FALSE;
+		post.spv3_luma_index[w] = 0;
+		post.spv3_prev_time_sec[w] = 0.0f;
+	}
+}
+
 BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GLenum format,
 	unsigned long width, unsigned long height, const GLint corners[4],
-	GLuint depth_texture, const struct xgpu_spv3_post_params *params)
+	GLuint depth_texture, const GLuint visor_textures[XGPU_SPV3_VISOR_LAYERS],
+	GLuint aa_icon_texture, const GLuint ctn_textures[2],
+	GLuint lens_dirt_texture, GLuint noise_texture,
+	const struct xgpu_spv3_post_params *params)
 {
-	float bounds[4], half_bounds[4], ability[4], extra[4], post_a[4], post_b[4], post_c[4], half_metrics[4];
+	struct spv3_visor_layer_layout
+	{
+		float x0, y0, x1, y1;
+		float alpha;
+		BOOL additive;
+	};
+	static const struct spv3_visor_layer_layout visor_layout[XGPU_SPV3_VISOR_LAYERS] =
+	{
+		{ 0.00f, 0.00f, 1.00f, 1.00f, 0.72f, FALSE }, /* 0: centralhelmetbit */
+		{ 0.00f, 0.64f, 0.34f, 1.00f, 0.85f, FALSE }, /* 1: buttomlefthelmetbit */
+		{ 0.66f, 0.64f, 1.00f, 1.00f, 0.85f, FALSE }, /* 2: buttomrighthelmetbit */
+		{ 0.00f, 0.83f, 1.00f, 1.00f, 0.80f, FALSE }, /* 3: buttomhelmetbit */
+		{ 0.00f, 0.00f, 1.00f, 0.16f, 0.75f, FALSE }, /* 4: topvisorlines */
+		{ 0.00f, 0.64f, 0.36f, 1.00f, 0.70f, FALSE }, /* 5: buttomleftvisorlines */
+		{ 0.64f, 0.64f, 1.00f, 1.00f, 0.70f, FALSE }, /* 6: buttomrightvisorlines */
+		{ 0.25f, 0.80f, 0.75f, 1.00f, 0.70f, FALSE }, /* 7: buttomvisorlines */
+		{ 0.00f, 0.00f, 1.00f, 0.14f, 0.62f, FALSE }, /* 8: topvisorholo */
+		{ 0.00f, 0.64f, 0.36f, 1.00f, 0.58f, FALSE }, /* 9: buttomleftvisorholo */
+		{ 0.64f, 0.64f, 1.00f, 1.00f, 0.58f, FALSE }, /* 10: buttomrightvisorholo */
+		{ 0.05f, 0.90f, 0.95f, 1.00f, 0.68f, FALSE }, /* 11: buttomvisorholo */
+		{ 0.00f, 0.00f, 1.00f, 0.14f, 0.95f, TRUE  }, /* 12: alert (additive only when alert>0) */
+	};
+	float bounds[4], half_bounds[4], ability[4], extra[4], extra_b[4], post_a[4], post_b[4], post_c[4], post_d[4], half_metrics[4];
 	GLint half_corners[4];
-	BOOL need_bloom, need_ao, has_depth;
-	int flags;
+	BOOL need_bloom, need_ao, has_depth, need_vol, need_ssr, need_luma, has_native_visor, has_aa_icon, has_ctn;
+	GLuint luma_curr_tex = 0;
+	int flags, i, win;
+	float delta_t;
 
-	if (!params || !programs_prepare(_post_set_spv3, _post_program_spv3_bright, _post_program_spv3))
+	if (!params || !programs_prepare(_post_set_spv3, _post_program_spv3_bright, _post_program_spv3_ctn))
 		return FALSE;
+	win = (params->window_index >= 0 && params->window_index < 4) ? params->window_index : 0;
 	textures_fit(FALSE, format, width, height);
-	need_bloom = (params->bloom > 0.001f || params->lens_flare > 0.001f || params->lens_dirt > 0.001f);
 	has_depth = (params->gbuffer_enabled && depth_texture != 0);
+	need_vol = (params->volumetric > 0.001f);
+	need_ssr = (has_depth && params->ssr > 0.001f);
+	need_bloom = (params->bloom > 0.001f || params->lens_flare > 0.001f || params->lens_dirt > 0.001f || need_vol);
 	need_ao = (has_depth && params->mxao_level > 0);
-	spv3_textures_fit(format, width, height, need_bloom, need_ao);
+	need_luma = (params->adaptive_hdr > 0.001f);
+	spv3_textures_fit(format, width, height, need_bloom, need_ao, need_vol, need_ssr);
+	has_native_visor = FALSE;
+	if (params->visor > 0.001f && visor_textures)
+	{
+		for (i = 0; i < XGPU_SPV3_VISOR_LAYERS; i++)
+		{
+			if (visor_textures[i] != 0)
+			{
+				has_native_visor = TRUE;
+				break;
+			}
+		}
+	}
+	has_aa_icon = (aa_icon_texture != 0 && params->aa_icon_alpha > 0.001f);
+	has_ctn = (ctn_textures && ctn_textures[0] != 0 && ctn_textures[1] != 0 && params->ctn_alpha > 0.001f);
 	pass_state();
 	if (destination == source)
 	{
@@ -1819,6 +2463,8 @@ BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GL
 	half_corners[1] = corners[1] / 2;
 	half_corners[2] = (corners[2] + 1) / 2;
 	half_corners[3] = (corners[3] + 1) / 2;
+	if (half_corners[2] > (GLint)post.spv3_half_width) half_corners[2] = (GLint)post.spv3_half_width;
+	if (half_corners[3] > (GLint)post.spv3_half_height) half_corners[3] = (GLint)post.spv3_half_height;
 	if (half_corners[2] <= half_corners[0]) half_corners[2] = half_corners[0] + 1;
 	if (half_corners[3] <= half_corners[1]) half_corners[3] = half_corners[1] + 1;
 	half_bounds[0] = ((float)half_corners[0] + 0.5f) / (float)post.spv3_half_width;
@@ -1846,17 +2492,63 @@ BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GL
 	post_c[1] = params->sharpening;
 	post_c[2] = params->gamma;
 	post_c[3] = params->bloom_exposure;
+	post_d[0] = params->tan_half_fov_x > 0.05f ? params->tan_half_fov_x : 0.9f;
+	post_d[1] = params->tan_half_fov_y > 0.05f ? params->tan_half_fov_y : 0.55f;
+	post_d[2] = params->volumetric;
+	post_d[3] = params->ssr;
 
 	flags = (params->mxao_level & 3) |
 		((params->dof_level & 3) << 2) |
 		((params->motion_blur_level & 3) << 4) |
 		((params->colorblind_mode & 3) << 6) |
 		(has_depth ? 256 : 0) |
-		((has_depth && params->has_prev_camera) ? 512 : 0);
+		((has_depth && params->has_prev_camera) ? 512 : 0) |
+		(params->adaptive_hdr > 0.001f ? 1024 : 0) |
+		(params->deband > 0.001f ? 2048 : 0) |
+		(has_native_visor ? 4096 : 0) |
+		(need_vol ? 8192 : 0) |
+		(need_ssr ? 16384 : 0) |
+		(need_luma ? 32768 : 0) |
+		(lens_dirt_texture != 0 ? 65536 : 0) |
+		(noise_texture != 0 ? 131072 : 0);
 	post_b[0] = params->z_near;
 	post_b[1] = params->z_far;
 	post_b[2] = params->reversed_depth ? 1.0f : 0.0f;
 	post_b[3] = (float)flags;
+
+	extra_b[0] = params->rain;
+	extra_b[1] = params->vignette;
+	delta_t = (post.spv3_prev_time_sec[win] > 0.0f && params->time_sec > post.spv3_prev_time_sec[win]) ?
+		(params->time_sec - post.spv3_prev_time_sec[win]) : (1.0f / 60.0f);
+	if (delta_t <= 0.0f || delta_t > 1.0f)
+		delta_t = 1.0f / 60.0f;
+	extra_b[2] = delta_t;
+	extra_b[3] = post.spv3_luma_valid[win] ? 1.0f : 0.0f;
+	post.spv3_prev_time_sec[win] = params->time_sec;
+
+	if (need_luma && post.programs[_post_program_spv3_luma])
+	{
+		int next_idx = post.spv3_luma_index[win] ^ 1;
+		GLuint prev_tex = post.spv3_luma_index[win] ? post.spv3_luma_b[win] : post.spv3_luma_a[win];
+		GLuint next_fbo = next_idx ? post.spv3_luma_b_fbo[win] : post.spv3_luma_a_fbo[win];
+		luma_curr_tex = next_idx ? post.spv3_luma_b[win] : post.spv3_luma_a[win];
+
+		glBindFramebuffer(GL_FRAMEBUFFER, next_fbo);
+		glViewport(0, 0, 1, 1);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		texture_bind(0, source_texture);
+		texture_bind(6, prev_tex);
+		glUseProgram(post.programs[_post_program_spv3_luma]);
+		glUniform4fv(post.spv3_bounds[_post_program_spv3_luma], 1, bounds);
+		glUniform4fv(post.spv3_extra_b[_post_program_spv3_luma], 1, extra_b);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		post.spv3_luma_index[win] = next_idx;
+		post.spv3_luma_valid[win] = TRUE;
+	}
+	else
+	{
+		post.spv3_luma_valid[win] = FALSE;
+	}
 
 	if (need_bloom)
 	{
@@ -1919,34 +2611,233 @@ BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GL
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 	}
 
+	if (need_vol)
+	{
+		float vol_b[4], sun_col[4];
+		vol_b[0] = params->z_near;
+		vol_b[1] = params->z_far;
+		vol_b[2] = params->reversed_depth ? 1.0f : 0.0f;
+		vol_b[3] = has_depth ? 1.0f : 0.0f;
+		sun_col[0] = params->sun_color[0];
+		sun_col[1] = params->sun_color[1];
+		sun_col[2] = params->sun_color[2];
+		sun_col[3] = (params->sun_color[0] > 0.01f || params->sun_color[1] > 0.01f || params->sun_color[2] > 0.01f) ? 1.0f : 0.0f;
+
+		glBindFramebuffer(GL_FRAMEBUFFER, post.spv3_vol_fbo);
+		glViewport(half_corners[0], half_corners[1], half_corners[2] - half_corners[0], half_corners[3] - half_corners[1]);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		texture_bind(0, source_texture);
+		texture_bind(1, need_bloom ? post.spv3_half_a : source_texture);
+		if (has_depth)
+		{
+			glActiveTexture(GL_TEXTURE3);
+			glBindTexture(GL_TEXTURE_2D, depth_texture);
+			glBindSampler(3, post.spv3_depth_sampler);
+		}
+		else
+		{
+			texture_bind(3, source_texture);
+		}
+		glUseProgram(post.programs[_post_program_spv3_volumetric]);
+		glUniform4fv(post.metrics[_post_program_spv3_volumetric], 1, half_metrics);
+		glUniform4fv(post.spv3_bounds[_post_program_spv3_volumetric], 1, bounds);
+		glUniform4fv(post.spv3_post_b[_post_program_spv3_volumetric], 1, vol_b);
+		glUniform4fv(post.spv3_sun[_post_program_spv3_volumetric], 1, params->sun_screen);
+		if (post.spv3_sun_color[_post_program_spv3_volumetric] >= 0)
+			glUniform4fv(post.spv3_sun_color[_post_program_spv3_volumetric], 1, sun_col);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+	}
+
+	if (need_ssr)
+	{
+		float ssr_b[4];
+		ssr_b[0] = params->z_near;
+		ssr_b[1] = params->z_far;
+		ssr_b[2] = params->reversed_depth ? 1.0f : 0.0f;
+		ssr_b[3] = has_depth ? 1.0f : 0.0f;
+
+		glBindFramebuffer(GL_FRAMEBUFFER, post.spv3_ssr_fbo);
+		glViewport(half_corners[0], half_corners[1], half_corners[2] - half_corners[0], half_corners[3] - half_corners[1]);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		texture_bind(0, source_texture);
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, depth_texture);
+		glBindSampler(3, post.spv3_depth_sampler);
+		glUseProgram(post.programs[_post_program_spv3_ssr]);
+		glUniform4fv(post.metrics[_post_program_spv3_ssr], 1, half_metrics);
+		glUniform4fv(post.spv3_bounds[_post_program_spv3_ssr], 1, bounds);
+		glUniform4fv(post.spv3_post_b[_post_program_spv3_ssr], 1, ssr_b);
+		glUniform4fv(post.spv3_post_d[_post_program_spv3_ssr], 1, post_d);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+	}
+
 	texture_bind(0, source_texture);
-	if (need_bloom)
-		texture_bind(1, post.spv3_half_a);
-	else
-		texture_bind(1, source_texture);
-	if (need_ao)
-		texture_bind(2, post.spv3_ao_b);
+	texture_bind(1, need_bloom ? post.spv3_half_a : source_texture);
+	texture_bind(2, need_ao ? post.spv3_ao_b : source_texture);
 	if (has_depth)
 	{
 		glActiveTexture(GL_TEXTURE3);
 		glBindTexture(GL_TEXTURE_2D, depth_texture);
 		glBindSampler(3, post.spv3_depth_sampler);
 	}
+	else
+	{
+		texture_bind(3, source_texture);
+	}
+	texture_bind(4, need_vol ? post.spv3_vol : source_texture);
+	texture_bind(5, need_ssr ? post.spv3_ssr : source_texture);
+	texture_bind(6, (need_luma && luma_curr_tex) ? luma_curr_tex : source_texture);
+	texture_bind(7, lens_dirt_texture ? lens_dirt_texture : source_texture);
+	if (noise_texture)
+	{
+		glActiveTexture(GL_TEXTURE8);
+		glBindTexture(GL_TEXTURE_2D, noise_texture);
+		glBindSampler(8, post.spv3_repeat_sampler);
+	}
+	else
+	{
+		texture_bind(8, source_texture);
+	}
 	glUseProgram(post.programs[_post_program_spv3]);
 	glUniform4fv(post.spv3_bounds[_post_program_spv3], 1, bounds);
 	glUniform4fv(post.spv3_params[_post_program_spv3], 1, ability);
 	glUniform4fv(post.spv3_extra[_post_program_spv3], 1, extra);
+	if (post.spv3_extra_b[_post_program_spv3] >= 0)
+		glUniform4fv(post.spv3_extra_b[_post_program_spv3], 1, extra_b);
 	glUniform4fv(post.spv3_post_a[_post_program_spv3], 1, post_a);
 	glUniform4fv(post.spv3_post_b[_post_program_spv3], 1, post_b);
 	glUniform4fv(post.spv3_post_c[_post_program_spv3], 1, post_c);
+	glUniform4fv(post.spv3_post_d[_post_program_spv3], 1, post_d);
 	if (post.spv3_prev_clip[_post_program_spv3] >= 0)
 		glUniformMatrix4fv(post.spv3_prev_clip[_post_program_spv3], 1, GL_FALSE, params->curr_to_prev_clip);
 	pass_draw(_post_program_spv3, destination, corners, TRUE);
+
+	if (has_native_visor || has_aa_icon || has_ctn)
+	{
+		float full_metrics[4];
+		float tint[4];
+		float fx[4];
+		float rect[4];
+		float vp_w = (float)(corners[2] - corners[0]);
+		float vp_h = (float)(corners[3] - corners[1]);
+		float aspect = vp_h > 1.0f ? (vp_w / vp_h) : (16.0f / 9.0f);
+
+		full_metrics[0] = 1.0f / (float)width;
+		full_metrics[1] = 1.0f / (float)height;
+		full_metrics[2] = (float)width;
+		full_metrics[3] = (float)height;
+		glBindFramebuffer(GL_FRAMEBUFFER, destination);
+		glViewport(corners[0], corners[1], corners[2] - corners[0], corners[3] - corners[1]);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+		glEnable(GL_BLEND);
+		glBlendEquation(GL_FUNC_ADD);
+
+		if (has_native_visor || has_aa_icon)
+		{
+			glUseProgram(post.programs[_post_program_spv3_visor]);
+			glUniform4fv(post.metrics[_post_program_spv3_visor], 1, full_metrics);
+			glUniform4fv(post.spv3_bounds[_post_program_spv3_visor], 1, bounds);
+		}
+
+		if (has_native_visor)
+		{
+			for (i = 0; i < XGPU_SPV3_VISOR_LAYERS; i++)
+			{
+				float a_scale = visor_layout[i].alpha * params->visor;
+				float sway_mul = (i <= 3) ? 1.0f : (i >= 8 && i <= 11) ? 1.35f : 0.65f;
+				float bob_mul = (i <= 3) ? 1.0f : (i >= 8 && i <= 11) ? 0.80f : 0.50f;
+
+				if (!visor_textures[i])
+					continue;
+				if (visor_layout[i].additive)
+				{
+					float pulse;
+					if (params->visor_alert <= 0.01f)
+						continue;
+					pulse = 0.5f + 0.5f * (float)sin((double)params->time_sec * 7.5);
+					tint[0] = 0.90f * params->visor_alert * (0.4f + 0.6f * pulse);
+					tint[1] = 0.22f * params->visor_alert * (0.4f + 0.6f * pulse);
+					tint[2] = 0.16f * params->visor_alert * (0.4f + 0.6f * pulse);
+					tint[3] = a_scale;
+					glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+				}
+				else
+				{
+					tint[0] = 1.0f;
+					tint[1] = 1.0f;
+					tint[2] = 1.0f;
+					tint[3] = a_scale;
+					glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				}
+				rect[0] = (visor_layout[i].x0 <= 0.001f) ? (visor_layout[i].x0 - 0.035f) : visor_layout[i].x0;
+				rect[1] = (visor_layout[i].y0 <= 0.001f) ? (visor_layout[i].y0 - 0.035f) : visor_layout[i].y0;
+				rect[2] = (visor_layout[i].x1 >= 0.999f) ? (visor_layout[i].x1 + 0.035f) : visor_layout[i].x1;
+				rect[3] = (visor_layout[i].y1 >= 0.999f) ? (visor_layout[i].y1 + 0.035f) : visor_layout[i].y1;
+				fx[0] = params->visor_sway[0] * sway_mul + params->visor_sway[2] * bob_mul;
+				fx[1] = params->visor_sway[1] * sway_mul + params->visor_sway[3] * bob_mul;
+				fx[2] = (i >= 8 && i <= 11) ? 0.004f : (i >= 4 && i <= 7) ? 0.0025f : 0.0f;
+				fx[3] = (i >= 4 && i <= 7) ? params->time_sec : 0.0f;
+				texture_bind(0, visor_textures[i]);
+				glUniform4fv(post.spv3_visor_rect, 1, rect);
+				glUniform4fv(post.spv3_visor_tint, 1, tint);
+				if (post.spv3_visor_fx >= 0)
+					glUniform4fv(post.spv3_visor_fx, 1, fx);
+				glDrawArrays(GL_TRIANGLES, 0, 3);
+			}
+		}
+
+		if (has_aa_icon)
+		{
+			float icon_w = 1.0f / (8.0f * aspect);
+			rect[0] = 0.5f - icon_w * 0.5f;
+			rect[1] = 0.0f;
+			rect[2] = 0.5f + icon_w * 0.5f;
+			rect[3] = 1.0f / 6.0f;
+			tint[0] = tint[1] = tint[2] = 1.0f;
+			tint[3] = params->aa_icon_alpha;
+			fx[0] = fx[1] = fx[2] = 0.0f;
+			fx[3] = -1.0f;
+			glBlendFunc(GL_ONE, GL_ONE);
+			texture_bind(0, aa_icon_texture);
+			glUniform4fv(post.spv3_visor_rect, 1, rect);
+			glUniform4fv(post.spv3_visor_tint, 1, tint);
+			if (post.spv3_visor_fx >= 0)
+				glUniform4fv(post.spv3_visor_fx, 1, fx);
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+		}
+
+		if (has_ctn)
+		{
+			rect[0] = 0.75f * aspect;
+			rect[1] = rect[2] = rect[3] = 0.0f;
+			tint[0] = params->ctn_time;
+			tint[1] = params->ctn_alpha;
+			tint[2] = tint[3] = 0.0f;
+			glBlendFunc(GL_ONE, GL_ONE);
+			glUseProgram(post.programs[_post_program_spv3_ctn]);
+			glUniform4fv(post.metrics[_post_program_spv3_ctn], 1, full_metrics);
+			glUniform4fv(post.spv3_bounds[_post_program_spv3_ctn], 1, bounds);
+			glUniform4fv(post.spv3_ctn_rect, 1, rect);
+			glUniform4fv(post.spv3_ctn_tint, 1, tint);
+			texture_bind(0, ctn_textures[0]);
+			texture_bind(1, ctn_textures[1]);
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+		}
+
+		glDisable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_ZERO);
+	}
 
 	glBindSampler(0, 0);
 	glBindSampler(1, 0);
 	glBindSampler(2, 0);
 	glBindSampler(3, 0);
+	for (i = 4; i <= 8; i++)
+	{
+		glActiveTexture(GL_TEXTURE0 + (GLenum)i);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glBindSampler((GLuint)i, 0);
+	}
 	glActiveTexture(GL_TEXTURE0);
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	return TRUE;

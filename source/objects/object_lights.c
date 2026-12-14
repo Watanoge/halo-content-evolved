@@ -1294,7 +1294,7 @@ void lights_preprocess_scene(
 						light_definition_get(light->definition_index)->flags,
 						_light_definition_dont_fade_active_camouflage_bit))
 				{
-					lens_flare_scale = 1.0f - parent_unit->unit.active_camouflage;
+					lens_flare_scale = 1.0f - MIN(parent_unit->unit.active_camouflage, 1.0f);
 					light->color.red *= lens_flare_scale;
 					light->color.green *= lens_flare_scale;
 					light->color.blue *= lens_flare_scale;

@@ -662,8 +662,8 @@ int platform_display_resolutions(long *widths, long *heights, int maximum);
 int platform_window_sizes(long *widths, long *heights, int maximum);
 
 #define VIDEO_MAX 64
-#define VIDEO_CHOICES 48
-#define VIDEO_ENTRIES 5
+#define VIDEO_CHOICES 67
+#define VIDEO_ENTRIES 6
 /* the distance between rows: eleven fit above the description at 26 (a guess, not seen on screen) */
 #define VIDEO_ROW_PITCH 26
 
@@ -673,9 +673,15 @@ enum
 	V_SHOW_FPS, V_HUD, V_TEXT, V_WIDE, V_AA, V_TEXFILTER, V_SHADOW, V_PPL, V_MODEL, V_DRAW,
 	V_FOV, V_RETICLE, V_VMFOV, V_VIEWMODELS, V_PASSENGER, V_ARMSHIELD, V_LEGS, V_SHIELDCOLOR,
 	V_OVERSHIELD, V_GLOW, V_GLOWINT, V_HDR, V_HDRDISPLAY, V_TONE, V_PAPER, V_PEAK,
-	V_SPV3_POST, V_SPV3_BLOOM, V_SPV3_MXAO, V_SPV3_DOF, V_SPV3_MBLUR,
-	V_SPV3_FLARE, V_SPV3_DIRT, V_SPV3_VISOR, V_SPV3_SHARPEN,
-	V_SPV3_GRAIN, V_SPV3_GAMMA, V_SPV3_COLORBLIND, V_SPV3_GBUFFER, V_SPV3_DEPTH_FADE
+	V_SPV3_PRESET, V_SPV3_POST, V_SPV3_BLOOM, V_SPV3_MXAO, V_SPV3_DOF, V_SPV3_MBLUR,
+	V_SPV3_VOLUMETRIC, V_SPV3_SSR, V_SPV3_FLARE, V_SPV3_VISOR,
+	V_SPV3_ADAPTIVE_HDR, V_SPV3_DEBAND, V_SPV3_DIRT, V_SPV3_SHARPEN,
+	V_SPV3_GRAIN, V_SPV3_GAMMA, V_SPV3_COLORBLIND, V_SPV3_VISR_THERMAL,
+	V_SPV3_CINEMATIC_BARS, V_SPV3_DOOM_MODE, V_SPV3_PHOTO_MODE,
+	V_SPV3_GBUFFER, V_SPV3_DEPTH_FADE,
+	V_SPV3_RAGDOLLS, V_SPV3_BW_FLOOD, V_SPV3_BW_MARINES, V_SPV3_BW_CREWMEN,
+	V_SPV3_BW_ELITES, V_SPV3_BW_BRUTES, V_SPV3_BW_JACKALS, V_SPV3_BW_GRUNTS,
+	V_SPV3_BW_HUNTERS, V_SPV3_BW_OTHER
 };
 
 static struct settings_row const video_rows[VIDEO_CHOICES] =
@@ -747,6 +753,8 @@ static struct settings_row const video_rows[VIDEO_CHOICES] =
 		L"With HDR Display, how bright white is, in nits.\r\nAuto: Windows' SDR content brightness.", 3 },
 	{ "display.hdr_peak_brightness", L"PEAK BRIGHTNESS:",
 		L"With HDR Display, your display's brightest, in\r\nnits. Auto: Windows' HDR calibration.", 3 },
+	{ "spv3.preset", L"QUALITY PRESET:",
+		L"Applies an overall SPV3 graphics tier\r\n(Very Low to Ultra) or Custom.", 4 },
 	{ "spv3.post_processing", L"POST-PROCESSING:",
 		L"Master toggle for SPV3 full-screen shaders\r\nand cinematic post-processing passes.", 4 },
 	{ "spv3.bloom", L"BLOOM:",
@@ -757,39 +765,76 @@ static struct settings_row const video_rows[VIDEO_CHOICES] =
 		L"Soft focus blur in the distance while\r\nkeeping weapons and aim crisp.", 4 },
 	{ "spv3.motion_blur", L"MOTION BLUR:",
 		L"Camera velocity blur when turning quickly\r\n(Low, Medium or High).", 4 },
+	{ "spv3.volumetric", L"VOLUMETRIC LIGHT:",
+		L"Depth-aware crepuscular sun rays and\r\natmospheric scatter across depth.", 4 },
+	{ "spv3.ssr", L"SCREEN REFLECT:",
+		L"Subtle screen-space reflections across\r\nbright metallic and floor highlights.", 4 },
 	{ "spv3.lens_flare", L"LENS FLARE:",
 		L"Dynamic procedural lens flare ghosts\r\nfrom bright scene highlights.", 4 },
-	{ "spv3.lens_dirt", L"LENS DIRT:",
-		L"Subtle visor smudges illuminated by bloom\r\nwhen looking toward bright lights.", 4 },
 	{ "spv3.visor", L"VISOR OVERLAY:",
-		L"HudV5 curved Spartan helmet visor edge\r\nvignette during gameplay.", 4 },
+		L"SPV3 13-layer Spartan helmet visor HUD\r\noverlay during gameplay.", 4 },
+	{ "spv3.adaptive_hdr", L"ADAPTIVE HDR:",
+		L"Filmic ACES tone mapping curve tuned for\r\nSPV3 lighting contrast.", 5 },
+	{ "spv3.deband", L"DEBANDING:",
+		L"Blue-noise dithering to smooth skybox\r\nand fog color banding gradients.", 5 },
+	{ "spv3.lens_dirt", L"LENS DIRT:",
+		L"Subtle visor smudges illuminated by bloom\r\nwhen looking toward bright lights.", 5 },
 	{ "spv3.sharpening", L"SHARPENING:",
-		L"Contrast-adaptive sharpening (CAS) for\r\ncrisper world and model detail.", 4 },
+		L"Contrast-adaptive sharpening (CAS) for\r\ncrisper world and model detail.", 5 },
 	{ "spv3.film_grain", L"FILM GRAIN:",
 		L"Subtle cinema grain texture across the\r\n3D scene.", 5 },
 	{ "spv3.gamma", L"GAMMA:",
 		L"Output gamma balance for SPV3 shaders\r\n(1.0 keeps default brightness).", 5 },
 	{ "spv3.colorblind", L"COLORBLIND MODE:",
 		L"Daltonization filter for Protanopia,\r\nDeuteranopia or Tritanopia vision.", 5 },
+	{ "spv3.visr_thermal", L"VISR THERMAL:",
+		L"Thermal night-vision flashlight filter when\r\ntoggling VISR on SPV3 maps.", 5 },
+	{ "spv3.cinematic_bars", L"CINEMATIC BARS:",
+		L"Show or hide black widescreen letterbox\r\nbars during SPV3 cutscenes.", 5 },
+	{ "spv3.doom_mode", L"DOOM MODE:",
+		L"Center SPV3 weapon viewmodels using classic\r\nDOOM-style offsets.", 5 },
+	{ "spv3.photo_mode", L"PHOTO MODE:",
+		L"Hide SPV3 weapon viewmodels, HUD and visor\r\nfor clean screenshots.", 5 },
 	{ "spv3.gbuffer", L"G-BUFFER DEPTH:",
-		L"Expose scene depth buffer to SPV3 depth\r\neffects (MXAO, DoF, Motion Blur).", 5 },
+		L"Expose scene depth buffer to SPV3 depth\r\neffects (MXAO, DoF, Volumetrics).", 5 },
 	{ "spv3.depth_fade", L"EFFECT DEPTH FADE:",
 		L"OpenSauce soft blending where particles\r\nmeet geometry.", 5 },
+	{ "spv3.ragdolls", L"RAGDOLL PHYSICS:",
+		L"Enable SPV3 physical ragdoll bodies, loose\r\nprops, and breakable plants.", 6 },
+	{ "spv3.bw_flood", L"FLOOD:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_marines", L"MARINES / ODSTS:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_crewmen", L"CREWMEN:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_elites", L"ELITES:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_brutes", L"BRUTES:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_jackals", L"JACKALS / SKIRMISHERS:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_grunts", L"GRUNTS:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_hunters", L"HUNTERS:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
+	{ "spv3.bw_other", L"EVERYONE ELSE:",
+		L"How heavy dead bodies are when Ragdoll Physics is on. 100% is default\r\nBox3D weight; lower is lighter and explosions throw them further.", 6 },
 };
 
-/* the entry rows: indices 0..3 on main page (index 3 SPV3 only), index 4 on SPV3 Graphics (page 4) */
+/* the entry rows: indices 0..3 on main page (index 3 SPV3 only), indices 4..5 on SPV3 Graphics (page 4) */
 static wchar_t const *const video_entry_labels[VIDEO_ENTRIES] =
 {
 	L"GRAPHICS:", L"FOV AND VIEWMODELS:", L"EXTRA EFFECTS:",
-	L"SPV3 GRAPHICS:", L"COLOR & ADVANCED:"
+	L"SPV3 GRAPHICS:", L"COLOR & ADVANCED:", L"RAGDOLL PHYSICS:"
 };
 static wchar_t const *const video_entry_helps[VIDEO_ENTRIES] =
 {
 	L"The HUD, text, anti-aliasing, shadows and\r\nlighting. Step it left or right to open.",
 	L"The field of view, the reticle and the\r\nfirst-person weapon. Step it to open.",
 	L"Visual modifiers the stock game does not have,\r\nsuch as the shield glow. Step it to open.",
-	L"SPV3 post-processing, MXAO, bloom, depth of\r\nfield and motion blur. Step it to open.",
-	L"SPV3 film grain, gamma, colorblind modes and\r\nOpenSauce depth options. Step it to open."
+	L"SPV3 presets, post-processing, MXAO, DoF,\r\nvolumetrics, SSR and visor. Step to open.",
+	L"Adaptive HDR, debanding, VISR, DOOM/Photo\r\nmodes and depth options. Step it to open.",
+	L"Client-side SPV3 ragdoll physics and faction body weights. Step left or right to open."
 };
 
 static boolean video_spv3_visible(void)
@@ -990,22 +1035,114 @@ static void video_choices_read(void)
 	video_choice_number(&video_choices[V_PEAK], 6000);
 	video_choice_number(&video_choices[V_PEAK], 8000);
 	video_choice_number(&video_choices[V_PEAK], 10000);
+	video_choice_list(&video_choices[V_SPV3_PRESET],
+		"CUSTOM:custom;VERY LOW:very_low;LOW:low;MEDIUM:medium;HIGH:high;VERY HIGH:very_high;ULTRA:ultra");
 	video_choice_list(&video_choices[V_SPV3_POST], on_off);
 	video_choice_list(&video_choices[V_SPV3_BLOOM], on_off);
 	video_choice_list(&video_choices[V_SPV3_MXAO], "OFF:off;LOW:low;HIGH:high");
 	video_choice_list(&video_choices[V_SPV3_DOF], "OFF:off;LOW:low;HIGH:high");
-	video_choice_list(&video_choices[V_SPV3_MBLUR], "OFF:off;LOW:low;MEDIUM:mid;HIGH:high");
+	video_choice_list(&video_choices[V_SPV3_MBLUR], "OFF:off;BUILT-IN:mid;LOW:low;HIGH:high");
+	video_choice_list(&video_choices[V_SPV3_VOLUMETRIC], on_off);
+	video_choice_list(&video_choices[V_SPV3_SSR], on_off);
 	video_choice_list(&video_choices[V_SPV3_FLARE], on_off);
-	video_choice_list(&video_choices[V_SPV3_DIRT], on_off);
 	video_choice_list(&video_choices[V_SPV3_VISOR], on_off);
+	video_choice_list(&video_choices[V_SPV3_ADAPTIVE_HDR], on_off);
+	video_choice_list(&video_choices[V_SPV3_DEBAND], on_off);
+	video_choice_list(&video_choices[V_SPV3_DIRT], on_off);
 	video_choice_list(&video_choices[V_SPV3_SHARPEN], on_off);
 	video_choice_list(&video_choices[V_SPV3_GRAIN], on_off);
 	video_choice_list(&video_choices[V_SPV3_GAMMA],
 		"0.8:0.8;0.9:0.9;1.0 (DEFAULT):1.0;1.1:1.1;1.2:1.2;1.3:1.3;1.4:1.4");
 	video_choice_list(&video_choices[V_SPV3_COLORBLIND],
 		"OFF:off;PROTANOPIA:protanopia;DEUTERANOPIA:deuteranopia;TRITANOPIA:tritanopia");
+	video_choice_list(&video_choices[V_SPV3_VISR_THERMAL], on_off);
+	video_choice_list(&video_choices[V_SPV3_CINEMATIC_BARS], on_off);
+	video_choice_list(&video_choices[V_SPV3_DOOM_MODE], on_off);
+	video_choice_list(&video_choices[V_SPV3_PHOTO_MODE], on_off);
 	video_choice_list(&video_choices[V_SPV3_GBUFFER], on_off);
 	video_choice_list(&video_choices[V_SPV3_DEPTH_FADE], on_off);
+	{
+		static char const weights[] =
+			"10%:10;20%:20;30%:30;40%:40;42%:42;50%:50;60%:60;70%:70;80%:80;"
+			"90%:90;100%:100;110%:110;120%:120;130%:130;140%:140;150%:150;175%:175;200%:200";
+		short bw;
+
+		video_choice_list(&video_choices[V_SPV3_RAGDOLLS], on_off);
+		for (bw = V_SPV3_BW_FLOOD; bw <= V_SPV3_BW_OTHER; bw++)
+			video_choice_list(&video_choices[bw], weights);
+	}
+}
+
+struct spv3_preset_tier
+{
+	short post_processing;
+	short bloom;
+	short mxao;
+	short dof;
+	short motion_blur;
+	short volumetric;
+	short ssr;
+	short lens_flare;
+	short visor;
+	short adaptive_hdr;
+	short deband;
+	short lens_dirt;
+	short sharpening;
+	short film_grain;
+	short gbuffer;
+	short depth_fade;
+	short anisotropic;
+};
+
+static struct spv3_preset_tier const spv3_preset_tiers[6] =
+{
+	/* VERY LOW */
+	{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 },
+	/* LOW */
+	{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0 },
+	/* MEDIUM */
+	{ 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1 },
+	/* HIGH */
+	{ 1, 1, 1, 1, 2, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+	/* VERY HIGH */
+	{ 1, 1, 2, 2, 3, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+	/* ULTRA */
+	{ 1, 1, 2, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+};
+
+static short video_spv3_preset_last = 0;
+static short video_spv3_preset_aniso = -1;
+
+static void spv3_preset_apply_choices(short preset_index)
+{
+	struct spv3_preset_tier const *tier;
+
+	if (preset_index < 1 || preset_index > 6)
+		return;
+	tier = &spv3_preset_tiers[preset_index - 1];
+	video_choices[V_SPV3_POST].value = tier->post_processing;
+	video_choices[V_SPV3_BLOOM].value = tier->bloom;
+	video_choices[V_SPV3_MXAO].value = tier->mxao;
+	video_choices[V_SPV3_DOF].value = tier->dof;
+	video_choices[V_SPV3_MBLUR].value = tier->motion_blur;
+	video_choices[V_SPV3_VOLUMETRIC].value = tier->volumetric;
+	video_choices[V_SPV3_SSR].value = tier->ssr;
+	video_choices[V_SPV3_FLARE].value = tier->lens_flare;
+	video_choices[V_SPV3_VISOR].value = tier->visor;
+	video_choices[V_SPV3_ADAPTIVE_HDR].value = tier->adaptive_hdr;
+	video_choices[V_SPV3_DEBAND].value = tier->deband;
+	video_choices[V_SPV3_DIRT].value = tier->lens_dirt;
+	video_choices[V_SPV3_SHARPEN].value = tier->sharpening;
+	video_choices[V_SPV3_GRAIN].value = tier->film_grain;
+	video_choices[V_SPV3_GBUFFER].value = tier->gbuffer;
+	video_choices[V_SPV3_DEPTH_FADE].value = tier->depth_fade;
+}
+
+static boolean video_spv3_is_quality_choice(short choice)
+{
+	return (choice >= V_SPV3_POST && choice <= V_SPV3_VISOR) ||
+		(choice >= V_SPV3_ADAPTIVE_HDR && choice <= V_SPV3_GRAIN) ||
+		choice == V_SPV3_GBUFFER || choice == V_SPV3_DEPTH_FADE;
 }
 
 /* the spinner of a choice on the page shown, else NULL */
@@ -1071,6 +1208,17 @@ static void video_capture(struct widget_instance *list)
 	}
 }
 
+static void video_sync_spv3_bg_frame(struct widget_instance *list, short page)
+{
+	struct widget_instance *scr = list ? screen_of(list) : NULL;
+
+	if (scr && scr->name && !strcmp(scr->name, "video_settings_screen") &&
+		scr->animation.number_of_sprite_frames >= 7)
+	{
+		scr->animation.current_frame_index = (short)PIN(page, 0, 6);
+	}
+}
+
 /* the rows of a page made (those there deleted), the focus on its row `focus` */
 static boolean video_build(struct widget_instance *list, short page, short focus)
 {
@@ -1078,16 +1226,20 @@ static boolean video_build(struct widget_instance *list, short page, short focus
 	struct widget_instance *row, *last_old;
 	struct widget_instance *entries[NUMBEROF(video_entries)] = { NULL };
 	short choice, nth = 0, index;
-	short extra_entries = (page == 0) ? (video_spv3_visible() ? 4 : 3) : (page == 4 ? 1 : 0);
+	short extra_entries = (page == 0) ? (video_spv3_visible() ? 4 : 3) : (page == 4 ? 2 : 0);
 	short row_count = (short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, page) + extra_entries);
-	short start_y = (video_start_y > 100 && row_count >= 12) ? (short)(video_start_y - 3) : video_start_y;
-	short pitch = (page == 0 && video_spv3_visible()) ? 24 : VIDEO_ROW_PITCH;
+	short start_y = (video_start_y > 100 && video_spv3_visible()) ?
+		(short)((row_count >= 13) ? 94 : (row_count >= 11) ? 100 : 104) :
+		((video_start_y > 100 && row_count >= 12) ? (short)(video_start_y - 3) : video_start_y);
+	short pitch = (video_start_y > 100 && video_spv3_visible()) ?
+		(short)((row_count >= 13) ? 22 : (row_count >= 11) ? 23 : 25) :
+		((page == 0 && video_spv3_visible()) ? 24 : VIDEO_ROW_PITCH);
 
 	if (!bar)
 		return FALSE;
-	if (video_start_y > 100 && bar->vertical_offset > start_y + 40 && row_count > 1)
+	if (bar->vertical_offset > start_y + 40 && row_count > 1)
 	{
-		short avail = (short)(bar->vertical_offset - start_y - 32);
+		short avail = (short)(bar->vertical_offset - start_y - (video_spv3_visible() ? 56 : 32));
 		if (pitch * (row_count - 1) > avail)
 			pitch = (short)MAX(18, avail / (row_count - 1));
 	}
@@ -1119,17 +1271,22 @@ static boolean video_build(struct widget_instance *list, short page, short focus
 	}
 	else if (page == 4)
 	{
-		row = ui_widget_port_inject_row(&video_template, bar, (short)(start_y + pitch * nth),
-			video_entry_labels[4], video_entry_helps[4], settings_open_names, 2);
-		if (!row)
-			goto failed;
-		entries[4] = row_spinner(row);
-		nth++;
+		for (index = 4; index < 6; index++)
+		{
+			row = ui_widget_port_inject_row(&video_template, bar, (short)(start_y + pitch * nth),
+				video_entry_labels[index], video_entry_helps[index], settings_open_names, 2);
+			if (!row)
+				goto failed;
+			entries[index] = row_spinner(row);
+			nth++;
+		}
 	}
 	settings_replace_rows(list, last_old, focus, FALSE);
 	memcpy(video_entries, entries, sizeof(entries));
 	video_page = page;
 	video_apply(list);
+	video_sync_spv3_bg_frame(list, page);
+	video_spv3_preset_last = video_choices[V_SPV3_PRESET].value;
 	return TRUE;
 
 failed:
@@ -1137,14 +1294,77 @@ failed:
 	return FALSE;
 }
 
+static void video_spv3_sync_live_preset(struct widget_instance *list)
+{
+	struct widget_instance *preset_spinner;
+	short choice;
+
+	if (video_page == 4)
+	{
+		preset_spinner = video_choice_spinner(list, V_SPV3_PRESET);
+		if (preset_spinner && video_choices[V_SPV3_PRESET].count > 0)
+		{
+			short cur = (short)PIN(preset_spinner->parameters.list.selected_index,
+				0, video_choices[V_SPV3_PRESET].count - 1);
+
+			if (cur != video_spv3_preset_last)
+			{
+				video_spv3_preset_last = cur;
+				video_choices[V_SPV3_PRESET].value = cur;
+				if (cur >= 1 && cur <= 6)
+				{
+					spv3_preset_apply_choices(cur);
+					video_spv3_preset_aniso = spv3_preset_tiers[cur - 1].anisotropic;
+					video_apply(list);
+				}
+				return;
+			}
+		}
+	}
+	if (video_choices[V_SPV3_PRESET].value == 0)
+		return;
+	if (video_page != 4 && video_page != 5)
+		return;
+	for (choice = V_SPV3_POST; choice <= V_SPV3_DEPTH_FADE; choice++)
+	{
+		struct widget_instance *sp;
+		short sel;
+
+		if (!video_spv3_is_quality_choice(choice) || video_rows[choice].page != video_page)
+			continue;
+		sp = video_choice_spinner(list, choice);
+		if (!sp || video_choices[choice].count <= 0)
+			continue;
+		sel = (short)PIN(sp->parameters.list.selected_index, 0, video_choices[choice].count - 1);
+		if (sel != video_choices[choice].value)
+		{
+			video_choices[choice].value = sel;
+			video_choices[V_SPV3_PRESET].value = 0;
+			video_spv3_preset_last = 0;
+			video_spv3_preset_aniso = -1;
+			if (video_page == 4)
+			{
+				preset_spinner = video_choice_spinner(list, V_SPV3_PRESET);
+				if (preset_spinner)
+					preset_spinner->parameters.list.selected_index = 0;
+			}
+			break;
+		}
+	}
+}
+
 /* each frame (the description's update): an entry row stepped opens its page */
 static void video_pages_update(struct widget_instance *list)
 {
 	short first = (video_page == 0) ? 0 : (video_page == 4) ? 4 : VIDEO_ENTRIES;
-	short last = (video_page == 0) ? 4 : (video_page == 4) ? 5 : 0;
+	short last = (video_page == 0) ? 4 : (video_page == 4) ? 6 : 0;
 	short index;
 
-	if (list != ce_video_list || first >= last)
+	if (list != ce_video_list)
+		return;
+	video_sync_spv3_bg_frame(list, video_page);
+	video_spv3_sync_live_preset(list);
+	if (first >= last)
 		return;
 	for (index = first; index < last; index++)
 	{
@@ -1166,7 +1386,7 @@ by way of pc_menu_network_open). FALSE for any other widget. */
 boolean pc_menu_video_open(struct widget_instance *widget)
 {
 	short first = (video_page == 0) ? 0 : (video_page == 4) ? 4 : VIDEO_ENTRIES;
-	short last = (video_page == 0) ? 4 : (video_page == 4) ? 5 : 0;
+	short last = (video_page == 0) ? 4 : (video_page == 4) ? 6 : 0;
 	short index;
 
 	if (!widget || !widget->name || first >= last ||
@@ -1198,8 +1418,9 @@ boolean pc_menu_video_back(struct widget_instance *widget)
 	if (!list)
 		return FALSE;
 	video_capture(list);
-	parent_page = (from == 5) ? 4 : 0;
-	parent_focus = (from == 5) ? settings_rows_on_page(video_rows, VIDEO_CHOICES, 4) :
+	parent_page = (from == 5 || from == 6) ? 4 : 0;
+	parent_focus = (from == 5 || from == 6) ?
+		(short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 4) + (from - 5)) :
 		(short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 0) + from - 1);
 	video_build(list, parent_page, parent_focus);
 	return TRUE;
@@ -1210,6 +1431,10 @@ static boolean video_inject(struct widget_instance *list)
 	struct widget_instance *first = named(list, "op_resolution", 0);
 	struct widget_instance *source = named(list, "op_specular", 0);
 	struct widget_instance *bar = named(list, "video_button_bar", 0);
+	char const *open = config_string("debug.menu_open");
+	char const *hash = open ? strchr(open, '#') : NULL;
+	short initial_page = (hash && hash[1] >= '0' && hash[1] <= '6' && hash[2] == '\0') ?
+		(short)(hash[1] - '0') : 0;
 
 	if (!first || !source || !bar)
 		return FALSE;
@@ -1217,7 +1442,7 @@ static boolean video_inject(struct widget_instance *list)
 	video_template = *source;
 	video_choices_read();
 	video_values_read(FALSE);
-	return video_build(list, 0, 0);
+	return video_build(list, initial_page, 0);
 }
 
 static void video_save(void)
@@ -1239,6 +1464,13 @@ static void video_save(void)
 			spv3_changed = TRUE;
 		changed = TRUE;
 	}
+	if (video_spv3_preset_aniso >= 0)
+	{
+		setting_write("spv3.anisotropic", video_spv3_preset_aniso ? "true" : "false");
+		video_spv3_preset_aniso = -1;
+		spv3_changed = TRUE;
+		changed = TRUE;
+	}
 	if (spv3_changed)
 		opensauce_hs_sync_spv3_config();
 	if (changed)
@@ -1255,6 +1487,7 @@ short pc_menu_video_function(struct widget_instance *widget, word function, bool
 	if (function == _halo_pc_function_video_init)
 	{
 		video_page = 0;
+		video_spv3_preset_aniso = -1;
 		memset(video_entries, 0, sizeof(video_entries));
 		ce_video_list = NULL;
 		if (!video_inject(list))
@@ -1271,8 +1504,9 @@ short pc_menu_video_function(struct widget_instance *widget, word function, bool
 			/* port: a submenu's OK saves and returns to its parent page. widget_deleted stops the OK
 			handler opening its own widget, as it is stopped when the screen is left. */
 			short from = video_page;
-			short parent_page = (from == 5) ? 4 : 0;
-			short parent_focus = (from == 5) ? settings_rows_on_page(video_rows, VIDEO_CHOICES, 4) :
+			short parent_page = (from == 5 || from == 6) ? 4 : 0;
+			short parent_focus = (from == 5 || from == 6) ?
+				(short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 4) + (from - 5)) :
 				(short)(settings_rows_on_page(video_rows, VIDEO_CHOICES, 0) + from - 1);
 
 			video_build(list, parent_page, parent_focus);
@@ -1284,8 +1518,10 @@ short pc_menu_video_function(struct widget_instance *widget, word function, bool
 	}
 	else if (function == _halo_pc_function_video_defaults)
 	{
+		video_spv3_preset_aniso = -1;
 		video_values_read(TRUE);
 		video_apply(list);
+		video_spv3_preset_last = video_choices[V_SPV3_PRESET].value;
 	}
 	else
 		return NONE;

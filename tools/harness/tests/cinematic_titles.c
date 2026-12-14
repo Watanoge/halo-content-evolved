@@ -98,6 +98,7 @@ enum { justified_left, justified_right, justified_center };
 /* MCC title adaptation is inactive for these Xbox/CE cases. */
 static boolean mcc_cache_tags_loaded(void) { return FALSE; }
 static void mcc_hud_title_bounds(rectangle2d *bounds, short justification, unsigned long flags) { }
+static boolean spv3_cinematic_bars_hidden(void) { return FALSE; }
 #include "under_test.inc"
 
 /* the title in its slot, at its start: up for up_time ticks, then fading out for fade_out_time */

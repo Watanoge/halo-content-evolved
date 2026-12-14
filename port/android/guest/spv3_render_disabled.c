@@ -409,3 +409,7 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 {
 	(void)x0; (void)y0; (void)x1; (void)y1; (void)params;
 }
+
+void halo_screen_spv3_postprocess_reset(void)
+{
+}

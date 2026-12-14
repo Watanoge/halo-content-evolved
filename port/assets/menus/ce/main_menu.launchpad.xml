@@ -124,12 +124,12 @@
 		<on event="start" open="main_menu/setup/download_screen"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
-	<widget name="main_menu/setup/pick_spv3_zip" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3 .ZIP" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+	<widget name="main_menu/setup/pick_spv3_zip" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3.4 .ZIP" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
 		<on event="a" run="port setup pick spv3 zip"/>
 		<on event="start" run="port setup pick spv3 zip"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
-	<widget name="main_menu/setup/pick_spv3_dir" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3 FOLDER" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+	<widget name="main_menu/setup/pick_spv3_dir" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SPV3.4 FOLDER" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
 		<on event="a" run="port setup pick spv3 folder"/>
 		<on event="start" run="port setup pick spv3 folder"/>
 		<on event="left_mouse" run="mouse emit accept event"/>
@@ -170,7 +170,6 @@
 		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
 		<child widget="main_menu/setup/spv3/spv3_list"/>
 		<child widget="main_menu/setup/spv3/header_spv3"/>
-		<child widget="main_menu/setup/spv3/coming_soon"/>
 	</widget>
 	<widget name="main_menu/setup/spv3/spv3_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/setup/spv3/details">
 		<data input="port hub update"/>
@@ -634,7 +633,5 @@
 		<on event="left_mouse" run="mouse emit accept event"/>
 	</widget>
 	<widget name="main_menu/setup/folders/header" type="text" controller="1" left="35" top="11" width="363" height="59" text="CUSTOM DIRECTORIES" font="ui\large_ui" color="#FFFFFFFF" text_x="13" text_y="16">
-	</widget>
-	<widget name="main_menu/setup/spv3/coming_soon" type="text" controller="1" left="32" top="103" width="372" height="22" text="SPV3 3.4 (COMING SOON)" font="ui\large_ui" color="#FF4C5866" text_y="4" text_flags="no_focus_test">
 	</widget>
 </menus>

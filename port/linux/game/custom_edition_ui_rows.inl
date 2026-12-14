@@ -184,7 +184,8 @@ void ui_widget_port_description_clear(
 		base += ancestor->vertical_offset;
 	for (row = list->child; row; row = row->next)
 	{
-		if (row->visible && row->type == _ui_widget_type_container)
+		if (row->visible && row->type == _ui_widget_type_container &&
+			(!row->name || !strstr(row->name, "button_bar")))
 		{
 			long row_bottom = base + row->vertical_offset +
 				ui_widget_definition_get(row->definition_tag_index)->bounds.y1;

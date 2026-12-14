@@ -63,6 +63,7 @@ menu gets FRIENDLY FIRE too.
 /* the platform layer's (port/linux/src) */
 void platform_log(char const *format, ...);
 char const *config_string(char const *name);
+void text_hires_invalidate_fonts(void);
 int platform_display_resolutions(long *widths, long *heights, int maximum);
 int platform_window_sizes(long *widths, long *heights, int maximum);
 /* (sdl_platform.c's PLATFORM_AUDIO_DEVICE_NAME_SIZE) */
@@ -1513,6 +1514,24 @@ static void *widget_build(long widget_index)
 	if (source->color && !parse_color(source->color, &definition->text_color))
 		problem(source->file, source->line, "a color is #RRGGBB or #AARRGGBB:", source->color);
 	if (launchpad_is_spv3_theme_active() &&
+		!strncmp(source->name, "error/header_", 13))
+	{
+		/* SPV3 quitdialog__f0 top header bar is pure white; render modal headers in dark charcoal. */
+		definition->text_color.alpha = 1.0f;
+		definition->text_color.red = 0.18f;
+		definition->text_color.green = 0.22f;
+		definition->text_color.blue = 0.24f;
+	}
+	else if (launchpad_is_spv3_theme_active() &&
+		(!strcmp(source->name, "main_menu/quit_select/quit_screen") ||
+		 !strcmp(source->name, "main_menu/launchpad/quit_screen")))
+	{
+		definition->text_color.alpha = 1.0f;
+		definition->text_color.red = 0.96f;
+		definition->text_color.green = 0.98f;
+		definition->text_color.blue = 1.00f;
+	}
+	else if (launchpad_is_spv3_theme_active() &&
 		definition->text_color.blue > 0.70f && definition->text_color.red < 0.35f)
 	{
 		definition->text_color.red = 0.80f;
@@ -3824,28 +3843,36 @@ static void patch_spv3_main_menu_list(
 	list_def->child_widgets.count = new_count;
 	list_def->child_widgets.address = new_children;
 
-	/* Replace SPV3's 6-frame highlight bar (which had an empty frame 0 and only covered 5 items)
-	   with a 7-frame aligned bar matching rows 0..6 and the 20px row stride. */
+	/* Replace SPV3's highlight bar (which had an empty frame 0 and only covered 5-7 items)
+	   with an aligned 7- or 8-frame bar centered over each row's text and 20px mouse hit band. */
 	if (patch_spv3_bar && list_def->extended_description_widget.index != NONE)
 	{
 		long opt_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG, "ui\\shell\\main_menu\\spv3_mainmenu_options");
 		struct ui_widget_definition *opt_def = opt_tag != NONE ? tag_get(UI_WIDGET_DEFINITION_TAG, opt_tag) : NULL;
-		if (opt_def && new_count <= 7)
+		if (opt_def && new_count >= 1 && new_count <= 8)
 		{
-			static char const * const bar_specs[7] = {
+			static char const * const bar_specs_7[7] = {
 				"launchpad:spv3_mm_bar_0", "launchpad:spv3_mm_bar_1", "launchpad:spv3_mm_bar_2",
 				"launchpad:spv3_mm_bar_3", "launchpad:spv3_mm_bar_4", "launchpad:spv3_mm_bar_5",
 				"launchpad:spv3_mm_bar_6"
 			};
+			static char const * const bar_specs_8[8] = {
+				"launchpad:spv3_mm_bar8_0", "launchpad:spv3_mm_bar8_1", "launchpad:spv3_mm_bar8_2",
+				"launchpad:spv3_mm_bar8_3", "launchpad:spv3_mm_bar8_4", "launchpad:spv3_mm_bar8_5",
+				"launchpad:spv3_mm_bar8_6", "launchpad:spv3_mm_bar8_7"
+			};
+			char const * const *specs = new_count == 8 ? bar_specs_8 : bar_specs_7;
 			long bar_bmp = build_launchpad_bitmap_tag(instances, "spv3\\main_menu\\spv3_mm_bar",
-				240, (short)(new_count * y_stride), new_count, bar_specs);
+				240, (short)(new_count * y_stride), new_count, specs);
 			if (bar_bmp != NONE)
 			{
 				reference_set(&opt_def->background_bitmap, BITMAP_GROUP_TAG, bar_bmp);
+				/* spv3_mainmenu_ext_desc already offsets spv3_mainmenu_options by
+				   (+208, +6), whereas items sit at horizontal_offset = 210 (+2px). */
 				opt_def->bounds.y0 = 0;
-				opt_def->bounds.x0 = 0;
+				opt_def->bounds.x0 = 2;
 				opt_def->bounds.y1 = (short)(new_count * y_stride);
-				opt_def->bounds.x1 = 240;
+				opt_def->bounds.x1 = 242;
 			}
 		}
 	}
@@ -4025,7 +4052,7 @@ static void patch_spv3_map_preview(
 	struct bitmap_group *bmp_group;
 	struct bitmap_group_sequence *seq;
 	struct bitmap_data *bmps;
-	long frame_count = 26;
+	long frame_count = 29;
 	long bmp_tag;
 	long i;
 
@@ -4080,21 +4107,21 @@ static void patch_spv3_map_preview(
 		}
 		if (bmps[i].hardware_format)
 		{
-			if (i < 20)
+			if (i < 23)
 			{
 				char spec[48];
 				snprintf(spec, sizeof(spec), "launchpad:spv3_mission_%ld", i);
 				halo_menus_art_register(bmps[i].hardware_format, spec);
 			}
-			else if (i < 22)
+			else if (i < 25)
 			{
 				halo_menus_art_register(bmps[i].hardware_format,
-					i == 20 ? "launchpad:spv3_map_camp" : "launchpad:spv3_map_ff");
+					i == 23 ? "launchpad:spv3_map_camp" : "launchpad:spv3_map_ff");
 			}
 			else
 			{
 				char spec[48];
-				snprintf(spec, sizeof(spec), "launchpad:spv3_diff_%ld", i - 22);
+				snprintf(spec, sizeof(spec), "launchpad:spv3_diff_%ld", i - 25);
 				halo_menus_art_register(bmps[i].hardware_format, spec);
 			}
 		}
@@ -4239,6 +4266,64 @@ static void spv3_ui_settings_patch(
 	spv3_ui_patch_virtual_keyboard();
 	inject_spv3_mp_button(instances);
 	patch_spv3_map_preview(instances);
+	{
+		static char const *const boot_lines[4] =
+		{
+			"ui\\shell\\main_menu\\spv3_boot\\boot_intro_line_0",
+			"ui\\shell\\main_menu\\spv3_boot\\boot_intro_line_1",
+			"ui\\shell\\main_menu\\spv3_boot\\boot_intro_line_2",
+			"ui\\shell\\main_menu\\spv3_boot\\boot_intro_line_3"
+		};
+		long bi;
+		for (bi = 0; bi < (long)NUMBEROF(boot_lines); bi++)
+		{
+			long line_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG, boot_lines[bi]);
+			struct ui_widget_definition *line_def = line_tag != NONE ? tag_get(UI_WIDGET_DEFINITION_TAG, line_tag) : NULL;
+			if (line_def && line_def->text_label_string_list.index != NONE)
+			{
+				struct string_list *sl = unicode_string_list_definition_get(line_def->text_label_string_list.index);
+				if (!sl || line_def->string_list_index < 0 || line_def->string_list_index >= sl->strings.count)
+					reference_clear(&line_def->text_label_string_list, UNICODE_STRING_LIST_TAG);
+			}
+		}
+	}
+	{
+		static char const *const spv3_video_bg_specs[7] =
+		{
+			"launchpad:spv3_video_bg_0", "launchpad:spv3_video_bg_1",
+			"launchpad:spv3_video_bg_2", "launchpad:spv3_video_bg_3",
+			"launchpad:spv3_video_bg_4", "launchpad:spv3_video_bg_5",
+			"launchpad:spv3_video_bg_6"
+		};
+		long vid_scr_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG,
+			"ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\video_settings_screen");
+		long vid_opt_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG,
+			"ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\video_options_menu");
+		long vid_help_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG,
+			"ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\video_settings_help");
+		long bg_bmp_tag = (vid_scr_tag != NONE) ?
+			build_launchpad_bitmap_tag(instances, "spv3\\video_settings\\spv3_video_bg", 640, 480, 7, spv3_video_bg_specs) : NONE;
+
+		if (bg_bmp_tag != NONE)
+		{
+			struct ui_widget_definition *scr_def = tag_get(UI_WIDGET_DEFINITION_TAG, vid_scr_tag);
+			struct ui_widget_definition *opt_def = (vid_opt_tag != NONE) ? tag_get(UI_WIDGET_DEFINITION_TAG, vid_opt_tag) : NULL;
+			struct ui_widget_definition *help_def = (vid_help_tag != NONE) ? tag_get(UI_WIDGET_DEFINITION_TAG, vid_help_tag) : NULL;
+
+			if (scr_def)
+				reference_set(&scr_def->background_bitmap, BITMAP_GROUP_TAG, bg_bmp_tag);
+			if (opt_def)
+				opt_def->background_bitmap.index = NONE;
+			if (help_def)
+			{
+				help_def->bounds.x0 = 60;
+				help_def->bounds.x1 = 590;
+				help_def->horizontal_offset = 0;
+				help_def->vertical_offset = 0;
+				help_def->justification = 0;
+			}
+		}
+	}
 	platform_log("menus: SPV3 UI Settings, Return to Launchpad, and Multiplayer wired");
 }
 
@@ -4272,6 +4357,7 @@ void menu_tags_loaded(
 		if (cur_spv3_theme != last_spv3_theme)
 		{
 			halo_menus_art_invalidate_themed();
+			text_hires_invalidate_fonts();
 			last_spv3_theme = cur_spv3_theme;
 		}
 	}
@@ -4308,7 +4394,7 @@ void menu_tags_loaded(
 	campaign's too, single player's or network co-op's, which also gets
 	FRIENDLY FIRE; and split screen's, for its HUD's pictures alone) */
 	if ((game_map && tag_loaded('Soul', MULTIPLAYER_COLLECTION) == NONE && !campaign && !split_screen_campaign) ||
-		!pc_menus)
+		(!pc_menus && !(game_map && launchpad_is_spv3_theme_active())))
 	{
 		return;
 	}
@@ -4345,7 +4431,7 @@ mcc_settings:
 				menus->widgets[index].name);
 	}
 	total = widget_count + own_lists + menus->string_list_count + menus->bitmap_count +
-		(game_map ? PAUSE_PATCH_TAGS : (spv3_ui ? 6 : 0));
+		(game_map ? PAUSE_PATCH_TAGS : (spv3_ui ? 14 : 0));
 	instances = build.failed ? NULL : instances_grow(total, &build.first_index, &build.first_salt);
 	if (!instances)
 		goto failed;
@@ -4512,8 +4598,10 @@ char const *pc_menus_root_name(
 	{
 		static char name[300];
 		long index;
+		char const *hash = strchr(open, '#');
+		size_t open_len = hash ? (size_t)(hash - open) : strlen(open);
 
-		snprintf(name, sizeof(name), "%s%s", PC_MENU_TAG_PREFIX, open);
+		snprintf(name, sizeof(name), "%s%.*s", PC_MENU_TAG_PREFIX, (int)open_len, open);
 		for (index = 0; name[index]; index++)
 		{
 			if (name[index] == '/')
@@ -4525,6 +4613,22 @@ char const *pc_menus_root_name(
 
 			pc_menu_profile_edit_begin();
 			return name;
+		}
+		if (!strncmp(open, "ui/", 3) || !strncmp(open, "ui\\", 3))
+		{
+			snprintf(name, sizeof(name), "%.*s", (int)open_len, open);
+			for (index = 0; name[index]; index++)
+			{
+				if (name[index] == '/')
+					name[index] = '\\';
+			}
+			if (tag_loaded(UI_WIDGET_DEFINITION_TAG, name) != NONE)
+			{
+				extern boolean pc_menu_profile_edit_begin(void);
+
+				pc_menu_profile_edit_begin();
+				return name;
+			}
 		}
 		platform_log("menus: debug.menu_open: there is no widget named %s", open);
 	}
@@ -4666,4 +4770,21 @@ void pc_menu_widget_text_bounds(long tag, rectangle2d *bounds, short *text_offse
     struct ui_widget_definition const *definition = tag_get(UI_WIDGET_DEFINITION_TAG, tag);
     *bounds = definition->bounds;
     *text_offset = definition->horizontal_offset;
+}
+
+boolean pc_menu_widget_is_spv3_pill_button(
+	long definition_index)
+{
+	struct ui_widget_definition const *def;
+	char const *bmp_name;
+
+	if (!launchpad_is_spv3_theme_active() || definition_index == NONE)
+		return FALSE;
+	def = tag_get(UI_WIDGET_DEFINITION_TAG, definition_index);
+	if (!def || def->background_bitmap.index == NONE)
+		return FALSE;
+	bmp_name = tag_get_name(def->background_bitmap.index);
+	if (!bmp_name)
+		return FALSE;
+	return strstr(bmp_name, "text_button_background") != NULL;
 }

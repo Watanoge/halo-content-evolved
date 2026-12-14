@@ -478,7 +478,11 @@ BOOL xgpu_post_fill(const GLint corners[4], const float color[3], const float ri
 /* OpenSauce/SPV3 full-screen post-process pipeline */
 BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GLenum format,
 	unsigned long width, unsigned long height, const GLint corners[4],
-	GLuint depth_texture, const struct xgpu_spv3_post_params *params);
+	GLuint depth_texture, const GLuint visor_textures[XGPU_SPV3_VISOR_LAYERS],
+	GLuint aa_icon_texture, const GLuint ctn_textures[2],
+	GLuint lens_dirt_texture, GLuint noise_texture,
+	const struct xgpu_spv3_post_params *params);
+void xgpu_post_spv3_reset(void);
 #ifndef HALO_GLES
 /* blurs a shadow map scale (2 to 8) times the Xbox's 128 texels each way,
 width by height pixels, from source_texture into destination_texture's

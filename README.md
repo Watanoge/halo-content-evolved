@@ -727,8 +727,9 @@ See the [MCC reading guide](docs/reading/README.md) for setup, limits and eviden
 
 On desktop, the Launchpad opens before the game when there's nothing to play
 yet. Its three cards are Original Xbox, Content Evolved and Halo SPV3, and it
-installs SPV3 from the SPV3 installer (its `.zip` or its folder). OpenSauce
-(`.yelo`) maps can go in `custom_maps`, `yelo_maps` or `spv3_maps`. They are
+installs SPV3.4 from its release zip (or the folder it unpacks to; older
+versions are not supported). OpenSauce
+(`.yelo`) maps can go in `custom_maps`, `yelo_maps` or `spv34_maps`. They are
 listed under YELO SINGLEPLAYER and YELO MULTIPLAYER, and play as they are: no
 Tag Injector, randomizer, Forge or this game's Firefight on them. SPV3's own campaign co-op,
 Firefight, settings and Lua scripts come with it. This code is from

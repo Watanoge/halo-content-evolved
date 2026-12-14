@@ -12,11 +12,14 @@ for OpenCE.
 #include "ai/actors.h"
 #include "ai/ai_script.h"
 #include "cache/cache_files.h"
+#include "cutscene/cinematics.h"
 #include "math/real_math.h"
 #include "memory/data.h"
 #include "objects/objects.h"
 #include "tag_files/tag_groups.h"
 #include "units/units.h"
+
+extern boolean tag_index_is_group(long tag_index, long group_tag);
 
 #include "cache_file_formats.h"
 #include "opensauce_transforms.h"
@@ -49,6 +52,8 @@ enum
 
 	OS_MAX_TRANSFORM_RULES = 256,
 	OS_MAX_ACTIVE_TRANSFORMS = 64,
+	OS_MAX_STUCK_WATCH = 64,
+	OS_TRANSFORM_STUCK_MAX_TICKS = 600
 };
 
 /* ---------- structures */
@@ -68,6 +73,14 @@ struct os_pending_transform
 	long actor_index;
 	long target_actv_index;
 	short delay_ticks;
+	short elapsed_ticks;
+};
+
+struct os_stuck_unit_watch
+{
+	boolean active;
+	long unit_index;
+	short stuck_ticks;
 };
 
 /* ---------- globals */
@@ -76,6 +89,7 @@ static struct os_transform_rule os_transform_rules[OS_MAX_TRANSFORM_RULES];
 static long os_transform_rule_count = 0;
 
 static struct os_pending_transform os_pending_transforms[OS_MAX_ACTIVE_TRANSFORMS];
+static struct os_stuck_unit_watch os_stuck_watch[OS_MAX_STUCK_WATCH];
 
 /* ---------- private helpers */
 
@@ -235,7 +249,8 @@ static void os_tr_execute_swap(
 	long new_unit;
 	long new_actor;
 
-	if (!old_unit || !old_actor || old_actor->meta.erase_next_tick)
+	if (!old_unit || !old_actor || old_actor->meta.erase_next_tick ||
+		TEST_FLAG(old_unit->object.damage_flags, _object_dead_bit))
 		return;
 	if (old_actor->meta.unit_index != slot->unit_index)
 		return;
@@ -289,12 +304,36 @@ static void os_tr_execute_swap(
 
 /* ---------- public code */
 
+boolean opensauce_transform_fix_should_release(
+	long stuck_ticks,
+	long max_ticks)
+{
+	return stuck_ticks >= max_ticks;
+}
+
+static void os_tr_release_unit_invincibility(
+	struct unit_datum *unit)
+{
+	if (!unit)
+		return;
+	SET_FLAG(unit->object.damage_flags, _object_cannot_take_damage_bit, FALSE);
+	SET_FLAG(unit->unit.flags, _unit_impervious_bit, FALSE);
+	SET_FLAG(unit->unit.flags, _unit_suspended_bit, FALSE);
+}
+
+void opensauce_transforms_reset_runtime(
+	void)
+{
+	memset(os_pending_transforms, 0, sizeof(os_pending_transforms));
+	memset(os_stuck_watch, 0, sizeof(os_stuck_watch));
+}
+
 void opensauce_transforms_dispose(
 	void)
 {
 	os_transform_rule_count = 0;
 	memset(os_transform_rules, 0, sizeof(os_transform_rules));
-	memset(os_pending_transforms, 0, sizeof(os_pending_transforms));
+	opensauce_transforms_reset_runtime();
 }
 
 void opensauce_transforms_on_load(
@@ -434,10 +473,43 @@ void opensauce_transforms_on_load(
 	}
 }
 
+static boolean os_tr_unit_def_is_transformable(
+	long unit_def_index)
+{
+	long i;
+
+	if (unit_def_index == NONE)
+		return FALSE;
+	for (i = 0; i < os_transform_rule_count; i++)
+	{
+		struct actor_variant_definition const *src;
+		struct actor_variant_definition const *tgt;
+
+		if (os_transform_rules[i].source_actv_index != NONE &&
+			tag_index_is_group(os_transform_rules[i].source_actv_index, OS_TAG_GROUP_ACTV))
+		{
+			src = (struct actor_variant_definition const *)tag_get(
+				OS_TAG_GROUP_ACTV, os_transform_rules[i].source_actv_index);
+			if (src && src->unit_reference.index == unit_def_index)
+				return TRUE;
+		}
+		if (os_transform_rules[i].target_actv_index != NONE &&
+			tag_index_is_group(os_transform_rules[i].target_actv_index, OS_TAG_GROUP_ACTV))
+		{
+			tgt = (struct actor_variant_definition const *)tag_get(
+				OS_TAG_GROUP_ACTV, os_transform_rules[i].target_actv_index);
+			if (tgt && tgt->unit_reference.index == unit_def_index)
+				return TRUE;
+		}
+	}
+	return FALSE;
+}
+
 void opensauce_transforms_update(
 	void)
 {
 	long i;
+	struct object_iterator oiter;
 
 	for (i = 0; i < OS_MAX_ACTIVE_TRANSFORMS; i++)
 	{
@@ -445,6 +517,21 @@ void opensauce_transforms_update(
 
 		if (!slot->active)
 			continue;
+		slot->elapsed_ticks++;
+		if (opensauce_transform_fix_should_release(slot->elapsed_ticks, OS_TRANSFORM_STUCK_MAX_TICKS))
+		{
+			struct unit_datum *u = unit_try_and_get(slot->unit_index);
+			if (u)
+			{
+				os_tr_release_unit_invincibility(u);
+				error(_error_silent, "transform fix: released stuck pending unit 0x%lx", (unsigned long)slot->unit_index);
+			}
+			slot->active = FALSE;
+			slot->unit_index = NONE;
+			slot->actor_index = NONE;
+			slot->target_actv_index = NONE;
+			continue;
+		}
 		if (slot->delay_ticks > 0)
 		{
 			slot->delay_ticks--;
@@ -452,10 +539,99 @@ void opensauce_transforms_update(
 				continue;
 		}
 		os_tr_execute_swap(slot);
+		if (slot->unit_index != NONE)
+		{
+			struct unit_datum *u = unit_try_and_get(slot->unit_index);
+			if (u && !TEST_FLAG(u->object.damage_flags, _object_dead_bit) &&
+				(TEST_FLAG(u->object.damage_flags, _object_cannot_take_damage_bit) ||
+					TEST_FLAG(u->unit.flags, _unit_impervious_bit)))
+			{
+				struct actor_datum const *act = u->unit.actor_index != NONE ?
+					actor_try_and_get(u->unit.actor_index) : NULL;
+				if (!act || act->meta.erase_next_tick || act->meta.unit_index != slot->unit_index)
+					os_tr_release_unit_invincibility(u);
+			}
+		}
 		slot->active = FALSE;
 		slot->unit_index = NONE;
 		slot->actor_index = NONE;
 		slot->target_actv_index = NONE;
+	}
+
+	if (os_transform_rule_count <= 0 || cinematic_in_progress())
+		return;
+
+	for (i = 0; i < OS_MAX_STUCK_WATCH; i++)
+	{
+		if (os_stuck_watch[i].active)
+		{
+			struct unit_datum *u = unit_try_and_get(os_stuck_watch[i].unit_index);
+			boolean still_stuck;
+
+			if (!u || TEST_FLAG(u->object.damage_flags, _object_dead_bit) ||
+				u->unit.player_index != NONE || u->object.parent_object_index != NONE ||
+				!os_tr_unit_def_is_transformable(u->definition_index))
+			{
+				os_stuck_watch[i].active = FALSE;
+				continue;
+			}
+			still_stuck = (TEST_FLAG(u->object.damage_flags, _object_cannot_take_damage_bit) ||
+				TEST_FLAG(u->unit.flags, _unit_impervious_bit)) &&
+				(TEST_FLAG(u->unit.flags, _unit_suspended_bit) ||
+					u->unit.actor_index == NONE ||
+					actor_try_and_get(u->unit.actor_index) == NULL);
+			if (!still_stuck)
+			{
+				os_stuck_watch[i].active = FALSE;
+				continue;
+			}
+			os_stuck_watch[i].stuck_ticks++;
+			if (opensauce_transform_fix_should_release(os_stuck_watch[i].stuck_ticks, OS_TRANSFORM_STUCK_MAX_TICKS))
+			{
+				os_tr_release_unit_invincibility(u);
+				error(_error_silent, "transform fix: unit lost AI/suspended >20s; restored vulnerability (0x%lx)",
+					(unsigned long)os_stuck_watch[i].unit_index);
+				os_stuck_watch[i].active = FALSE;
+			}
+		}
+	}
+
+	object_iterator_new(&oiter, _object_mask_biped, 0);
+	while (object_iterator_next(&oiter))
+	{
+		struct unit_datum const *u = (struct unit_datum const *)object_try_and_get_and_verify_type(
+			oiter.index, _object_mask_biped);
+		boolean suspect;
+		long free_slot = NONE;
+		boolean tracked = FALSE;
+
+		if (!u || u->unit.player_index != NONE || u->object.parent_object_index != NONE ||
+			TEST_FLAG(u->object.damage_flags, _object_dead_bit) ||
+			!os_tr_unit_def_is_transformable(u->definition_index))
+			continue;
+		suspect = (TEST_FLAG(u->object.damage_flags, _object_cannot_take_damage_bit) ||
+			TEST_FLAG(u->unit.flags, _unit_impervious_bit)) &&
+			(TEST_FLAG(u->unit.flags, _unit_suspended_bit) ||
+				u->unit.actor_index == NONE ||
+				actor_try_and_get(u->unit.actor_index) == NULL);
+		if (!suspect)
+			continue;
+		for (i = 0; i < OS_MAX_STUCK_WATCH; i++)
+		{
+			if (os_stuck_watch[i].active && os_stuck_watch[i].unit_index == oiter.index)
+			{
+				tracked = TRUE;
+				break;
+			}
+			if (!os_stuck_watch[i].active && free_slot == NONE)
+				free_slot = i;
+		}
+		if (!tracked && free_slot != NONE)
+		{
+			os_stuck_watch[free_slot].active = TRUE;
+			os_stuck_watch[free_slot].unit_index = oiter.index;
+			os_stuck_watch[free_slot].stuck_ticks = 1;
+		}
 	}
 }
 
@@ -503,6 +679,7 @@ boolean opensauce_transforms_transform_actor(
 	os_pending_transforms[free_slot].actor_index = actor_index;
 	os_pending_transforms[free_slot].target_actv_index = rule->target_actv_index;
 	os_pending_transforms[free_slot].delay_ticks = 1;
+	os_pending_transforms[free_slot].elapsed_ticks = 0;
 	return TRUE;
 }
 

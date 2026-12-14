@@ -137,6 +137,9 @@ void platform_share_file(FILE *file); /* port: port/linux/src/msvc_crt.c */
 #include "ce_lua_vmem.h" /* port: port/linux/game/ce_lua_vmem.c */
 /* port: object_bounds_cache.c's */
 void object_bounds_cache_invalidate(void);
+/* port: SPV3 ragdoll / world physics / OpenSauce transforms cleanup across reverts */
+void spv3_ragdoll_reset(void);
+void opensauce_transforms_reset_runtime(void);
 
 /* port: riding taken from the settings after every load (bipeds.c) */
 void bipeds_riding_latch(void);
@@ -216,6 +219,8 @@ static game_state_before_load_proc before_load_procs[] =
 	/* port: (and the inputs their functions were computed from are not
 	theirs: objects.c's object_function_inputs) */
 	object_function_inputs_forget,
+	spv3_ragdoll_reset,
+	opensauce_transforms_reset_runtime,
 };
 
 static game_state_after_load_proc after_load_procs[] =

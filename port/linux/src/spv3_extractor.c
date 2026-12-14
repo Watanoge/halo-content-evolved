@@ -36,6 +36,7 @@ struct spv3_zip_cd_entry
 {
 	char name[192];
 	unsigned short method;
+	unsigned long crc;
 	unsigned long long comp_size;
 	unsigned long long uncomp_size;
 	unsigned long long lfh_offset;
@@ -45,13 +46,6 @@ struct spv3_zip_cd
 {
 	struct spv3_zip_cd_entry *items;
 	int count;
-};
-
-struct spv3_zip_file_ctx
-{
-	FILE *in;
-	unsigned long long comp_remaining;
-	volatile long *cancel_flag;
 };
 
 struct spv3_zip_stream
@@ -66,26 +60,6 @@ struct spv3_zip_stream
 	pthread_mutex_t *lock;
 	unsigned long long *shared_file_done;
 	unsigned long long *shared_total_done;
-};
-
-struct spv3_stage2_ctx
-{
-	struct spv3_zip_file_ctx outer_src;
-	struct spv3_inflate_reader *outer_z;
-	struct spv3_zip_stream *zs;
-	unsigned long long inner_comp_remaining;
-	int bounded;
-	volatile long *cancel_flag;
-};
-
-struct spv3_mem_stream
-{
-	const unsigned char *in_buf;
-	unsigned long in_len;
-	unsigned long in_pos;
-	unsigned char *out_buf;
-	unsigned long out_cap;
-	unsigned long out_pos;
 };
 
 static struct
@@ -132,20 +106,33 @@ static int spv3_strnicmp(const char *a, const char *b, size_t n)
 	return 0;
 }
 
-static unsigned long long spv3_parse_u64(const char *s)
+static int spv3_zip_cancelled(const struct spv3_zip_stream *z)
 {
-	unsigned long long v = 0;
+	int c = 0;
 
-	if (!s)
+	if (!z || !z->cancel_flag)
 		return 0;
-	while (*s == ' ' || *s == '\t')
-		s++;
-	while (*s >= '0' && *s <= '9')
+	if (z->lock)
 	{
-		v = v * 10ULL + (unsigned long long)(*s - '0');
-		s++;
+		pthread_mutex_lock(z->lock);
+		c = (*z->cancel_flag != 0);
+		pthread_mutex_unlock(z->lock);
 	}
-	return v;
+	else
+	{
+		c = (*z->cancel_flag != 0);
+	}
+	return c;
+}
+
+static int spv3_is_cancelled(void)
+{
+	int c;
+
+	pthread_mutex_lock(&spv3_job.lock);
+	c = (spv3_job.cancel_requested != 0);
+	pthread_mutex_unlock(&spv3_job.lock);
+	return c;
 }
 
 static unsigned short read_le16(const unsigned char *p)
@@ -281,14 +268,38 @@ static int query_disk_free(const char *path, unsigned long long *out_free)
 	return 1;
 }
 
+static int is_spv34_exclusive_map_name(const char *leaf)
+{
+	static const char *const spv34_only[] = {
+		"spv3_covieship_spartan.yelo",
+		"spv3_covieship_flood.yelo",
+		"spv3_engine_covenant.yelo",
+		"spv3_lobby_spartan.yelo",
+		"spv3_lobby_flood.yelo",
+		"spv3_swamptower_spartan.yelo",
+		"spv3_swamptower_flood.yelo"
+	};
+	int i;
+
+	if (!leaf || !leaf[0])
+		return 0;
+	for (i = 0; i < (int)(sizeof(spv34_only) / sizeof(spv34_only[0])); i++)
+	{
+		if (!spv3_stricmp(leaf, spv34_only[i]))
+			return 1;
+	}
+	return 0;
+}
+
 static int check_existing_spv3_dir(const char *candidate, char *out_maps_dir, unsigned long cap,
-	int *out_maps, int *out_res)
+	int *out_maps, int *out_res, int *out_non_spv34)
 {
 	char sub[2][512];
 	int pass;
 
 	if (out_maps) *out_maps = 0;
 	if (out_res) *out_res = 0;
+	if (out_non_spv34) *out_non_spv34 = 0;
 	if (!candidate || !candidate[0] || ends_with_ci(candidate, ".zip"))
 		return 0;
 
@@ -305,6 +316,7 @@ static int check_existing_spv3_dir(const char *candidate, char *out_maps_dir, un
 		int yelo_count = 0;
 		int has_ui = 0;
 		int res_count = 0;
+		int has_spv34 = 0;
 
 		if (!dir)
 			continue;
@@ -315,6 +327,8 @@ static int check_existing_spv3_dir(const char *candidate, char *out_maps_dir, un
 				yelo_count++;
 				if (!spv3_stricmp(entry, "ui.yelo"))
 					has_ui = 1;
+				if (is_spv34_exclusive_map_name(entry))
+					has_spv34 = 1;
 			}
 			else if (!spv3_stricmp(entry, "bitmaps.map") ||
 				!spv3_stricmp(entry, "sounds.map") ||
@@ -324,7 +338,7 @@ static int check_existing_spv3_dir(const char *candidate, char *out_maps_dir, un
 			}
 		}
 		posix_directory_close(dir);
-		if (yelo_count > 0 && (has_ui || res_count >= 1))
+		if (yelo_count > 0 && has_ui && res_count >= 3 && has_spv34)
 		{
 			if (out_maps_dir && cap > 0)
 				snprintf(out_maps_dir, (size_t)cap, "%s", sub[pass]);
@@ -332,26 +346,10 @@ static int check_existing_spv3_dir(const char *candidate, char *out_maps_dir, un
 			if (out_res) *out_res = res_count;
 			return 1;
 		}
+		if (yelo_count > 0 && (has_ui || res_count >= 1) && !has_spv34 && out_non_spv34)
+			*out_non_spv34 = 1;
 	}
 	return 0;
-}
-
-static int spv3_zip_file_read_cb(void *ctx, void *buf, unsigned long cap, unsigned long *out_read)
-{
-	struct spv3_zip_file_ctx *fctx = (struct spv3_zip_file_ctx *)ctx;
-	unsigned long want;
-	size_t got;
-
-	if (out_read) *out_read = 0;
-	if (fctx->cancel_flag && *fctx->cancel_flag)
-		return 0;
-	if (fctx->comp_remaining == 0ULL)
-		return 1;
-	want = fctx->comp_remaining < (unsigned long long)cap ? (unsigned long)fctx->comp_remaining : cap;
-	got = fread(buf, 1, want, fctx->in);
-	fctx->comp_remaining -= (unsigned long long)got;
-	if (out_read) *out_read = (unsigned long)got;
-	return got > 0 || want == 0;
 }
 
 static void spv3_zip_cd_free(struct spv3_zip_cd *cd)
@@ -455,7 +453,7 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 		{
 			unsigned long long z64_off = read_le64(loc + 8);
 			unsigned char z64[56];
-			if (z64_off + 56ULL <= eocd_off &&
+			if (z64_off <= eocd_off && 56ULL <= eocd_off - z64_off &&
 				spv3_fseek64(f, z64_off, SEEK_SET) &&
 				fread(z64, 1, sizeof(z64), f) == sizeof(z64) &&
 				read_le32(z64) == SPV3_ZIP64_EOCD_SIG)
@@ -467,7 +465,7 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 	}
 
 	if (cd_size == 0ULL || cd_size > (unsigned long long)SPV3_ZIP_MAX_CD_BYTES ||
-		cd_offset + cd_size > fsize)
+		cd_offset > fsize || cd_size > fsize - cd_offset)
 	{
 		fclose(f);
 		return spv3_zip_cd_fail("bad directory (%llu bytes at %llu, file %llu)", cd_size, cd_offset, fsize);
@@ -492,7 +490,7 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 	{
 		const unsigned char *rec = cd_buf + (size_t)pos;
 		unsigned short method, nlen, xlen, clen;
-		unsigned long comp32, uncomp32, lfh32;
+		unsigned long crc32, comp32, uncomp32, lfh32;
 		unsigned long long comp64, uncomp64, lfh64;
 		struct spv3_zip_cd_entry item;
 		size_t copy_n, j;
@@ -500,13 +498,14 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 		if (read_le32(rec) != SPV3_ZIP_CD_SIG)
 			break;
 		method = read_le16(rec + 10);
+		crc32 = read_le32(rec + 16);
 		comp32 = read_le32(rec + 20);
 		uncomp32 = read_le32(rec + 24);
 		nlen = read_le16(rec + 28);
 		xlen = read_le16(rec + 30);
 		clen = read_le16(rec + 32);
 		lfh32 = read_le32(rec + 42);
-		if (pos + 46ULL + (unsigned long long)nlen + (unsigned long long)xlen + (unsigned long long)clen > cd_size)
+		if ((unsigned long long)nlen + (unsigned long long)xlen + (unsigned long long)clen > cd_size - pos - 46ULL)
 			break;
 
 		comp64 = (unsigned long long)comp32;
@@ -552,6 +551,7 @@ static int spv3_zip_cd_open(const char *zip_path, struct spv3_zip_cd *cd)
 				item.name[j] = '/';
 		}
 		item.method = method;
+		item.crc = crc32;
 		item.comp_size = comp64;
 		item.uncomp_size = uncomp64;
 		item.lfh_offset = lfh64;
@@ -616,6 +616,7 @@ static int spv3_zip_payload_offset(FILE *f, unsigned long long lfh_offset, unsig
 {
 	unsigned char lfh[30];
 	unsigned short nlen, xlen;
+	unsigned long long extra_total;
 
 	if (!spv3_fseek64(f, lfh_offset, SEEK_SET) || fread(lfh, 1, 30, f) != 30)
 		return 0;
@@ -623,33 +624,10 @@ static int spv3_zip_payload_offset(FILE *f, unsigned long long lfh_offset, unsig
 		return 0;
 	nlen = read_le16(lfh + 26);
 	xlen = read_le16(lfh + 28);
-	*out_off = lfh_offset + 30ULL + (unsigned long long)nlen + (unsigned long long)xlen;
-	return 1;
-}
-
-static int spv3_mem_read(void *ctx, void *buf, unsigned long cap, unsigned long *out_read)
-{
-	struct spv3_mem_stream *m = (struct spv3_mem_stream *)ctx;
-	unsigned long avail = m->in_len - m->in_pos;
-	unsigned long n = avail < cap ? avail : cap;
-
-	if (n > 0)
-	{
-		memcpy(buf, m->in_buf + m->in_pos, n);
-		m->in_pos += n;
-	}
-	*out_read = n;
-	return 1;
-}
-
-static int spv3_mem_write(void *ctx, const void *buf, unsigned long len)
-{
-	struct spv3_mem_stream *m = (struct spv3_mem_stream *)ctx;
-
-	if (len > m->out_cap - m->out_pos)
+	extra_total = 30ULL + (unsigned long long)nlen + (unsigned long long)xlen;
+	if (lfh_offset > 0xFFFFFFFFFFFFFFFFULL - extra_total)
 		return 0;
-	memcpy(m->out_buf + m->out_pos, buf, len);
-	m->out_pos += len;
+	*out_off = lfh_offset + extra_total;
 	return 1;
 }
 
@@ -659,7 +637,7 @@ static int spv3_zip_read_cb(void *ctx, void *buf, unsigned long cap, unsigned lo
 	size_t got;
 	unsigned long want;
 
-	if (z->cancel_flag && *z->cancel_flag)
+	if (spv3_zip_cancelled(z))
 		return 0;
 	if (z->comp_remaining == 0ULL)
 	{
@@ -677,10 +655,13 @@ static int spv3_zip_write_cb(void *ctx, const void *buf, unsigned long len)
 {
 	struct spv3_zip_stream *z = (struct spv3_zip_stream *)ctx;
 
-	if (z->cancel_flag && *z->cancel_flag)
+	if (spv3_zip_cancelled(z))
 		return 0;
 	if (len == 0UL)
 		return 1;
+	if (z->expected_size > 0ULL &&
+		(z->out_written > z->expected_size || (unsigned long long)len > z->expected_size - z->out_written))
+		return 0;
 	if (fwrite(buf, 1, len, z->out) != len)
 		return 0;
 	z->crc = spv3_crc32_update(z->crc, buf, len);
@@ -692,41 +673,6 @@ static int spv3_zip_write_cb(void *ctx, const void *buf, unsigned long len)
 		*z->shared_total_done += (unsigned long long)len;
 		pthread_mutex_unlock(z->lock);
 	}
-	return 1;
-}
-
-static int extract_xml_tag(const char *start, const char *end, const char *tag, char *out, size_t out_cap)
-{
-	char open_tok[64], close_tok[64], empty_tok[64];
-	const char *p, *q;
-	size_t len;
-
-	if (out_cap > 0)
-		out[0] = 0;
-	snprintf(open_tok, sizeof(open_tok), "<%s>", tag);
-	snprintf(close_tok, sizeof(close_tok), "</%s>", tag);
-	snprintf(empty_tok, sizeof(empty_tok), "<%s />", tag);
-
-	p = strstr(start, empty_tok);
-	if (p && p < end)
-		return 1;
-	snprintf(empty_tok, sizeof(empty_tok), "<%s/>", tag);
-	p = strstr(start, empty_tok);
-	if (p && p < end)
-		return 1;
-
-	p = strstr(start, open_tok);
-	if (!p || p >= end)
-		return 0;
-	p += strlen(open_tok);
-	q = strstr(p, close_tok);
-	if (!q || q > end)
-		return 0;
-	len = (size_t)(q - p);
-	if (len >= out_cap)
-		len = out_cap - 1;
-	memcpy(out, p, len);
-	out[len] = 0;
 	return 1;
 }
 
@@ -756,6 +702,8 @@ static int classify_spv3_entry(
 		snprintf(full, sizeof(full), "%s", entry_name);
 	normalize_slashes(full, '/');
 
+	if (starts_with_ci(full, "maps/data_files/"))
+		return 0;
 	if (starts_with_ci(full, "maps/") && ends_with_ci(entry_name, ".yelo"))
 	{
 		*out_kind = SPV3_ENTRY_MAP;
@@ -772,6 +720,21 @@ static int classify_spv3_entry(
 	}
 	if (!spv3_stricmp(entry_name, "CheApe.map"))
 		return 0;
+	if (!entry_path[0] && (!spv3_stricmp(entry_name, "doom.bin") || !spv3_stricmp(entry_name, "photo.bin")))
+	{
+		*out_kind = SPV3_ENTRY_DATA;
+		snprintf(out_rel_dest, out_cap, "%s", entry_name);
+		return 1;
+	}
+	if (!spv3_stricmp(full, "controls/QTypePro-CondBook.ttf") ||
+		!spv3_stricmp(full, "controls/spv3_hires/counter_number_schematics.shb") ||
+		!spv3_stricmp(full, "controls/spv3_sharp_text.ini") ||
+		!spv3_stricmp(full, "controls/spv3.4_extras.ini"))
+	{
+		*out_kind = SPV3_ENTRY_DATA;
+		snprintf(out_rel_dest, out_cap, "%s", full);
+		return 1;
+	}
 	if (!entry_path[0] && ends_with_ci(entry_name, ".bik"))
 	{
 		*out_kind = SPV3_ENTRY_BINK;
@@ -796,6 +759,80 @@ static int classify_spv3_entry(
 	return 0;
 }
 
+static const char *strip_zip_root_prefix(const char *zip_name)
+{
+	const char *slash;
+
+	if (!zip_name || !zip_name[0])
+		return "";
+	if (starts_with_ci(zip_name, "maps/") ||
+		starts_with_ci(zip_name, "chimera/") ||
+		starts_with_ci(zip_name, "lua/") ||
+		starts_with_ci(zip_name, "controls/"))
+		return zip_name;
+	slash = strchr(zip_name, '/');
+	if (!slash)
+		return zip_name;
+	if (slash[1])
+		return slash + 1;
+	return zip_name;
+}
+
+static int split_rel_entry(const char *rel, char *out_dir, size_t dir_cap, char *out_name, size_t name_cap)
+{
+	const char *slash = strrchr(rel, '/');
+	size_t dlen;
+
+	if (!rel || !rel[0] || ends_with_ci(rel, "/"))
+		return 0;
+	if (!slash)
+	{
+		if (dir_cap > 0) out_dir[0] = 0;
+		snprintf(out_name, name_cap, "%s", rel);
+		return 1;
+	}
+	dlen = (size_t)(slash - rel);
+	if (dlen >= dir_cap)
+		dlen = dir_cap - 1;
+	memcpy(out_dir, rel, dlen);
+	out_dir[dlen] = 0;
+	snprintf(out_name, name_cap, "%s", slash + 1);
+	return out_name[0] != 0;
+}
+
+static int check_direct_zip_spv34(const struct spv3_zip_cd *cd)
+{
+	int i, has_ui = 0, res_count = 0, has_spv34 = 0;
+
+	if (!cd || spv3_zip_cd_find(cd, "manifest.bin") != NULL)
+		return 0;
+	for (i = 0; i < cd->count; i++)
+	{
+		const char *rel = strip_zip_root_prefix(cd->items[i].name);
+		char ent_path[128], ent_name[128], rel_dest[160];
+		unsigned char kind = 0;
+
+		if (cd->items[i].uncomp_size == 0ULL)
+			continue;
+		if (!split_rel_entry(rel, ent_path, sizeof(ent_path), ent_name, sizeof(ent_name)))
+			continue;
+		if (!classify_spv3_entry(ent_path, ent_name, &kind, rel_dest, sizeof(rel_dest)))
+			continue;
+		if (kind == SPV3_ENTRY_MAP)
+		{
+			if (!spv3_stricmp(ent_name, "ui.yelo"))
+				has_ui = 1;
+			if (is_spv34_exclusive_map_name(ent_name))
+				has_spv34 = 1;
+		}
+		else if (kind == SPV3_ENTRY_RESOURCE)
+		{
+			res_count++;
+		}
+	}
+	return has_ui && res_count >= 3 && has_spv34;
+}
+
 static int check_installer_dir(const char *candidate, char *out_data_dir, unsigned long cap)
 {
 	char probe[512];
@@ -807,8 +844,7 @@ static int check_installer_dir(const char *candidate, char *out_data_dir, unsign
 		struct spv3_zip_cd cd;
 		if (spv3_zip_cd_open(candidate, &cd))
 		{
-			const struct spv3_zip_cd_entry *m = spv3_zip_cd_find(&cd, "manifest.bin");
-			int ok = (m != NULL);
+			int ok = check_direct_zip_spv34(&cd);
 			spv3_zip_cd_free(&cd);
 			if (ok)
 			{
@@ -821,22 +857,12 @@ static int check_installer_dir(const char *candidate, char *out_data_dir, unsign
 	snprintf(probe, sizeof(probe), "%s/manifest.bin", candidate);
 	normalize_slashes(probe, '/');
 	if (file_exists_nonempty(probe, NULL))
-	{
-		snprintf(out_data_dir, (size_t)cap, "%s", candidate);
-		normalize_slashes(out_data_dir, '/');
-		trim_trailing_seps(out_data_dir);
-		return 1;
-	}
+		return 0;
 	snprintf(probe, sizeof(probe), "%s/data/manifest.bin", candidate);
 	normalize_slashes(probe, '/');
 	if (file_exists_nonempty(probe, NULL))
-	{
-		snprintf(out_data_dir, (size_t)cap, "%s/data", candidate);
-		normalize_slashes(out_data_dir, '/');
-		trim_trailing_seps(out_data_dir);
-		return 1;
-	}
-	if (check_existing_spv3_dir(candidate, probe, sizeof(probe), NULL, NULL))
+		return 0;
+	if (check_existing_spv3_dir(candidate, probe, sizeof(probe), NULL, NULL, NULL))
 	{
 		snprintf(out_data_dir, (size_t)cap, "%s", probe);
 		return 1;
@@ -867,9 +893,21 @@ void spv3_extract_clear_source_dir(void)
 
 void spv3_extract_default_dest_dir(char *out_dest_dir, unsigned long cap)
 {
+	const char *root;
+	int n;
+
 	if (!out_dest_dir || cap == 0)
 		return;
-	platform_translate_path("d:\\spv3_maps", out_dest_dir, cap);
+	root = platform_data_root();
+	if (root && root[0])
+		n = snprintf(out_dest_dir, cap, "%s/spv34_maps", root);
+	else
+		n = snprintf(out_dest_dir, cap, "spv34_maps");
+	if (n < 0 || (unsigned long)n >= cap)
+	{
+		out_dest_dir[0] = 0;
+		return;
+	}
 	normalize_slashes(out_dest_dir, '/');
 	trim_trailing_seps(out_dest_dir);
 }
@@ -892,14 +930,14 @@ int spv3_extract_find_installer(char *out_data_dir, unsigned long cap)
 	if (custom_copy[0])
 		candidates[n++] = custom_copy;
 
-	cfg_spv3 = config_string("paths.spv3");
+	cfg_spv3 = config_string("paths.spv34");
 	if (cfg_spv3 && cfg_spv3[0])
 		candidates[n++] = cfg_spv3;
 
-	platform_translate_path("d:\\SPV3", data_spv3, sizeof(data_spv3));
+	platform_translate_path("d:\\SPV3.4", data_spv3, sizeof(data_spv3));
 	candidates[n++] = data_spv3;
-	candidates[n++] = "SPV3";
-	candidates[n++] = "../SPV3";
+	candidates[n++] = "SPV3.4";
+	candidates[n++] = "../SPV3.4";
 
 	for (i = 0; i < n; i++)
 	{
@@ -909,45 +947,13 @@ int spv3_extract_find_installer(char *out_data_dir, unsigned long cap)
 	return 0;
 }
 
-struct spv3_zip_mem_ctx
-{
-	struct spv3_zip_file_ctx src;
-	unsigned char *out_buf;
-	unsigned long out_cap;
-	unsigned long out_pos;
-};
-
-static int spv3_zip_mem_read_cb(void *ctx, void *buf, unsigned long cap, unsigned long *out_read)
-{
-	struct spv3_zip_mem_ctx *m = (struct spv3_zip_mem_ctx *)ctx;
-	return spv3_zip_file_read_cb(&m->src, buf, cap, out_read);
-}
-
-static int spv3_zip_mem_write_cb(void *ctx, const void *buf, unsigned long len)
-{
-	struct spv3_zip_mem_ctx *m = (struct spv3_zip_mem_ctx *)ctx;
-
-	if (len > m->out_cap - m->out_pos)
-		return 0;
-	memcpy(m->out_buf + m->out_pos, buf, len);
-	m->out_pos += len;
-	return 1;
-}
-
 int spv3_extract_probe(
 	char const *source_path,
 	char const *dest_spv3_dir,
 	struct spv3_extract_plan *out_plan)
 {
 	char resolved_existing[512];
-	char manifest_path[512];
-	FILE *f;
-	unsigned long long mlen64 = 0;
-	unsigned char *comp = NULL;
-	unsigned char *xml = NULL;
-	struct spv3_mem_stream ms;
 	struct spv3_zip_cd cd;
-	const char *cursor;
 	unsigned long long disk_free = 0;
 	int ex_maps = 0, ex_res = 0;
 
@@ -974,29 +980,38 @@ int spv3_extract_probe(
 	if (!out_plan->source_is_zip)
 	{
 		char probe_m[512];
+		int non_spv34 = 0;
+
 		snprintf(probe_m, sizeof(probe_m), "%s/manifest.bin", out_plan->source_data_dir);
-		if (!file_exists_nonempty(probe_m, NULL))
+		if (file_exists_nonempty(probe_m, NULL))
 		{
-			snprintf(probe_m, sizeof(probe_m), "%s/data/manifest.bin", out_plan->source_data_dir);
-			if (file_exists_nonempty(probe_m, NULL))
-			{
-				snprintf(out_plan->source_data_dir, sizeof(out_plan->source_data_dir), "%s/data", source_path);
-				normalize_slashes(out_plan->source_data_dir, '/');
-				trim_trailing_seps(out_plan->source_data_dir);
-			}
-			else if (check_existing_spv3_dir(out_plan->source_data_dir, resolved_existing,
-				sizeof(resolved_existing), &ex_maps, &ex_res))
-			{
-				snprintf(out_plan->source_data_dir, sizeof(out_plan->source_data_dir), "%s", resolved_existing);
-				out_plan->valid = 1;
-				out_plan->source_is_existing = 1;
-				out_plan->entry_count = ex_maps + ex_res;
-				out_plan->maps_count = ex_maps;
-				out_plan->resources_count = ex_res;
-				out_plan->already_present_count = out_plan->entry_count;
-				return 1;
-			}
+			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+				"SPV3.3 installer folder detected - this build requires SPV3.4 only.");
+			return 0;
 		}
+		snprintf(probe_m, sizeof(probe_m), "%s/data/manifest.bin", out_plan->source_data_dir);
+		if (file_exists_nonempty(probe_m, NULL))
+		{
+			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+				"SPV3.3 installer folder detected - this build requires SPV3.4 only.");
+			return 0;
+		}
+		if (check_existing_spv3_dir(out_plan->source_data_dir, resolved_existing,
+			sizeof(resolved_existing), &ex_maps, &ex_res, &non_spv34))
+		{
+			snprintf(out_plan->source_data_dir, sizeof(out_plan->source_data_dir), "%s", resolved_existing);
+			out_plan->valid = 1;
+			out_plan->source_is_existing = 1;
+			out_plan->entry_count = ex_maps + ex_res;
+			out_plan->maps_count = ex_maps;
+			out_plan->resources_count = ex_res;
+			out_plan->already_present_count = out_plan->entry_count;
+			return 1;
+		}
+		snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+			non_spv34 ? "SPV3.3 folder detected - this build requires SPV3.4 only." :
+			"No SPV3.4 .yelo install found in folder");
+		return 0;
 	}
 
 	if (!out_plan->dest_spv3_dir[0])
@@ -1005,244 +1020,121 @@ int spv3_extract_probe(
 		return 0;
 	}
 
-	xml = (unsigned char *)malloc(SPV3_MANIFEST_MAX_BYTES);
-	if (!xml)
 	{
-		snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Out of memory reading manifest.bin");
-		return 0;
-	}
-
-	if (out_plan->source_is_zip)
-	{
-		const struct spv3_zip_cd_entry *me;
-		unsigned long long payload_off = 0;
+		int i, has_ui = 0, has_spv34 = 0, bad_method = 0, overflow = 0;
 
 		if (!spv3_zip_cd_open(out_plan->source_data_dir, &cd))
 		{
-			spv3_zip_cd_free(&cd);
-			free(xml);
 			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
 				"The .zip could not be read: %s", spv3_zip_cd_why);
 			return 0;
 		}
-		if ((me = spv3_zip_cd_find(&cd, "manifest.bin")) == NULL ||
-			me->uncomp_size == 0ULL || me->uncomp_size >= SPV3_MANIFEST_MAX_BYTES)
+		if (spv3_zip_cd_find(&cd, "manifest.bin") != NULL)
 		{
-			int entries = cd.count;
-
-			platform_log("spv3 zip: %d entries, no usable data/manifest.bin", entries);
 			spv3_zip_cd_free(&cd);
-			free(xml);
 			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
-				"data/manifest.bin not found inside .zip (%d entries)", entries);
+				"SPV3.3 installer .zip is not supported - please select an SPV3.4 .zip.");
 			return 0;
 		}
-		f = platform_fopen64(out_plan->source_data_dir, "rb");
-		if (!f || !spv3_zip_payload_offset(f, me->lfh_offset, &payload_off) ||
-			!spv3_fseek64(f, payload_off, SEEK_SET))
+		for (i = 0; i < cd.count; i++)
 		{
-			if (f) fclose(f);
-			spv3_zip_cd_free(&cd);
-			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Failed seeking manifest.bin inside .zip");
-			return 0;
-		}
-		comp = (unsigned char *)malloc((size_t)me->comp_size);
-		if (!comp)
-		{
-			fclose(f);
-			spv3_zip_cd_free(&cd);
-			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Out of memory reading manifest.bin");
-			return 0;
-		}
-		if (fread(comp, 1, (size_t)me->comp_size, f) != (size_t)me->comp_size)
-		{
-			fclose(f);
-			free(comp);
-			spv3_zip_cd_free(&cd);
-			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Failed reading manifest.bin from .zip");
-			return 0;
-		}
-		fclose(f);
-		if (me->method == SPV3_ZIP_METHOD_STORED)
-		{
-			mlen64 = me->comp_size;
-		}
-		else if (me->method == SPV3_ZIP_METHOD_DEFLATE)
-		{
-			struct spv3_zip_mem_ctx zm;
-			unsigned char *inner_comp = (unsigned char *)malloc((size_t)me->uncomp_size);
-			if (!inner_comp)
+			const struct spv3_zip_cd_entry *ze = &cd.items[i];
+			const char *rel = strip_zip_root_prefix(ze->name);
+			char ent_path[128], ent_name[128], rel_dest[160];
+			unsigned char kind = 0;
+
+			if (ze->uncomp_size == 0ULL)
+				continue;
+			if (!split_rel_entry(rel, ent_path, sizeof(ent_path), ent_name, sizeof(ent_name)) ||
+				!classify_spv3_entry(ent_path, ent_name, &kind, rel_dest, sizeof(rel_dest)))
 			{
-				free(comp);
-				spv3_zip_cd_free(&cd);
-				free(xml);
-				return 0;
+				out_plan->skipped_non_runtime++;
+				continue;
 			}
-			memset(&zm, 0, sizeof(zm));
-			f = platform_fopen64(out_plan->source_data_dir, "rb");
-			spv3_fseek64(f, payload_off, SEEK_SET);
-			zm.src.in = f;
-			zm.src.comp_remaining = me->comp_size;
-			zm.out_buf = inner_comp;
-			zm.out_cap = (unsigned long)me->uncomp_size;
-			if (!spv3_inflate_raw_cb(spv3_zip_mem_read_cb, spv3_zip_mem_write_cb, &zm) ||
-				zm.out_pos != (unsigned long)me->uncomp_size)
+			out_plan->total_packages_in_manifest++;
+			if (out_plan->entry_count < SPV3_MAX_PLAN_ENTRIES)
 			{
-				fclose(f);
-				free(inner_comp);
-				free(comp);
-				spv3_zip_cd_free(&cd);
-				free(xml);
-				snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Failed inflating manifest.bin from .zip");
-				return 0;
-			}
-			fclose(f);
-			free(comp);
-			comp = inner_comp;
-			mlen64 = me->uncomp_size;
-		}
-		else
-		{
-			free(comp);
-			spv3_zip_cd_free(&cd);
-			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Unsupported .zip compression for manifest.bin");
-			return 0;
-		}
-	}
-	else
-	{
-		snprintf(manifest_path, sizeof(manifest_path), "%s/manifest.bin", out_plan->source_data_dir);
-		if (!file_exists_nonempty(manifest_path, &mlen64) || mlen64 > 256ULL * 1024ULL)
-		{
-			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
-				"No SPV3 .yelo install or data/manifest.bin found in folder");
-			return 0;
-		}
-		comp = (unsigned char *)malloc((size_t)mlen64);
-		if (!comp)
-		{
-			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Out of memory reading manifest.bin");
-			return 0;
-		}
-		f = platform_fopen64(manifest_path, "rb");
-		if (!f || fread(comp, 1, (size_t)mlen64, f) != (size_t)mlen64)
-		{
-			if (f) fclose(f);
-			free(comp);
-			free(xml);
-			snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Failed to read manifest.bin");
-			return 0;
-		}
-		fclose(f);
-	}
+				struct spv3_extract_entry *e = &out_plan->entries[out_plan->entry_count++];
+				char dst_file[512];
+				unsigned long long have_sz = 0;
+				int sn;
 
-	ms.in_buf = comp;
-	ms.in_len = (unsigned long)mlen64;
-	ms.in_pos = 0;
-	ms.out_buf = xml;
-	ms.out_cap = SPV3_MANIFEST_MAX_BYTES - 1;
-	ms.out_pos = 0;
-	if (!spv3_inflate_raw_cb(spv3_mem_read, spv3_mem_write, &ms))
-	{
-		spv3_zip_cd_free(&cd);
-		free(comp);
-		free(xml);
-		snprintf(out_plan->error_message, sizeof(out_plan->error_message), "Failed to decompress manifest.bin");
-		return 0;
-	}
-	xml[ms.out_pos] = 0;
-	free(comp);
+				snprintf(e->uuid_bin, sizeof(e->uuid_bin), "%s", ent_name);
+				snprintf(e->rel_dest, sizeof(e->rel_dest), "%s", rel_dest);
+				e->compressed_size = ze->comp_size;
+				e->expected_size = ze->uncomp_size;
+				e->zip_lfh_offset = ze->lfh_offset;
+				e->zip_comp_size = ze->comp_size;
+				e->zip_uncomp_size = ze->uncomp_size;
+				e->zip_crc = ze->crc;
+				e->zip_method = ze->method;
+				e->kind = kind;
 
-	cursor = (const char *)xml;
-	while ((cursor = strstr(cursor, "<Package>")) != NULL)
-	{
-		const char *pkg_end = strstr(cursor, "</Package>");
-		const char *ent_start, *ent_end;
-		char pkg_name[96], pkg_size_s[32], ent_name[128], ent_path[128], ent_size_s[32], rel_dest[160];
-		unsigned char kind = 0;
+				if (ze->method != SPV3_ZIP_METHOD_STORED && ze->method != SPV3_ZIP_METHOD_DEFLATE)
+					bad_method = 1;
 
-		if (!pkg_end)
-			break;
-		out_plan->total_packages_in_manifest++;
-		ent_start = strstr(cursor, "<Entry>");
-		ent_end = ent_start ? strstr(ent_start, "</Entry>") : NULL;
-		if (ent_start && ent_end && ent_end < pkg_end &&
-			extract_xml_tag(cursor, ent_start, "Name", pkg_name, sizeof(pkg_name)) &&
-			extract_xml_tag(ent_start, ent_end, "Name", ent_name, sizeof(ent_name)))
-		{
-			extract_xml_tag(cursor, ent_start, "Size", pkg_size_s, sizeof(pkg_size_s));
-			extract_xml_tag(ent_start, ent_end, "Path", ent_path, sizeof(ent_path));
-			extract_xml_tag(ent_start, ent_end, "Size", ent_size_s, sizeof(ent_size_s));
-			if (classify_spv3_entry(ent_path, ent_name, &kind, rel_dest, sizeof(rel_dest)))
-			{
-				if (out_plan->entry_count < SPV3_MAX_PLAN_ENTRIES)
+				if (kind == SPV3_ENTRY_MAP)
 				{
-					struct spv3_extract_entry *e = &out_plan->entries[out_plan->entry_count++];
-					char src_bin[512], dst_file[512];
-					unsigned long long have_sz = 0;
-
-					snprintf(e->uuid_bin, sizeof(e->uuid_bin), "%s", pkg_name);
-					snprintf(e->rel_dest, sizeof(e->rel_dest), "%s", rel_dest);
-					e->compressed_size = spv3_parse_u64(pkg_size_s);
-					e->expected_size = spv3_parse_u64(ent_size_s);
-					e->kind = kind;
-
-					if (kind == SPV3_ENTRY_MAP) out_plan->maps_count++;
-					else if (kind == SPV3_ENTRY_RESOURCE) out_plan->resources_count++;
-					else if (kind == SPV3_ENTRY_BINK) out_plan->bink_count++;
-					else out_plan->lua_count++;
-
-					if (out_plan->source_is_zip)
-					{
-						const struct spv3_zip_cd_entry *ze = spv3_zip_cd_find(&cd, e->uuid_bin);
-						if (!ze || (ze->method != SPV3_ZIP_METHOD_STORED && ze->method != SPV3_ZIP_METHOD_DEFLATE))
-							out_plan->missing_bins = 1;
-						else
-						{
-							e->zip_lfh_offset = ze->lfh_offset;
-							e->zip_comp_size = ze->comp_size;
-							e->zip_uncomp_size = ze->uncomp_size;
-							e->zip_method = ze->method;
-						}
-					}
-					else
-					{
-						snprintf(src_bin, sizeof(src_bin), "%s/%s", out_plan->source_data_dir, e->uuid_bin);
-						if (!file_exists_nonempty(src_bin, NULL))
-							out_plan->missing_bins = 1;
-					}
-
-					snprintf(dst_file, sizeof(dst_file), "%s/%s", out_plan->dest_spv3_dir, e->rel_dest);
-					if (file_exists_nonempty(dst_file, &have_sz) && have_sz == e->expected_size)
-					{
-						e->already_present = 1;
-						out_plan->already_present_count++;
-					}
-					else
-					{
-						e->already_present = 0;
-						out_plan->remaining_count++;
-						out_plan->remaining_bytes += e->expected_size;
-					}
-					out_plan->total_bytes += e->expected_size;
+					out_plan->maps_count++;
+					if (!spv3_stricmp(ent_name, "ui.yelo"))
+						has_ui = 1;
+					if (is_spv34_exclusive_map_name(ent_name))
+						has_spv34 = 1;
 				}
+				else if (kind == SPV3_ENTRY_RESOURCE)
+					out_plan->resources_count++;
+				else if (kind == SPV3_ENTRY_BINK)
+					out_plan->bink_count++;
+				else if (kind == SPV3_ENTRY_LUA)
+					out_plan->lua_count++;
+
+				sn = snprintf(dst_file, sizeof(dst_file), "%s/%s", out_plan->dest_spv3_dir, e->rel_dest);
+				if (sn < 0 || (size_t)sn >= sizeof(dst_file))
+				{
+					spv3_zip_cd_free(&cd);
+					snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+						"Destination path too long");
+					return 0;
+				}
+				if (file_exists_nonempty(dst_file, &have_sz) && have_sz == e->expected_size)
+				{
+					e->already_present = 1;
+					out_plan->already_present_count++;
+				}
+				else
+				{
+					e->already_present = 0;
+					out_plan->remaining_count++;
+					out_plan->remaining_bytes += e->expected_size;
+				}
+				out_plan->total_bytes += e->expected_size;
 			}
 			else
-				out_plan->skipped_non_runtime++;
+			{
+				overflow = 1;
+			}
 		}
-		else
-			out_plan->skipped_non_runtime++;
-		cursor = pkg_end + strlen("</Package>");
+		spv3_zip_cd_free(&cd);
+		out_plan->source_is_direct_zip = 1;
+		if (overflow)
+		{
+			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+				"Too many entries in SPV3.4 .zip archive");
+			return 0;
+		}
+		if (bad_method)
+		{
+			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+				"Unsupported .zip compression (only Stored/Deflate supported)");
+			return 0;
+		}
+		if (!has_ui || out_plan->resources_count < 3 || !has_spv34)
+		{
+			snprintf(out_plan->error_message, sizeof(out_plan->error_message),
+				"Archive is not SPV3.4 (SPV3.3 or incomplete .zip rejected).");
+			return 0;
+		}
 	}
-
-	spv3_zip_cd_free(&cd);
-	free(xml);
 	if (query_disk_free(out_plan->dest_spv3_dir, &disk_free))
 	{
 		out_plan->disk_free_bytes = disk_free;
@@ -1251,12 +1143,7 @@ int spv3_extract_probe(
 	}
 	if (out_plan->entry_count == 0)
 	{
-		snprintf(out_plan->error_message, sizeof(out_plan->error_message), "No SPV3 runtime packages found in manifest");
-		return 0;
-	}
-	if (out_plan->missing_bins)
-	{
-		snprintf(out_plan->error_message, sizeof(out_plan->error_message), "One or more SPV3 .bin archive files are missing");
+		snprintf(out_plan->error_message, sizeof(out_plan->error_message), "No SPV3.4 runtime files found in .zip");
 		return 0;
 	}
 	out_plan->valid = 1;
@@ -1289,152 +1176,43 @@ static void format_size_short(unsigned long long bytes, char *out, size_t cap)
 		snprintf(out, cap, "%llu KB", (unsigned long long)((bytes + 1023ULL) / 1024ULL));
 }
 
-static int spv3_stage1_pull_exact(struct spv3_stage2_ctx *s2, unsigned char *dst, unsigned long want)
-{
-	unsigned long total = 0;
-
-	while (total < want)
-	{
-		unsigned long got = 0;
-		unsigned long need = want - total;
-		int ok;
-
-		if (s2->cancel_flag && *s2->cancel_flag)
-			return 0;
-		ok = s2->outer_z ?
-			spv3_inflate_reader_read(s2->outer_z, dst + total, need, &got) :
-			spv3_zip_file_read_cb(&s2->outer_src, dst + total, need, &got);
-		if (!ok || got == 0)
-			return 0;
-		total += got;
-	}
-	return 1;
-}
-
-static int spv3_stage1_skip(struct spv3_stage2_ctx *s2, unsigned long skip)
-{
-	unsigned char scratch[512];
-
-	while (skip > 0)
-	{
-		unsigned long chunk = skip < sizeof(scratch) ? skip : (unsigned long)sizeof(scratch);
-		if (!spv3_stage1_pull_exact(s2, scratch, chunk))
-			return 0;
-		skip -= chunk;
-	}
-	return 1;
-}
-
-static int spv3_stage2_read_cb(void *ctx, void *buf, unsigned long cap, unsigned long *out_read)
-{
-	struct spv3_stage2_ctx *s2 = (struct spv3_stage2_ctx *)ctx;
-	unsigned long want, got = 0;
-	int ok;
-
-	if (out_read) *out_read = 0;
-	if (s2->cancel_flag && *s2->cancel_flag)
-		return 0;
-	if (s2->bounded && s2->inner_comp_remaining == 0ULL)
-		return 1;
-	want = cap;
-	if (s2->bounded && s2->inner_comp_remaining < (unsigned long long)want)
-		want = (unsigned long)s2->inner_comp_remaining;
-	ok = s2->outer_z ?
-		spv3_inflate_reader_read(s2->outer_z, buf, want, &got) :
-		spv3_zip_file_read_cb(&s2->outer_src, buf, want, &got);
-	if (!ok)
-		return 0;
-	if (s2->bounded)
-		s2->inner_comp_remaining -= (unsigned long long)got;
-	if (out_read) *out_read = got;
-	return 1;
-}
-
-static int spv3_stage2_write_cb(void *ctx, const void *buf, unsigned long len)
-{
-	struct spv3_stage2_ctx *s2 = (struct spv3_stage2_ctx *)ctx;
-	return spv3_zip_write_cb(s2->zs, buf, len);
-}
-
-static int spv3_extract_one_entry_from_zip(struct spv3_extract_plan const *plan, struct spv3_extract_entry const *e,
-	const char *dst_path, const char *part_path)
+static int spv3_extract_one_entry_direct_zip(struct spv3_extract_plan const *plan,
+	struct spv3_extract_entry const *e, const char *dst_path, const char *part_path)
 {
 	FILE *in = NULL, *out = NULL;
-	unsigned long long outer_payload_off = 0;
-	struct spv3_stage2_ctx s2;
-	unsigned char lfh[30];
-	unsigned short method, flags, name_len, extra_len;
-	unsigned long zip_crc, comp_sz, uncomp_sz;
+	unsigned long long payload_off = 0, zip_size = 0;
 	struct spv3_zip_stream zs;
-	int ok = 0;
+	int ok = 0, out_closed;
 
+	if (!file_exists_nonempty(plan->source_data_dir, &zip_size))
+		return 0;
 	in = platform_fopen64(plan->source_data_dir, "rb");
-	if (!in || !spv3_zip_payload_offset(in, e->zip_lfh_offset, &outer_payload_off) ||
-		!spv3_fseek64(in, outer_payload_off, SEEK_SET))
+	if (!in || !spv3_zip_payload_offset(in, e->zip_lfh_offset, &payload_off) ||
+		payload_off > zip_size || e->zip_comp_size > zip_size - payload_off ||
+		!spv3_fseek64(in, payload_off, SEEK_SET))
 	{
 		if (in) fclose(in);
 		return 0;
 	}
-
-	memset(&s2, 0, sizeof(s2));
-	s2.outer_src.in = in;
-	s2.outer_src.comp_remaining = e->zip_comp_size;
-	s2.outer_src.cancel_flag = &spv3_job.cancel_requested;
-	s2.cancel_flag = &spv3_job.cancel_requested;
-	if (e->zip_method == SPV3_ZIP_METHOD_DEFLATE)
-	{
-		s2.outer_z = spv3_inflate_reader_open(spv3_zip_file_read_cb, &s2.outer_src);
-		if (!s2.outer_z)
-		{
-			fclose(in);
-			return 0;
-		}
-	}
-
-	if (!spv3_stage1_pull_exact(&s2, lfh, 30) || read_le32(lfh) != SPV3_ZIP_LOCAL_SIG)
-	{
-		spv3_inflate_reader_close(s2.outer_z);
-		fclose(in);
-		return 0;
-	}
-	flags = read_le16(lfh + 6);
-	method = read_le16(lfh + 8);
-	zip_crc = read_le32(lfh + 14);
-	comp_sz = read_le32(lfh + 18);
-	uncomp_sz = read_le32(lfh + 22);
-	name_len = read_le16(lfh + 26);
-	extra_len = read_le16(lfh + 28);
-	if (!spv3_stage1_skip(&s2, (unsigned long)name_len + (unsigned long)extra_len))
-	{
-		spv3_inflate_reader_close(s2.outer_z);
-		fclose(in);
-		return 0;
-	}
-	if ((flags & 0x08U) == 0 && comp_sz != 0UL)
-	{
-		s2.bounded = 1;
-		s2.inner_comp_remaining = (unsigned long long)comp_sz;
-	}
-
 	out = platform_fopen64(part_path, "wb");
 	if (!out)
 	{
-		spv3_inflate_reader_close(s2.outer_z);
 		fclose(in);
 		return 0;
 	}
 
 	memset(&zs, 0, sizeof(zs));
+	zs.in = in;
 	zs.out = out;
+	zs.comp_remaining = e->zip_comp_size;
 	zs.expected_size = e->expected_size;
 	zs.crc = spv3_crc32_update(0UL, NULL, 0UL);
 	zs.cancel_flag = &spv3_job.cancel_requested;
 	zs.lock = &spv3_job.lock;
 	zs.shared_file_done = &spv3_job.progress.file_bytes_done;
 	zs.shared_total_done = &spv3_job.progress.bytes_done;
-	s2.zs = &zs;
 
-	if (method == SPV3_ZIP_METHOD_STORED)
+	if (e->zip_method == SPV3_ZIP_METHOD_STORED)
 	{
 		unsigned char buf[SPV3_IO_CHUNK];
 		unsigned long long left = e->expected_size;
@@ -1443,7 +1221,7 @@ static int spv3_extract_one_entry_from_zip(struct spv3_extract_plan const *plan,
 		{
 			unsigned long want = left < sizeof(buf) ? (unsigned long)left : (unsigned long)sizeof(buf);
 			unsigned long got = 0;
-			if (!spv3_stage2_read_cb(&s2, buf, want, &got) || got == 0 ||
+			if (!spv3_zip_read_cb(&zs, buf, want, &got) || got == 0 ||
 				!spv3_zip_write_cb(&zs, buf, got))
 			{
 				ok = 0;
@@ -1452,22 +1230,19 @@ static int spv3_extract_one_entry_from_zip(struct spv3_extract_plan const *plan,
 			left -= (unsigned long long)got;
 		}
 	}
-	else if (method == SPV3_ZIP_METHOD_DEFLATE)
-		ok = spv3_inflate_raw_cb(spv3_stage2_read_cb, spv3_stage2_write_cb, &s2);
+	else if (e->zip_method == SPV3_ZIP_METHOD_DEFLATE)
+		ok = spv3_inflate_raw_cb(spv3_zip_read_cb, spv3_zip_write_cb, &zs);
 
-	spv3_inflate_reader_close(s2.outer_z);
 	fclose(in);
-	fclose(out);
+	out_closed = fclose(out);
 
-	if (!ok || spv3_job.cancel_requested ||
+	if (!ok || out_closed != 0 || spv3_is_cancelled() ||
 		zs.out_written != e->expected_size ||
-		((flags & 0x08U) == 0 && uncomp_sz != 0UL && zs.out_written != (unsigned long long)uncomp_sz) ||
-		((flags & 0x08U) == 0 && zip_crc != 0UL && zs.crc != zip_crc))
+		(e->zip_crc != 0UL && zs.crc != e->zip_crc))
 	{
 		remove(part_path);
 		return 0;
 	}
-
 	remove(dst_path);
 	if (rename(part_path, dst_path) != 0)
 	{
@@ -1486,16 +1261,20 @@ static int spv3_extract_one_entry(struct spv3_extract_plan const *plan, struct s
 	unsigned long zip_crc, comp_sz, uncomp_sz;
 	unsigned long long file_size = 0, payload_off;
 	struct spv3_zip_stream zs;
-	int ok = 0;
+	int ok = 0, out_closed, sn;
 	char sz_txt[32], log_line[128];
 
-	snprintf(dst_path, sizeof(dst_path), "%s/%s", plan->dest_spv3_dir, e->rel_dest);
-	snprintf(part_path, sizeof(part_path), "%s.part", dst_path);
+	sn = snprintf(dst_path, sizeof(dst_path), "%s/%s", plan->dest_spv3_dir, e->rel_dest);
+	if (sn < 0 || (size_t)sn >= sizeof(dst_path))
+		return 0;
+	sn = snprintf(part_path, sizeof(part_path), "%s.part", dst_path);
+	if (sn < 0 || (size_t)sn >= sizeof(part_path))
+		return 0;
 
 	ensure_parent_dir(dst_path);
-	if (plan->source_is_zip)
+	if (plan->source_is_direct_zip)
 	{
-		if (!spv3_extract_one_entry_from_zip(plan, e, dst_path, part_path))
+		if (!spv3_extract_one_entry_direct_zip(plan, e, dst_path, part_path))
 			return 0;
 		format_size_short(e->expected_size, sz_txt, sizeof(sz_txt));
 		snprintf(log_line, sizeof(log_line), "[OK] %-26.26s %8s CRC-32 OK", e->rel_dest, sz_txt);
@@ -1503,7 +1282,9 @@ static int spv3_extract_one_entry(struct spv3_extract_plan const *plan, struct s
 		return 1;
 	}
 
-	snprintf(src_path, sizeof(src_path), "%s/%s", plan->source_data_dir, e->uuid_bin);
+	sn = snprintf(src_path, sizeof(src_path), "%s/%s", plan->source_data_dir, e->uuid_bin);
+	if (sn < 0 || (size_t)sn >= sizeof(src_path))
+		return 0;
 	if (!file_exists_nonempty(src_path, &file_size) || file_size < 30ULL)
 		return 0;
 	in = platform_fopen64(src_path, "rb");
@@ -1554,7 +1335,7 @@ static int spv3_extract_one_entry(struct spv3_extract_plan const *plan, struct s
 		{
 			size_t want = left < sizeof(buf) ? (size_t)left : sizeof(buf);
 			size_t got;
-			if (spv3_job.cancel_requested) { ok = 0; break; }
+			if (spv3_is_cancelled()) { ok = 0; break; }
 			got = fread(buf, 1, want, in);
 			if (got != want || !spv3_zip_write_cb(&zs, buf, (unsigned long)got))
 			{
@@ -1568,9 +1349,9 @@ static int spv3_extract_one_entry(struct spv3_extract_plan const *plan, struct s
 		ok = spv3_inflate_raw_cb(spv3_zip_read_cb, spv3_zip_write_cb, &zs);
 
 	fclose(in);
-	fclose(out);
+	out_closed = fclose(out);
 
-	if (!ok || spv3_job.cancel_requested ||
+	if (!ok || out_closed != 0 || spv3_is_cancelled() ||
 		zs.out_written != e->expected_size ||
 		((flags & 0x08U) == 0 && uncomp_sz != 0UL && zs.out_written != (unsigned long long)uncomp_sz) ||
 		((flags & 0x08U) == 0 && zip_crc != 0UL && zs.crc != zip_crc))
@@ -1595,11 +1376,11 @@ static void spv3_write_installed_stamp(struct spv3_extract_plan const *plan)
 	char stamp_path[512];
 	FILE *f;
 
-	snprintf(stamp_path, sizeof(stamp_path), "%s/spv3_installed.txt", plan->dest_spv3_dir);
+	snprintf(stamp_path, sizeof(stamp_path), "%s/spv34_installed.txt", plan->dest_spv3_dir);
 	f = platform_fopen64(stamp_path, "w");
 	if (f)
 	{
-		fprintf(f, "SPV3 extracted=%d maps=%d resources=%d bink=%d lua=%d\n",
+		fprintf(f, "SPV3.4 extracted=%d maps=%d resources=%d bink=%d lua=%d\n",
 			plan->entry_count, plan->maps_count, plan->resources_count, plan->bink_count, plan->lua_count);
 		fclose(f);
 	}
@@ -1619,7 +1400,7 @@ static void *spv3_worker_thread(void *param)
 	{
 		struct spv3_extract_entry const *e = &plan.entries[i];
 
-		if (spv3_job.cancel_requested)
+		if (spv3_is_cancelled())
 		{
 			pthread_mutex_lock(&spv3_job.lock);
 			spv3_job.progress.state = SPV3_EXTRACT_CANCELLED;
@@ -1665,7 +1446,7 @@ static void *spv3_worker_thread(void *param)
 	}
 
 	spv3_write_installed_stamp(&plan);
-	config_write("paths.spv3", plan.dest_spv3_dir);
+	config_write("paths.spv34", plan.dest_spv3_dir);
 
 	pthread_mutex_lock(&spv3_job.lock);
 	spv3_job.progress.state = SPV3_EXTRACT_DONE;
@@ -1686,8 +1467,14 @@ int spv3_extract_start(struct spv3_extract_plan const *plan)
 
 	if (plan->source_is_existing)
 	{
-		config_write("paths.spv3", plan->source_data_dir);
 		pthread_mutex_lock(&spv3_job.lock);
+		if (spv3_job.progress.state == SPV3_EXTRACT_RUNNING || spv3_job.thread_running)
+		{
+			pthread_mutex_unlock(&spv3_job.lock);
+			return 0;
+		}
+		config_write("paths.spv34", plan->source_data_dir);
+		spv3_job.cancel_requested = 0;
 		memset(&spv3_job.progress, 0, sizeof(spv3_job.progress));
 		spv3_job.progress.state = SPV3_EXTRACT_DONE;
 		snprintf(spv3_job.progress.source_data_dir, sizeof(spv3_job.progress.source_data_dir), "%s", plan->source_data_dir);
@@ -1695,7 +1482,7 @@ int spv3_extract_start(struct spv3_extract_plan const *plan)
 		spv3_job.progress.files_total = plan->entry_count;
 		spv3_job.progress.files_done = plan->entry_count;
 		snprintf(spv3_job.progress.current_status, sizeof(spv3_job.progress.current_status),
-			"LINKED EXISTING SPV3 INSTALL (%d MAPS)", plan->maps_count);
+			"LINKED EXISTING SPV3.4 INSTALL (%d MAPS)", plan->maps_count);
 		pthread_mutex_unlock(&spv3_job.lock);
 		return 1;
 	}
@@ -1718,7 +1505,7 @@ int spv3_extract_start(struct spv3_extract_plan const *plan)
 	if (plan->remaining_count == 0)
 	{
 		spv3_write_installed_stamp(plan);
-		config_write("paths.spv3", plan->dest_spv3_dir);
+		config_write("paths.spv34", plan->dest_spv3_dir);
 		spv3_job.progress.state = SPV3_EXTRACT_DONE;
 		snprintf(spv3_job.progress.current_status, sizeof(spv3_job.progress.current_status),
 			"ALL %d FILES ALREADY PRESENT", plan->entry_count);

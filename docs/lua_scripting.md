@@ -73,7 +73,7 @@ Because OpenCE compiles natively for 64-bit desktop, ARM64 Android, and 32-bit W
 When a map loads (`ce_lua_on_map_load`), OpenCE checks the following unique root directories in order (skipping duplicates), loading `scripts/global/*.lua` and `scripts/map/<map_name>.lua`:
 
 1. `paths.lua_scripts` (`HALO_LUA_SCRIPTS_PATH`), if set
-2. `<paths.spv3>/lua` (or `<data_root>/spv3_maps/lua`) when loading from `spv3_maps\`
+2. `<paths.spv34>/lua` (or `<data_root>/spv34_maps/lua`) when loading from `spv34\`
 3. `<paths.custom_maps>/lua` (or `<data_root>/custom_maps/lua`) when loading from `custom_maps\`
 4. `<data_root>/lua`
 5. `<save_root>/lua`

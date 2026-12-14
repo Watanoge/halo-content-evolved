@@ -149,6 +149,7 @@ symbols in this file:
 #include "mcc_ui_teams.h" /* port: port/linux/game/mcc_ui_teams.c */
 #include "server_team_switch.h" /* port: port/linux/game/server_team_switch.c */
 #include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
+#include "spv3_ragdolls.h" /* port: port/linux/game/spv3_ragdolls.h */
 
 /* network_game_globals.c's */
 boolean network_game_distributed_client(void);
@@ -1214,6 +1215,15 @@ static void object_damage_aftermath(
 						vehicle_accelerate(object_index, &acceleration);
 					}
 				}
+				if (object->object.type == _object_type_biped)
+				{
+					spv3_ragdoll_note_damage(
+						object_index,
+						&direction,
+						acceleration_scale,
+						NONE,
+						TEST_FLAG(damage_effect->damage.flags, _damage_detonates_explosives_bit));
+				}
 			}
 			break;
 
@@ -2221,6 +2231,26 @@ void area_of_effect_cause_damage(
 				damage,
 				object_indices[object_number],
 				FALSE);
+		}
+	}
+
+	{
+		real aoe_force = definition->damage.instantaneous_acceleration;
+		if (aoe_force <= 0.01f)
+			aoe_force = definition->damage.damage_upper_bound * 0.015f;
+		if (TEST_FLAG(definition->damage.flags, _damage_detonates_explosives_bit) ||
+			definition->cutoff_radius >= 0.75f)
+		{
+			if (aoe_force < 0.4f)
+				aoe_force = 0.4f;
+			if (damage->scale > 0.0f)
+				aoe_force *= damage->scale;
+			spv3_ragdoll_note_explosion(
+				&damage->origin,
+				definition->falloff_radius,
+				definition->cutoff_radius,
+				aoe_force,
+				tag_get_name(damage->definition_index));
 		}
 	}
 

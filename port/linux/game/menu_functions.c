@@ -140,6 +140,8 @@ their handlers open opens.
 #include "text/text_group.h"
 #include "text/unicode.h"
 
+extern char *tag_get_name(long tag_index);
+
 #include "halo_menus.h"
 #include "controller_remap.h"
 #include "cache_file_formats.h"
@@ -15403,7 +15405,7 @@ enum
 	_hub_mcc_import_shared,
 	_hub_mcc_steam,
 	/* (Content Setup's GET SPV3: its releases) */
-	_hub_spv3_3_3,
+	_hub_spv3_3_4,
 	/* (Content Setup's own: its hub, MANAGE XBOX MAPS', MANAGE SPV3
 	MAPS', MANAGE CUSTOM DIRECTORIES', and a folder's question and move:
 	setup_hub_*) */
@@ -15569,7 +15571,7 @@ static void hub_items(void)
 	}
 	if (hub_screen.spv3)
 	{
-		hub_screen.items[hub_screen.count++] = _hub_spv3_3_3;
+		hub_screen.items[hub_screen.count++] = _hub_spv3_3_4;
 		return;
 	}
 	if (!hub_screen.mcc)
@@ -15645,8 +15647,8 @@ static void hub_row_text(short item, char *name, size_t name_size, char *state, 
 		if (!steam_downloads_supported())
 			snprintf(state, state_size, "NOT HERE");
 		break;
-	case _hub_spv3_3_3:
-		snprintf(name, name_size, "SPV3 3.3");
+	case _hub_spv3_3_4:
+		snprintf(name, name_size, "SPV3.4");
 		snprintf(state, state_size, "MODDB");
 		break;
 	default:
@@ -15716,11 +15718,11 @@ static void hub_details(short item, char *title, size_t title_size, char *text, 
 			"A takes in a .zip of MCC maps: Workshop packages (a ModInfo.json each), or maps alone (a package "
 			"named after the .zip). A package already installed is asked about first.");
 		break;
-	case _hub_spv3_3_3:
-		snprintf(title, title_size, "SPV3 3.3");
+	case _hub_spv3_3_4:
+		snprintf(title, title_size, "SPV3.4");
 		snprintf(about, sizeof(about), "%s",
-			"SPV3 3.3's installer, a .zip, on ModDB. A opens its download page in the browser. Once it is "
-			"downloaded, pick the .zip with SPV3 .ZIP, then EXTRACT.");
+			"SPV3.4, a .zip. A opens its download page in the browser. Once it is downloaded, pick the .zip "
+			"with SPV3.4 .ZIP, then EXTRACT.");
 		break;
 	case _hub_mcc_import_shared:
 		snprintf(title, title_size, "Import MCC shared files");
@@ -15934,7 +15936,7 @@ static boolean hub_choose(struct widget_instance *widget, boolean *widget_delete
 		ui_play_audio_feedback_sound(SOUND_FORWARD);
 		map_import_start();
 		return TRUE;
-	case _hub_spv3_3_3:
+	case _hub_spv3_3_4:
 		ui_play_audio_feedback_sound(SOUND_FORWARD);
 		lp_setup_download_spv3();
 		hub_say("Its page opened in the browser.");
@@ -20579,12 +20581,22 @@ what failed to load in yellow, the main menu's Social hint yellow while
 friend requests wait, and the Host screens' by where the focus is */
 boolean pc_menu_text_color(struct widget_instance *widget, real_argb_color *color)
 {
+	extern boolean pc_menu_widget_is_spv3_pill_button(long definition_index);
 	short row = widget->parent ? browser_row_index(widget->parent) : NONE;
 	struct widget_instance *tag_row_widget = widget->parent && (!strcmp(widget->name, "tag_name") ||
 		!strcmp(widget->name, "tag_state")) ? tag_row(widget->parent) : NULL;
 	short ping;
 	short campaign_row, level;
 	unsigned long rgba;
+
+	if (widget->animation.current_frame_index == 1 &&
+		pc_menu_widget_is_spv3_pill_button(widget->definition_tag_index))
+	{
+		color->red = 0.19f;
+		color->green = 0.27f;
+		color->blue = 0.30f;
+		return TRUE;
+	}
 
 	/* (a campaign level not yet unlocked: dimmed) */
 	if (widget->parent && widget->parent->parent && widget->name && !strcmp(widget->name, "list_item_text") &&
@@ -20879,7 +20891,7 @@ static byte advertised_game_kind(struct advertised_game *game)
 /* custom_edition_map_file_present, kept for a few seconds: the server
 browser asks of every game it hears of, every frame, and opening a file
 each time stalled the web build, whose files are the browser's (a server
-browser in SPV3 mode tried each game's map in spv3_maps) */
+browser in SPV3 mode tried each game's map in spv34_maps) */
 static boolean browser_map_file_present(
 	char const *map)
 {
@@ -23923,7 +23935,16 @@ static boolean coop_friendly_fire_change(void)
 /* "port coop friendly fire text": the button's text, ON or OFF */
 static void coop_friendly_fire_text(struct widget_instance *button)
 {
-	button->parameters.text_box.string_list_index = config_boolean("network.coop_own_friendly_fire") ? 0 : 1;
+	boolean friendly_fire = config_boolean("network.coop_own_friendly_fire");
+
+	button->parameters.text_box.string_list_index = friendly_fire ? 0 : 1;
+	if (button->animation.number_of_sprite_frames >= 4)
+	{
+		boolean focused = button->parent ?
+			(button->parent->focused_child == button) :
+			((button->animation.current_frame_index & 1) != 0);
+		button->animation.current_frame_index = (short)((friendly_fire ? 0 : 2) + (focused ? 1 : 0));
+	}
 }
 
 /* ---- the lobby: the game's players (up to the port's 128), its map and
@@ -31129,7 +31150,7 @@ int host_spv3_pick_result(char *buffer, unsigned int size);
 #if defined(HALO_SWITCH)
 /* the Switch takes no SPV3 source at all: its card cannot hold the release
 zip (FAT32, 4 GB a file) and the game cannot take it apart there, so SPV3
-.ZIP and SPV3 FOLDER are hidden and spv3_maps is copied in whole, made by the
+.ZIP and SPV3 FOLDER are hidden and spv34_maps is copied in whole, made by the
 web launcher's Game data (spv3-worker.js's export) or another device's */
 #define LP_SETUP_NO_SPV3_SOURCE 1
 #elif defined(HALO_PS5)
@@ -31147,6 +31168,7 @@ static struct
 	struct spv3_extract_plan plan;
 	boolean found;
 	boolean need_rescan_on_done;
+	boolean need_xbox_rescan_on_done;
 	boolean spv3_only;
 	boolean open_as_spv3_only;
 	int confirm_delete; /* 0 = none, 1 = spv3, 2 = xbox */
@@ -31163,17 +31185,17 @@ static struct
 } lp_setup_ui;
 
 /* the SPV3 release GET SPV3's screen offers (its row: the hub's
-_hub_spv3_3_3; SPV3 3.4's is greyed there for now, tools/port_settings.py's
-_launchpad). It is its ModDB page, opened in the browser: the
-.zip downloaded there is then picked with SPV3 .ZIP (or found in the data
-root's folder), as any other. */
+_hub_spv3_3_4): its page, opened in the browser. The .zip downloaded there is
+then picked with SPV3.4 .ZIP (or found in the data root's folder), as any
+other. With no address, GET SPV3 is hidden (lp_setup_update): SPV3.4 has no
+public download page yet (2026-12-13), so fill this in once it has. */
 static struct
 {
 	char const *name;
 	char const *url;
 } const lp_spv3_downloads[] =
 {
-	{ "SPV3 3.3", "https://www.moddb.com/mods/spv3-for-halo-ce/downloads/spv330-release" },
+	{ "SPV3.4", "" },
 };
 
 static void lp_format_bar(char *out, size_t cap, int pct)
@@ -31292,7 +31314,7 @@ static boolean lp_setup_download_close(void)
 	return TRUE;
 }
 
-/* GET SPV3's SPV3 3.3 row (hub_choose): its page opened in the browser;
+/* GET SPV3's SPV3.4 row (hub_choose): its page opened in the browser;
 its link shown too on the setup screen, for a device whose browser does not
 open. GET SPV3 is hidden on the Switch and the PS5, which have no browser
 (lp_setup_update). */
@@ -31310,7 +31332,7 @@ static boolean lp_setup_download_spv3(void)
 	lp_setup_ui.download_shown = TRUE;
 	platform_open_url(lp_spv3_downloads[choice].url);
 	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
-		"%s's page opened in the browser: download its .zip, then pick it with SPV3 .ZIP.",
+		"%s's page opened in the browser: download its .zip, then pick it with SPV3.4 .ZIP.",
 		lp_spv3_downloads[choice].name);
 	return TRUE;
 }
@@ -32185,8 +32207,8 @@ static boolean setup_hub_details(short item, char *title, size_t title_size, cha
 		break;
 	case _hub_spv3_import:
 		snprintf(title, title_size, "Import SPV3");
-		snprintf(text, text_size, "%s", "Opens the SPV3 installer: pick SPV3's .zip, its installer's folder or an "
-			"installed SPV3, then EXTRACT (or LINK SPV3).");
+		snprintf(text, text_size, "%s", "Opens the SPV3 installer: pick SPV3.4's .zip or the folder of an "
+			"unpacked SPV3.4, then EXTRACT (or LINK SPV3.4).");
 		break;
 	case _hub_xbox_folder:
 	case _hub_spv3_folder:
@@ -32473,6 +32495,7 @@ static boolean lp_setup_open(void)
 	memset(&lp_setup_ui.plan, 0, sizeof(lp_setup_ui.plan));
 	lp_setup_ui.found = FALSE;
 	lp_setup_ui.need_rescan_on_done = FALSE;
+	lp_setup_ui.need_xbox_rescan_on_done = FALSE;
 	lp_setup_ui.spv3_only = lp_setup_ui.open_as_spv3_only;
 	lp_setup_ui.open_as_spv3_only = FALSE;
 	lp_setup_ui.confirm_delete = 0;
@@ -32496,7 +32519,10 @@ static boolean lp_setup_pick_xiso(void)
 		return TRUE;
 	platform_extract_xbox_iso_reset();
 	if (platform_extract_xbox_iso_start(picked, root))
+	{
+		lp_setup_ui.need_xbox_rescan_on_done = TRUE;
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "Extracting Xbox .ISO...");
+	}
 	else
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "Could not start Xbox .ISO extraction.");
 	return TRUE;
@@ -32529,8 +32555,7 @@ static boolean lp_name_has_ci(char const *name, char const *needle)
 }
 
 /* SPV3 .ZIP (zip) or SPV3 FOLDER on a console: the data folder's .zip files
-(or folders holding an installer's manifest.bin, or data/manifest.bin, or an
-installed SPV3's maps), those named SPV3 first, then by name; each press takes
+(or folders named after SPV3), those named SPV3 first, then by name; each press takes
 the one after the last taken, so a card holding several goes round them.
 FALSE, with the note set, when there is none. */
 static boolean lp_setup_scan_spv3(boolean zip, char *picked, size_t cap)
@@ -32566,26 +32591,13 @@ static boolean lp_setup_scan_spv3(boolean zip, char *picked, size_t cap)
 			}
 			else
 			{
-				char probe[800];
-				FILE *inner;
 				size_t dest_length = strlen(dest);
 				size_t path_length = strlen(path);
 
-				if (!inside)
+				if (!inside || !lp_name_has_ci(entry_name, "spv3"))
 					continue;
 				/* (the install's own folder is no source) */
 				if (dest_length <= path_length && !strcasecmp(path + path_length - dest_length, dest))
-					continue;
-				snprintf(probe, sizeof(probe), "%s/manifest.bin", path);
-				inner = fopen(probe, "rb");
-				if (!inner)
-				{
-					snprintf(probe, sizeof(probe), "%s/data/manifest.bin", path);
-					inner = fopen(probe, "rb");
-				}
-				if (inner)
-					fclose(inner);
-				else if (!lp_name_has_ci(entry_name, "spv3"))
 					continue;
 			}
 			snprintf(names[count++], sizeof(names[0]), "%s", entry_name);
@@ -32598,8 +32610,8 @@ static boolean lp_setup_scan_spv3(boolean zip, char *picked, size_t cap)
 		memset(&lp_setup_ui.plan, 0, sizeof(lp_setup_ui.plan));
 		lp_setup_ui.found = FALSE;
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
-			zip ? "No .zip in the data folder: copy the SPV3 release .zip into %s" :
-				"No SPV3 folder in the data folder: copy one into %s",
+			zip ? "No .zip in the data folder: copy the SPV3.4 .zip into %s" :
+				"No SPV3.4 folder in the data folder: copy one into %s",
 			root);
 		return FALSE;
 	}
@@ -32634,7 +32646,7 @@ static boolean lp_setup_scan_spv3(boolean zip, char *picked, size_t cap)
 	{
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
 			"Picked %s (%d of %d): press %s again for the next.",
-			names[next], next + 1, count, zip ? "SPV3 .ZIP" : "SPV3 FOLDER");
+			names[next], next + 1, count, zip ? "SPV3.4 .ZIP" : "SPV3.4 FOLDER");
 	}
 	return TRUE;
 }
@@ -32663,7 +32675,7 @@ static boolean lp_setup_pick_spv3(boolean zip)
 	(void)picked;
 	(void)zip;
 	snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
-		"Add SPV3 on the launcher page: Game data > SPV3, then restart.");
+		"Add SPV3.4 on the launcher page: Game data > SPV3, then restart.");
 #elif defined(LP_SETUP_SCAN_PICKER)
 	if (lp_setup_scan_spv3(zip, picked, sizeof(picked)))
 	{
@@ -32675,7 +32687,7 @@ static boolean lp_setup_pick_spv3(boolean zip)
 		memcpy(lp_setup_ui.status_note, note, sizeof(note));
 	}
 #else
-	if (zip ? !platform_pick_file("SPV3 Archive", "zip", platform_data_root(), picked, sizeof(picked)) :
+	if (zip ? !platform_pick_file("SPV3.4 Archive", "zip", platform_data_root(), picked, sizeof(picked)) :
 		!platform_pick_folder(platform_data_root(), picked, sizeof(picked)))
 	{
 		return TRUE;
@@ -32752,7 +32764,7 @@ static boolean lp_setup_delete_spv3(void)
 	{
 		lp_setup_ui.confirm_delete = 1;
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
-			"Click CONFIRM DELETE again to remove/unlink SPV3.");
+			"Click CONFIRM DELETE again to remove/unlink SPV3.4.");
 		return TRUE;
 	}
 	lp_setup_ui.confirm_delete = 0;
@@ -32787,7 +32799,10 @@ static boolean lp_setup_delete_xbox(void)
 	}
 	lp_setup_ui.confirm_delete = 0;
 	if (platform_delete_xbox_maps(root, lp_setup_ui.status_note, (int)sizeof(lp_setup_ui.status_note)))
+	{
+		launchpad_art_clear_cached_sources();
 		halo_menus_art_invalidate_launchpad();
+	}
 	return TRUE;
 }
 
@@ -32846,15 +32861,16 @@ static void lp_setup_update(struct widget_instance *screen)
 		lp_setup_ui.need_rescan_on_done = FALSE;
 		halo_menus_art_invalidate_launchpad();
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note),
-			lp_setup_ui.plan.source_is_existing ? "Existing SPV3 folder linked!" : "SPV3 extracted cleanly!");
+			lp_setup_ui.plan.source_is_existing ? "Existing SPV3.4 folder linked!" : "SPV3.4 extracted cleanly!");
 	}
-	if (xp.state == 2)
+	if (xp.state == 2 && lp_setup_ui.need_xbox_rescan_on_done)
 	{
+		lp_setup_ui.need_xbox_rescan_on_done = FALSE;
 		halo_menus_art_invalidate_launchpad();
 		snprintf(lp_setup_ui.status_note, sizeof(lp_setup_ui.status_note), "Xbox maps extracted cleanly!");
 	}
 	if (title)
-		text_set(title, lp_setup_ui.spv3_only ? L"SPV3 INSTALLER" : L"CONTENT SETUP");
+		text_set(title, lp_setup_ui.spv3_only ? L"SPV3.4 INSTALLER" : L"CONTENT SETUP");
 	if (action)
 	{
 		boolean action_ok = FALSE;
@@ -32870,7 +32886,7 @@ static void lp_setup_update(struct widget_instance *screen)
 		}
 		else if (lp_setup_ui.plan.valid && lp_setup_ui.plan.source_is_existing)
 		{
-			text_set(action, L"LINK SPV3");
+			text_set(action, L"LINK SPV3.4");
 			action_ok = TRUE;
 		}
 		else if (lp_setup_ui.plan.valid && !lp_setup_ui.plan.insufficient_space &&
@@ -32898,7 +32914,7 @@ static void lp_setup_update(struct widget_instance *screen)
 		del_spv3->visible = !busy && !lp_setup_ui.spv3_only;
 		del_spv3->disabled = !del_spv3->visible || !spv3_ok;
 		del_spv3->alpha_modifier = !del_spv3->disabled ? 1.0f : 0.42f;
-		text_set(del_spv3, lp_setup_ui.confirm_delete == 1 ? L"CONFIRM DEL" : L"DELETE SPV3");
+		text_set(del_spv3, lp_setup_ui.confirm_delete == 1 ? L"CONFIRM DEL" : L"DELETE SPV3.4");
 	}
 	if (compress)
 	{
@@ -32914,7 +32930,8 @@ static void lp_setup_update(struct widget_instance *screen)
 #if defined(HALO_SWITCH) || defined(HALO_PS5)
 		download->visible = FALSE;
 #else
-		download->visible = lp_setup_ui.spv3_only && !busy;
+		/* (and once there is a page to open) */
+		download->visible = lp_setup_ui.spv3_only && !busy && lp_spv3_downloads[0].url[0];
 #endif
 		download->disabled = !download->visible;
 	}
@@ -33023,7 +33040,7 @@ static void lp_setup_text(struct widget_instance *widget)
 		lp_shorten_path(sp.source_data_dir, src_short, sizeof(src_short), 52);
 		lp_shorten_path(sp.dest_spv3_dir, dst_short, sizeof(dst_short), 52);
 		snprintf(buf, sizeof(buf),
-			"SPV3 IMPORTER\n"
+			"SPV3.4 IMPORTER\n"
 			"  Source:   %s\n"
 			"  Target:   %s\n"
 			"  Progress: %s %d%% (%d/%d files, %.2f / %.2f GB)\n"
@@ -33039,11 +33056,11 @@ static void lp_setup_text(struct widget_instance *widget)
 		{
 			lp_shorten_path(lp_setup_ui.plan.source_data_dir, src_short, sizeof(src_short), 48);
 			snprintf(buf, sizeof(buf),
-				"HALO SPV3: %s\n\n"
-				"SELECTED EXISTING SPV3 INSTALL:\n"
+				"HALO SPV3.4: %s\n\n"
+				"SELECTED EXISTING SPV3.4 INSTALL:\n"
 				"  Folder: %s\n"
 				"  Maps:   %d .yelo + bitmaps/sounds/loc\n\n"
-				"Click LINK SPV3 to save paths.spv3 without copying files.\n%s",
+				"Click LINK SPV3.4 to save paths.spv34 without copying files.\n%s",
 				spv3_ok ? "INSTALLED" : "READY TO LINK",
 				src_short, lp_setup_ui.plan.maps_count,
 				lp_setup_ui.status_note);
@@ -33052,8 +33069,8 @@ static void lp_setup_text(struct widget_instance *widget)
 		{
 			lp_shorten_path(lp_setup_ui.plan.source_data_dir, src_short, sizeof(src_short), 48);
 			snprintf(buf, sizeof(buf),
-				"HALO SPV3: %s\n\n"
-				"SPV3 INSTALLER PLAN:\n"
+				"HALO SPV3.4: %s\n\n"
+				"SPV3.4 INSTALLER PLAN:\n"
 				"  Source:    %s\n"
 				"  Contents:  %d maps + %d shared + %d Bink + %d Lua\n"
 				"  Remaining: %d files (%.2f GB / %.1f GB free)\n\n%s",
@@ -33074,7 +33091,7 @@ static void lp_setup_text(struct widget_instance *widget)
 			if (choice < 0 || choice >= (int)NUMBEROF(lp_spv3_downloads))
 				choice = 0;
 			used = (size_t)snprintf(buf, sizeof(buf),
-				"DOWNLOAD SPV3\n\n"
+				"DOWNLOAD SPV3.4\n\n"
 				"  %s:\n  %s\n\n"
 				"Releases:",
 				lp_spv3_downloads[choice].name, lp_spv3_downloads[choice].url);
@@ -33089,29 +33106,30 @@ static void lp_setup_text(struct widget_instance *widget)
 			lp_shorten_path(spv3_ok ? spv3_dir : "-", src_short, sizeof(src_short), 48);
 #ifdef LP_SETUP_NO_SPV3_SOURCE
 			snprintf(buf, sizeof(buf),
-				"HALO SPV3: %s (%s)\n\n"
-				"Copy an extracted spv3_maps folder into the game's folder,\n"
-				"beside maps:\n  %s/spv3_maps\n\n"
+				"HALO SPV3.4: %s (%s)\n\n"
+				"Copy an extracted spv34_maps folder into the game's folder,\n"
+				"beside maps:\n  %s/spv34_maps\n\n"
 				"Make it on the web launcher (Game data > SPV3 >\n"
-				"Make spv3_maps.zip for a console) and unzip it there, or copy\n"
-				"spv3_maps from a PC, Mac or Android install.\n%s",
+				"Make spv34_maps.zip for a console) and unzip it there, or copy\n"
+				"spv34_maps from a PC, Mac or Android install.\n%s",
 				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short, dst_short,
 				lp_setup_ui.status_note);
 #else
 			snprintf(buf, sizeof(buf),
-				"HALO SPV3: %s (%s)\n\n"
-				"Pick your SPV3 .ZIP archive, unpacked SPV3 installer folder,\n"
-				"or an already-installed SPV3 directory."
+				"HALO SPV3.4: %s (%s)\n\n"
+				"Pick your SPV3.4 .ZIP archive or an unpacked SPV3.4 folder."
 #if defined(HALO_PS5)
-				"\nSPV3 .ZIP and SPV3 FOLDER take what is in the data folder:\n  %s\n\n"
+				"\nSPV3.4 .ZIP and SPV3.4 FOLDER take what is in the data folder:\n  %s\n\n"
 #else
-				" No SPV3 yet?\n"
-				"GET SPV3 opens its download page in the browser.\n\n"
+				"%s\n\n"
 #endif
-				"EXTRACT unlocks once a valid SPV3 source is selected.\n%s",
+				"EXTRACT unlocks once a valid SPV3.4 source is selected.\n%s",
 				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short,
 #if defined(HALO_PS5)
 				dst_short,
+#else
+				lp_spv3_downloads[0].url[0] ?
+					" No SPV3.4 yet?\nGET SPV3 opens its download page in the browser." : "",
 #endif
 				lp_setup_ui.plan.error_message[0] ? lp_setup_ui.plan.error_message : lp_setup_ui.status_note);
 #endif
@@ -33124,8 +33142,8 @@ static void lp_setup_text(struct widget_instance *widget)
 		snprintf(buf, sizeof(buf),
 			"DATA ROOT: %s\n"
 			"ORIGINAL XBOX: %s   |   CONTENT EVOLVED: %s\n"
-			"HALO SPV3: %s (%s)\n\n"
-			"Use DELETE XBOX / DELETE SPV3 below to remove or unlink installs,\n"
+			"HALO SPV3.4: %s (%s)\n\n"
+			"Use DELETE XBOX / DELETE SPV3.4 below to remove or unlink installs,\n"
 			"%s"
 			"or click BACK to return to the Launchpad.\n%s%s%s",
 			dst_short,

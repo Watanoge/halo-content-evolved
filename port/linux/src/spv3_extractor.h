@@ -3,9 +3,8 @@ SPV3_EXTRACTOR.H
 
 Clean-room portable C11 SPV3 distribution extractor & existing-install detector.
 Supports:
-- Direct streaming from an SPV3 installer .zip (ZIP64 + Stored/Deflate)
-- Unpacked SPV3 installer folder containing data/manifest.bin
-- Linking an already-installed SPV3 folder (*.yelo + bitmaps.map/sounds.map/loc.map)
+- Direct streaming from SPV3.4's release .zip (ZIP64 + Stored/Deflate)
+- Linking an already-installed SPV3.4 folder (*.yelo + bitmaps.map/sounds.map/loc.map)
 */
 
 #ifndef SPV3_EXTRACTOR_H
@@ -29,7 +28,8 @@ enum spv3_entry_kind
 	SPV3_ENTRY_MAP = 0,
 	SPV3_ENTRY_RESOURCE,
 	SPV3_ENTRY_BINK,
-	SPV3_ENTRY_LUA
+	SPV3_ENTRY_LUA,
+	SPV3_ENTRY_DATA
 };
 
 struct spv3_extract_entry
@@ -41,6 +41,7 @@ struct spv3_extract_entry
 	unsigned long long zip_lfh_offset;
 	unsigned long long zip_comp_size;
 	unsigned long long zip_uncomp_size;
+	unsigned long zip_crc;
 	unsigned short zip_method;
 	unsigned char kind;
 	int already_present;
@@ -52,6 +53,7 @@ struct spv3_extract_plan
 	char dest_spv3_dir[512];
 	int valid;
 	int source_is_zip;
+	int source_is_direct_zip;
 	int source_is_existing;
 	char error_message[256];
 	int total_packages_in_manifest;
@@ -89,14 +91,14 @@ struct spv3_extract_progress
 	char log_lines[SPV3_LOG_LINES][128];
 };
 
-/* Finds an SPV3 .zip, manifest folder, or existing SPV3 install directory. */
+/* Finds an SPV3.4 .zip or existing SPV3.4 install directory. */
 int spv3_extract_find_installer(char *out_data_dir, unsigned long cap);
 
-/* Overrides the SPV3 source path (supports .zip, manifest folder, or installed folder). */
+/* Overrides the SPV3.4 source path (supports SPV3.4 .zip or installed folder). */
 int spv3_extract_set_source_dir(char const *picked_path);
 void spv3_extract_clear_source_dir(void);
 
-/* Writes the default extraction destination directory (<data_root>/spv3_maps). */
+/* Writes the default extraction destination directory (<data_root>/spv34_maps). */
 void spv3_extract_default_dest_dir(char *out_dest_dir, unsigned long cap);
 
 /* Probes an SPV3 .zip, installer folder, or existing SPV3 install directory into out_plan. */

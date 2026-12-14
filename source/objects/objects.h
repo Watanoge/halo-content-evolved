@@ -544,6 +544,8 @@ __inline void object_get_bounding_sphere(
 	return;
 }
 
+boolean spv3_ragdoll_adjust_bounding_sphere(long object_index, real_point3d *center, real *radius);
+
 __inline void object_get_render_bounding_sphere(
 	long object_index,
 	real_point3d *center,
@@ -562,6 +564,7 @@ __inline void object_get_render_bounding_sphere(
 	{
 		*radius *= object->object.scale;
 	}
+	spv3_ragdoll_adjust_bounding_sphere(object_index, center, radius);
 
 	return;
 }

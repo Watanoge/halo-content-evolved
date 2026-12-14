@@ -1316,8 +1316,18 @@ unsigned int menu_art_texture(unsigned long data, unsigned long *levels)
 
 				if (rgba)
 				{
-					menu_art_apply_spv3_theme(rgba, w, h);
-					art[index].texture = hud_hires_rgba_texture(rgba, w, h, &art[index].levels);
+					unsigned char *spv3_rgba = launchpad_art_render_spv3_menu_art_rgba(
+						art[index].png, rgba, w, h, platform_data_root());
+					if (spv3_rgba)
+					{
+						free(rgba);
+						art[index].texture = hud_hires_rgba_texture(spv3_rgba, w, h, &art[index].levels);
+					}
+					else
+					{
+						menu_art_apply_spv3_theme(rgba, w, h);
+						art[index].texture = hud_hires_rgba_texture(rgba, w, h, &art[index].levels);
+					}
 				}
 			}
 			if (!art[index].texture)

@@ -114,13 +114,32 @@ static BOOL directory_exists(const char *path)
 	return posix_stat(path, &information) == 0;
 }
 
-/* whether directory has a maps folder, in any case */
+/* whether directory has a non-empty maps folder, in any case */
 static BOOL has_maps(const char *directory)
 {
 	char on_disk[256];
+	char maps_path[MAX_PATH];
+	char entry[256];
+	void *dir;
+	BOOL found = FALSE;
 
-	return directory_exists(directory) &&
-		posix_find_entry_case_insensitive(directory, "maps", on_disk, sizeof(on_disk));
+	if (!directory_exists(directory) ||
+		!posix_find_entry_case_insensitive(directory, "maps", on_disk, sizeof(on_disk)))
+		return FALSE;
+	snprintf(maps_path, sizeof(maps_path), "%s/%s", directory, on_disk);
+	dir = posix_directory_open(maps_path);
+	if (!dir)
+		return FALSE;
+	while (posix_directory_next(dir, entry, sizeof(entry)))
+	{
+		if (entry[0] != '.')
+		{
+			found = TRUE;
+			break;
+		}
+	}
+	posix_directory_close(dir);
+	return found;
 }
 
 /* whether directory's maps folder holds the Xbox maps' ui.map, in any case */
@@ -486,7 +505,7 @@ static int translate_elsewhere(const char *cursor, char *resolved, unsigned long
 	const char *logs_folder = config_string("paths.logs");
 	const char *custom_maps = config_string("paths.custom_maps");
 	const char *yelo_maps = config_string("paths.yelo_maps");
-	const char *spv3_path = config_string("paths.spv3");
+	const char *spv3_path = config_string("paths.spv34");
 	unsigned long index;
 
 	while (*cursor == '\\' || *cursor == '/')
@@ -525,8 +544,8 @@ static int translate_elsewhere(const char *cursor, char *resolved, unsigned long
 		*rest = cursor + 9;
 		return 1;
 	}
-	if (spv3_path[0] && names_match(cursor, "spv3_maps", 9) && (!cursor[9] || cursor[9] == '\\' ||
-		cursor[9] == '/'))
+	if (spv3_path[0] && names_match(cursor, "spv34_maps", 10) && (!cursor[10] || cursor[10] == '\\' ||
+		cursor[10] == '/'))
 	{
 		char check[1024];
 		struct posix_file_information info;
@@ -547,7 +566,7 @@ static int translate_elsewhere(const char *cursor, char *resolved, unsigned long
 			}
 			trim_separators(resolved);
 		}
-		*rest = cursor + 9;
+		*rest = cursor + 10;
 		return 1;
 	}
 	return 0;

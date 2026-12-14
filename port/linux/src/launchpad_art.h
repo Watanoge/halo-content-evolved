@@ -34,4 +34,28 @@ void launchpad_art_set_haloce_bitmap(
 /* Clears cached SPV3 cache bitmaps so newly installed files show immediately. */
 void launchpad_art_clear_cached_sources(void);
 
+/* Renders an antialiased Halo-styled status pill guaranteed to fit within its box. */
+unsigned char *launchpad_art_render_banner_rgba(
+	const char *text,
+	unsigned long *out_w,
+	unsigned long *out_h);
+
+/* Extracts SPV3's native UI cursor bitmap (ui\shell\bitmaps\cursor) and hotspot. */
+unsigned char *launchpad_art_extract_spv3_cursor_rgba(
+	const char *data_root,
+	unsigned long *out_w,
+	unsigned long *out_h,
+	int *hot_x,
+	int *hot_y);
+
+/* Synthesizes SPV3 custom-menu chrome (pills, highlight bars, modal dialog,
+   wireframes, arrows, and QTypePro headers) from real ui.yelo bitmaps.
+   Returns newly malloc'd RGBA matching w x h, or NULL to keep fallback tinting. */
+unsigned char *launchpad_art_render_spv3_menu_art_rgba(
+	const char *png_name,
+	const unsigned char *orig_rgba,
+	unsigned long w,
+	unsigned long h,
+	const char *data_root);
+
 #endif /* LAUNCHPAD_ART_H */

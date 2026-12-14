@@ -22,6 +22,9 @@ void opensauce_transforms_on_load(
 void opensauce_transforms_dispose(
 	void);
 
+void opensauce_transforms_reset_runtime(
+	void);
+
 void opensauce_transforms_update(
 	void);
 
@@ -43,6 +46,10 @@ boolean opensauce_transforms_transform_actors_by_type(
 
 boolean opensauce_transforms_actor_is_transforming(
 	long unit_index);
+
+boolean opensauce_transform_fix_should_release(
+	long stuck_ticks,
+	long max_ticks);
 
 #ifdef __cplusplus
 }

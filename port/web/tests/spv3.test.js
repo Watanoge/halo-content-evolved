@@ -1,6 +1,5 @@
 // The SPV3 importer (port/web/site/spv3-worker.js) on a release zip made
-// here as SPV3's is: data/manifest.bin (raw deflate of the package list) and
-// data/<name> packages (no extension), each one zip local file entry.
+// here as SPV3.4's is: the mod's folder, its files deflated or stored.
 // node --test "port/web/tests/*.test.js"
 
 'use strict';
@@ -22,23 +21,19 @@ function localHeader(name, method, crc, compressed, size) {
   return Buffer.concat([header, Buffer.from(name)]);
 }
 
-// a package: one file, deflated or stored
-function packageOf(name, data, deflate) {
-  const body = deflate ? zlib.deflateRawSync(data) : data;
-  return Buffer.concat([localHeader(name, deflate ? 8 : 0, spv3.crc32(0, data), body.length, data.length), body]);
-}
-
-// a zip of these { name: bytes }, each stored, with its central directory
+// a zip of these { name: bytes }, deflated, with its central directory
 function zipOf(files) {
   const parts = [];
   const directory = [];
   let offset = 0;
   for (const [name, data] of Object.entries(files)) {
-    const local = Buffer.concat([localHeader(name, 0, spv3.crc32(0, data), data.length, data.length), data]);
+    const packed = zlib.deflateRawSync(data);
+    const local = Buffer.concat([localHeader(name, 8, spv3.crc32(0, data), packed.length, data.length), packed]);
     const entry = Buffer.alloc(46);
     entry.writeUInt32LE(0x02014B50, 0);
+    entry.writeUInt16LE(8, 10);
     entry.writeUInt32LE(spv3.crc32(0, data), 16);
-    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(packed.length, 20);
     entry.writeUInt32LE(data.length, 24);
     entry.writeUInt16LE(name.length, 28);
     entry.writeUInt32LE(offset, 42);
@@ -56,20 +51,42 @@ function zipOf(files) {
   return new Blob([Buffer.concat([...parts, central, end])]);
 }
 
-function packageXml(bin, path, name, size) {
-  return `<Package><Name>${bin}</Name><Size>${size}</Size><Entry><Name>${name}</Name>` +
-    `<Path>${path}</Path><Size>${size}</Size></Entry></Package>`;
+// SPV3.4's release, small: what the game reads, and some of what it does not
+function release() {
+  const files = {};
+  for (const name of ['maps/ui.yelo', 'maps/spv3a10.yelo', 'maps/spv3_lobby_flood.yelo', 'maps/bitmaps.map',
+    'maps/sounds.map', 'maps/loc.map', 'maps/data_files/-loc.map', 'doom.bin', 'photo.bin', 'attract.bik', 'haloce.exe',
+    'profile/savegame.bin', 'chimera/lua/global/init.lua', 'controls/QTypePro-CondBook.ttf', 'controls/chimera.dll',
+    'controls/spv3.4_extras.ini']) {
+    files[`SPV3.4 12-07-26/${name}`] = Buffer.from(`${name} `.repeat(50));
+  }
+  return files;
 }
+const RELEASE_DESTS = ['ui.yelo', 'spv3a10.yelo', 'spv3_lobby_flood.yelo', 'bitmaps.map', 'sounds.map', 'loc.map',
+  'doom.bin', 'photo.bin', 'lua/scripts/global/init.lua', 'controls/QTypePro-CondBook.ttf', 'controls/spv3.4_extras.ini'];
 
-async function readStream(stream) {
-  return Buffer.from(await new Response(stream).arrayBuffer());
+const listed = { sink: async (jobs) => jobs };
+
+// a chosen folder's File objects
+function folderOf(files) {
+  return Object.entries(files).map(([path, data]) => {
+    const file = new Blob([data]);
+    file.name = path.split('/').pop();
+    file.webkitRelativePath = path;
+    return file;
+  });
 }
 
 test('the files the game runs go where spv3_extractor.c puts them', () => {
   assert.strictEqual(spv3.classify('maps', 'ui.yelo'), 'ui.yelo');
   assert.strictEqual(spv3.classify('maps', 'bitmaps.map'), 'bitmaps.map');
+  assert.strictEqual(spv3.classify('maps/data_files', '-loc.map'), null);
   assert.strictEqual(spv3.classify('maps', 'CheApe.map'), null);
   assert.strictEqual(spv3.classify('', 'intro.bik'), null);
+  assert.strictEqual(spv3.classify('', 'doom.bin'), 'doom.bin');
+  assert.strictEqual(spv3.classify('controls/spv3_hires', 'counter_number_schematics.shb'),
+    'controls/spv3_hires/counter_number_schematics.shb');
+  assert.strictEqual(spv3.classify('controls', 'chimera.dll'), null);
   assert.strictEqual(spv3.classify('chimera/lua/global', 'a.lua'), 'lua/scripts/global/a.lua');
   assert.strictEqual(spv3.classify('lua/CMT', 'weapons.lua'), 'lua/CMT/weapons.lua');
   assert.strictEqual(spv3.classify('lua/DEPRECATED/x', 'a.lua'), null);
@@ -77,31 +94,39 @@ test('the files the game runs go where spv3_extractor.c puts them', () => {
   assert.strictEqual(spv3.classify('', 'readme.txt'), null);
 });
 
-test('a release zip: the manifest read, and a package extracted and checked', async () => {
-  const ui = Buffer.from('ui map bytes '.repeat(100));
-  const loc = Buffer.from('loc');
-  const xml = packageXml('aaa', 'maps', 'ui.yelo', ui.length) + packageXml('bbb', 'maps', 'loc.map', loc.length) +
-    packageXml('ccc', 'docs', 'readme.txt', 3);
-  const zip = zipOf({
-    'data/manifest.bin': zlib.deflateRawSync(Buffer.from(xml)),
-    'data/aaa': packageOf('ui.yelo', ui, true),
-    'data/bbb': packageOf('loc.map', loc, false),
-  });
-  const entries = await spv3.zipEntries(zip);
-  assert.strictEqual(entries.length, 3);
-  const files = await spv3.readManifest(await spv3.entrySource(zip, spv3.findEntry(entries, 'manifest.bin')));
-  assert.deepStrictEqual(files.map((file) => file.dest), ['ui.yelo', 'loc.map']);
-  for (const [file, data] of [[files[0], ui], [files[1], loc]]) {
-    const inner = await spv3.packageFile(await spv3.entrySource(zip, spv3.findEntry(entries, file.bin)));
-    const bytes = await readStream(inner.stream);
-    assert.deepStrictEqual(bytes, data);
-    assert.strictEqual(spv3.crc32(0, bytes), inner.crc);
-  }
+test('a release zip: its files found, extracted and checked', async () => {
+  const files = release();
+  const jobs = await spv3.fromZip(zipOf(files), listed);
+  assert.deepStrictEqual(jobs.map((job) => job.dest), RELEASE_DESTS);
+  const opened = await jobs[0].open();
+  const bytes = Buffer.from(await new Response(opened.stream).arrayBuffer());
+  assert.deepStrictEqual(bytes, files['SPV3.4 12-07-26/maps/ui.yelo']);
+  assert.strictEqual(spv3.crc32(0, bytes), opened.crc);
+  assert.strictEqual(jobs[0].size, bytes.length);
 });
 
-test('a zip without a manifest is refused', async () => {
-  const entries = await spv3.zipEntries(zipOf({ 'maps/ui.yelo': Buffer.from('x') }));
-  assert.strictEqual(spv3.findEntry(entries, 'manifest.bin'), null);
+test('the release with no folder around it', async () => {
+  const bare = Object.fromEntries(Object.entries(release()).map(([name, data]) => [name.slice(name.indexOf('/') + 1), data]));
+  assert.deepStrictEqual((await spv3.fromZip(zipOf(bare), listed)).map((job) => job.dest), RELEASE_DESTS);
+});
+
+test('an older SPV3, and a zip short of a shared map, are refused', async () => {
+  const older = release();
+  delete older['SPV3.4 12-07-26/maps/spv3_lobby_flood.yelo'];
+  await assert.rejects(spv3.fromZip(zipOf(older), listed), /SPV3\.4/);
+  const short = release();
+  delete short['SPV3.4 12-07-26/maps/sounds.map'];
+  await assert.rejects(spv3.fromZip(zipOf(short), listed), /sounds\.map/);
+  await assert.rejects(spv3.fromZip(zipOf({ 'data/manifest.bin': Buffer.from('x') }), listed), /ui\.yelo/);
+});
+
+test('a folder: the release unpacked, its maps folder, or a spv34_maps', async () => {
+  assert.deepStrictEqual((await spv3.fromFolder(folderOf(release()), listed)).map((job) => job.dest), RELEASE_DESTS);
+  const maps = Object.fromEntries(Object.entries(release()).filter(([name]) => name.includes('/maps/'))
+    .map(([name, data]) => [name.slice(name.indexOf('/') + 1), data]));
+  assert.deepStrictEqual((await spv3.fromFolder(folderOf(maps), listed)).map((job) => job.dest), RELEASE_DESTS.slice(0, 6));
+  const installed = Object.fromEntries(RELEASE_DESTS.map((dest) => [`spv34_maps/${dest}`, Buffer.from(dest)]));
+  assert.deepStrictEqual((await spv3.fromFolder(folderOf(installed), listed)).map((job) => job.dest), RELEASE_DESTS);
 });
 
 test('short of room: the menus and shared maps, then levels in campaign order', () => {
@@ -113,17 +138,6 @@ test('short of room: the menus and shared maps, then levels in campaign order', 
   assert.deepStrictEqual(plan.chosen.map((entry) => entry.dest), ['bitmaps.map', 'ui.yelo', 'spv3a05.yelo', 'spv3a10.yelo']);
   assert.deepStrictEqual(plan.leftOut, ['spv3c10', 'spv3_lumoria_a']);
   assert.strictEqual(plan.coreSize, 25);
-});
-
-test('an empty file: its package gives no length, and the manifest\'s 0 is kept to', async () => {
-  // (an empty file's package: no compressed size in its header, then bytes
-  // past it, as SPV3's lua/CMT/vehicles.lua)
-  const empty = Buffer.concat([localHeader('vehicles.lua', 0, 0, 0, 0), Buffer.from('PK\x01\x02 trailing directory bytes')]);
-  const xml = packageXml('ddd', 'lua/CMT', 'vehicles.lua', 0);
-  const zip = zipOf({ 'data/manifest.bin': zlib.deflateRawSync(Buffer.from(xml)), 'data/ddd': empty });
-  const entries = await spv3.zipEntries(zip);
-  const files = await spv3.readManifest(await spv3.entrySource(zip, spv3.findEntry(entries, 'manifest.bin')));
-  assert.deepStrictEqual(files, [{ bin: 'ddd', dest: 'lua/CMT/vehicles.lua', size: 0 }]);
 });
 
 // a ZipWriter's write() into memory, and the zip it made
@@ -139,42 +153,29 @@ function memoryZip() {
   };
 }
 
-test('spv3_maps.zip for a console: the release zip\'s files, stored under spv3_maps/', async () => {
-  const ui = Buffer.from('ui map bytes '.repeat(100));
-  const loc = Buffer.from('loc');
-  const xml = packageXml('aaa', 'maps', 'ui.yelo', ui.length) + packageXml('bbb', 'maps', 'loc.map', loc.length) +
-    packageXml('ddd', 'lua/CMT', 'vehicles.lua', 0);
-  const empty = Buffer.concat([localHeader('vehicles.lua', 0, 0, 0, 0), Buffer.from('PK\x01\x02 trailing directory bytes')]);
-  const release = zipOf({
-    'data/manifest.bin': zlib.deflateRawSync(Buffer.from(xml)),
-    'data/aaa': packageOf('ui.yelo', ui, true),
-    'data/bbb': packageOf('loc.map', loc, false),
-    'data/ddd': empty,
-  });
+test('spv34_maps.zip for a console: the release zip\'s files, stored under spv34_maps/', async () => {
+  const files = release();
   const out = memoryZip();
-  const result = await spv3.fromZip(release, {
+  const result = await spv3.fromZip(zipOf(files), {
     sink: async (jobs) => {
       const zip = new spv3.ZipWriter(out.write);
       for (const job of jobs) {
         const opened = await job.open();
-        await zip.add(`spv3_maps/${job.dest}`, opened.stream, { size: job.size, crc: job.size === 0 ? null : opened.crc });
+        await zip.add(`spv34_maps/${job.dest}`, opened.stream, { size: job.size, crc: opened.crc });
       }
-      await zip.addBytes('spv3_maps/spv3_installed.txt', Buffer.from('SPV3 extracted=3\n'));
+      await zip.addBytes('spv34_maps/spv34_installed.txt', Buffer.from('SPV3.4 extracted=11\n'));
       return zip.finish();
     },
   });
   assert.strictEqual(result, out.bytes().length);
   const made = new Blob([out.bytes()]);
   const entries = await spv3.zipEntries(made);
-  const names = entries.map((entry) => entry.name);
-  for (const name of ['spv3_maps/ui.yelo', 'spv3_maps/loc.map', 'spv3_maps/lua/CMT/vehicles.lua', 'spv3_maps/spv3_installed.txt']) {
-    assert.ok(names.some((entry) => entry.toLowerCase() === name.toLowerCase()), name);
-  }
-  for (const [name, data] of [['ui.yelo', ui], ['loc.map', loc]]) {
-    const entry = entries.find((item) => item.name.endsWith(name));
-    assert.strictEqual(entry.method, 0);
-    assert.strictEqual(entry.compressedSize, data.length);
-    const source = await spv3.entrySource(made, entry);
-    assert.deepStrictEqual(Buffer.from(await made.slice(source.offset, source.offset + source.size).arrayBuffer()), data);
-  }
+  assert.deepStrictEqual(entries.map((entry) => entry.name),
+    [...RELEASE_DESTS.map((dest) => `spv34_maps/${dest}`), 'spv34_maps/spv34_installed.txt']);
+  const entry = entries[0];
+  const data = files['SPV3.4 12-07-26/maps/ui.yelo'];
+  assert.strictEqual(entry.method, 0);
+  assert.strictEqual(entry.compressedSize, data.length);
+  const source = await spv3.entrySource(made, entry);
+  assert.deepStrictEqual(Buffer.from(await made.slice(source.offset, source.offset + source.size).arrayBuffer()), data);
 });

@@ -84,6 +84,8 @@ extern const unsigned int hud_hires_ce_stock_count;
  * or title setting changes. Pixel/CRC validation still occurs on upload. */
 unsigned long hud_hires_settings_changed(void);
 int hud_hires_bitmap_affected(unsigned long address, long width, long height, unsigned long changed);
+long hud_hires_spv3_shb_asset_id(void);
+int hud_hires_spv3_shb_info(char const **out_tag, long *out_bitmap, long *out_orig_w, long *out_orig_h);
 
 /* the texture standing for the bitmap whose pixels are uploaded from address
 (guest virtual) with this size, its first mip level being level0_size bytes,

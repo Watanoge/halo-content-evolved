@@ -15,8 +15,10 @@ Strict C89 (gnu89) for compatibility across Windows, Linux, Android, and Web.
 
 extern int halo_server_mode(void);
 extern char const *config_string(char const *name);
+extern boolean main_menu_is_active(void);
 extern void main_menu_unload(void);
 extern void main_goto_main_menu(void);
+extern void text_hires_invalidate_fonts(void);
 
 static boolean lp_initialized = FALSE;
 static boolean lp_at_screen = FALSE;
@@ -40,8 +42,15 @@ void launchpad_mode_initialize(void)
 
 	menu_open = config_string("debug.menu_open");
 	net_test = config_string("debug.network_test");
+	startup = config_string("display.startup_screen");
 	if ((menu_open && menu_open[0]) || (net_test && net_test[0]))
+	{
+		if (startup && !strcmp(startup, "xbox"))
+			lp_active = _launchpad_title_xbox;
+		else if (startup && (!strcmp(startup, "spv3") || !strcmp(startup, "spv34")))
+			lp_active = _launchpad_title_spv3;
 		return;
+	}
 
 	pre_title = launchpad_pre_initial_title();
 	if (pre_title == _launchpad_title_xbox ||
@@ -53,12 +62,11 @@ void launchpad_mode_initialize(void)
 		return;
 	}
 
-	startup = config_string("display.startup_screen");
 	if (startup && !strcmp(startup, "xbox"))
 		lp_active = _launchpad_title_xbox;
 	else if (startup && !strcmp(startup, "opence"))
 		lp_active = _launchpad_title_opence;
-	else if (startup && !strcmp(startup, "spv3"))
+	else if (startup && (!strcmp(startup, "spv3") || !strcmp(startup, "spv34")))
 		lp_active = _launchpad_title_spv3;
 	else
 		lp_at_screen = TRUE;
@@ -98,6 +106,7 @@ void launchpad_select_title(enum launchpad_title title)
 	}
 	lp_active = title;
 	lp_at_screen = FALSE;
+	text_hires_invalidate_fonts();
 	spv3_menu_reset_for_mode_switch();
 	if (main_menu_is_active())
 		main_menu_unload();
@@ -112,6 +121,7 @@ void launchpad_return_to_screen(void)
 	if (lp_at_screen && main_menu_is_active())
 		return;
 	lp_at_screen = TRUE;
+	text_hires_invalidate_fonts();
 	spv3_menu_reset_for_mode_switch();
 	if (main_menu_is_active())
 		main_menu_unload();

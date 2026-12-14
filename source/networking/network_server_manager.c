@@ -1718,7 +1718,7 @@ static void network_game_server_list(
 	char gametype[NUMBEROF(game->variant.human_readable_game_description) + 1];
 	/* port: MCC metadata supplies only the browser's 32-character display label. */
 	char map_title[33];
-	/* port: preserve spv3_maps\ prefix within the 32-char browser listing field */
+	/* port: preserve spv34\ prefix within the 32-char browser listing field */
 	char const *map_label = (spv3_coop_is_spv3_map(game->map.name) && strlen(game->map.name) <= 32) ?
 		game->map.name : tag_name_strip_path(game->map.name);
 	wchar_t const *mcc_title = mcc_server_map_title(game->map.name);

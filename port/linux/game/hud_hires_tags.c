@@ -73,6 +73,8 @@ long hud_hires_ce_stock_find(char const *tag, long bitmap);
 char const *hud_hires_ce_stock_tag(long index);
 long hud_hires_ce_stock_bitmap(long index);
 int hud_hires_ce_stock_matches(long index, unsigned long address, long width, long height, unsigned long size);
+long hud_hires_spv3_shb_asset_id(void);
+int hud_hires_spv3_shb_info(char const **out_tag, long *out_bitmap, long *out_orig_w, long *out_orig_h);
 /* (custom_edition_cache.c) */
 boolean custom_edition_cache_stock_tag(long tag_index);
 boolean custom_edition_cache_tags_loaded(void);
@@ -112,6 +114,7 @@ static struct { struct bitmap_data *bitmap; long kind; } upscale_bitmaps[16];
 static long upscale_bitmap_count;
 static struct { struct bitmap_data *bitmap; long signature; } ce_stock_bitmaps[128];
 static long ce_stock_bitmap_count;
+static struct bitmap_data *spv3_shb_bitmap = NULL;
 
 /* the bitmaps some of whose sprites have a texture, with their placeholder,
 and whether the texture can be drawn for the pixels at checked_address
@@ -216,6 +219,22 @@ void hud_hires_tags_loaded(
 	hud_hires_sprite_bitmaps_forget();
 	upscale_bitmap_count = 0;
 	ce_stock_bitmap_count = 0;
+	spv3_shb_bitmap = NULL;
+	if (launchpad_is_spv3_theme_active())
+	{
+		char const *shb_tag = NULL;
+		long shb_bmp = 0, shb_w = 0, shb_h = 0;
+
+		if (hud_hires_spv3_shb_info(&shb_tag, &shb_bmp, &shb_w, &shb_h) && shb_tag)
+		{
+			long grp = tag_loaded(BITMAP_GROUP_TAG, shb_tag);
+			struct bitmap_data *bitmap = grp == NONE ? NULL :
+				bitmap_group_try_and_get_bitmap(grp, (short)shb_bmp);
+
+			if (bitmap && bitmap->width == shb_w && bitmap->height == shb_h)
+				spv3_shb_bitmap = bitmap;
+		}
+	}
 	if (custom_edition_cache_tags_loaded())
 	{
 		long index;
@@ -335,6 +354,7 @@ void hud_hires_tags_unloaded(
 	hires_bitmap_count = 0;
 	upscale_bitmap_count = 0;
 	ce_stock_bitmap_count = 0;
+	spv3_shb_bitmap = NULL;
 	hud_hires_sprite_bitmaps_forget();
 	hud_hires_map_unloaded();
 
@@ -462,6 +482,15 @@ long hud_hires_asset_at(
 {
 	long index;
 
+	if (spv3_shb_bitmap && launchpad_is_spv3_theme_active() &&
+		hud_hires_bitmap_resident(spv3_shb_bitmap) &&
+		(unsigned long)spv3_shb_bitmap->base_address == address &&
+		spv3_shb_bitmap->width == width &&
+		spv3_shb_bitmap->height == height)
+	{
+		return hud_hires_spv3_shb_asset_id();
+	}
+
 	for (index = 0; index < hires_bitmap_count; index++)
 	{
 		struct bitmap_data *bitmap = hires_bitmaps[index].bitmap;
@@ -522,6 +551,13 @@ static boolean ce_hud_buttons_stock(struct icon_hud_element_definition const *ic
 	if (!custom_edition_cache_tags_loaded()) return TRUE;
 	if (launchpad_is_spv3_theme_active())
 	{
+		static short const spv3_seq[18] = {
+			52, 53, 54, 55, 66, 65, 73, 74,
+			52, 52, 52, 52, 70, 69, 71, 72, 67, 68
+		};
+		if (button >= 0 && button < NUMBEROF(spv3_seq) &&
+			icon->sequence_index == spv3_seq[button])
+			return TRUE;
 		if (button < 0 || button >= NUMBEROF(stock) ||
 			icon->sequence_index != stock[button][0] ||
 			icon->text_index != stock[button][6])
@@ -615,6 +651,14 @@ boolean hud_hires_button_draw(struct icon_hud_element_definition const *icon,
 	if (index >= 18 || index >= hud_globals->messaging.button_icons.count)
 		return FALSE;
 	if (!ce_hud_buttons_stock(icon, index)) return FALSE;
+	if (launchpad_is_spv3_theme_active() && icon->sequence_index >= 52)
+	{
+		style = controller_glyph_style();
+		if (config_boolean("display.high_res_hud") && style >= 3 &&
+			controller_glyph_draw(style, (short)index, icon, cursor, color))
+			return TRUE;
+		return FALSE;
+	}
 	if (!config_boolean("display.high_res_hud"))
 		return ce_hud_button_draw(icon, cursor, color);
 	style = controller_glyph_style();

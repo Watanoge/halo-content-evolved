@@ -66,6 +66,17 @@ static boolean rasterizer_environment_shadow_begin(long object_index, real_matri
 	return TRUE;
 }
 
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+static boolean spv3_ragdoll_adjust_bounding_sphere(long object_index, real_point3d *center, real *radius)
+{
+	(void)object_index;
+	(void)center;
+	(void)radius;
+	return FALSE;
+}
+
 #include "under_test.inc"
 
 static boolean near(real a, real b) { return a - b < 0.0001f && b - a < 0.0001f; }

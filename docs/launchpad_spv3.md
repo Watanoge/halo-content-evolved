@@ -13,14 +13,14 @@ launcher has them.
 1. **Launchpad and Content Setup.** On desktop with no `maps/` folder, a
    pre-engine SDL3 Launchpad opens. It has three cards: **Original Xbox**,
    **Content Evolved** and **Halo SPV3**. From it you can pick a disc image
-   or install SPV3 from its installer (`SPV3 .ZIP` or `SPV3 FOLDER`, then
-   `EXTRACT`). `SPV3 FOLDER` also takes a folder of SPV3's maps already
-   extracted, which `LINK SPV3` links without copying. `GET SPV3` opens a list
-   of the releases to download, laid out like the MAPS & MODS hub (its
-   `spv3_list` is one of `menu_functions.c`'s hub screens). SPV3 3.3 is the
-   only row so far, and SPV3 3.4 shows greyed as coming soon. Choosing
-   SPV3 3.3 opens its ModDB page in the browser, on every platform but the Switch and the PS5, where `GET SPV3` is
-   hidden. On Android the two pickers are the system's
+   or install SPV3.4 from its release zip (`SPV3.4 .ZIP`, or `SPV3.4 FOLDER`
+   for the folder it unpacks to, which `LINK SPV3.4` links without copying).
+   Only SPV3.4 is taken: an older SPV3 is refused, and one already installed
+   in `spv3_maps` is not looked for. `GET SPV3` opens a list of the releases
+   to download, laid out like the MAPS & MODS hub (its `spv3_list` is one of
+   `menu_functions.c`'s hub screens). It stays hidden until SPV3.4 has a page
+   to open: put the address in `lp_spv3_downloads` (`menu_functions.c`). The
+   Switch and the PS5 have no browser and never show it. On Android the two pickers are the system's
    (`HaloActivity.pickSpv3`). A folder needs all files access, as the custom
    maps folder does. A `.zip` is read where it is, with no copy and no storage
    access: the game opens it by a path under `/halo-picked/`, and
@@ -29,7 +29,7 @@ launcher has them.
    seeked in, is refused: download it to the phone first. On Android, the Switch and the PS5, `COMPRESS` packs the Xbox maps and
    SPV3 with zstd (see [packed_maps.md](packed_maps.md)). The quit screen offers **Return to Launchpad**.
 2. **OpenSauce (`.yelo`) maps.** These load from `custom_maps/`,
-   `yelo_maps/` (`paths.yelo_maps`) and `spv3_maps/` (`paths.spv3`).
+   `yelo_maps/` (`paths.yelo_maps`) and `spv34_maps/` (`paths.spv34`).
    Supporting changes:
    - a 64 MB tag cache;
    - 64-bit resource extent tokens;
@@ -46,7 +46,7 @@ launcher has them.
    lens effects, visor, sharpening, film grain and colourblind modes.
 
 The `config.toml` settings are `display.startup_screen`, `paths.yelo_maps`,
-`paths.spv3`, `spv3.*`, `game.lua_scripts` and `paths.lua_scripts`. See
+`paths.spv34`, `spv3.*`, `game.lua_scripts` and `paths.lua_scripts`. See
 `port_config.c` for each one's description.
 
 ## What this build changes
@@ -80,7 +80,7 @@ The `config.toml` settings are `display.startup_screen`, `paths.yelo_maps`,
 | Linux | yes | Everything, GL. 32-bit `off_t` builds may not read resource maps over 2 GB. |
 | Web | yes | The tag cache is the stock 23 MB, so OpenSauce maps that need 64 MB refuse to load. No pre-engine Launchpad: it is a desktop SDL renderer screen. |
 | Android | yes | SPV3 post-processing works on GL ES only (the Vulkan image's stub: `port/android/guest/spv3_render_disabled.c`). No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
-| macOS | yes | Vulkan (MoltenVK), so no SPV3 post-processing. spv3a10 benchmarks at 59 fps over 120 s (`debug.benchmark` `spv3_maps\spv3a10:120`), with no texture cache failures. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
+| macOS | yes | Vulkan (MoltenVK), so no SPV3 post-processing. SPV3.4's spv3a10 benchmarks at 57 fps over 30 s, spv3d30_evolved at 54 and spv3_lobby_flood at 60 (`debug.benchmark` `spv34\spv3a10:30`), with no texture cache evictions. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
 | Switch | yes | deko3d, so no SPV3 post-processing. Untested on device. |
 | PS5 | not built here | Shares the Android guest. Untested. |
 
@@ -109,12 +109,20 @@ Notes for every platform:
 
 ## SPV3 extraction
 
-`spv3_extractor.c` reads the SPV3 3.0 installer's `data/manifest.bin` and
-writes only the runtime files to `spv3_maps/`. Tested here on the
-`spv3.3.0` installer folder:
+SPV3.4's release zip is the mod's folder as it is played on a PC.
+`spv3_extractor.c` (and the web launcher's `spv3-worker.js`, by the same
+rules) writes only the files the game reads to `spv34_maps/`:
 
-- 220 packages in the manifest; 144 skipped as not needed at runtime.
-- 76 files written: 23 maps, 3 resource maps, 3 Bink movies, 47 Lua scripts.
-- 12.3 GB in all. Every file's CRC-32 matched, and the run took 49 seconds here.
-- Afterwards the extractor writes `paths.spv3` to `config.toml` and leaves
-  `spv3_installed.txt` in the folder.
+- `maps/*.yelo` and `maps/bitmaps.map`, `sounds.map` and `loc.map`, at the
+  folder's top (not `maps/data_files/`);
+- `doom.bin` and `photo.bin` (the DOOM and photo modes);
+- from `controls/`: the HUD's font, its counters (`spv3_hires/`),
+  `spv3_sharp_text.ini` and `spv3.4_extras.ini`;
+- the Lua scripts, in `lua/`, and the `.bik` videos, in `bink/` (the web
+  launcher leaves the videos out).
+
+A zip counts as SPV3.4 when it has `ui.yelo`, the three resource maps and a
+map only 3.4 has (`is_spv34_exclusive_map_name`). From the 12-07-26 release
+(7.0 GB) that is 15.2 GB, 30 maps among them, and 0.3 GB of videos. Each file's
+CRC-32 is checked. Afterwards the extractor writes `paths.spv34` to
+`config.toml` and leaves `spv34_installed.txt` in the folder.

@@ -38,11 +38,23 @@ struct opensauce_spv3_postprocess_config
 	real film_grain;
 	real sharpening;
 	real gamma;
+	real adaptive_hdr;
+	real deband;
+	real volumetric;
+	real ssr;
 	long mxao_level;        /* 0=off, 1=low, 2=high */
 	long dof_level;         /* 0=off, 1=low, 2=high */
 	long motion_blur_level; /* 0=off, 1=low, 2=mid, 3=high */
 	long colorblind_mode;   /* 0=off, 1=protanopia, 2=deuteranopia, 3=tritanopia */
 	boolean gbuffer_enabled;
+	boolean visr_thermal_enabled;
+	long aa_icon_index;     /* 0=none, 1=sprint, 2=thermal, 3=radar, 4=visr, 5=regen, 6=sword, 7=speed */
+	real aa_icon_alpha;     /* 0..1 */
+	real ctn_alpha;         /* 0..1 */
+	real ctn_time;          /* 0..1 crossfade */
+	real hud_walk;          /* 0..1 */
+	real rain;              /* 0..1 */
+	real vignette;          /* 0..1 */
 };
 
 extern long opensauce_speed_hack_log_level;
@@ -95,6 +107,24 @@ void opensauce_hs_sync_spv3_config(
 
 void opensauce_hs_get_postprocess_config(
 	struct opensauce_spv3_postprocess_config *out);
+
+long opensauce_hs_get_visor_bitmap_tag(
+	int slot);
+
+boolean opensauce_hs_has_visor_bitmaps(
+	void);
+
+long opensauce_hs_get_aa_icons_bitmap_tag(
+	void);
+
+long opensauce_hs_get_ctn_bitmap_tag(
+	void);
+
+long opensauce_hs_get_lens_dirt_bitmap_tag(
+	void);
+
+long opensauce_hs_get_noise_bitmap_tag(
+	void);
 
 /* effect_kind: 1=visr, 2=visr_flare, 3=thermal, 4=reflex, 5=sprint */
 void opensauce_hs_lua_set_postprocess(

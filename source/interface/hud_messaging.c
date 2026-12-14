@@ -567,6 +567,7 @@ static void render_state_bitmap(
 		(struct bitmap_data *)bitmap, FALSE, TRUE))
 	{
 		boolean is_interface_bitmap;
+		boolean spv3_button_sprite = FALSE;
 		struct bitmap_group *bitmap_group;
 
 		if (mcc_hud_icon_draw(bitmap_group_index, bitmap, clip, cursor_bounds, color, icon, FALSE))
@@ -575,8 +576,11 @@ static void render_state_bitmap(
 		if (mcc_cache_tags_loaded() && hud_hires_button_draw(icon, cursor_bounds, color))
 			return;
 		bitmap_group = bitmap_group_index != NONE ? bitmap_group_get(bitmap_group_index) : NULL;
-		is_interface_bitmap = bitmap_group != NULL &&
+		is_interface_bitmap = !clip && bitmap_group != NULL &&
 			bitmap_group->type == _hud_messaging_bitmap_group_type_interface_bitmaps;
+		spv3_button_sprite = launchpad_is_spv3_theme_active() && clip != NULL &&
+			bitmap_group != NULL && bitmap_group->type == _hud_messaging_bitmap_group_type_interface_bitmaps &&
+			bitmap->width >= 256;
 		bitmap = hud_hires_sprite_bitmap(bitmap, icon->sequence_index);
 		scale = local_player_count() > 1 ? 0.75f : 1.0f;
 		/* port: a Custom Edition map's Halo PC high resolution icons drawn
@@ -585,17 +589,29 @@ static void render_state_bitmap(
 			real ce_scale = custom_edition_hud_bitmap_scale(bitmap_group_index);
 			boolean halved_interface = FALSE;
 
-			bitmap_scale = scale * ce_scale;
-			if (is_interface_bitmap && !clip && bitmap->width >= 128 &&
-				custom_edition_cache_tags_loaded() && ce_scale == 1.0f)
+			if (spv3_button_sprite)
 			{
-				bitmap_scale *= 0.5f;
-				halved_interface = TRUE;
+				real sprite_h = (clip->y1 - clip->y0) * (real)bitmap->height * (scale * 0.25f);
+
+				is_interface_bitmap = FALSE;
+				bitmap_scale = scale * 0.25f;
+				point.x = (short)(cursor_bounds->x0 + 3.0f * scale);
+				point.y = (short)(draw_unicode_string_capital_middle(cursor_bounds, L"") + sprite_h * 0.5f);
 			}
-			point.x = (short)(icon->offset.x * scale + cursor_bounds->x0);
-			point.y = (short)(cursor_bounds->y1 - icon->offset.y * scale);
-			if (halved_interface)
-				point.y -= (short)(bitmap->height * bitmap_scale * 0.5f + 0.5f);
+			else
+			{
+				bitmap_scale = scale * ce_scale;
+				if (is_interface_bitmap && !clip && bitmap->width >= 128 &&
+					custom_edition_cache_tags_loaded() && ce_scale == 1.0f)
+				{
+					bitmap_scale *= 0.5f;
+					halved_interface = TRUE;
+				}
+				point.x = (short)(icon->offset.x * scale + cursor_bounds->x0);
+				point.y = (short)(cursor_bounds->y1 - icon->offset.y * scale);
+				if (halved_interface)
+					point.y -= (short)(bitmap->height * bitmap_scale * 0.5f + 0.5f);
+			}
 		}
 		hud_draw_bitmap_direct(
 			bitmap,
@@ -604,9 +620,17 @@ static void render_state_bitmap(
 			clip,
 			bitmap_scale,
 			0.0f,
-			TEST_FLAG(icon->flags, _hud_icon_use_color_bit) ? icon->color : color,
+			spv3_button_sprite ?
+				((TEST_FLAG(icon->flags, _hud_icon_use_color_bit) ? icon->color : color) & 0xFF000000UL) | 0xFFFFFFUL :
+				(TEST_FLAG(icon->flags, _hud_icon_use_color_bit) ? icon->color : color),
 			is_interface_bitmap);
-		if (TEST_FLAG(icon->flags, _hud_icon_absolute_width_bit))
+		if (spv3_button_sprite)
+		{
+			cursor_bounds->x0 = (short)(
+				(clip->x1 - clip->x0) * (real)bitmap->width * bitmap_scale +
+				point.x + 3.0f * scale);
+		}
+		else if (TEST_FLAG(icon->flags, _hud_icon_absolute_width_bit))
 			cursor_bounds->x0 = (short)(icon->width_offset * scale + point.x);
 		else if (clip)
 		{
@@ -1847,7 +1871,8 @@ void hud_messaging_update(
 									icon_index,
 									struct icon_hud_element_definition);
 								if (TEST_FLAG(icon->flags, _hud_icon_use_text_bit) &&
-									!(launchpad_is_spv3_theme_active() && icon_index >= 0 && icon_index < 6))
+									!(launchpad_is_spv3_theme_active() && icon_index >= 0 && icon_index < 18 &&
+										(icon_index < 8 || icon_index >= 12)))
 								{
 									real_argb_color text_color;
 									wchar_t const *icon_text;

@@ -1919,7 +1919,7 @@ boolean custom_edition_spv3_map_present(
 long custom_edition_spv3_map_count(
 	void)
 {
-	return count_folder_maps("d:\\spv3_maps");
+	return count_folder_maps("d:\\spv34_maps");
 }
 
 char const *custom_edition_cache_loaded_path(
@@ -1990,13 +1990,6 @@ boolean custom_edition_cache_present(
 	boolean is_yelo_level;
 	char const *folder_label;
 	char const *ext_label;
-
-	{
-		char const *dir = custom_edition_level_split(level_name, NULL);
-		is_yelo_level = (dir != NULL && !strcmp(dir, YELO_MAP_DIRECTORY));
-		folder_label = is_yelo_level ? "yelo_maps" : "custom_maps";
-		ext_label = is_yelo_level ? ".yelo" : ".map";
-	}
 	char path[MAP_PATH_SIZE];
 	struct custom_edition_file file;
 	struct cache_file_identity identity;
@@ -2004,6 +1997,13 @@ boolean custom_edition_cache_present(
 	uint32_t needed = 0;
 	short folder;
 	short type;
+
+	{
+		char const *dir = custom_edition_level_split(level_name, NULL);
+		is_yelo_level = (dir != NULL && !strcmp(dir, YELO_MAP_DIRECTORY));
+		folder_label = is_yelo_level ? "yelo_maps" : "custom_maps";
+		ext_label = is_yelo_level ? ".yelo" : ".map";
+	}
 
 	/* (another version's tags are not the host's: the objects the host sends
 	would be other things here) */
@@ -2259,7 +2259,7 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 	{
 		error(_error_silent, "custom edition: cannot run '%s'", path);
 		globals->is_spv3 = FALSE;
-		opensauce_map_on_load(NULL, 0);
+		opensauce_map_dispose();
 		custom_edition_sounds_dispose();
 		custom_edition_models_dispose();
 		custom_edition_bitmaps_dispose();

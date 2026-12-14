@@ -38,9 +38,18 @@ struct text_hires_glyph
 
 /* the letters a font is fitted to its tag by: A to Z, then a to z */
 #define TEXT_HIRES_FIT_LETTERS 52
+#define TEXT_HIRES_GLOW_FLAG 0x80000000UL
 
 /* The committed setting; checked before looking up cached font choices. */
 int text_hires_enabled(void);
+
+/* Invalidates cached high-res font choices & atlas when Launchpad switches modes. */
+void text_hires_invalidate_fonts(void);
+unsigned long text_hires_generation(void);
+
+/* SPV3 sharp-text metrics & style helpers (returns 1.0f / 0 when outside SPV3). */
+float text_hires_spv3_tag_scale(char const *tag_name, float native_cap_height, int *out_force_caps);
+int text_hires_font_spv3_style(long font, int *out_force_caps, int *out_no_hard_shadow, int *out_soft_glow);
 
 /* the font standing for a font tag, sized so that its capitals are
 cap_height units tall and narrowed where its letters are wider than the

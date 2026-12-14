@@ -2,41 +2,41 @@
 SPV3-WORKER.JS
 
 Copies SPV3 into the site's Origin Private File System, where the game reads
-it (/data/spv3_maps: port/web/src/web_main.c mounts the storage at /data, and
-d:\spv3_maps is the data root's spv3_maps, as on every platform). The web
+it (/data/spv34_maps: port/web/src/web_main.c mounts the storage at /data, and
+d:\spv34_maps is the data root's spv34_maps, as on every platform). The web
 build has no file picker of its own (port/linux/src/sdl_platform.c's are
 empty there), so the launcher page brings SPV3 in, as it does the disc.
 
 What it takes, as the game's own extractor does
 (port/linux/src/spv3_extractor.c, whose rules this follows):
 
-- SPV3's release zip (spv3.3.0.zip). Its data/manifest.bin is raw deflate
-  of an XML list of packages; each package is data/<name> (the name the manifest gives), one zip local
-  file entry (stored or deflated) holding one of SPV3's files. The files the
-  game runs are kept (classify): maps/*.yelo and maps' bitmaps.map, sounds.map
-  and loc.map go to spv3_maps, the Lua scripts to spv3_maps/lua. (The root's
-  .bik videos are left out: no build plays them.)
-- The installer's data folder (manifest.bin and the packages beside it),
-  read the same way.
-- An SPV3 already extracted: the folder that holds ui.yelo (or its maps
-  folder), whose .yelo maps and resource maps are copied.
+- SPV3.4's release zip: the mod's folder as it is played on a PC, zipped
+  (everything in one folder, or at the zip's top). The files the game reads
+  are kept (classify): maps/*.yelo and maps' bitmaps.map, sounds.map and
+  loc.map go to spv34_maps, the Lua scripts to spv34_maps/lua, and doom.bin,
+  photo.bin and the few files of controls/ it knows where they are named.
+  (The root's .bik videos are left out: no build plays them.)
+- That folder, unpacked, or its maps folder.
+- A spv34_maps folder from another device.
+
+An older SPV3 is refused, as the game refuses it.
 
 The zip is the player's file (several GB, zip64) and nothing in it is
 trusted: its central directory is read at most 16 MB, names are checked
 before they become paths (no "..", no drive, no leading slash), and each
 file's size and CRC-32 are checked as it is written. A file already there at
 its size is kept, so an interrupted copy goes on where it stopped;
-spv3_installed.txt is written last.
+spv34_installed.txt is written last.
 
 Messages from the page: { type: 'zip', file }, { type: 'folder', files }
 (a chosen folder's File objects, with webkitRelativePath) or
 { type: 'remove' }. To the page: { type: 'progress', file, done, total },
 then { type: 'done', files, bytes, kept, leftOut } or { type: 'error', message }.
 { type: 'export', file, handle } (or files, from a folder) makes a zip of
-spv3_maps instead, for a device whose game cannot take SPV3 apart itself (the
-Switch, the PS5): the same files, stored, under spv3_maps/, with its
-spv3_installed.txt; written to handle (the page's showSaveFilePicker) or,
-without one, to this site's storage (spv3_export/spv3_maps.zip) for the page
+spv34_maps instead, for a device whose game cannot take SPV3 apart itself (the
+Switch, the PS5): the same files, stored, under spv34_maps/, with its
+spv34_installed.txt; written to handle (the page's showSaveFilePicker) or,
+without one, to this site's storage (spv3_export/spv34_maps.zip) for the page
 to download. Its progress as the copy's, then { type: 'done', files, bytes,
 saved: 'handle' or 'storage' }.
 When the browser's room is short of all of it: { type: 'room', room, needed,
@@ -53,11 +53,18 @@ const ZIP_EOCD_SIG = 0x06054B50;
 const ZIP64_EOCD_SIG = 0x06064B50;
 const ZIP64_LOCATOR_SIG = 0x07064B50;
 const ZIP_MAX_CD_BYTES = 16 * 1024 * 1024;
-const MANIFEST_MAX_BYTES = 1024 * 1024;
 const METHOD_STORED = 0;
 const METHOD_DEFLATE = 8;
-const FOLDER = 'spv3_maps';
+const FOLDER = 'spv34_maps';
 const RESOURCE_MAPS = ['bitmaps.map', 'sounds.map', 'loc.map'];
+// (maps only 3.4 has: spv3_extractor.c's is_spv34_exclusive_map_name)
+const SPV34_MAPS = ['spv3_covieship_spartan.yelo', 'spv3_covieship_flood.yelo', 'spv3_engine_covenant.yelo',
+  'spv3_lobby_spartan.yelo', 'spv3_lobby_flood.yelo', 'spv3_swamptower_spartan.yelo', 'spv3_swamptower_flood.yelo'];
+// the rest of what the game reads: the DOOM and photo modes' data, the HUD's
+// font and counters, and SPV3.4's own settings
+const ROOT_FILES = ['doom.bin', 'photo.bin'];
+const CONTROLS_FILES = ['controls/qtypepro-condbook.ttf', 'controls/spv3_hires/counter_number_schematics.shb',
+  'controls/spv3_sharp_text.ini', 'controls/spv3.4_extras.ini'];
 // (kept free for the game's own files: saved games, replays, settings)
 const ROOM_KEPT_BACK = 256 * 1024 * 1024;
 // the campaign's levels in their order: the first kept when there is not
@@ -121,15 +128,17 @@ function safeRelative(path) {
     !path.startsWith('/') && !path.startsWith('\\');
 }
 
-// Where one of SPV3's files goes in spv3_maps, or null for a file the game
+// Where one of SPV3.4's files goes in spv34_maps, or null for a file the game
 // does not run (spv3_extractor.c's classify_spv3_entry).
 function classify(entryPath, entryName) {
   if (!entryName || !safeRelative(entryPath || '') || !safeRelative(entryName)) return null;
   const full = (entryPath ? `${entryPath}/${entryName}` : entryName).replace(/\\/g, '/');
   const lowerFull = lower(full);
+  if (startsWithCi(full, 'maps/data_files/')) return null;
   if (startsWithCi(full, 'maps/') && endsWithCi(entryName, '.yelo')) return entryName;
   if (RESOURCE_MAPS.some((name) => lowerFull === `maps/${name}`)) return entryName;
   if (lower(entryName) === 'cheape.map') return null;
+  if (ROOT_FILES.includes(lowerFull) || CONTROLS_FILES.includes(lowerFull)) return full;
   // (the root's .bik videos: no build has a Bink decoder, port/linux/src/bink_null.c)
   if (!entryPath && endsWithCi(entryName, '.bik')) return null;
   if (lowerFull.includes('/.git/') || startsWithCi(full, 'lua/.git') || full.includes('/DEPRECATED/')) return null;
@@ -213,21 +222,31 @@ async function zipEntries(file) {
   return entries;
 }
 
-// The entry for one of the data folder's files (spv3_extractor.c's
-// spv3_zip_cd_find): data/<leaf> or <leaf> first, then any .../data/<leaf>,
-// then any .../<leaf>.
-function findEntry(entries, leaf) {
-  const lowerLeaf = lower(leaf);
-  const dataRelative = `data/${lowerLeaf}`;
-  for (const entry of entries) {
-    const name = lower(entry.name);
-    if (name === dataRelative || name === lowerLeaf || name.endsWith(`/${dataRelative}`)) return entry;
-  }
-  for (const entry of entries) if (lower(entry.name).endsWith(`/${lowerLeaf}`)) return entry;
-  return null;
+// An entry's path without the folder the release zip holds everything in
+// (spv3_extractor.c's strip_zip_root_prefix).
+function withoutRoot(name) {
+  if (/^(maps|chimera|lua|controls)\//i.test(name)) return name;
+  const slash = name.indexOf('/');
+  return slash >= 0 && slash + 1 < name.length ? name.slice(slash + 1) : name;
 }
 
-// A source of a package's bytes: { file, offset, size, method } (method 0:
+function classifyPath(path) {
+  const slash = path.lastIndexOf('/');
+  return classify(slash < 0 ? '' : path.slice(0, slash), path.slice(slash + 1));
+}
+
+// Whether these files are SPV3.4's: its menus, the resource maps, and a map
+// only it has.
+function checkSpv34(dests, what) {
+  const names = new Set(dests.map(lower));
+  if (!names.has('ui.yelo')) throw new Error(`${what} has no SPV3.4 maps (no maps/ui.yelo).`);
+  for (const name of RESOURCE_MAPS) if (!names.has(name)) throw new Error(`${what} has no ${name}: is the download complete?`);
+  if (!SPV34_MAPS.some((name) => names.has(name))) {
+    throw new Error(`${what} is an older SPV3 or not all of it: choose SPV3.4.`);
+  }
+}
+
+// Where an entry's bytes are: { file, offset, size, method } (method 0:
 // the bytes as they are; 8: deflated, as an entry of the release zip is).
 async function entrySource(file, entry) {
   const local = await readBytes(file, entry.localOffset, entry.localOffset + 30);
@@ -251,146 +270,6 @@ function inflated(stream) {
 function sourceStream(source) {
   const stream = source.file.slice(source.offset, source.offset + source.size).stream();
   return source.method === METHOD_DEFLATE ? inflated(stream) : stream;
-}
-
-async function readAll(stream, limit) {
-  const reader = stream.getReader();
-  const parts = [];
-  let length = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    length += value.length;
-    if (length > limit) { reader.cancel().catch(() => {}); throw new Error('A file in the zip is larger than it may be.'); }
-    parts.push(value);
-  }
-  const bytes = new Uint8Array(length);
-  let position = 0;
-  for (const part of parts) { bytes.set(part, position); position += part.length; }
-  return bytes;
-}
-
-// Reads a stream a given number of bytes at a time.
-class ByteReader {
-  constructor(stream) {
-    this.reader = stream.getReader();
-    this.buffer = new Uint8Array(0);
-    this.ended = false;
-  }
-
-  async fill(count) {
-    while (this.buffer.length < count && !this.ended) {
-      const { value, done } = await this.reader.read();
-      if (done) { this.ended = true; break; }
-      const joined = new Uint8Array(this.buffer.length + value.length);
-      joined.set(this.buffer);
-      joined.set(value, this.buffer.length);
-      this.buffer = joined;
-    }
-  }
-
-  async exact(count) {
-    await this.fill(count);
-    if (this.buffer.length < count) throw new Error('A package ends early (is the download complete?).');
-    const bytes = this.buffer.subarray(0, count);
-    this.buffer = this.buffer.subarray(count);
-    return bytes;
-  }
-
-  // The next bytes, at most `limit` of them (Infinity: up to the end); an
-  // empty array at the end.
-  async some(limit) {
-    if (!this.buffer.length && !this.ended) await this.fill(1);
-    const count = Math.min(this.buffer.length, limit);
-    const bytes = this.buffer.subarray(0, count);
-    this.buffer = this.buffer.subarray(count);
-    return bytes;
-  }
-
-  cancel() {
-    this.reader.cancel().catch(() => {});
-  }
-}
-
-// A package's one file as a stream: the package is a zip local file header
-// and its data (spv3_extractor.c's spv3_extract_one_entry_from_zip).
-async function packageFile(source) {
-  const reader = new ByteReader(sourceStream(source));
-  const header = await reader.exact(30);
-  const headerView = view(header);
-  if (headerView.getUint32(0, true) !== ZIP_LOCAL_SIG) {
-    reader.cancel();
-    throw new Error('A package is not one SPV3 makes.');
-  }
-  const flags = headerView.getUint16(6, true);
-  const method = headerView.getUint16(8, true);
-  const crc = headerView.getUint32(14, true);
-  const compressedSize = headerView.getUint32(18, true);
-  const size = headerView.getUint32(22, true);
-  await reader.exact(headerView.getUint16(26, true) + headerView.getUint16(28, true));
-  const bounded = (flags & 0x08) === 0 && compressedSize !== 0;
-  let left = bounded ? compressedSize : Infinity;
-  const data = new ReadableStream({
-    async pull(controller) {
-      if (left <= 0) { controller.close(); return; }
-      const bytes = await reader.some(Math.min(left, 1 << 20));
-      if (!bytes.length) { controller.close(); return; }
-      left -= bytes.length;
-      controller.enqueue(bytes.slice());
-    },
-    cancel() { reader.cancel(); },
-  });
-  if (method !== METHOD_STORED && method !== METHOD_DEFLATE) {
-    reader.cancel();
-    throw new Error('A package is compressed in a way this page cannot read.');
-  }
-  return {
-    stream: method === METHOD_DEFLATE ? inflated(data) : data,
-    // (a size or CRC the header does not give is not checked)
-    crc: (flags & 0x08) === 0 && crc !== 0 ? crc : null,
-    size: (flags & 0x08) === 0 && size !== 0 ? size : null,
-  };
-}
-
-// ---------- the manifest
-
-function tag(text, name) {
-  const empty = new RegExp(`<${name}\\s*/>`);
-  if (empty.test(text)) return '';
-  const match = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text);
-  return match ? match[1] : null;
-}
-
-// The files the game runs: [{ bin, dest, size }].
-function manifestEntries(xml) {
-  const files = [];
-  const packages = xml.split('<Package>').slice(1);
-  for (const body of packages) {
-    const end = body.indexOf('</Package>');
-    if (end < 0) break;
-    const content = body.slice(0, end);
-    const entryStart = content.indexOf('<Entry>');
-    const entryEnd = content.indexOf('</Entry>');
-    if (entryStart < 0 || entryEnd < entryStart) continue;
-    const bin = tag(content.slice(0, entryStart), 'Name');
-    const entry = content.slice(entryStart, entryEnd);
-    const name = tag(entry, 'Name');
-    if (!bin || !name) continue;
-    const dest = classify(tag(entry, 'Path') || '', name);
-    if (!dest || !safeRelative(dest) || !/^[A-Za-z0-9_.-]+$/.test(bin)) continue;
-    const size = tag(entry, 'Size');
-    files.push({ bin, dest, size: size && /^\d+$/.test(size.trim()) ? Number(size) : null });
-  }
-  return files;
-}
-
-async function readManifest(source) {
-  // (the manifest is itself raw deflate, inside the zip's own compression)
-  const packed = await readAll(sourceStream(source), MANIFEST_MAX_BYTES);
-  const xml = await readAll(inflated(new Blob([packed]).stream()), 16 * MANIFEST_MAX_BYTES);
-  const files = manifestEntries(latin1(xml));
-  if (!files.length) throw new Error('The manifest lists none of the files SPV3 runs: is this SPV3 3.3?');
-  return files;
 }
 
 // ---------- the storage
@@ -422,10 +301,9 @@ function writeAll(access, bytes, position, name) {
   }
 }
 
-// Writes a stream to spv3_maps/<path>, checking its size and CRC; a file
-// that fails is removed. With its size known (the manifest's, 0 included),
-// no more than that is written: a package whose header gives no length (an
-// empty file's) runs on to the package's end, past the file.
+// Writes a stream to spv34_maps/<path>, checking its size and CRC; a file
+// that fails is removed. With its size known (the zip's directory's),
+// no more than that is written.
 async function writeFile(root, path, stream, expected, progress) {
   const directory = await folderFor(root, path, true);
   const leaf = path.split('/').pop();
@@ -480,13 +358,13 @@ function gb(bytes) {
 }
 
 async function writeStamp(root, files, maps, leftOut) {
-  const handle = await root.getFileHandle('spv3_installed.txt', { create: true });
+  const handle = await root.getFileHandle('spv34_installed.txt', { create: true });
   const access = await handle.createSyncAccessHandle();
   try {
     access.truncate(0);
-    const text = `SPV3 extracted=${files} maps=${maps} (web)\n` +
+    const text = `SPV3.4 extracted=${files} maps=${maps} (web)\n` +
       (leftOut.length ? `left_out=${leftOut.join(',')}\n` : '');
-    writeAll(access, new TextEncoder().encode(text), 0, 'spv3_installed.txt');
+    writeAll(access, new TextEncoder().encode(text), 0, 'spv34_installed.txt');
     access.flush();
   } finally {
     access.close();
@@ -529,7 +407,7 @@ function planRoom(work, room) {
 }
 
 // Copies the jobs ({ dest, size, open: async () => ({ stream, size, crc }) })
-// into spv3_maps; one already there at its size is kept. When the browser's
+// into spv34_maps; one already there at its size is kept. When the browser's
 // room is short: without `options.fit`, nothing is copied and the error's
 // `room` tells what would fit; with it, what fits (planRoom), the other
 // levels left out to add later.
@@ -583,10 +461,10 @@ async function copyJobs(jobs, options) {
   return { files: plan.chosen.length + kept, bytes: total, kept, leftOut: missing };
 }
 
-// ---------- the export: a zip of spv3_maps to take to another device
+// ---------- the export: a zip of spv34_maps to take to another device
 
 const EXPORT_FOLDER = 'spv3_export';
-const EXPORT_NAME = 'spv3_maps.zip';
+const EXPORT_NAME = 'spv34_maps.zip';
 const ZIP_FLAG_UTF8 = 0x0800;
 const U32_MAX = 0xFFFFFFFF;
 
@@ -759,7 +637,7 @@ async function exportTarget(handle, needed) {
   };
 }
 
-// The jobs (as copyJobs takes them) into a zip: spv3_maps/<dest> each, and
+// The jobs (as copyJobs takes them) into a zip: spv34_maps/<dest> each, and
 // the stamp the game's own extractor writes last.
 async function exportJobs(jobs, options) {
   const total = jobs.reduce((sum, job) => sum + (job.size || 0), 0);
@@ -782,8 +660,8 @@ async function exportJobs(jobs, options) {
         });
     }
     const levels = jobs.filter((job) => isLevel(job.dest)).length;
-    await zip.addBytes(`${FOLDER}/spv3_installed.txt`,
-      new TextEncoder().encode(`SPV3 extracted=${jobs.length} maps=${levels} (web export)\n`));
+    await zip.addBytes(`${FOLDER}/spv34_installed.txt`,
+      new TextEncoder().encode(`SPV3.4 extracted=${jobs.length} maps=${levels} (web export)\n`));
     const bytes = await zip.finish();
     await target.close();
     ok = true;
@@ -794,56 +672,40 @@ async function exportJobs(jobs, options) {
 }
 
 async function fromZip(file, options) {
-  const entries = await zipEntries(file);
-  const manifest = findEntry(entries, 'manifest.bin');
-  if (!manifest) throw new Error('data/manifest.bin is not in this zip: choose the SPV3 3.3 release zip.');
-  const files = await readManifest(await entrySource(file, manifest));
-  return ((options && options.sink) || copyJobs)(files.map((entry) => ({
-    dest: entry.dest,
-    size: entry.size,
-    open: async () => {
-      const found = findEntry(entries, entry.bin);
-      if (!found) throw new Error(`The zip has no ${entry.bin}, which the manifest lists (is the download complete?).`);
-      return packageFile(await entrySource(file, found));
-    },
-  })), options);
+  const jobs = [];
+  for (const entry of await zipEntries(file)) {
+    const dest = entry.size ? classifyPath(withoutRoot(entry.name)) : null;
+    if (!dest) continue;
+    jobs.push({
+      dest,
+      size: entry.size,
+      open: async () => ({ stream: sourceStream(await entrySource(file, entry)), size: entry.size, crc: entry.crc }),
+    });
+  }
+  checkSpv34(jobs.map((job) => job.dest), 'This zip');
+  return ((options && options.sink) || copyJobs)(jobs, options);
 }
 
-// A chosen folder: the installer's data folder (manifest.bin and its
-// packages), or an SPV3 already extracted (ui.yelo and its resource maps).
+// A chosen folder: the release zip unpacked (maps/ui.yelo in it, or its maps
+// folder alone), or a spv34_maps (ui.yelo in it, its files where the game
+// has them).
 async function fromFolder(chosen, options) {
-  const byPath = new Map();
-  for (const file of chosen) byPath.set(lower((file.webkitRelativePath || file.name).replace(/\\/g, '/')), file);
-  const leafOf = (path) => path.split('/').pop();
-  const manifest = [...byPath.keys()].find((path) => leafOf(path) === 'manifest.bin');
-  if (manifest) {
-    const dir = manifest.slice(0, manifest.length - 'manifest.bin'.length);
-    const manifestFile = byPath.get(manifest);
-    const files = await readManifest({ file: manifestFile, offset: 0, size: manifestFile.size, method: 0 });
-    return ((options && options.sink) || copyJobs)(files.map((entry) => ({
-      dest: entry.dest,
-      size: entry.size,
-      open: async () => {
-        const file = byPath.get(dir + lower(entry.bin));
-        if (!file) throw new Error(`The folder has no ${entry.bin}, which the manifest lists.`);
-        return packageFile({ file, offset: 0, size: file.size, method: 0 });
-      },
-    })), options);
-  }
-  const ui = [...byPath.keys()].find((path) => leafOf(path) === 'ui.yelo');
-  if (!ui) throw new Error('Choose the SPV3 folder with ui.yelo in it (or its maps folder), or the installer\'s data folder.');
-  const dir = ui.slice(0, ui.length - 'ui.yelo'.length);
+  const files = [...chosen].map((file) => ({ path: (file.webkitRelativePath || file.name).replace(/\\/g, '/'), file }));
+  const ui = files.map(({ path }) => path).filter((path) => /(^|\/)ui\.yelo$/i.test(path))
+    .sort((a, b) => a.length - b.length)[0];
+  if (!ui) throw new Error('Choose the SPV3.4 folder, unpacked from its zip, or a spv34_maps folder (with ui.yelo in it).');
+  const mapsDir = ui.slice(0, ui.length - 'ui.yelo'.length);
+  const release = /(^|\/)maps\/$/i.test(mapsDir);
+  const root = release ? mapsDir.slice(0, mapsDir.length - 'maps/'.length) : mapsDir;
   const jobs = [];
-  for (const [path, file] of byPath) {
-    if (!path.startsWith(dir) || path.slice(dir.length).includes('/')) continue;
-    const leaf = leafOf(path);
-    if (leaf.endsWith('.yelo') || RESOURCE_MAPS.includes(leaf)) {
-      jobs.push({ dest: file.name, size: file.size, open: async () => ({ stream: file.stream(), size: file.size, crc: null }) });
-    }
+  for (const { path, file } of files) {
+    if (!path.startsWith(root) || !file.size) continue;
+    const relative = path.slice(root.length);
+    // (in a spv34_maps the maps are at its top: as the release's maps/)
+    const dest = classifyPath(relative) || (!release && !relative.includes('/') ? classify('maps', relative) : null);
+    if (dest) jobs.push({ dest, size: file.size, open: async () => ({ stream: file.stream(), size: file.size, crc: null }) });
   }
-  for (const name of RESOURCE_MAPS) {
-    if (!jobs.some((job) => lower(job.dest) === name)) throw new Error(`The folder with ui.yelo has no ${name}.`);
-  }
+  checkSpv34(jobs.map((job) => job.dest), 'This folder');
   return ((options && options.sink) || copyJobs)(jobs, options);
 }
 
@@ -877,5 +739,5 @@ if (typeof WorkerGlobalScope !== 'undefined') {
 
 // (for the tests: port/web/tests)
 if (typeof module !== 'undefined') {
-  module.exports = { ZipWriter, exportJobs, fromZip, planRoom, zipEntries, findEntry, entrySource, readManifest, manifestEntries, packageFile, classify, crc32 };
+  module.exports = { ZipWriter, exportJobs, fromZip, fromFolder, planRoom, zipEntries, entrySource, classify, withoutRoot, crc32 };
 }

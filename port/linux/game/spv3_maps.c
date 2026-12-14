@@ -67,8 +67,15 @@ static const struct spv3_map_metadata spv3_firefight_meta[] =
 {
 	{ "spv3_engine_spartan", 10, L"Engine (UNSC)", L"Firefight Co-op\r\nUNSC Arsenal\r\n\r\nShared Team Lives" },
 	{ "spv3_engine_flood", 20, L"Engine (Flood)", L"Firefight Co-op\r\nFlood Survival\r\n\r\nShared Team Lives" },
+	{ "spv3_engine_covenant", 25, L"Engine (Covenant)", L"Firefight Co-op\r\nPlayable Elite\r\n\r\nShared Team Lives" },
 	{ "spv3_rockslide_spartan", 30, L"Rockslide (UNSC)", L"Firefight Co-op\r\nUNSC Arena\r\n\r\nShared Team Lives" },
 	{ "spv3_rockslide_flood", 40, L"Rockslide (Flood)", L"Firefight Co-op\r\nFlood Survival\r\n\r\nShared Team Lives" },
+	{ "spv3_covieship_spartan", 50, L"Covie Ship (UNSC)", L"Firefight Co-op\r\nUNSC Arsenal\r\n\r\nShared Team Lives" },
+	{ "spv3_covieship_flood", 60, L"Covie Ship (Flood)", L"Firefight Co-op\r\nFlood Survival\r\n\r\nShared Team Lives" },
+	{ "spv3_lobby_spartan", 70, L"Lobby (UNSC)", L"Firefight Co-op\r\nUNSC Arsenal\r\n\r\nShared Team Lives" },
+	{ "spv3_lobby_flood", 80, L"Lobby (Flood)", L"Firefight Co-op\r\nFlood Survival\r\n\r\nShared Team Lives" },
+	{ "spv3_swamptower_spartan", 90, L"Swamp Tower (UNSC)", L"Firefight Co-op\r\nUNSC Arsenal\r\n\r\nShared Team Lives" },
+	{ "spv3_swamptower_flood", 100, L"Swamp Tower (Flood)", L"Firefight Co-op\r\nFlood Survival\r\n\r\nShared Team Lives" },
 };
 
 static struct
@@ -187,7 +194,7 @@ void spv3_maps_scan(void)
 	short k, i;
 
 	memset(&spv3_maps, 0, sizeof(spv3_maps));
-	platform_translate_data_path("d:\\spv3_maps", host_dir, sizeof(host_dir));
+	platform_translate_data_path("d:\\spv34_maps", host_dir, sizeof(host_dir));
 	if (host_dir[0])
 		platform_enum_host_files(host_dir, spv3_enum_cb, NULL);
 
@@ -443,17 +450,16 @@ boolean spv3_maps_is_campaign_display_index(short display_index)
 short spv3_maps_preview_frame(short display_index)
 {
 	struct spv3_map_entry *e = entry_for_display_index(display_index);
-	static char const * const spv3_stems[20] = {
+	static char const * const spv3_stems[18] = {
 		"spv3a05", "spv3a10", "spv3a30", "spv3a50", "spv3b30", "spv3b30_evolved", "spv3b40",
 		"spv3c10", "spv3c20", "spv3c40", "spv3d20", "spv3d25", "spv3d30", "spv3d30_evolved", "spv3d40",
-		"spv3_lumoria_a", "spv3_lumoria_b", "spv3_lumoria_cd",
-		"spv3_rockslide_spartan", "spv3_engine_spartan"
+		"spv3_lumoria_a", "spv3_lumoria_b", "spv3_lumoria_cd"
 	};
 
 	if (display_index >= SPV3_DIFFICULTY_DISPLAY_BASE &&
 		display_index < SPV3_DIFFICULTY_DISPLAY_BASE + SPV3_DIFFICULTY_COUNT)
 	{
-		return (short)(22 + (display_index - SPV3_DIFFICULTY_DISPLAY_BASE));
+		return (short)(25 + (display_index - SPV3_DIFFICULTY_DISPLAY_BASE));
 	}
 	/* (a variant or gamemode: the Firefight map's own picture) */
 	if (spv3_ff_variant_index(display_index) || spv3_ff_gamemode_index(display_index))
@@ -483,10 +489,16 @@ short spv3_maps_preview_frame(short display_index)
 				return 18;
 			if (!_strnicmp(stem, "spv3_engine", 11))
 				return 19;
+			if (!_strnicmp(stem, "spv3_covieship", 14))
+				return 20;
+			if (!_strnicmp(stem, "spv3_swamptower", 15))
+				return 21;
+			if (!_strnicmp(stem, "spv3_lobby", 10))
+				return 22;
 		}
 		if (display_index >= SPV3_FIREFIGHT_DISPLAY_BASE)
-			return 21;
-		return 20;
+			return 24;
+		return 23;
 	}
 	return 0;
 }

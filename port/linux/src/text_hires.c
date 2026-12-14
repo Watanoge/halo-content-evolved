@@ -18,6 +18,7 @@ scale (a window made fullscreen) or a full atlas starts it over.
 
 #include "text_hires.h"
 #include "embedded_assets.h"
+#include "launchpad_bridge.h"
 #include "platform.h"
 #include "port_config.h"
 #include "xgpu.h"
@@ -32,9 +33,9 @@ scale (a window made fullscreen) or a full atlas starts it over.
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../../third_party/stb/stb_truetype.h"
 
-/* (the Xbox maps' tags and a Custom Edition loc.map's, which share names,
-each at its oversamples) */
-#define MAXIMUM_TAG_FONTS 16
+/* (the Xbox maps' tags, a Custom Edition loc.map's, and SPV3's, which share
+names across titles at their oversamples) */
+#define MAXIMUM_TAG_FONTS 128
 #ifdef HALO_WINDOWS
 #define CHAT_FONT_INDEX MAXIMUM_TAG_FONTS
 #define MAXIMUM_FONTS (MAXIMUM_TAG_FONTS + 1)
@@ -45,11 +46,11 @@ unsigned char *win32_chat_font_load(void);
 #define ATLAS_SIZE 2048
 /* clear texels around each glyph, so that filtering never reaches the next */
 #define ATLAS_PADDING 2
-#define GLYPH_CACHE_SIZE 4096
+#define GLYPH_CACHE_SIZE 8192
 
 static struct
 {
-	char tag[64];
+	char tag[256];
 	/* the tag's measures it was made for */
 	float cap_height;
 	long letters_width;
@@ -60,8 +61,21 @@ static struct
 	float narrowing;
 	/* how many times the display's pixels its glyphs are rasterized with */
 	float oversample;
+	/* whether resolved under SPV3 mode & SPV3 sharp-text flags */
+	int spv3_mode;
+	int spv3_force_caps;
+	int spv3_style;
 } fonts[MAXIMUM_FONTS];
 static long font_count;
+static unsigned long font_generation = 1;
+
+static struct
+{
+	int attempted;
+	unsigned char *buf;
+	unsigned long size;
+	int using_fallback;
+} spv3_ttf;
 
 static struct
 {
@@ -131,25 +145,323 @@ static void atlas_reset(float scale)
 	dirty_bottom = ATLAS_SIZE;
 }
 
+unsigned long text_hires_generation(void)
+{
+	return font_generation;
+}
+
+void text_hires_invalidate_fonts(void)
+{
+	font_count = 0;
+	font_generation++;
+	if (!spv3_ttf.buf)
+		spv3_ttf.attempted = 0;
+	if (atlas)
+		atlas_reset(atlas_scale);
+}
+
+static int is_spv3_hires_font_tag(char const *tag_name)
+{
+	static char const * const tags[] =
+	{
+		"ui\\qtype1",
+		"ui\\qtype2",
+		"ui\\qtype3",
+		"ui\\blender",
+		"ui\\blender_sm",
+		"ui\\blender_lg",
+		"ui\\blender_xsm",
+		"ui\\shell\\hp",
+		"ui\\shell\\main_menu\\spv3_level_select\\tsce_splash_text",
+		"cmt\\ui\\hudv4.1\\text",
+		"cmt\\ui\\shell\\terminal_ui",
+		"cmt\\ui\\shell\\solo_game\\pause_game\\hp",
+		"ui\\small_ui",
+		"ui\\large_ui"
+	};
+	unsigned int i;
+
+	if (!tag_name)
+		return 0;
+	for (i = 0; i < (unsigned int)(sizeof(tags) / sizeof(tags[0])); i++)
+	{
+		if (!names_differ(tags[i], tag_name))
+			return 1;
+	}
+	return 0;
+}
+
+static int spv3_font_tag_rule(char const *tag_name, float *out_target_cap, int *out_force_caps)
+{
+	static const struct
+	{
+		char const *tag;
+		float target_cap;
+		int force_caps;
+	} rules[] = {
+		{ "cmt\\ui\\hudv4.1\\text", 5.0f, 1 },
+		{ "cmt\\ui\\shell\\terminal_ui", 6.0f, 0 },
+		{ "cmt\\ui\\shell\\solo_game\\pause_game\\hp", 6.0f, 1 },
+		{ "ui\\shell\\main_menu\\spv3_level_select\\tsce_splash_text", 7.5f, 0 },
+		{ "ui\\small_ui", 0.0f, 0 },
+		{ "ui\\large_ui", 0.0f, 0 }
+	};
+	unsigned int i;
+
+	if (out_target_cap)
+		*out_target_cap = 0.0f;
+	if (out_force_caps)
+		*out_force_caps = 0;
+	if (!tag_name || !is_spv3_hires_font_tag(tag_name))
+		return 0;
+	for (i = 0; i < (unsigned int)(sizeof(rules) / sizeof(rules[0])); i++)
+	{
+		if (!names_differ(rules[i].tag, tag_name))
+		{
+			if (out_target_cap)
+				*out_target_cap = rules[i].target_cap;
+			if (out_force_caps)
+				*out_force_caps = rules[i].force_caps;
+			return 1;
+		}
+	}
+	return 1;
+}
+
+float text_hires_spv3_tag_scale(char const *tag_name, float native_cap_height, int *out_force_caps)
+{
+	float target_cap = 0.0f;
+	int fc = 0;
+	float s;
+
+	if (out_force_caps)
+		*out_force_caps = 0;
+	if (!text_hires_enabled() || !launchpad_is_spv3_theme_active() || !tag_name || native_cap_height <= 0.0f)
+		return 1.0f;
+	if (!spv3_font_tag_rule(tag_name, &target_cap, &fc))
+		return 1.0f;
+	if (out_force_caps)
+		*out_force_caps = fc;
+	if (target_cap <= 0.0f)
+		return 1.0f;
+	s = target_cap / native_cap_height;
+	if (s < 0.35f) s = 0.35f;
+	if (s > 1.50f) s = 1.50f;
+	return s;
+}
+
+int text_hires_font_spv3_style(long font, int *out_force_caps, int *out_no_hard_shadow, int *out_soft_glow)
+{
+	if (out_force_caps) *out_force_caps = 0;
+	if (out_no_hard_shadow) *out_no_hard_shadow = 0;
+	if (out_soft_glow) *out_soft_glow = 0;
+	if (font < 0 || font >= font_count || !fonts[font].spv3_mode || !fonts[font].spv3_style)
+		return 0;
+	if (out_force_caps) *out_force_caps = fonts[font].spv3_force_caps;
+	if (out_no_hard_shadow) *out_no_hard_shadow = 1;
+	if (out_soft_glow) *out_soft_glow = 1;
+	return 1;
+}
+
+static void blur_alpha_2d(unsigned char *buf, int w, int h, float sigma, float gain)
+{
+	float kernel[43];
+	float wsum = 0.0f;
+	unsigned char *tmp;
+	int rad, k, x, y;
+
+	if (!buf || w <= 0 || h <= 0 || sigma < 0.25f)
+		return;
+	rad = (int)ceil((double)(sigma * 2.4f));
+	if (rad < 1) rad = 1;
+	if (rad > 20) rad = 20;
+	for (k = -rad; k <= rad; k++)
+	{
+		float kv = (float)exp(-0.5 * (double)(k * k) / (double)(sigma * sigma));
+		kernel[k + rad] = kv;
+		wsum += kv;
+	}
+	if (wsum <= 0.0f)
+		return;
+	for (k = 0; k <= 2 * rad; k++)
+		kernel[k] /= wsum;
+
+	tmp = malloc((size_t)(w * h));
+	if (!tmp)
+		return;
+	for (y = 0; y < h; y++)
+	{
+		for (x = 0; x < w; x++)
+		{
+			float acc = 0.0f;
+			for (k = -rad; k <= rad; k++)
+			{
+				int sx = x + k;
+				if (sx >= 0 && sx < w)
+					acc += (float)buf[y * w + sx] * kernel[k + rad];
+			}
+			tmp[y * w + x] = (unsigned char)(acc > 255.0f ? 255.0f : acc + 0.5f);
+		}
+	}
+	for (y = 0; y < h; y++)
+	{
+		for (x = 0; x < w; x++)
+		{
+			float acc = 0.0f;
+			int iv;
+			for (k = -rad; k <= rad; k++)
+			{
+				int sy = y + k;
+				if (sy >= 0 && sy < h)
+					acc += (float)tmp[sy * w + x] * kernel[k + rad];
+			}
+			iv = (int)(acc * gain + 0.5f);
+			buf[y * w + x] = (unsigned char)(iv < 0 ? 0 : iv > 255 ? 255 : iv);
+		}
+	}
+	free(tmp);
+}
+
+static const unsigned char *spv3_ttf_data(const char **out_label)
+{
+	unsigned int i;
+
+	if (!spv3_ttf.attempted)
+	{
+		char spv3_dir[512];
+		char candidates[6][560];
+		const char *data_root = platform_data_root();
+		int ccount = 0;
+		int ci;
+
+		spv3_ttf.attempted = 1;
+		memset(spv3_dir, 0, sizeof(spv3_dir));
+		if (data_root && platform_has_spv3_maps(data_root, spv3_dir, (int)sizeof(spv3_dir)) && spv3_dir[0])
+		{
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/controls/QTypePro-CondBook.ttf", spv3_dir);
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/../controls/QTypePro-CondBook.ttf", spv3_dir);
+		}
+		if (data_root && data_root[0])
+		{
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/spv34_maps/controls/QTypePro-CondBook.ttf", data_root);
+			snprintf(candidates[ccount++], sizeof(candidates[0]), "%s/controls/QTypePro-CondBook.ttf", data_root);
+		}
+		snprintf(candidates[ccount++], sizeof(candidates[0]), "spv34_maps/controls/QTypePro-CondBook.ttf");
+
+		for (ci = 0; ci < ccount && !spv3_ttf.buf; ci++)
+		{
+			FILE *f = fopen(candidates[ci], "rb");
+			long sz;
+
+			if (!f)
+				continue;
+			fseek(f, 0, SEEK_END);
+			sz = ftell(f);
+			fseek(f, 0, SEEK_SET);
+			if (sz > 1024 && sz <= 4L * 1024L * 1024L)
+			{
+				unsigned char *buf = malloc((size_t)sz);
+				if (buf && fread(buf, 1, (size_t)sz, f) == (size_t)sz)
+				{
+					spv3_ttf.buf = buf;
+					spv3_ttf.size = (unsigned long)sz;
+					spv3_ttf.using_fallback = 0;
+					platform_log("high-res text: loaded runtime SPV3 vector font %s (%lu bytes)",
+						candidates[ci], spv3_ttf.size);
+				}
+				else
+				{
+					free(buf);
+				}
+			}
+			fclose(f);
+		}
+		if (!spv3_ttf.buf)
+		{
+			spv3_ttf.using_fallback = 1;
+			platform_log("high-res text: QTypePro-CondBook.ttf not found on disk; using bundled vector fallback for SPV3");
+		}
+	}
+	if (spv3_ttf.buf)
+	{
+		if (out_label)
+			*out_label = "QTypePro-CondBook.ttf";
+		return spv3_ttf.buf;
+	}
+	for (i = 0; i < text_hires_embedded_count; i++)
+	{
+		if (text_hires_embedded[i].file && strstr(text_hires_embedded[i].file, "OpenCE-Regular"))
+		{
+			if (out_label)
+				*out_label = text_hires_embedded[i].file;
+			return (const unsigned char *)embedded_asset(text_hires_embedded[i].asset);
+		}
+	}
+	for (i = 0; i < text_hires_embedded_count; i++)
+	{
+		if (embedded_asset(text_hires_embedded[i].asset))
+		{
+			if (out_label)
+				*out_label = text_hires_embedded[i].file ? text_hires_embedded[i].file : "embedded";
+			return (const unsigned char *)embedded_asset(text_hires_embedded[i].asset);
+		}
+	}
+	return NULL;
+}
+
+static void init_hires_font_metrics(long font, char const *tag_name, const unsigned char *data,
+	const char *label, float cap_height, short const *letter_widths)
+{
+	int x0, y0, x1, y1;
+	int letter;
+	float tag_width = 0.0f;
+	float font_width = 0.0f;
+
+	if (!data || !stbtt_InitFont(&fonts[font].info, data, stbtt_GetFontOffsetForIndex(data, 0)) ||
+		!stbtt_GetCodepointBox(&fonts[font].info, 'H', &x0, &y0, &x1, &y1) || y1 <= y0)
+	{
+		platform_log("high-res text: could not read %s for %s", label ? label : "font", tag_name);
+		return;
+	}
+	fonts[font].scale = cap_height / (float)(y1 - y0);
+	for (letter = 0; letter < TEXT_HIRES_FIT_LETTERS; letter++)
+	{
+		int glyph = stbtt_FindGlyphIndex(&fonts[font].info, letter < 26 ? 'A' + letter : 'a' + letter - 26);
+		int advance = 0, bearing = 0;
+
+		if (letter_widths[letter] <= 0 || !glyph)
+			continue;
+		stbtt_GetGlyphHMetrics(&fonts[font].info, glyph, &advance, &bearing);
+		tag_width += letter_widths[letter];
+		font_width += advance * fonts[font].scale;
+	}
+	if (tag_width > 0.0f && font_width > tag_width)
+		fonts[font].narrowing = tag_width / font_width;
+	platform_log("high-res text: %s (capitals %.0f units) drawn with %s, %.0f%% wide",
+		tag_name, cap_height, label ? label : "font", fonts[font].narrowing * 100.0f);
+}
+
 long text_hires_font(char const *tag_name, float cap_height, short const *letter_widths, float oversample)
 {
 	unsigned int index;
 	long font;
 	long letters_width = 0;
-	int x0, y0, x1, y1;
 	int letter;
+	int spv3_active;
 
 	if (!text_hires_enabled() || !tag_name || cap_height <= 0.0f || !letter_widths)
 		return -1;
 	/* (text is never drawn with fewer pixels than the display's) */
 	if (oversample < 1.0f)
 		oversample = 1.0f;
+	spv3_active = launchpad_is_spv3_theme_active();
 	for (letter = 0; letter < TEXT_HIRES_FIT_LETTERS; letter++)
 		letters_width += letter_widths[letter] > 0 ? letter_widths[letter] : 0;
 	for (font = 0; font < font_count; font++)
 	{
 		if (!names_differ(fonts[font].tag, tag_name) && fonts[font].cap_height == cap_height &&
-			fonts[font].letters_width == letters_width && fonts[font].oversample == oversample)
+			fonts[font].letters_width == letters_width && fonts[font].oversample == oversample &&
+			fonts[font].spv3_mode == spv3_active)
 		{
 			return fonts[font].scale > 0.0f ? font : -1;
 		}
@@ -163,6 +475,26 @@ long text_hires_font(char const *tag_name, float cap_height, short const *letter
 	fonts[font].scale = 0.0f;
 	fonts[font].narrowing = 1.0f;
 	fonts[font].oversample = oversample;
+	fonts[font].spv3_mode = spv3_active;
+	fonts[font].spv3_force_caps = 0;
+	fonts[font].spv3_style = 0;
+
+	if (spv3_active && is_spv3_hires_font_tag(tag_name))
+	{
+		const char *label = NULL;
+		const unsigned char *data = spv3_ttf_data(&label);
+		int fc = 0;
+
+		if (data)
+		{
+			spv3_font_tag_rule(tag_name, NULL, &fc);
+			fonts[font].spv3_force_caps = fc;
+			fonts[font].spv3_style = 1;
+			init_hires_font_metrics(font, tag_name, data, label, cap_height, letter_widths);
+			return fonts[font].scale > 0.0f ? font : -1;
+		}
+	}
+
 	for (index = 0; index < text_hires_embedded_count; index++)
 	{
 		const struct text_hires_embedded *embedded = &text_hires_embedded[index];
@@ -173,33 +505,7 @@ long text_hires_font(char const *tag_name, float cap_height, short const *letter
 		/* (the font file, the host's on a guest image: embedded_assets.h; kept for
 		the run, as stb_truetype reads it from then on) */
 		data = (const unsigned char *)embedded_asset(embedded->asset);
-		if (!data || !stbtt_InitFont(&fonts[font].info, data, stbtt_GetFontOffsetForIndex(data, 0)) ||
-			!stbtt_GetCodepointBox(&fonts[font].info, 'H', &x0, &y0, &x1, &y1) || y1 <= y0)
-		{
-			platform_log("high-res text: could not read %s for %s", embedded->file, tag_name);
-			break;
-		}
-		fonts[font].scale = cap_height / (float)(y1 - y0);
-		{
-			float tag_width = 0.0f;
-			float font_width = 0.0f;
-
-			for (letter = 0; letter < TEXT_HIRES_FIT_LETTERS; letter++)
-			{
-				int glyph = stbtt_FindGlyphIndex(&fonts[font].info, letter < 26 ? 'A' + letter : 'a' + letter - 26);
-				int advance = 0, bearing = 0;
-
-				if (letter_widths[letter] <= 0 || !glyph)
-					continue;
-				stbtt_GetGlyphHMetrics(&fonts[font].info, glyph, &advance, &bearing);
-				tag_width += letter_widths[letter];
-				font_width += advance * fonts[font].scale;
-			}
-			if (tag_width > 0.0f && font_width > tag_width)
-				fonts[font].narrowing = tag_width / font_width;
-		}
-		platform_log("high-res text: %s (capitals %.0f units) drawn with %s, %.0f%% wide",
-			tag_name, cap_height, embedded->file, fonts[font].narrowing * 100.0f);
+		init_hires_font_metrics(font, tag_name, data, embedded->file, cap_height, letter_widths);
 		break;
 	}
 	return fonts[font].scale > 0.0f ? font : -1;
@@ -207,10 +513,14 @@ long text_hires_font(char const *tag_name, float cap_height, short const *letter
 
 int text_hires_covers(long font, unsigned long code)
 {
+	unsigned long base_code = code & ~TEXT_HIRES_GLOW_FLAG;
+
 	if (font < 0 || font >= MAXIMUM_FONTS || fonts[font].scale <= 0.0f)
 		return 0;
+	if (fonts[font].spv3_force_caps && base_code >= 'a' && base_code <= 'z')
+		base_code = base_code - 'a' + 'A';
 	/* (control characters are never drawn) */
-	return code < 32 || code == ' ' || stbtt_FindGlyphIndex(&fonts[font].info, (int)code) != 0;
+	return base_code < 32 || base_code == ' ' || stbtt_FindGlyphIndex(&fonts[font].info, (int)base_code) != 0;
 }
 
 #ifdef HALO_WINDOWS
@@ -262,6 +572,8 @@ int text_hires_glyph(long font, unsigned long code, struct text_hires_glyph *gly
 	float pixel_scale;
 	unsigned long slot;
 	long probe;
+	int want_glow = (code & TEXT_HIRES_GLOW_FLAG) != 0;
+	unsigned long base_code = code & ~TEXT_HIRES_GLOW_FLAG;
 
 	if (font < 0 || font >= MAXIMUM_FONTS || fonts[font].scale <= 0.0f || !placeholder_data || scale <= 0.0f)
 		return 0;
@@ -285,10 +597,13 @@ int text_hires_glyph(long font, unsigned long code, struct text_hires_glyph *gly
 		/* rasterized now */
 		float pixels = fonts[font].scale * scale * fonts[font].oversample;
 		float pixels_x = pixels * fonts[font].narrowing;
-		int index = stbtt_FindGlyphIndex(&fonts[font].info, (int)code);
+		int index;
 		int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 		int width, height, advance = 0, bearing = 0;
 
+		if (fonts[font].spv3_force_caps && base_code >= 'a' && base_code <= 'z')
+			base_code = base_code - 'a' + 'A';
+		index = stbtt_FindGlyphIndex(&fonts[font].info, (int)base_code);
 		if (index)
 		{
 			stbtt_GetGlyphBitmapBox(&fonts[font].info, index, pixels_x, pixels, &x0, &y0, &x1, &y1);
@@ -298,8 +613,60 @@ int text_hires_glyph(long font, unsigned long code, struct text_hires_glyph *gly
 		height = y1 - y0;
 		if (width > 0 && height > 0)
 		{
+			int pad = 0;
+			float sigma = 0.0f;
+			float gain = 1.0f;
+			unsigned char *blurred = NULL;
+
+			if (fonts[font].spv3_mode && fonts[font].spv3_style)
+			{
+				float cap_px = fonts[font].cap_height * scale * fonts[font].oversample;
+				if (want_glow)
+				{
+					sigma = cap_px * 0.18f;
+					if (sigma < 0.75f)
+						sigma = 0.75f;
+					gain = 1.35f;
+				}
+				else
+				{
+					sigma = cap_px * 0.03f;
+					if (sigma < 0.30f)
+						sigma = 0.0f;
+					gain = 1.0f;
+				}
+				if (sigma > 0.0f)
+				{
+					pad = (int)ceil((double)(sigma * 2.4f));
+					if (pad < 1) pad = 1;
+					if (pad > 20) pad = 20;
+				}
+			}
+
+			if (pad > 0)
+			{
+				int bw = width + 2 * pad;
+				int bh = height + 2 * pad;
+
+				blurred = calloc((size_t)(bw * bh), 1);
+				if (blurred)
+				{
+					stbtt_MakeGlyphBitmap(&fonts[font].info,
+						blurred + pad * bw + pad,
+						width, height, bw, pixels_x, pixels, index);
+					blur_alpha_2d(blurred, bw, bh, sigma, gain);
+					x0 -= pad;
+					y0 -= pad;
+					width = bw;
+					height = bh;
+				}
+			}
+
 			if (width + 2 * ATLAS_PADDING > ATLAS_SIZE || height + 2 * ATLAS_PADDING > ATLAS_SIZE)
+			{
+				free(blurred);
 				return 0;
+			}
 			if (pack_x + width + 2 * ATLAS_PADDING > ATLAS_SIZE)
 			{
 				pack_x = 0;
@@ -308,12 +675,26 @@ int text_hires_glyph(long font, unsigned long code, struct text_hires_glyph *gly
 			}
 			if (pack_y + height + 2 * ATLAS_PADDING > ATLAS_SIZE)
 			{
+				free(blurred);
 				atlas_reset(scale);
 				return text_hires_glyph(font, code, glyph);
 			}
-			stbtt_MakeGlyphBitmap(&fonts[font].info,
-				atlas + (pack_y + ATLAS_PADDING) * ATLAS_SIZE + pack_x + ATLAS_PADDING,
-				width, height, ATLAS_SIZE, pixels_x, pixels, index);
+			if (blurred)
+			{
+				int row;
+				for (row = 0; row < height; row++)
+				{
+					memcpy(atlas + (pack_y + ATLAS_PADDING + row) * ATLAS_SIZE + pack_x + ATLAS_PADDING,
+						blurred + row * width, (size_t)width);
+				}
+				free(blurred);
+			}
+			else
+			{
+				stbtt_MakeGlyphBitmap(&fonts[font].info,
+					atlas + (pack_y + ATLAS_PADDING) * ATLAS_SIZE + pack_x + ATLAS_PADDING,
+					width, height, ATLAS_SIZE, pixels_x, pixels, index);
+			}
 			if (pack_y < dirty_top)
 				dirty_top = pack_y;
 			if (pack_y + height + 2 * ATLAS_PADDING > dirty_bottom)

@@ -41,7 +41,7 @@ platform's h:\ drive, when paths.custom_edition names one). */
 #define CUSTOM_EDITION_MAP_DIRECTORY "d:\\custom_maps\\"
 #define YELO_MAP_DIRECTORY "d:\\yelo_maps\\"
 #define CUSTOM_EDITION_INSTALL_MAP_DIRECTORY "h:\\maps\\"
-#define SPV3_MAP_DIRECTORY "d:\\spv3_maps\\"
+#define SPV3_MAP_DIRECTORY "d:\\spv34_maps\\"
 
 /* A Custom Edition map's level name is this and its file's name
 (custom_maps\a30 for custom_maps\a30.map), which the game's own levels'
@@ -50,7 +50,7 @@ in the menus, the loader and network games. The game engine keeps 63
 characters of a level name (game_engine.c, struct game_engine_stage). */
 #define CUSTOM_EDITION_LEVEL_NAME_PREFIX "custom_maps\\"
 #define YELO_LEVEL_NAME_PREFIX "yelo_maps\\"
-#define SPV3_LEVEL_NAME_PREFIX "spv3_maps\\"
+#define SPV3_LEVEL_NAME_PREFIX "spv34\\"
 #define CUSTOM_EDITION_MAXIMUM_LEVEL_NAME_LENGTH 63
 
 /* ---------- structures */

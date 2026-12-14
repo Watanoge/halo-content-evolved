@@ -125,6 +125,7 @@ symbols in this file:
 #include "saved games/game_state.h"
 #include "scenario/scenario.h"
 #include "sound/game_sound.h"
+#include "spv3_viewmodels.h" /* port: port/linux/game/spv3_viewmodels.h */
 #include "sound/sound_manager.h"
 #include "units/units.h"
 #include "view_fov.h" /* port: port/linux/game/view_fov.c */
@@ -562,7 +563,7 @@ void first_person_weapon_draw(
 						unit->unit.active_camouflage>0.0f)
 					{
 						model_effect.type= _render_model_effect_type_active_camouflage;
-						model_effect.intensity= unit->unit.active_camouflage;
+						model_effect.intensity= MIN(unit->unit.active_camouflage, 1.0f);
 						model_effect.parameter= unit->unit.active_camouflage_super_amount;
 						model_effect.source_object_index= unit_index;
 						model_effect.source_object_centroid= render.camera.position;
@@ -1592,13 +1593,29 @@ static void first_person_weapon_build_node_matrices(
 			}
 		}
 
-		animation_graph_node_matrices_from_orientations(
-			weapon_definition->weapon.interface_definition.first_person_animations.index,
-			first_person_weapon->node_matrices,
-			first_person_weapon->node_orientations,
-			&render.camera.position,
-			&render.camera.forward,
-			&render.camera.up);
+		{
+			real_point3d fp_origin = render.camera.position;
+			real_vector3d vm_offset;
+
+			/* port: SPV3 DOOM Mode centered viewmodels (port/linux/game/spv3_viewmodels.c). */
+			if (spv3_viewmodels_get_offset(weapon->definition_index, &vm_offset))
+			{
+				real_vector3d right;
+
+				cross_product3d(&render.camera.forward, &render.camera.up, &right);
+				normalize3d(&right);
+				fp_origin.x += render.camera.forward.i * vm_offset.i + right.i * vm_offset.j + render.camera.up.i * vm_offset.k;
+				fp_origin.y += render.camera.forward.j * vm_offset.i + right.j * vm_offset.j + render.camera.up.j * vm_offset.k;
+				fp_origin.z += render.camera.forward.k * vm_offset.i + right.k * vm_offset.j + render.camera.up.k * vm_offset.k;
+			}
+			animation_graph_node_matrices_from_orientations(
+				weapon_definition->weapon.interface_definition.first_person_animations.index,
+				first_person_weapon->node_matrices,
+				first_person_weapon->node_orientations,
+				&fp_origin,
+				&render.camera.forward,
+				&render.camera.up);
+		}
 		/* port: moved, turned and scaled as its Tag Editor edits have it (before
 		the blend, which is the camera's frame: an edit stays put in it) */
 		first_person_weapon_apply_viewmodel(

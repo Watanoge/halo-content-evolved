@@ -478,13 +478,12 @@ void _rasterizer_hud_motion_sensor_blip_end(
 				global_d3d_device,
 				D3DRS_SRCBLEND,
 				D3DBLEND_ZERO);
-			/* port: SPV3's alpha-ring sweeper texture has zero alpha across the
-			interior disk, which with D3DBLEND_SRCALPHA erases every blip until
-			the ring passes over it; blend additively so blips stay visible. */
+			/* port: leave Pass 2 on D3DBLEND_SRCALPHA so sensor_schematics_mask
+			clips the additive sweep cleanly at the outer circular ring. */
 			IDirect3DDevice8_SetRenderState(
 				global_d3d_device,
 				D3DRS_DESTBLEND,
-				spv3_coop_is_spv3_map(NULL) ? D3DBLEND_ONE : D3DBLEND_SRCALPHA);
+				D3DBLEND_SRCALPHA);
 
 			csmemset(&pixel_shader, 0, sizeof(pixel_shader));
 			pixel_shader.texture_modes = 1;

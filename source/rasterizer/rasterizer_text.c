@@ -91,11 +91,15 @@ struct text_hires_glyph
 };
 
 #define TEXT_HIRES_FIT_LETTERS 52
+#define TEXT_HIRES_GLOW_FLAG 0x80000000UL
 int text_hires_enabled(void); /* port: port/linux/src/text_hires.c */
 long text_hires_font(char const *tag_name, float cap_height, short const *letter_widths, float oversample);
 int text_hires_covers(long font, unsigned long code);
 int text_hires_glyph(long font, unsigned long code, struct text_hires_glyph *glyph);
 void text_hires_register_atlas(unsigned long const *texture, unsigned long width, unsigned long height);
+unsigned long text_hires_generation(void);
+float text_hires_spv3_tag_scale(char const *tag_name, float native_cap_height, int *out_force_caps);
+int text_hires_font_spv3_style(long font, int *out_force_caps, int *out_no_hard_shadow, int *out_soft_glow);
 
 /* port: Windows chat's system font (port/linux/src/text_hires.c) */
 #ifdef HALO_WINDOWS
@@ -113,7 +117,7 @@ enum
 	/* port: the high-res text atlas's placeholder (its texels are the units
 	of the atlas's glyphs), and the fonts remembered */
 	HIRES_TEXT_ATLAS_BITMAP_SIZE = 256,
-	MAXIMUM_HIRES_TEXT_FONTS = 8,
+	MAXIMUM_HIRES_TEXT_FONTS = 32,
 };
 
 enum
@@ -217,7 +221,8 @@ static void rasterizer_draw_character_with_dropshadow(
 	short dy);
 static long hires_text_font_get(
 	long font_index,
-	real oversample);
+	real oversample,
+	real *out_spv3_scale);
 static void rasterizer_text_draw_scaled_character(
 	struct dynamic_screen_vertex const *vertices);
 static void rasterizer_draw_hires_character(
@@ -245,7 +250,7 @@ static void rasterizer_draw_hires_character_with_dropshadow(
 
 /* ---------- globals */
 
-
+static real hires_text_spv3_scale = 1.0f;
 static struct hardware_character_cache hardware_character_cache;
 static struct bitmap_data *hires_text_atlas = NULL;
 static long hires_text_font = NONE;
@@ -484,7 +489,7 @@ rasterizer_draw_string(
 			}
 
 			/* port: from the font's atlas, when it has every character */
-			hires_text_font = hires_text_atlas ? hires_text_font_get(draw_string_get_font(), MAX(text_scale, 1.0f)) : NONE;
+			hires_text_font = hires_text_atlas ? hires_text_font_get(draw_string_get_font(), MAX(text_scale, 1.0f), &hires_text_spv3_scale) : NONE;
 			if (hires_text_font != NONE)
 			{
 				long character_index;
@@ -619,7 +624,7 @@ rasterizer_draw_unicode_string(
 			}
 
 			/* port: from the font's atlas, when it has every character */
-			hires_text_font = hires_text_atlas ? hires_text_font_get(draw_string_get_font(), MAX(text_scale, 1.0f)) : NONE;
+			hires_text_font = hires_text_atlas ? hires_text_font_get(draw_string_get_font(), MAX(text_scale, 1.0f), &hires_text_spv3_scale) : NONE;
 			if (hires_text_font != NONE)
 			{
 				long character_index;
@@ -860,7 +865,8 @@ capital H (its rows with ink) and fitted to the widths of its letters, its
 glyphs drawn with oversample times the pixels (for text scaled up), or NONE */
 static long hires_text_font_get(
 	long font_index,
-	real oversample)
+	real oversample,
+	real *out_spv3_scale)
 {
 	struct font_header *font;
 	struct font_character *capital;
@@ -871,16 +877,36 @@ static long hires_text_font_get(
 	short bottom = NONE;
 	short row;
 	long hires_font;
+	static unsigned long hires_text_fonts_generation = 0;
+	static real hires_text_font_spv3_scales[MAXIMUM_HIRES_TEXT_FONTS];
+	unsigned long gen;
+	float spv3_scale = 1.0f;
+	int force_caps = 0;
 
+	if (out_spv3_scale)
+		*out_spv3_scale = 1.0f;
 	/* port: consult the committed setting before the font cache. In particular,
 	 * never cache NONE merely because high-res text was disabled. */
 	if (font_index == NONE || !text_hires_enabled())
 		return NONE;
+	gen = text_hires_generation();
+	if (hires_text_fonts_generation != gen)
+	{
+		memset(hires_text_fonts, 0, sizeof(hires_text_fonts));
+		for (font_slot = 0; font_slot < MAXIMUM_HIRES_TEXT_FONTS; font_slot++)
+			hires_text_font_spv3_scales[font_slot] = 1.0f;
+		hires_text_next_font = 0;
+		hires_text_fonts_generation = gen;
+	}
 	font = font_definition_get(font_index);
 	for (font_slot = 0; font_slot < MAXIMUM_HIRES_TEXT_FONTS; font_slot++)
 	{
 		if (hires_text_fonts[font_slot].font == font && hires_text_fonts[font_slot].oversample == oversample)
+		{
+			if (out_spv3_scale)
+				*out_spv3_scale = hires_text_font_spv3_scales[font_slot];
 			return hires_text_fonts[font_slot].hires_font;
+		}
 	}
 	/* (A to Z, then a to z; none where the tag has not the letter) */
 	for (letter = 0; letter < TEXT_HIRES_FIT_LETTERS; letter++)
@@ -911,14 +937,33 @@ static long hires_text_font_get(
 			}
 		}
 	}
-	hires_font = top == NONE ? NONE :
-		text_hires_font(tag_get_name(font_index), (float)(bottom - top + 1), letter_widths, (float)oversample);
+	if (top != NONE)
+	{
+		float native_cap = (float)(bottom - top + 1);
+		spv3_scale = text_hires_spv3_tag_scale(tag_get_name(font_index), native_cap, &force_caps);
+		if (spv3_scale != 1.0f)
+		{
+			for (letter = 0; letter < TEXT_HIRES_FIT_LETTERS; letter++)
+			{
+				if (letter_widths[letter] > 0)
+					letter_widths[letter] = (short)MAX(1, (short)(letter_widths[letter] * spv3_scale + 0.5f));
+			}
+		}
+		hires_font = text_hires_font(tag_get_name(font_index), native_cap * spv3_scale, letter_widths, (float)oversample);
+	}
+	else
+	{
+		hires_font = NONE;
+	}
 	if (hires_font < 0)
 		hires_font = NONE;
 	hires_text_fonts[hires_text_next_font].font = font;
 	hires_text_fonts[hires_text_next_font].oversample = oversample;
 	hires_text_fonts[hires_text_next_font].hires_font = hires_font;
+	hires_text_font_spv3_scales[hires_text_next_font] = spv3_scale;
 	hires_text_next_font = (short)((hires_text_next_font + 1) % MAXIMUM_HIRES_TEXT_FONTS);
+	if (out_spv3_scale)
+		*out_spv3_scale = spv3_scale;
 
 	return hires_font;
 }
@@ -968,6 +1013,63 @@ draw_string cut a part of the font tag's character that shows (to the
 text's box). Where it cut only the character's bitmap's empty columns or
 rows, or its edge's faint pixels, the character looked whole, and so does
 the glyph. */
+static void rasterizer_draw_hires_glyph_quad(
+	struct text_hires_glyph const *glyph,
+	unsigned long vertex_color,
+	real pen_x,
+	real baseline,
+	real eff_char_w,
+	real offset,
+	real clip_left,
+	real clip_top,
+	real clip_right,
+	real clip_bottom)
+{
+	struct dynamic_screen_vertex vertices[NUMBER_OF_VERTICES_PER_QUADRILATERAL];
+	real left = pen_x + (eff_char_w - glyph->advance) * 0.5f + glyph->left;
+	real right = left + (glyph->right - glyph->left);
+	real top = baseline + glyph->top;
+	real bottom = baseline + glyph->bottom;
+	real u0 = glyph->u0;
+	real u1 = glyph->u1;
+	real v0 = glyph->v0;
+	real v1 = glyph->v1;
+
+	if (left < clip_left && right > left)
+	{
+		u0 += (clip_left - left) * (u1 - u0) / (right - left);
+		left = clip_left;
+	}
+	if (right > clip_right && right > left)
+	{
+		u1 -= (right - clip_right) * (u1 - u0) / (right - left);
+		right = clip_right;
+	}
+	if (top < clip_top && bottom > top)
+	{
+		v0 += (clip_top - top) * (v1 - v0) / (bottom - top);
+		top = clip_top;
+	}
+	if (bottom > clip_bottom && bottom > top)
+	{
+		v1 -= (bottom - clip_bottom) * (v1 - v0) / (bottom - top);
+		bottom = clip_bottom;
+	}
+	if (right <= left || bottom <= top)
+		return;
+
+	vertices[0].color = vertices[1].color = vertices[2].color = vertices[3].color = vertex_color;
+	vertices[0].position.x = vertices[3].position.x = left + offset;
+	vertices[1].position.x = vertices[2].position.x = right + offset;
+	vertices[0].position.y = vertices[1].position.y = top + offset;
+	vertices[2].position.y = vertices[3].position.y = bottom + offset;
+	vertices[0].texture_coordinates.x = vertices[3].texture_coordinates.x = u0;
+	vertices[1].texture_coordinates.x = vertices[2].texture_coordinates.x = u1;
+	vertices[0].texture_coordinates.y = vertices[1].texture_coordinates.y = v0;
+	vertices[2].texture_coordinates.y = vertices[3].texture_coordinates.y = v1;
+	rasterizer_text_draw_scaled_character(vertices);
+}
+
 static void rasterizer_draw_hires_glyph(
 	struct font_header *font,
 	struct font_character *font_character,
@@ -982,22 +1084,23 @@ static void rasterizer_draw_hires_glyph(
 	short dy)
 {
 	struct text_hires_glyph glyph;
-	struct dynamic_screen_vertex vertices[NUMBER_OF_VERTICES_PER_QUADRILATERAL];
+	int force_caps = 0, no_hard_shadow = 0, soft_glow = 0;
+	int spv3_style = text_hires_font_spv3_style(hires_text_font, &force_caps, &no_hard_shadow, &soft_glow);
+	word ch = font_character->character;
+	real eff_scale = hires_text_spv3_scale > 0.0f ? hires_text_spv3_scale : 1.0f;
+	real eff_char_w = (eff_scale == 1.0f) ? (real)font_character->character_width :
+		(real)MAX(1, (short)(font_character->character_width * eff_scale + 0.5f));
 	real pen_x = (real)(x0 - x + font_character->bitmap_origin_x);
 	real baseline = (real)(y0 - y + font_character->bitmap_origin_y);
 	real clip_left = x > 0 ? (real)x0 : -32768.0f;
 	real clip_top = y > 0 ? (real)y0 : -32768.0f;
 	real clip_right = x + dx < font_character->bitmap_width ? (real)(x0 + dx) : 32767.0f;
 	real clip_bottom = y + dy < font_character->bitmap_height ? (real)(y0 + dy) : 32767.0f;
-	real left, top, right, bottom, u0, v0, u1, v1;
-	short pass;
 
-	if (!text_hires_glyph(hires_text_font, font_character->character, &glyph))
+	if (force_caps && ch >= 'a' && ch <= 'z')
+		ch = (word)(ch - 'a' + 'A');
+	if (!text_hires_glyph(hires_text_font, ch, &glyph))
 		return;
-	/* (the font's advance centred on the tag's, so that its letters keep
-	their own spacing) */
-	left = pen_x + (font_character->character_width - glyph.advance) * 0.5f + glyph.left;
-	right = left + (glyph.right - glyph.left);
 	if (x > 0 && !font_character_cut(font, font_character, 0, x, 0, font_character->bitmap_height))
 		clip_left = -32768.0f;
 	if (x + dx < font_character->bitmap_width &&
@@ -1012,51 +1115,38 @@ static void rasterizer_draw_hires_glyph(
 	{
 		clip_bottom = 32767.0f;
 	}
-	top = baseline + glyph.top;
-	bottom = baseline + glyph.bottom;
-	u0 = glyph.u0;
-	u1 = glyph.u1;
-	v0 = glyph.v0;
-	v1 = glyph.v1;
-	if (left < clip_left)
-	{
-		u0 += (clip_left - left) * (u1 - u0) / (right - left);
-		left = clip_left;
-	}
-	if (right > clip_right)
-	{
-		u1 -= (right - clip_right) * (u1 - u0) / (right - left);
-		right = clip_right;
-	}
-	if (top < clip_top)
-	{
-		v0 += (clip_top - top) * (v1 - v0) / (bottom - top);
-		top = clip_top;
-	}
-	if (bottom > clip_bottom)
-	{
-		v1 -= (bottom - clip_bottom) * (v1 - v0) / (bottom - top);
-		bottom = clip_bottom;
-	}
-	if (right <= left || bottom <= top)
-		return;
 
-	/* (the drop shadow first, a unit down and right, as the font tags') */
-	for (pass = shadow ? 0 : 1; pass < 2; pass++)
+	if (spv3_style && soft_glow && no_hard_shadow)
 	{
-		real offset = pass ? 0.0f : 1.0f;
-		unsigned long vertex_color = pass ? color : shadow_color;
+		unsigned long r = (color >> 16) & 0xFFUL;
+		unsigned long g = (color >> 8) & 0xFFUL;
+		unsigned long b = color & 0xFFUL;
 
-		vertices[0].color = vertices[1].color = vertices[2].color = vertices[3].color = vertex_color;
-		vertices[0].position.x = vertices[3].position.x = left + offset;
-		vertices[1].position.x = vertices[2].position.x = right + offset;
-		vertices[0].position.y = vertices[1].position.y = top + offset;
-		vertices[2].position.y = vertices[3].position.y = bottom + offset;
-		vertices[0].texture_coordinates.x = vertices[3].texture_coordinates.x = u0;
-		vertices[1].texture_coordinates.x = vertices[2].texture_coordinates.x = u1;
-		vertices[0].texture_coordinates.y = vertices[1].texture_coordinates.y = v0;
-		vertices[2].texture_coordinates.y = vertices[3].texture_coordinates.y = v1;
-		rasterizer_text_draw_scaled_character(vertices);
+		if (shadow && (r + g + b >= 300UL))
+		{
+			struct text_hires_glyph glow_glyph;
+			if (text_hires_glyph(hires_text_font, (unsigned long)ch | TEXT_HIRES_GLOW_FLAG, &glow_glyph))
+			{
+				unsigned long alpha = (color >> 24) & 0xFFUL;
+				unsigned long glow_a = (alpha * 45UL) / 100UL;
+				unsigned long glow_col = glow_a << 24;
+				rasterizer_draw_hires_glyph_quad(&glow_glyph, glow_col, pen_x, baseline, eff_char_w,
+					0.0f, clip_left, clip_top, clip_right, clip_bottom);
+			}
+		}
+		rasterizer_draw_hires_glyph_quad(&glyph, color, pen_x, baseline, eff_char_w,
+			0.0f, clip_left, clip_top, clip_right, clip_bottom);
+	}
+	else
+	{
+		/* (the drop shadow first, a unit down and right, as the font tags') */
+		if (shadow)
+		{
+			rasterizer_draw_hires_glyph_quad(&glyph, shadow_color, pen_x, baseline, eff_char_w,
+				1.0f, clip_left, clip_top, clip_right, clip_bottom);
+		}
+		rasterizer_draw_hires_glyph_quad(&glyph, color, pen_x, baseline, eff_char_w,
+			0.0f, clip_left, clip_top, clip_right, clip_bottom);
 	}
 
 	return;
@@ -1229,6 +1319,7 @@ flush_hardware_character(
  * center a visible label precisely. Measurement never changes the draw font. */
 static real_rectangle2d measured_ink;
 static long measured_hires_font;
+static real measured_hires_spv3_scale = 1.0f;
 static boolean measured_has_ink;
 
 static void rasterizer_measure_ink_character(struct parse_string_state *state,
@@ -1239,10 +1330,21 @@ static void rasterizer_measure_ink_character(struct parse_string_state *state,
     real left, top, right, bottom;
     short row, column;
     boolean found = FALSE;
+    int force_caps = 0;
+    word ch = character->character;
     (void)state; (void)color;
-    if (measured_hires_font != NONE && text_hires_glyph(measured_hires_font, character->character, &glyph))
+    if (measured_hires_font != NONE)
     {
-        left = x0 - x + character->bitmap_origin_x + (character->character_width - glyph.advance) * .5f + glyph.left;
+        if (text_hires_font_spv3_style(measured_hires_font, &force_caps, NULL, NULL) &&
+            force_caps && ch >= 'a' && ch <= 'z')
+            ch = (word)(ch - 'a' + 'A');
+    }
+    if (measured_hires_font != NONE && text_hires_glyph(measured_hires_font, ch, &glyph))
+    {
+        real eff_scale = measured_hires_spv3_scale > 0.0f ? measured_hires_spv3_scale : 1.0f;
+        real eff_char_w = (eff_scale == 1.0f) ? (real)character->character_width :
+            (real)MAX(1, (short)(character->character_width * eff_scale + 0.5f));
+        left = x0 - x + character->bitmap_origin_x + (eff_char_w - glyph.advance) * .5f + glyph.left;
         right = left + glyph.right - glyph.left;
         top = y0 - y + character->bitmap_origin_y + glyph.top;
         bottom = top + glyph.bottom - glyph.top;
@@ -1272,7 +1374,8 @@ void rasterizer_unicode_string_ink_bounds(rectangle2d const *bounds, wchar_t con
 {
     long i;
     measured_has_ink=FALSE;
-    measured_hires_font=hires_text_atlas ? hires_text_font_get(draw_string_get_font(),MAX(text_scale,1.0f)) : NONE;
+    measured_hires_spv3_scale=1.0f;
+    measured_hires_font=hires_text_atlas ? hires_text_font_get(draw_string_get_font(),MAX(text_scale,1.0f),&measured_hires_spv3_scale) : NONE;
     for(i=0;measured_hires_font!=NONE && text[i];i++)
         if(!text_hires_covers(measured_hires_font,(word)text[i])) measured_hires_font=NONE;
     draw_unicode_string(rasterizer_measure_ink_character,bounds,NULL,NULL,0,text);

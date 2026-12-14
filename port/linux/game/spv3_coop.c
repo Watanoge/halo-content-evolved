@@ -205,7 +205,11 @@ boolean spv3_coop_is_firefight_map(char const *map_name)
 	if (!spv3_coop_is_spv3_map(map_name))
 		return FALSE;
 	bare = spv3_bare_level_name(map_name);
-	return spv3_has_prefix_ci(bare, "spv3_engine_") || spv3_has_prefix_ci(bare, "spv3_rockslide_");
+	return spv3_has_prefix_ci(bare, "spv3_engine_") ||
+		spv3_has_prefix_ci(bare, "spv3_rockslide_") ||
+		spv3_has_prefix_ci(bare, "spv3_covieship_") ||
+		spv3_has_prefix_ci(bare, "spv3_lobby_") ||
+		spv3_has_prefix_ci(bare, "spv3_swamptower_");
 }
 
 long spv3_coop_firefight_lives(void)
@@ -256,12 +260,18 @@ static struct
 	byte br_mode[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	byte armor_perm[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	byte flashlight_on[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
+	byte last_sent_flashlight_on[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
+	byte last_sent_ability_active[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	word score_kills[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	word score_assists[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	word score_deaths[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	boolean scores_dirty;
 	byte player_loadout[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	long player_equipped_unit[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
+	long last_firefight_player_unit;
+	short flood_device_group;
+	boolean flood_checked;
+	boolean flood_auto_light;
 	byte loadout_ui_seq;
 	byte host_loadout;
 	char loadout_ui_widget[32];
@@ -603,6 +613,55 @@ static boolean spv3_equip_campaign_loadout(long player_index, byte loadout)
 	return FALSE;
 }
 
+static byte spv3_primary_ability_bit(byte mask)
+{
+	if (mask & (1u << SPV3_ABILITY_VISR_BIT))
+		return SPV3_ABILITY_VISR_BIT;
+	if (mask & (1u << SPV3_ABILITY_THERMAL_BIT))
+		return SPV3_ABILITY_THERMAL_BIT;
+	if (mask & (1u << SPV3_ABILITY_REFLEX_BIT))
+		return SPV3_ABILITY_REFLEX_BIT;
+	if (mask & (1u << SPV3_ABILITY_REGEN_BIT))
+		return SPV3_ABILITY_REGEN_BIT;
+	if (mask & (1u << SPV3_ABILITY_CAMO_BIT))
+		return SPV3_ABILITY_CAMO_BIT;
+	if (mask & (1u << SPV3_ABILITY_SPRINT_BIT))
+		return SPV3_ABILITY_SPRINT_BIT;
+	return 0xFF;
+}
+
+static boolean spv3_mask_uses_flashlight_toggle(byte mask)
+{
+	byte bit = spv3_primary_ability_bit(mask);
+
+	return bit == 0xFF || bit == SPV3_ABILITY_REGEN_BIT;
+}
+
+static void spv3_arm_script_flashlight_toggle(long unit_index)
+{
+	struct unit_datum *unit = unit_try_and_get(unit_index);
+
+	if (!unit || TEST_FLAG(unit->object.damage_flags, _object_dead_bit) ||
+		unit->object.parent_object_index != NONE)
+	{
+		return;
+	}
+	SET_FLAG(unit->unit.flags, _unit_integrated_light_on_bit, TRUE);
+	SET_FLAG(unit->unit.flags, _unit_desired_integrated_light_on_bit, FALSE);
+	SET_FLAG(unit->unit.flags, _unit_desired_integrated_light_off_bit, FALSE);
+	if (unit->unit.integrated_light_battery < 0.5f)
+		unit->unit.integrated_light_battery = 1.0f;
+}
+
+static boolean spv3_flood_auto_light_active(void)
+{
+	return spv3_coop.is_firefight &&
+		spv3_coop.flood_auto_light &&
+		spv3_coop.flood_device_group != NONE &&
+		device_groups_data &&
+		device_group_get_value(spv3_coop.flood_device_group) > 0.5f;
+}
+
 static void spv3_unlock_fr_power_groups(void)
 {
 	struct scenario *scenario = global_scenario_try_and_get();
@@ -652,6 +711,10 @@ void spv3_coop_initialize_for_new_map(void)
 	spv3_coop.last_sent_armor_perm = 0xFF;
 	spv3_coop.last_sent_armor_unit = NONE;
 	spv3_coop.reset_control_index = NONE;
+	spv3_coop.last_firefight_player_unit = NONE;
+	spv3_coop.flood_device_group = NONE;
+	spv3_coop.flood_checked = FALSE;
+	spv3_coop.flood_auto_light = FALSE;
 	for (i = 0; i < HALO_PORT_MAXIMUM_NETWORK_PLAYERS; i++)
 	{
 		spv3_coop.sprint_stamina[i] = SPV3_MAX_SPRINT_STAMINA_TICKS;
@@ -1053,77 +1116,79 @@ static void spv3_coop_client_tick(void)
 		!VALID_INDEX(slot, HALO_PORT_MAXIMUM_NETWORK_PLAYERS))
 	{
 		spv3_coop.last_light_button = FALSE;
-		return;
 	}
-
-	new_bits = (byte)(spv3_coop.ability_mask[slot] & ~spv3_coop.last_local_ability_mask);
-	if (new_bits != 0 && game_time_get() > 30)
+	else
 	{
-		if (new_bits & (1u << SPV3_ABILITY_VISR_BIT))
-			hud_print_message(0, L"Armor Module Acquired: VISR Night Vision");
-		else if (new_bits & (1u << SPV3_ABILITY_THERMAL_BIT))
-			hud_print_message(0, L"Armor Module Acquired: Thermal Vision");
-		else if (new_bits & (1u << SPV3_ABILITY_REGEN_BIT))
-			hud_print_message(0, L"Armor Module Acquired: Health Regeneration");
-		else if (new_bits & (1u << SPV3_ABILITY_SPRINT_BIT))
-			hud_print_message(0, L"Armor Module Acquired: Sprint");
-		else if (new_bits & (1u << SPV3_ABILITY_CAMO_BIT))
-			hud_print_message(0, L"Armor Module Acquired: Active Camouflage");
-		else if (new_bits & (1u << SPV3_ABILITY_REFLEX_BIT))
-			hud_print_message(0, L"Armor Module Acquired: Reflex Enhancer");
-		else if (new_bits & (1u << SPV3_ABILITY_SWORD_BIT))
-			hud_print_message(0, L"Armor Module Acquired: Energy Sword");
-		else if (new_bits & (1u << SPV3_ABILITY_SPEED_BIT))
-			hud_print_message(0, L"Armor Upgrade Acquired: Speed Booster");
-	}
-	spv3_coop.last_local_ability_mask = spv3_coop.ability_mask[slot];
-
-	light_btn = TEST_FLAG(unit->unit.control_flags, _unit_control_integrated_light_bit) != FALSE;
-	pressed = light_btn && !spv3_coop.last_light_button;
-	spv3_coop.last_light_button = light_btn;
-
-	if (pressed && !ui_widgets_active() && !cinematic_in_progress())
-	{
-		boolean handle_as_br = FALSE;
-		if (unit->unit.current_zoom_level != (char)NONE &&
-			VALID_INDEX(unit->unit.current_weapon_index, MAXIMUM_WEAPONS_PER_UNIT))
+		new_bits = (byte)(spv3_coop.ability_mask[slot] & ~spv3_coop.last_local_ability_mask);
+		if (new_bits != 0 && game_time_get() > 30)
 		{
-			long widx = unit->unit.weapon_object_indices[unit->unit.current_weapon_index];
-			struct object_datum const *wobj = widx != NONE ? object_try_and_get(widx) : NULL;
-			char const *wname = wobj ? tag_get_name(wobj->definition_index) : NULL;
-
-			if (wname && spv3_stristr(wname, "battle_rifle"))
-			{
-				handle_as_br = TRUE;
-				if (spv3_stristr(wname, "socom"))
-				{
-					byte sbr = (byte)((spv3_coop.br_mode[slot] >> 2) & 0x03u);
-					static byte const next_sbr[4] = { 2, 0, 3, 1 };
-					static wchar_t const *const labels[4] = {
-						L"SOCOM BR: 3-Round Burst",
-						L"SOCOM BR: 2-Round Burst",
-						L"SOCOM BR: 4-Round Burst",
-						L"SOCOM BR: 6-Round Burst",
-					};
-					sbr = next_sbr[sbr];
-					spv3_coop.br_mode[slot] = (byte)((spv3_coop.br_mode[slot] & 0x03u) | (sbr << 2));
-					hud_print_message(0, labels[sbr]);
-				}
-				else
-				{
-					byte br = (byte)((spv3_coop.br_mode[slot] & 0x01u) ^ 1u);
-					spv3_coop.br_mode[slot] = (byte)((spv3_coop.br_mode[slot] & 0x0Cu) | br);
-					hud_print_message(0, br ? L"Battle Rifle: 1-Round Single Shot" :
-						L"Battle Rifle: 3-Round Burst");
-				}
-				spv3_play_local_sound("sound\\sfx\\weapons\\pistol\\eject");
-				spv3_send_request((byte)slot, SPV3_REQ_TOGGLE_BR, spv3_coop.br_mode[slot]);
-			}
+			if (new_bits & (1u << SPV3_ABILITY_VISR_BIT))
+				hud_print_message(0, L"Armor Module Acquired: VISR Night Vision");
+			else if (new_bits & (1u << SPV3_ABILITY_THERMAL_BIT))
+				hud_print_message(0, L"Armor Module Acquired: Thermal Vision");
+			else if (new_bits & (1u << SPV3_ABILITY_REGEN_BIT))
+				hud_print_message(0, L"Armor Module Acquired: Health Regeneration");
+			else if (new_bits & (1u << SPV3_ABILITY_SPRINT_BIT))
+				hud_print_message(0, L"Armor Module Acquired: Sprint");
+			else if (new_bits & (1u << SPV3_ABILITY_CAMO_BIT))
+				hud_print_message(0, L"Armor Module Acquired: Active Camouflage");
+			else if (new_bits & (1u << SPV3_ABILITY_REFLEX_BIT))
+				hud_print_message(0, L"Armor Module Acquired: Reflex Enhancer");
+			else if (new_bits & (1u << SPV3_ABILITY_SWORD_BIT))
+				hud_print_message(0, L"Armor Module Acquired: Energy Sword");
+			else if (new_bits & (1u << SPV3_ABILITY_SPEED_BIT))
+				hud_print_message(0, L"Armor Upgrade Acquired: Speed Booster");
 		}
-		if (!handle_as_br)
+		spv3_coop.last_local_ability_mask = spv3_coop.ability_mask[slot];
+
+		light_btn = TEST_FLAG(unit->unit.control_flags, _unit_control_integrated_light_bit) != FALSE;
+		pressed = light_btn && !spv3_coop.last_light_button;
+		spv3_coop.last_light_button = light_btn;
+
+		if (pressed && unit->object.parent_object_index == NONE && !ui_widgets_active() && !cinematic_in_progress())
 		{
-			spv3_play_local_sound("sound\\sfx\\weapons\\assault rifle\\flashlight");
-			spv3_send_request((byte)slot, SPV3_REQ_TOGGLE_LIGHT, 0);
+			boolean handle_as_br = FALSE;
+			if (unit->unit.current_zoom_level != (char)NONE &&
+				VALID_INDEX(unit->unit.current_weapon_index, MAXIMUM_WEAPONS_PER_UNIT))
+			{
+				long widx = unit->unit.weapon_object_indices[unit->unit.current_weapon_index];
+				struct object_datum const *wobj = widx != NONE ? object_try_and_get(widx) : NULL;
+				char const *wname = wobj ? tag_get_name(wobj->definition_index) : NULL;
+
+				if (wname && spv3_stristr(wname, "battle_rifle"))
+				{
+					handle_as_br = TRUE;
+					if (spv3_stristr(wname, "socom"))
+					{
+						byte sbr = (byte)((spv3_coop.br_mode[slot] >> 2) & 0x03u);
+						static byte const next_sbr[4] = { 2, 0, 3, 1 };
+						static wchar_t const *const labels[4] = {
+							L"SOCOM BR: 3-Round Burst",
+							L"SOCOM BR: 2-Round Burst",
+							L"SOCOM BR: 4-Round Burst",
+							L"SOCOM BR: 6-Round Burst",
+						};
+						sbr = next_sbr[sbr];
+						spv3_coop.br_mode[slot] = (byte)((spv3_coop.br_mode[slot] & 0x03u) | (sbr << 2));
+						hud_print_message(0, labels[sbr]);
+					}
+					else
+					{
+						byte br = (byte)((spv3_coop.br_mode[slot] & 0x01u) ^ 1u);
+						spv3_coop.br_mode[slot] = (byte)((spv3_coop.br_mode[slot] & 0x0Cu) | br);
+						hud_print_message(0, br ? L"Battle Rifle: 1-Round Single Shot" :
+							L"Battle Rifle: 3-Round Burst");
+					}
+					spv3_play_local_sound("sound\\sfx\\weapons\\pistol\\eject");
+					spv3_send_request((byte)slot, SPV3_REQ_TOGGLE_BR, spv3_coop.br_mode[slot]);
+				}
+			}
+			if (!handle_as_br)
+			{
+				if (spv3_mask_uses_flashlight_toggle(spv3_coop.ability_mask[slot]))
+					spv3_play_local_sound("sound\\sfx\\weapons\\assault rifle\\flashlight");
+				spv3_send_request((byte)slot, SPV3_REQ_TOGGLE_LIGHT, 0);
+			}
 		}
 	}
 
@@ -1143,7 +1208,15 @@ static void spv3_coop_client_tick(void)
 				continue;
 			u = unit_try_and_get(p->unit_index);
 			if (u)
-				u->unit.seat_power[0] = spv3_coop.flashlight_on[ps] ? 1.0f : 0.0f;
+			{
+				boolean on = spv3_coop.flashlight_on[ps] != 0;
+
+				u->unit.seat_power[0] = on ? 1.0f : 0.0f;
+				u->unit.integrated_light_power = on ? 1.0f : 0.0f;
+				SET_FLAG(u->unit.flags, _unit_integrated_light_on_bit, on);
+				if (ps == slot && u->unit.integrated_light_battery < 0.5f)
+					u->unit.integrated_light_battery = 1.0f;
+			}
 		}
 	}
 }
@@ -1180,7 +1253,30 @@ void spv3_coop_post_hs_tick(void)
 		{
 			cheat.deathless_player = FALSE;
 			hs_runtime_port_sleep_script("respawn_player");
+			hs_runtime_port_sleep_script("elite_respawn_watch");
 			spv3_coop.respawn_script_slept = TRUE;
+		}
+		if (!spv3_coop.flood_checked)
+		{
+			struct scenario *scenario = global_scenario_try_and_get();
+			short gi;
+
+			if (scenario && device_groups_data)
+			{
+				for (gi = 0; gi < MIN(scenario->device_groups.count, (long)device_groups_data->maximum_count); gi++)
+				{
+					struct spv3_scen_device_group const *dg = (struct spv3_scen_device_group const *)
+						tag_block_get_element_with_size(&scenario->device_groups, gi, sizeof(struct spv3_scen_device_group));
+					if (dg && _stricmp(dg->name, "map_has_flood") == 0)
+					{
+						spv3_coop.flood_device_group = gi;
+						break;
+					}
+				}
+			}
+			spv3_coop.flood_auto_light = (spv3_coop.flood_device_group != NONE &&
+				hs_find_script_by_name("engine_room_sauce") != NONE);
+			spv3_coop.flood_checked = TRUE;
 		}
 		hl = hs_runtime_port_scenario_global_get("loadout");
 		if (hl >= 1 && hl <= 5)
@@ -1214,6 +1310,7 @@ void spv3_coop_post_hs_tick(void)
 		long slot = DATUM_INDEX_TO_ABSOLUTE_INDEX(iterator.datum_index);
 		struct unit_datum *unit;
 		boolean alive;
+		boolean was_alive;
 		byte abilities = 0;
 
 		if (player->quit_out_of_game || !VALID_INDEX(slot, HALO_PORT_MAXIMUM_NETWORK_PLAYERS))
@@ -1222,6 +1319,7 @@ void spv3_coop_post_hs_tick(void)
 		total++;
 		unit = player->unit_index != NONE ? unit_try_and_get(player->unit_index) : NULL;
 		alive = (unit != NULL && !TEST_FLAG(unit->object.damage_flags, _object_dead_bit));
+		was_alive = spv3_coop.player_was_alive[slot];
 
 		if (spv3_coop.player_was_alive[slot] && !alive)
 		{
@@ -1260,6 +1358,12 @@ void spv3_coop_post_hs_tick(void)
 					owed_dead++;
 			}
 			continue;
+		}
+
+		if (host_coop && player->local_player_index == NONE && !was_alive &&
+			spv3_flood_auto_light_active())
+		{
+			spv3_coop.flashlight_on[slot] = 1;
 		}
 
 		living++;
@@ -1380,7 +1484,7 @@ void spv3_coop_post_hs_tick(void)
 			}
 			player->speed_multiplier = target_speed;
 
-			if ((act & (1u << SPV3_ABILITY_REGEN_BIT)) != 0 && (abilities & (1u << SPV3_ABILITY_REGEN_BIT)) != 0)
+			if ((abilities & (1u << SPV3_ABILITY_REGEN_BIT)) != 0)
 			{
 				if (unit->object.body_vitality > 0.0f && unit->object.body_vitality < 1.0f)
 					unit->object.body_vitality = MIN(1.0f, unit->object.body_vitality + 0.008f);
@@ -1398,6 +1502,8 @@ void spv3_coop_post_hs_tick(void)
 			unit->unit.integrated_light_battery = (real)spv3_coop.sprint_stamina[slot] /
 				(real)SPV3_MAX_SPRINT_STAMINA_TICKS;
 			unit->unit.seat_power[0] = spv3_coop.flashlight_on[slot] ? 1.0f : 0.0f;
+			unit->unit.integrated_light_power = spv3_coop.flashlight_on[slot] ? 1.0f : 0.0f;
+			SET_FLAG(unit->unit.flags, _unit_integrated_light_on_bit, spv3_coop.flashlight_on[slot] != 0);
 		}
 	}
 
@@ -1411,13 +1517,25 @@ void spv3_coop_post_hs_tick(void)
 		{
 			long target = player0_unit != NONE ? player0_unit : first_living_unit;
 			hs_runtime_port_scenario_global_set("player0_global", target);
+			if (target == player0_unit)
+				spv3_arm_script_flashlight_toggle(target);
 			hs_runtime_port_scenario_global_set("fr_update_enabled", 1);
 			hs_runtime_port_wake_script("cmt_spv3_player_updater");
 		}
 	}
 
 	if (spv3_coop.is_firefight && host_coop && (player0_unit != NONE || first_living_unit != NONE))
-		hs_runtime_port_scenario_global_set("the_player", player0_unit != NONE ? player0_unit : first_living_unit);
+	{
+		long target = player0_unit != NONE ? player0_unit : first_living_unit;
+
+		hs_runtime_port_scenario_global_set("the_player", target);
+		if (target != spv3_coop.last_firefight_player_unit)
+		{
+			spv3_coop.last_firefight_player_unit = target;
+			if (target == player0_unit)
+				spv3_arm_script_flashlight_toggle(target);
+		}
+	}
 
 	/* (everyone dead, and no one owed a respawn: the Firefight is lost.
 	main_lost_map's co-op wipe only respawns at the checkpoint, which the
@@ -1657,6 +1775,8 @@ void spv3_coop_host_tick(void)
 		spv3_coop.last_sent_wipe != spv3_coop.wipe_triggered ||
 		spv3_coop.last_sent_loadout_seq != spv3_coop.loadout_ui_seq ||
 		spv3_coop.last_sent_host_loadout != spv3_coop.host_loadout ||
+		memcmp(spv3_coop.last_sent_flashlight_on, spv3_coop.flashlight_on, sizeof(spv3_coop.flashlight_on)) != 0 ||
+		memcmp(spv3_coop.last_sent_ability_active, spv3_coop.ability_active, sizeof(spv3_coop.ability_active)) != 0 ||
 		now - spv3_coop.last_sync_tick >= SPV3_SYNC_INTERVAL_TICKS);
 	if (!dirty)
 		return;
@@ -1670,6 +1790,8 @@ void spv3_coop_host_tick(void)
 	spv3_coop.last_sent_wipe = spv3_coop.wipe_triggered;
 	spv3_coop.last_sent_loadout_seq = spv3_coop.loadout_ui_seq;
 	spv3_coop.last_sent_host_loadout = spv3_coop.host_loadout;
+	csmemcpy(spv3_coop.last_sent_flashlight_on, spv3_coop.flashlight_on, sizeof(spv3_coop.last_sent_flashlight_on));
+	csmemcpy(spv3_coop.last_sent_ability_active, spv3_coop.ability_active, sizeof(spv3_coop.last_sent_ability_active));
 
 	csmemset(&message, 0, sizeof(message));
 	message.state.version = SPV3_COOP_SYNC_VERSION;
@@ -1812,22 +1934,13 @@ void spv3_coop_handle_request(long machine_index, void const *entries, short cou
 	else if (req.kind == SPV3_REQ_TOGGLE_LIGHT)
 	{
 		byte mask = spv3_coop.ability_mask[req.player_slot];
-		byte primary_bit = 0xFF;
+		byte primary_bit = spv3_primary_ability_bit(mask);
 
-		if (mask & (1u << SPV3_ABILITY_VISR_BIT))
-			primary_bit = SPV3_ABILITY_VISR_BIT;
-		else if (mask & (1u << SPV3_ABILITY_THERMAL_BIT))
-			primary_bit = SPV3_ABILITY_THERMAL_BIT;
-		else if (mask & (1u << SPV3_ABILITY_REFLEX_BIT))
-			primary_bit = SPV3_ABILITY_REFLEX_BIT;
-		else if (mask & (1u << SPV3_ABILITY_REGEN_BIT))
-			primary_bit = SPV3_ABILITY_REGEN_BIT;
-		else if (mask & (1u << SPV3_ABILITY_CAMO_BIT))
-			primary_bit = SPV3_ABILITY_CAMO_BIT;
-		else if (mask & (1u << SPV3_ABILITY_SPRINT_BIT))
-			primary_bit = SPV3_ABILITY_SPRINT_BIT;
-
-		if (primary_bit != 0xFF)
+		if (primary_bit == SPV3_ABILITY_REGEN_BIT || primary_bit == 0xFF)
+		{
+			spv3_coop.flashlight_on[req.player_slot] = spv3_coop.flashlight_on[req.player_slot] ? 0 : 1;
+		}
+		else
 		{
 			boolean now_on = (spv3_coop.ability_active[req.player_slot] & (1u << primary_bit)) == 0;
 			if (now_on)
@@ -1835,12 +1948,13 @@ void spv3_coop_handle_request(long machine_index, void const *entries, short cou
 			else
 				spv3_coop.ability_active[req.player_slot] &= (byte)~(1u << primary_bit);
 
-			if (primary_bit == SPV3_ABILITY_VISR_BIT || primary_bit == SPV3_ABILITY_REGEN_BIT)
-				spv3_coop.flashlight_on[req.player_slot] = now_on ? 1 : 0;
-		}
-		else
-		{
-			spv3_coop.flashlight_on[req.player_slot] = spv3_coop.flashlight_on[req.player_slot] ? 0 : 1;
+			if (primary_bit == SPV3_ABILITY_VISR_BIT)
+			{
+				if (now_on)
+					spv3_coop.flashlight_on[req.player_slot] = 0;
+				else if (spv3_flood_auto_light_active())
+					spv3_coop.flashlight_on[req.player_slot] = 1;
+			}
 		}
 		spv3_coop.last_sync_tick = NONE;
 	}

@@ -8,6 +8,9 @@ typedef int boolean;
 typedef union { struct { real i,j,k; }; real n[3]; } real_vector3d;
 #define FALSE 0
 #define TRUE 1
+#ifndef NONE
+#define NONE (-1)
+#endif
 #define _real_epsilon 0.0001f
 #define TEST_FLAG(v,b) ((v) & (1u << (b)))
 #define FLAG(b) (1u << (b))
@@ -35,6 +38,15 @@ static int biped_ragdoll_accelerate(int index, real_vector3d const *epicenter, r
 #define biped_accelerate capture
 #define vehicle_accelerate capture
 #define item_accelerate(i,v,d) capture(i,v)
+static void spv3_ragdoll_note_damage(
+	long object_index, real_vector3d const *direction, real acceleration_scale, short node_index, boolean explosive)
+{
+	(void)object_index;
+	(void)direction;
+	(void)acceleration_scale;
+	(void)node_index;
+	(void)explosive;
+}
 #include "under_test.inc"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"line %d: %s\n",__LINE__,#c); return 1; } } while(0)
 int main(int argc, char **argv) {

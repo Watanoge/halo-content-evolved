@@ -12,6 +12,7 @@ and the debug keyboard that the game's console reads.
 #include "platform.h"
 #include "sdl_platform.h"
 #include "gl.h"
+#include "launchpad_art.h"
 #include "launchpad_bridge.h"
 #include "port_config.h"
 #include "posix.h"
@@ -427,12 +428,22 @@ int platform_has_xbox_maps(const char *data_root)
 
 static int spv3_dir_valid_lp(const char *dir)
 {
+	static const char *const spv34_markers[7] = {
+		"spv3_covieship_spartan.yelo",
+		"spv3_covieship_flood.yelo",
+		"spv3_engine_covenant.yelo",
+		"spv3_lobby_spartan.yelo",
+		"spv3_lobby_flood.yelo",
+		"spv3_swamptower_spartan.yelo",
+		"spv3_swamptower_flood.yelo"
+	};
 	char yelo[512];
 	char bmp[512];
 	char snd[512];
 	char loc[512];
 	const char *root = dir;
 	char with_maps[512];
+	int i, has_34 = 0;
 
 	if (!root || !root[0])
 		return 0;
@@ -448,12 +459,23 @@ static int spv3_dir_valid_lp(const char *dir)
 	snprintf(bmp, sizeof(bmp), "%s/bitmaps.map", root);
 	snprintf(snd, sizeof(snd), "%s/sounds.map", root);
 	snprintf(loc, sizeof(loc), "%s/loc.map", root);
-	return file_exists_nonempty_lp(bmp) && file_exists_nonempty_lp(snd) && file_exists_nonempty_lp(loc);
+	if (!file_exists_nonempty_lp(bmp) || !file_exists_nonempty_lp(snd) || !file_exists_nonempty_lp(loc))
+		return 0;
+	for (i = 0; i < 7; i++)
+	{
+		snprintf(yelo, sizeof(yelo), "%s/%s", root, spv34_markers[i]);
+		if (file_exists_nonempty_lp(yelo))
+		{
+			has_34 = 1;
+			break;
+		}
+	}
+	return has_34;
 }
 
 int platform_has_spv3_maps(const char *data_root, char *resolved_dir, int cap)
 {
-	const char *cfg = config_string("paths.spv3");
+	const char *cfg = config_string("paths.spv34");
 	char candidate[512];
 
 	if (resolved_dir && cap > 0)
@@ -475,7 +497,7 @@ int platform_has_spv3_maps(const char *data_root, char *resolved_dir, int cap)
 	}
 	if (data_root && data_root[0])
 	{
-		snprintf(candidate, sizeof(candidate), "%s/spv3_maps", data_root);
+		snprintf(candidate, sizeof(candidate), "%s/spv34_maps", data_root);
 		if (spv3_dir_valid_lp(candidate))
 		{
 			if (resolved_dir && cap > 0)
@@ -509,7 +531,7 @@ static int lp_paths_equal_ci(const char *a, const char *b)
 
 int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_cap)
 {
-	const char *cfg = config_string("paths.spv3");
+	const char *cfg = config_string("paths.spv34");
 	char local_spv3[512];
 #if !defined(HALO_ANDROID) && !defined(HALO_WEB)
 	char found_entry[512];
@@ -517,29 +539,29 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 
 	if (note_out && note_cap > 0)
 		note_out[0] = '\0';
-	snprintf(local_spv3, sizeof(local_spv3), "%s/spv3_maps", data_root ? data_root : "");
+	snprintf(local_spv3, sizeof(local_spv3), "%s/spv34_maps", data_root ? data_root : "");
 	if (cfg && cfg[0] && !lp_paths_equal_ci(cfg, local_spv3))
 	{
-		config_write("paths.spv3", "");
+		config_write("paths.spv34", "");
 		if (note_out && note_cap > 0)
-			snprintf(note_out, (size_t)note_cap, "Unlinked external SPV3 folder (files kept on disk).");
+			snprintf(note_out, (size_t)note_cap, "Unlinked external SPV3.4 folder (files kept on disk).");
 		return 1;
 	}
 #if !defined(HALO_ANDROID) && !defined(HALO_WEB)
 	if (data_root && data_root[0] &&
-		posix_find_entry_case_insensitive(data_root, "spv3_maps", found_entry, sizeof(found_entry)))
+		posix_find_entry_case_insensitive(data_root, "spv34_maps", found_entry, sizeof(found_entry)))
 	{
 		snprintf(local_spv3, sizeof(local_spv3), "%s/%s", data_root, found_entry);
 		if (content_remove_tree(local_spv3, 0))
 		{
 			if (note_out && note_cap > 0)
-				snprintf(note_out, (size_t)note_cap, "Could not delete spv3_maps/ (close active SPV3 maps first).");
+				snprintf(note_out, (size_t)note_cap, "Could not delete spv34_maps/ (close active SPV3.4 maps first).");
 			return 0;
 		}
 		if (cfg && cfg[0])
-			config_write("paths.spv3", "");
+			config_write("paths.spv34", "");
 		if (note_out && note_cap > 0)
-			snprintf(note_out, (size_t)note_cap, "Deleted extracted spv3_maps/ folder.");
+			snprintf(note_out, (size_t)note_cap, "Deleted extracted spv34_maps/ folder.");
 		return 1;
 	}
 #else
@@ -552,9 +574,9 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 #endif
 	if (cfg && cfg[0])
 	{
-		config_write("paths.spv3", "");
+		config_write("paths.spv34", "");
 		if (note_out && note_cap > 0)
-			snprintf(note_out, (size_t)note_cap, "Cleared stale SPV3 link.");
+			snprintf(note_out, (size_t)note_cap, "Cleared stale SPV3.4 link.");
 		return 1;
 	}
 	return 0;
@@ -605,9 +627,9 @@ the old one deleted (a file the game has open, which Windows will not
 delete, is left where it was and counted). */
 
 static const char *const content_settings[NUMBER_OF_PLATFORM_CONTENT_KINDS] =
-	{ "game.maps.path", "paths.spv3", "game.custom_maps.path", "game.mcc.path", "paths.yelo_maps" };
+	{ "game.maps.path", "paths.spv34", "game.custom_maps.path", "game.mcc.path", "paths.yelo_maps" };
 static const char *const content_default_names[NUMBER_OF_PLATFORM_CONTENT_KINDS] =
-	{ "maps", "spv3_maps", "custom_maps", "mcc_maps", "yelo_maps" };
+	{ "maps", "spv34_maps", "custom_maps", "mcc_maps", "yelo_maps" };
 
 static void content_trim(char *path)
 {
@@ -1848,8 +1870,13 @@ platform_pump_events). */
 #define MENU_CURSOR_TIP 2
 
 static SDL_Surface *menu_cursor_picture;
+static SDL_Surface *spv3_cursor_picture;
+static int spv3_cursor_hot_x;
+static int spv3_cursor_hot_y;
+static unsigned long spv3_cursor_tried_cfg = (unsigned long)-1;
 static SDL_Cursor *menu_cursor;
 static int menu_cursor_height;
+static int menu_cursor_spv3_active = -1;
 
 #ifdef HALO_WINDOWS
 /* a cursor of the standard sizes (32 or 64 pixels square) the graphics card
@@ -1881,10 +1908,10 @@ static SDL_Surface *menu_cursor_hardware_canvas(SDL_Surface *arrow)
 
 /* the picture at a height, halved first while it is twice that or more (one
 linear scaling to less than half the size skips pixels) */
-static SDL_Surface *menu_cursor_scale(int height)
+static SDL_Surface *menu_cursor_scale(SDL_Surface *source, int height)
 {
-	int width = (menu_cursor_picture->w * height + menu_cursor_picture->h / 2) / menu_cursor_picture->h;
-	SDL_Surface *surface = SDL_DuplicateSurface(menu_cursor_picture);
+	int width = (source->w * height + source->h / 2) / source->h;
+	SDL_Surface *surface = SDL_DuplicateSurface(source);
 
 	while (surface && surface->h / 2 >= height)
 	{
@@ -1935,16 +1962,57 @@ has changed: its height the part of the window the menus' 480 lines take
 counts in points (macOS, Wayland at a scale) the cursor is that size in
 points, with the pixels' image as its alternate. Off, the system's pointer
 again. */
+static void menu_cursor_ensure_spv3(void)
+{
+	unsigned long cfg = config_changes();
+	unsigned long cw = 0, ch = 0;
+	int hx = 0, hy = 0;
+	unsigned char *rgba;
+	SDL_Surface *wrap;
+
+	if (spv3_cursor_tried_cfg == cfg)
+		return;
+	spv3_cursor_tried_cfg = cfg;
+	if (spv3_cursor_picture)
+	{
+		SDL_DestroySurface(spv3_cursor_picture);
+		spv3_cursor_picture = NULL;
+	}
+	rgba = launchpad_art_extract_spv3_cursor_rgba(platform_data_root(), &cw, &ch, &hx, &hy);
+	if (!rgba || cw == 0 || ch == 0)
+	{
+		free(rgba);
+		return;
+	}
+	wrap = SDL_CreateSurfaceFrom((int)cw, (int)ch, SDL_PIXELFORMAT_RGBA32, rgba, (int)(cw * 4UL));
+	if (wrap)
+	{
+		spv3_cursor_picture = SDL_DuplicateSurface(wrap);
+		SDL_DestroySurface(wrap);
+	}
+	free(rgba);
+	spv3_cursor_hot_x = hx;
+	spv3_cursor_hot_y = hy;
+}
+
 static void menu_cursor_fit(void)
 {
 	int width = 0, height = 0, lines, cursor_height, size = menu_cursor_size(), arrow_width, arrow_height;
+	int want_spv3, use_spv3, tip_x, tip_y;
 	float density;
-	SDL_Surface *pixels, *points;
+	SDL_Surface *picture, *pixels, *points;
 	SDL_Cursor *cursor = NULL;
 
-	if (!menu_cursor_picture || !SDL_GetWindowSizeInPixels(platform_window, &width, &height) ||
+	if (!SDL_GetWindowSizeInPixels(platform_window, &width, &height) ||
 		width <= 0 || height <= 0)
 		return;
+	want_spv3 = launchpad_is_spv3_theme_active() != 0;
+	if (want_spv3)
+		menu_cursor_ensure_spv3();
+	picture = (want_spv3 && spv3_cursor_picture) ? spv3_cursor_picture : menu_cursor_picture;
+	if (!picture)
+		return;
+	use_spv3 = (picture == spv3_cursor_picture);
 	if (!size)
 	{
 		if (menu_cursor)
@@ -1954,6 +2022,7 @@ static void menu_cursor_fit(void)
 			menu_cursor = NULL;
 		}
 		menu_cursor_height = 0;
+		menu_cursor_spv3_active = -1;
 		return;
 	}
 	lines = height < width * 3 / 4 ? height : width * 3 / 4;
@@ -1964,12 +2033,13 @@ static void menu_cursor_fit(void)
 	if (cursor_height > MENU_CURSOR_HARDWARE_SIZE)
 		cursor_height = MENU_CURSOR_HARDWARE_SIZE;
 #endif
-	if (cursor_height == menu_cursor_height)
+	if (cursor_height == menu_cursor_height && use_spv3 == menu_cursor_spv3_active)
 		return;
 	menu_cursor_height = cursor_height;
+	menu_cursor_spv3_active = use_spv3;
 	density = SDL_GetWindowPixelDensity(platform_window);
-	pixels = menu_cursor_scale(cursor_height);
-	points = density > 1.0f ? menu_cursor_scale((int)(cursor_height / density + 0.5f)) : pixels;
+	pixels = menu_cursor_scale(picture, cursor_height);
+	points = density > 1.0f ? menu_cursor_scale(picture, (int)(cursor_height / density + 0.5f)) : pixels;
 	/* (the tip by the arrow's own size, before any canvas around it) */
 	arrow_width = points ? points->w : 0;
 	arrow_height = points ? points->h : 0;
@@ -1979,10 +2049,20 @@ static void menu_cursor_fit(void)
 	if (pixels && points == pixels)
 		points = pixels = menu_cursor_hardware_canvas(pixels);
 #endif
-	if (pixels && points && (points == pixels || SDL_AddSurfaceAlternateImage(points, pixels)))
-		cursor = SDL_CreateColorCursor(points,
-			(MENU_CURSOR_TIP * arrow_width + menu_cursor_picture->w / 2) / menu_cursor_picture->w,
-			(MENU_CURSOR_TIP * arrow_height + menu_cursor_picture->h / 2) / menu_cursor_picture->h);
+	tip_x = use_spv3 ? spv3_cursor_hot_x : MENU_CURSOR_TIP;
+	tip_y = use_spv3 ? spv3_cursor_hot_y : MENU_CURSOR_TIP;
+	if (pixels && points && picture->w > 0 && picture->h > 0 && points->w > 0 && points->h > 0 &&
+		(points == pixels || SDL_AddSurfaceAlternateImage(points, pixels)))
+	{
+		int hot_x = (tip_x * arrow_width + picture->w / 2) / picture->w;
+		int hot_y = (tip_y * arrow_height + picture->h / 2) / picture->h;
+
+		if (hot_x < 0) hot_x = 0;
+		if (hot_x >= points->w) hot_x = points->w - 1;
+		if (hot_y < 0) hot_y = 0;
+		if (hot_y >= points->h) hot_y = points->h - 1;
+		cursor = SDL_CreateColorCursor(points, hot_x, hot_y);
+	}
 	if (cursor && SDL_SetCursor(cursor))
 	{
 		SDL_DestroyCursor(menu_cursor);

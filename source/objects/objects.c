@@ -67,6 +67,7 @@ boolean firing_range_posed(long object_index);
 void object_bounds_cache_update(long object_index, short type, real_point3d const *center, real radius);
 /* port: port/linux/game/first_person_legs.c's */
 void first_person_legs_reset(void);
+#include "spv3_ragdolls.h" /* port: port/linux/game/spv3_ragdolls.c */
 
 /* ---------- constants */
 
@@ -1155,6 +1156,7 @@ void objects_initialize_for_new_map(
 	/* port: the last map's waist and mesh forgotten
 	(port/linux/game/first_person_legs.c) */
 	first_person_legs_reset();
+	spv3_ragdoll_reset();
 	
 	data_make_valid(object_header_data);
 	/* port: (zeroed for a new map only: a revert or a load brings them back with the bipeds' snapshots) */
@@ -1399,9 +1401,14 @@ short object_get_first_cluster(
 real_matrix4x3 *object_get_node_matrices(
 	long object_index)
 {
+	real_matrix4x3 *ragdoll = spv3_ragdoll_node_matrices(object_index);
 	/* while a frame is drawn, the pose between the last two ticks
 	(port/linux/game/render_interpolation.c) */
-	real_matrix4x3 *interpolated = render_interpolation_object_node_matrices(object_index);
+	real_matrix4x3 *interpolated;
+
+	if (ragdoll)
+		return ragdoll;
+	interpolated = render_interpolation_object_node_matrices(object_index);
 
 	if (interpolated)
 		return interpolated;
@@ -2023,6 +2030,8 @@ static void object_delete_initial_recursive(
 {
 	struct object_header_datum *header = object_header_get(object_index);
 	struct object_datum *object = object_get(object_index);
+
+	spv3_ragdoll_object_deleted(object_index);
 
 	/* (port: but on a client of the distributed netcode, which deletes the
 	host's objects on the host's word, a flag or ball among them: the game

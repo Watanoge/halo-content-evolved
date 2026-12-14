@@ -25,6 +25,7 @@ that draw the first-person weapon (rasterizer and render sources).
 #include "render/render_cameras_internal.h"
 #include "units/unit_definitions.h"
 #include "units/units.h"
+#include "spv3_viewmodels.h"
 
 #include <math.h>
 
@@ -285,6 +286,8 @@ boolean viewmodel_is_visible(void)
 	static unsigned long read_at;
 	unsigned long changes = config_changes();
 
+	if (spv3_photo_mode_active())
+		return FALSE;
 	if (!initialized || read_at != changes)
 	{
 		visible = config_boolean("display.viewmodel_visible") != 0;

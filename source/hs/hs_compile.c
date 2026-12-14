@@ -1786,6 +1786,17 @@ static boolean hs_parse_object_name(
 			object_name_index,
 			struct scenario_object_name);
 
+		/* port: tag validation clears a dangling object name's runtime type to
+		NONE; reject it cleanly instead of halting. */
+		if (object_name->runtime_object_type == NONE)
+		{
+			sprintf(
+				hs_compile_globals.error_buffer,
+				"this is not a valid object name.");
+			hs_compile_globals.error = hs_compile_globals.error_buffer;
+			hs_compile_globals.error_offset = expression->source_offset;
+			return FALSE;
+		}
 		match_assert(
 			"c:\\halo\\SOURCE\\hs\\hs_compile.c",
 			0x77A,

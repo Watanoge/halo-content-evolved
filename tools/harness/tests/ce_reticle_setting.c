@@ -37,6 +37,7 @@ static int config_text(char const *key, char *out, unsigned int capacity)
 	return setting_text(key, out, capacity, FALSE);
 }
 #define V_SPV3_GAMMA (-1)
+static int video_spv3_preset_aniso = -1;
 static void opensauce_hs_sync_spv3_config(void) {}
 #include "menu.inc"
 

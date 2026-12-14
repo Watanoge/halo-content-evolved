@@ -318,7 +318,8 @@ struct scenario
 struct scenario_cutscene_flag
 {
 	long runtime_unused;
-	char name[TAG_STRING_LENGTH];
+	/* port: 32 bytes (31 chars + NUL), matching every other tag string and TAG_SCHEMA_STRING */
+	char name[TAG_STRING_LENGTH + 1];
 	real_point3d position;
 	real_euler_angles2d facing;
 	byte unused[0x24];
