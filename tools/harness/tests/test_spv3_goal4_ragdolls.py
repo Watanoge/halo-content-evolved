@@ -114,4 +114,5 @@ def test_spv3_goal4_config_docs_ui_and_engine_wiring():
     assert "spv3_ragdoll_on_unit_died" in read("source/units/units.c")
     assert "spv3_ragdoll_note_damage" in read("source/objects/damage.c")
     assert "spv3_ragdoll_step" in read("source/render/render.c")
-    assert "spv3_ragdoll_reset" in read("source/game/game.c")
+    assert "spv3_ragdoll_reset" in read("port/linux/game/cache_subengine.c")
+    assert "cache_subengine_on_map_initialize" in read("source/game/game.c")

@@ -116,6 +116,7 @@ static int map_mode, prepare_pending;
 /* Receiver filters: 0 bilinear, 1 short blocker search, 2 PCSS. */
 static int map_soft_filter;
 static struct structure_bsp const *cached_bsp;
+static short cached_bsp_index = NONE;
 static long identities[SHADOW_LIGHTS];
 static struct shadow_selection
 {
@@ -250,6 +251,7 @@ static void forget_shadow_geometry(void)
 	view_receiver = 0;
 	receiver_object = view_unit = NONE;
 	cached_bsp = NULL;
+	cached_bsp_index = NONE;
 	slots[0] = slots[1] = NONE;
 	memset(selections, 0, sizeof(selections));
 	for (i = 0; i < MODERN_SHADOW_LIGHTS; i++)
@@ -285,6 +287,13 @@ void modern_shadows_window(void)
 {
 	int i;
 	active = world_stage = 0;
+	prepared_sky = NONE;
+	if (cached_bsp && (cached_bsp != global_structure_bsp_get() ||
+		cached_bsp_index != global_structure_bsp_index_get()))
+	{
+		modern_shadow_change_bsp();
+		forget_shadow_geometry();
+	}
 	view_receiver = 0;
 	receiver_object = view_unit = NONE;
 	slots[0] = slots[1] = NONE;
@@ -1035,6 +1044,7 @@ int modern_shadows_prepare_loaded_map(void)
     prepare_pending = FALSE;
     if (!game_engine_allow_dynamic_lighting()) return FALSE;
     cached_bsp = global_structure_bsp_get();
+    cached_bsp_index = cached_bsp ? global_structure_bsp_index_get() : NONE;
     if (!cached_bsp) return FALSE;
     map_loading_begin_shadows();
     /* (only where the renderer draws them: modern_shadows_renderer_available) */
@@ -1064,7 +1074,9 @@ static void environment_model_family(const struct rasterizer_model_begin_paramet
     float frames[32];
     long root;
     int mode = setting(), i, mask = 0, remaining = 128;
-    if (!mode || !cached_bsp || !parameters || global_window_parameters.rasterizer_target != 0 ||
+    if (!mode || !cached_bsp || cached_bsp != global_structure_bsp_get() ||
+        cached_bsp_index != global_structure_bsp_index_get() ||
+        !parameters || global_window_parameters.rasterizer_target != 0 ||
         !rasterizer_debug_options.draw_environment_shadows ||
         first_person) goto unavailable;
     root = parameters->unique_identifier;
@@ -1112,7 +1124,9 @@ unavailable:
 void modern_shadows_environment_model(const struct rasterizer_model_begin_parameters *parameters, int first_person)
 {
     environment_model_family(parameters,first_person);
-    if (cached_bsp && prepared_sky != NONE && parameters && !first_person)
+    if (cached_bsp && cached_bsp == global_structure_bsp_get() &&
+        cached_bsp_index == global_structure_bsp_index_get() &&
+        prepared_sky != NONE && parameters && !first_person)
     {
         struct object_datum *object = object_try_and_get(parameters->unique_identifier);
         modern_environment_sun_model(object && sun_cluster_sky(object->object.location.cluster_index) == prepared_sky);
@@ -1161,6 +1175,7 @@ static unsigned int viewmodel_light_mask(long unit_index)
 void modern_shadows_prepare(int primary)
 {
 	struct structure_bsp const *bsp;
+	short bsp_index;
 	int mode = setting(), complete, slot;
 	long owners[2], lighting_unit = NONE;
 	unsigned int view_lights = ~0U;
@@ -1172,11 +1187,13 @@ void modern_shadows_prepare(int primary)
 	if (!mode) { if (cached_bsp) modern_shadows_reset(); return; }
 	if (!primary) return;
 	bsp = global_structure_bsp_get();
-	if (bsp != cached_bsp)
+	bsp_index = bsp ? global_structure_bsp_index_get() : NONE;
+	if (bsp != cached_bsp || bsp_index != cached_bsp_index)
 	{
 		modern_shadow_change_bsp();
 		forget_shadow_geometry();
 		cached_bsp = bsp;
+		cached_bsp_index = bsp_index;
 	}
 	if (!bsp) return;
 	if (receiver_failed) { shadow_report_frame(); return; }

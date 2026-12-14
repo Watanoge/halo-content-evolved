@@ -2641,7 +2641,7 @@ void randomizer_custom_edition_tags_loaded(char const *scenario_name)
 {
 	/* (an OpenSauce or SPV3 map, launchpad's: played as it is for now, without
 	the Tag Injector's profiles, Forge, Firefight or the game modes' tags) */
-	if (custom_edition_cache_spv3_loaded())
+	if (custom_edition_cache_opensauce_map_loaded())
 	{
 		randomizer_tags_unloaded();
 		return;
@@ -2730,7 +2730,7 @@ void randomizer_tags_loaded(char const *scenario_name)
 	randomizer_tags_unloaded();
 	extra_enemies = 1;
 	/* (an OpenSauce or SPV3 map: as randomizer_custom_edition_tags_loaded, played as it is) */
-	if (custom_edition_cache_spv3_loaded())
+	if (custom_edition_cache_opensauce_map_loaded())
 		return;
 	if ((scen && scen->type == _scenario_type_main_menu) ||
 		(stripped && !_stricmp(stripped, "ui")) ||

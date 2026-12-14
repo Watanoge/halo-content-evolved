@@ -385,7 +385,7 @@ static int report_file(
 	printf("identify: %s\n", cache_file_status_describe(status));
 	print_identity(&identity);
 	succeeded = status == _cache_file_status_ok && identity.format != _cache_file_format_unrecognized;
-	if (succeeded && identity.format == _cache_file_format_custom_edition_cache)
+	if (succeeded && cache_file_format_is_custom_edition_family(identity.format))
 	{
 		if (maps_directory_option)
 		{

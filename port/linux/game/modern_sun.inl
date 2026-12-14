@@ -52,7 +52,7 @@ static int sun_static_unchanged(const struct sun_cutout_list *list)
 
 static short sun_cluster_sky(int cluster)
 {
-    if (!VALID_INDEX(cluster, cached_bsp->clusters.count)) return NONE;
+    if (!cached_bsp || !cached_bsp->clusters.address || !VALID_INDEX(cluster, cached_bsp->clusters.count)) return NONE;
     return TAG_BLOCK_GET_ELEMENT(&cached_bsp->clusters,cluster,struct structure_cluster)->sky_index;
 }
 

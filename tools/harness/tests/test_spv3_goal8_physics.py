@@ -115,12 +115,17 @@ def test_goal8_c_plant_spring_and_transform_fix() -> None:
     _assert_case("plant-spring-and-transform-fix")
 
 
+def test_goal8_c_freefall_antipop_antiworm() -> None:
+    _assert_case("freefall-antipop-antiworm")
+
+
 def test_goal8_wiring_and_isolation_guards() -> None:
     ragdoll_c = read("port/linux/game/spv3_ragdolls.c")
     damage_c = read("source/objects/damage.c")
     tr_c = read("port/linux/game/opensauce_transforms.c")
     config_c = read("port/linux/src/port_config.c")
     readme = read("port/linux/README.md")
+    art_c = read("port/linux/src/launchpad_art.c")
 
     assert "spv3.world_physics" in config_c
     assert "spv3.ragdoll_death_anim" in config_c
@@ -132,7 +137,12 @@ def test_goal8_wiring_and_isolation_guards() -> None:
     # SPV3-only runtime gates and zero loose weapons per spv3.4_extras.ini (loose_weapons = 0)
     assert "launchpad_is_spv3_theme_active()" in ragdoll_c
     assert "spv3_ragdolls_active()" in ragdoll_c
+    assert "_unit_placed_here_dead_bit" in ragdoll_c
     assert "spv3_ragdoll_note_explosion" in damage_c
     assert "_object_type_weapon" not in ragdoll_c
     assert "os_transform_rule_count <= 0" in tr_c
     assert "OS_TRANSFORM_STUCK_MAX_TICKS" in tr_c
+
+    assert "launchpad_art_clear_xbox_sources" in art_c
+    clear_body = function(art_c, "launchpad_art_clear_cached_sources")
+    assert "LP_CARD_XBOX" not in clear_body and "LP_CARD_OPENCE" not in clear_body

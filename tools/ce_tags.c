@@ -385,7 +385,7 @@ static int loaded_map_open(struct loaded_map *loaded, char const *path, char con
 		return 0;
 	}
 	status = cache_file_identify(&loaded->map.source, &identity);
-	if (status != _cache_file_status_ok || identity.format != _cache_file_format_custom_edition_cache)
+	if (status != _cache_file_status_ok || !cache_file_format_is_custom_edition_family(identity.format))
 	{
 		printf("%s: not a Custom Edition map (%s, %s)\n", path, cache_file_format_describe(identity.format),
 			cache_file_status_describe(status));
@@ -510,7 +510,7 @@ static void check_map(char const *folder, char const *path, char const *name, in
 		return;
 	(*maps)++;
 	status = cache_file_identify(&file.source, &identity);
-	if (status != _cache_file_status_ok || identity.format != _cache_file_format_custom_edition_cache)
+	if (status != _cache_file_status_ok || !cache_file_format_is_custom_edition_family(identity.format))
 	{
 		printf("map: %s: not a Custom Edition map (%s)\n", path + strlen(folder) + 1,
 			cache_file_format_describe(identity.format));

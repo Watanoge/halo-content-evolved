@@ -973,7 +973,7 @@ written over it. */
 #define PROGRAM_CACHE_MAGIC 0x31435048 /* "HPC1" */
 #define PROGRAM_CACHE_BUCKETS 1024
 /* a file grown past this starts again empty (each binary is 10-60 KB) */
-#define PROGRAM_CACHE_MAXIMUM_SIZE (64UL * 1024 * 1024)
+#define PROGRAM_CACHE_MAXIMUM_SIZE (256UL * 1024 * 1024)
 
 struct program_cache_header
 {
@@ -1126,9 +1126,13 @@ static void program_cache_initialize(void)
 	program_cache.file = fopen(path, "r+b");
 	if (program_cache.file)
 	{
+		unsigned long file_size;
+
 		fseek(program_cache.file, 0, SEEK_END);
-		if ((unsigned long)ftell(program_cache.file) > PROGRAM_CACHE_MAXIMUM_SIZE)
+		file_size = (unsigned long)ftell(program_cache.file);
+		if (file_size >= PROGRAM_CACHE_MAXIMUM_SIZE - (4UL * 1024 * 1024))
 		{
+			platform_log("shader cache: %s full (%lu KB), resetting", path, file_size / 1024);
 			fclose(program_cache.file);
 			program_cache.file = NULL;
 		}
@@ -1285,9 +1289,11 @@ static long program_cache_preload_shared(const char *name)
 		for (entry = program_cache.buckets[bucket]; entry; entry = entry->next)
 		{
 			if (entry->shared_map == program_cache.map && entry->shared_count >= 2 && entry->length &&
-				!entry->live && !entry->map_program && (entry->map_program = program_cache_read(entry)) != 0)
+				!entry->live && !entry->map_program)
 			{
-				loaded++;
+				platform_keep_responsive();
+				if ((entry->map_program = program_cache_read(entry)) != 0)
+					loaded++;
 			}
 		}
 	}
@@ -1349,8 +1355,12 @@ void program_cache_map_loaded(const char *map_name)
 		pairs[kept][0] = pairs[index][0];
 		pairs[kept][1] = pairs[index][1];
 		kept++;
-		if (!entry->live && !entry->map_program && (entry->map_program = program_cache_read(entry)) != 0)
-			loaded++;
+		if (!entry->live && !entry->map_program)
+		{
+			platform_keep_responsive();
+			if ((entry->map_program = program_cache_read(entry)) != 0)
+				loaded++;
+		}
 	}
 	/* (the last map's not on this one's list) */
 	for (bucket = 0; bucket < PROGRAM_CACHE_BUCKETS; bucket++)
@@ -1409,11 +1419,22 @@ static void program_cache_store(GLuint program, unsigned long long vertex_hash, 
 	if (!program_cache.enabled || !vertex_hash || !fragment_hash)
 		return;
 	glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &length);
-	if (length <= 0 || program_cache.end + sizeof(header) + (unsigned long)length > PROGRAM_CACHE_MAXIMUM_SIZE ||
-		!(binary = malloc((size_t)length)))
+	if (length <= 0)
+		return;
+	if (program_cache.end + sizeof(header) + (unsigned long)length > PROGRAM_CACHE_MAXIMUM_SIZE)
 	{
+		static BOOL logged_full;
+
+		if (!logged_full)
+		{
+			logged_full = TRUE;
+			platform_log("shader cache: full at %lu KB (limit %lu KB); will reset on next launch",
+				program_cache.end / 1024, (unsigned long)(PROGRAM_CACHE_MAXIMUM_SIZE / 1024));
+		}
 		return;
 	}
+	if (!(binary = malloc((size_t)length)))
+		return;
 	glGetProgramBinary(program, length, &length, &format, binary);
 	memset(&header, 0, sizeof(header));
 	header.magic = PROGRAM_CACHE_MAGIC;
@@ -5209,6 +5230,7 @@ static struct program_entry *program_get(GLuint vertex_shader, GLuint fragment_s
 		glAttachShader(entry->program, compiled_fragment);
 		if (program_cache.enabled)
 			glProgramParameteri(entry->program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+		platform_keep_responsive();
 		glLinkProgram(entry->program);
 		if (pending)
 		{
@@ -5223,6 +5245,7 @@ static struct program_entry *program_get(GLuint vertex_shader, GLuint fragment_s
 	if (!shader_compiled(vertex_shader) || !shader_compiled(fragment_shader))
 		return NULL;
 	entry->program = xgpu_link_program(shader_compiled(vertex_shader), shader_compiled(fragment_shader), "shader");
+	platform_keep_responsive();
 	if (!entry->program)
 		return NULL;
 #endif
@@ -9449,7 +9472,7 @@ int halo_screen_bloom_available(void)
 
 int halo_screen_bloom_active(void)
 {
-	return bloom_active && device.gl_ready;
+	return bloom_active && device.gl_ready && !launchpad_is_spv3_theme_active();
 }
 
 void halo_screen_bloom(short x0, short y0, short x1, short y1)
@@ -9459,7 +9482,7 @@ void halo_screen_bloom(short x0, short y0, short x1, short y1)
 	GLuint destination;
 	GLint corners[4];
 
-	if (!bloom_active || !device.gl_ready)
+	if (!bloom_active || !device.gl_ready || launchpad_is_spv3_theme_active())
 		return;
 	entry = render_target_get(&device.back_buffer);
 	if (!entry)
@@ -9530,7 +9553,8 @@ void halo_screen_tone_map(short x0, short y0, short x1, short y1)
 	source = framebuffer_get(target->target.texture, 0);
 	destination = target->target.samples ? multisample_framebuffer(target->target.multisample, NULL) : source;
 	if (xgpu_post_tone_map(source, target->target.texture, destination, target->target.gl_width,
-		target->target.gl_height, corners, &hdr.tone_mapping, bloom_active) && target->target.samples)
+		target->target.gl_height, corners, &hdr.tone_mapping,
+		bloom_active && !launchpad_is_spv3_theme_active()) && target->target.samples)
 	{
 		target->target.unresolved = TRUE;
 	}

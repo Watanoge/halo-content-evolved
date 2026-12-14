@@ -209,6 +209,12 @@ boolean custom_edition_map_beside_loaded(
 	char const *map_name,
 	char *level_name,
 	short level_name_size);
+/* why the map last loaded was refused (custom_edition_cache_tags_load), or "" */
+char const *custom_edition_cache_last_error(
+	void);
+/* a load begins (cache_files.c): the last one's reason is not this one's */
+void custom_edition_cache_last_error_clear(
+	void);
 boolean custom_edition_cache_identify_info(
 	char const *level_name,
 	struct cache_file_identity *identity,
@@ -298,8 +304,16 @@ struct custom_edition_string_list *custom_edition_locale_strings(
 	char const *name);
 boolean custom_edition_cache_tags_loaded(
 	void);
-/* TRUE when the currently loaded map is an OpenSauce / SPV3 (.yelo) cache. */
+/* TRUE only when the currently loaded map is an SPV3 cache (d:\spv34_maps\);
+for generic OpenSauce (.yelo) capabilities use opensauce_cache_loaded(). */
 boolean custom_edition_cache_spv3_loaded(
+	void);
+/* TRUE when the currently loaded map was made for OpenSauce or SPV3: a
+.yelo, one whose header asks for OpenSauce's upgrades, or SPV3's. It plays as
+it is: none of the Tag Injector's profiles, the port's skulls, scoring or XP.
+(A Custom Edition map that only carries OpenSauce's header or tags, which
+opensauce_cache_loaded() also counts, is not one.) */
+boolean custom_edition_cache_opensauce_map_loaded(
 	void);
 /* Reads `size` raw bytes at combined `offset` directly into `buffer` without
 64 KB staging chunking or Xbox pixel conversion. */

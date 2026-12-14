@@ -285,15 +285,21 @@ boolean spv3_ragdoll_node_is_simulated(
 	if (spv3_ragdoll_contains_ci(node_name, "pelvis") ||
 		spv3_ragdoll_contains_ci(node_name, "root") ||
 		spv3_ragdoll_contains_ci(node_name, "spine") ||
+		spv3_ragdoll_contains_ci(node_name, "chest") ||
+		spv3_ragdoll_contains_ci(node_name, "torso") ||
 		spv3_ragdoll_contains_ci(node_name, "neck") ||
 		spv3_ragdoll_contains_ci(node_name, "head") ||
 		spv3_ragdoll_contains_ci(node_name, "clavicle") ||
 		spv3_ragdoll_contains_ci(node_name, "shoulder") ||
 		spv3_ragdoll_contains_ci(node_name, "upperarm") ||
+		spv3_ragdoll_contains_ci(node_name, "upper arm") ||
+		spv3_ragdoll_contains_ci(node_name, "bicep") ||
 		spv3_ragdoll_contains_ci(node_name, "forearm") ||
+		spv3_ragdoll_contains_ci(node_name, "fore arm") ||
 		spv3_ragdoll_contains_ci(node_name, "hand") ||
 		spv3_ragdoll_contains_ci(node_name, "thigh") ||
 		spv3_ragdoll_contains_ci(node_name, "calf") ||
+		spv3_ragdoll_contains_ci(node_name, "shin") ||
 		spv3_ragdoll_contains_ci(node_name, "knee") ||
 		spv3_ragdoll_contains_ci(node_name, "horselink") ||
 		spv3_ragdoll_contains_ci(node_name, "foot"))
@@ -749,7 +755,7 @@ static void spv3_rd_enforce_cone(
 		real_vector3d perp;
 		real sin_cone = (real)sqrt((double)MAX(0.0f, 1.0f - min_cos * min_cos));
 		real_vector3d corrected;
-		real nx, ny, nz, dx, dy, dz;
+		real nx, ny, nz;
 
 		perp.i = cur_dir.i - dot_val * parent_dir.i;
 		perp.j = cur_dir.j - dot_val * parent_dir.j;
@@ -779,17 +785,11 @@ static void spv3_rd_enforce_cone(
 		nx = body->pos[p].x + corrected.i * len;
 		ny = body->pos[p].y + corrected.j * len;
 		nz = body->pos[p].z + corrected.k * len;
-		dx = nx - body->pos[child_idx].x;
-		dy = ny - body->pos[child_idx].y;
-		dz = nz - body->pos[child_idx].z;
 
+		/* Strictly positional cone limit projection; post-solver velocity derivation handles damping. */
 		body->pos[child_idx].x = nx;
 		body->pos[child_idx].y = ny;
 		body->pos[child_idx].z = nz;
-		/* Absorb constraint projection displacement so joint limits cannot pump phantom Verlet energy. */
-		body->prev_pos[child_idx].x += dx * 0.85f;
-		body->prev_pos[child_idx].y += dy * 0.85f;
-		body->prev_pos[child_idx].z += dz * 0.85f;
 	}
 }
 
@@ -953,12 +953,19 @@ void spv3_ragdoll_solve_body(
 	spv3_ragdoll_collide_fn collide_fn,
 	void *collide_ctx)
 {
+	real_point3d old_pos[SPV3_RAGDOLL_MAX_NODES];
+	real_vector3d pre_vel[SPV3_RAGDOLL_MAX_NODES];
+	real_vector3d hit_normal[SPV3_RAGDOLL_MAX_NODES];
+	byte hit_flags[SPV3_RAGDOLL_MAX_NODES];
 	short i, iter;
+	short grounded_nodes = 0;
 	real looseness;
 	real torso_cone_cos;
-	real damping;
-	real grav_dt2;
+	real air_drag;
+	real body_max_pre_spd = 0.0f;
+	real max_allowed_spd;
 	real max_speed = 0.0f;
+	real move_cap;
 
 	if (!body || !body->active || body->sleeping ||
 		body->node_count <= 0 || body->node_count > SPV3_RAGDOLL_MAX_NODES)
@@ -972,31 +979,54 @@ void spv3_ragdoll_solve_body(
 		body->looseness : 1.6f;
 	torso_cone_cos = PIN(0.32f - (looseness - 1.0f) * 0.14f, -0.15f, 0.45f);
 
-	/* Lighter factions flop more lively; heavier bodies damp slightly faster. */
-	damping = 0.962f - 0.018f * PIN(body->weight_scale, 0.2f, 2.0f) + 0.006f * (looseness - 1.0f);
-	damping = PIN(damping, 0.920f, 0.978f);
-	grav_dt2 = gravity_wu_per_sec2 * dt * dt;
+	/* Realistic gentle air drag so falling bodies accelerate naturally instead of stalling in mid-air. */
+	air_drag = 0.996f - 0.002f * PIN(body->weight_scale, 0.2f, 2.0f);
+	air_drag = PIN(air_drag, 0.992f, 0.996f);
 
-	/* 1. Verlet integration pass. */
+	/* 1. Predict positions using explicit pre-step velocities (prev_pos untouched during constraints). */
 	for (i = 0; i < body->node_count; i++)
 	{
 		real vx, vy, vz, vlen;
 
+		old_pos[i] = body->pos[i];
+		hit_flags[i] = 0;
+		hit_normal[i].i = 0.0f;
+		hit_normal[i].j = 0.0f;
+		hit_normal[i].k = 0.0f;
+		pre_vel[i].i = 0.0f;
+		pre_vel[i].j = 0.0f;
+		pre_vel[i].k = 0.0f;
+
 		if (!body->is_sim[i])
 			continue;
-		vx = (body->pos[i].x - body->prev_pos[i].x) * damping;
-		vy = (body->pos[i].y - body->prev_pos[i].y) * damping;
-		vz = (body->pos[i].z - body->prev_pos[i].z) * damping;
+		vx = (body->pos[i].x - body->prev_pos[i].x) / dt;
+		vy = (body->pos[i].y - body->prev_pos[i].y) / dt;
+		vz = (body->pos[i].z - body->prev_pos[i].z) / dt;
 		vlen = (real)sqrt((double)(vx * vx + vy * vy + vz * vz));
-		if (vlen > 0.55f)
+		if (vlen > 18.0f)
 		{
-			real s = 0.55f / vlen;
+			real s = 18.0f / vlen;
 			vx *= s; vy *= s; vz *= s;
 		}
-		body->prev_pos[i] = body->pos[i];
-		body->pos[i].x += vx;
-		body->pos[i].y += vy;
-		body->pos[i].z += vz - grav_dt2;
+		vx *= air_drag;
+		vy *= air_drag;
+		vz = vz * air_drag - gravity_wu_per_sec2 * dt;
+		vlen = (real)sqrt((double)(vx * vx + vy * vy + vz * vz));
+		if (vlen > 18.0f)
+		{
+			real s = 18.0f / vlen;
+			vx *= s; vy *= s; vz *= s;
+			vlen = 18.0f;
+		}
+		if (vlen > body_max_pre_spd)
+			body_max_pre_spd = vlen;
+
+		pre_vel[i].i = vx;
+		pre_vel[i].j = vy;
+		pre_vel[i].k = vz;
+		body->pos[i].x = old_pos[i].x + vx * dt;
+		body->pos[i].y = old_pos[i].y + vy * dt;
+		body->pos[i].z = old_pos[i].z + vz * dt;
 	}
 
 	/* 2. Apply anatomical joint cone limits once before PBD projection (knees/elbows stay strict). */
@@ -1010,7 +1040,7 @@ void spv3_ragdoll_solve_body(
 			spv3_rd_enforce_cone(body, i, torso_cone_cos);
 	}
 
-	/* 3. PBD distance & collision iterations. */
+	/* 3. Position-only PBD distance & collision iterations (never mutate prev_pos inside loop). */
 	for (iter = 0; iter < SPV3_RAGDOLL_SOLVER_ITERS; iter++)
 	{
 		for (i = 1; i < body->node_count; i++)
@@ -1043,120 +1073,182 @@ void spv3_ragdoll_solve_body(
 				if (!body->is_sim[i])
 					continue;
 				r = body->radius[i];
-				delta.i = body->pos[i].x - body->prev_pos[i].x;
-				delta.j = body->pos[i].y - body->prev_pos[i].y;
-				delta.k = body->pos[i].z - body->prev_pos[i].z;
+				delta.i = body->pos[i].x - old_pos[i].x;
+				delta.j = body->pos[i].y - old_pos[i].y;
+				delta.k = body->pos[i].z - old_pos[i].z;
 				if ((delta.i * delta.i + delta.j * delta.j + delta.k * delta.k) > 1.0e-7f)
 				{
 					real_vector3d swept = delta;
 					real dlen = spv3_rd_vec_len(&delta);
-					real_point3d probe_start = body->prev_pos[i];
 
 					if (dlen > 1.0e-5f)
 					{
 						real extend = (dlen + r) / dlen;
 						void *knock_ctx = (iter == 0 && (dlen / dt) >= 0.35f) ? collide_ctx : NULL;
 						swept.i *= extend; swept.j *= extend; swept.k *= extend;
-						if (collide_fn(knock_ctx, body->object_index, &probe_start, &swept, &hit_pt, &hit_n))
+						if (collide_fn(knock_ctx, body->object_index, &old_pos[i], &swept, &hit_pt, &hit_n))
 						{
-							real_vector3d v;
-							real vn;
+							real tx = hit_pt.x + hit_n.i * r;
+							real ty = hit_pt.y + hit_n.j * r;
+							real tz = hit_pt.z + hit_n.k * r;
+							real pdx = tx - old_pos[i].x;
+							real pdy = ty - old_pos[i].y;
+							real pdz = tz - old_pos[i].z;
+							real pdlen = (real)sqrt((double)(pdx * pdx + pdy * pdy + pdz * pdz));
+							real max_disp = dlen + r * 1.5f;
 
-							body->pos[i].x = hit_pt.x + hit_n.i * r;
-							body->pos[i].y = hit_pt.y + hit_n.j * r;
-							body->pos[i].z = hit_pt.z + hit_n.k * r;
-
-							v.i = body->pos[i].x - body->prev_pos[i].x;
-							v.j = body->pos[i].y - body->prev_pos[i].y;
-							v.k = body->pos[i].z - body->prev_pos[i].z;
-							vn = spv3_rd_dot(&v, &hit_n);
-							if (vn < 0.0f)
+							if (pdlen > max_disp && pdlen > 1.0e-5f)
 							{
-								v.i -= vn * hit_n.i;
-								v.j -= vn * hit_n.j;
-								v.k -= vn * hit_n.k;
+								real s = max_disp / pdlen;
+								tx = old_pos[i].x + pdx * s;
+								ty = old_pos[i].y + pdy * s;
+								tz = old_pos[i].z + pdz * s;
 							}
-							/* Tangential surface friction on impact. */
-							body->prev_pos[i].x = body->pos[i].x - v.i * 0.86f;
-							body->prev_pos[i].y = body->pos[i].y - v.j * 0.86f;
-							body->prev_pos[i].z = body->pos[i].z - v.k * 0.86f;
+							body->pos[i].x = tx;
+							body->pos[i].y = ty;
+							body->pos[i].z = tz;
+							hit_flags[i] |= 1;
+							if (hit_n.k > 0.35f)
+								hit_flags[i] |= 2;
+							hit_normal[i] = hit_n;
 						}
 					}
 				}
 
-				/* Vertical ground-support guard prevents sagging or micro-bobbing on floors. */
+				/* Vertical ground-support guard prevents floor sinking or micro-bobbing. */
 				{
 					real_point3d above = body->pos[i];
 					real_vector3d down;
 					down.i = 0.0f;
 					down.j = 0.0f;
-					down.k = -(0.12f + r * 1.4f);
+					down.k = -(0.10f + r * 1.35f);
 					above.z += 0.08f;
 					if (collide_fn(NULL, body->object_index, &above, &down, &hit_pt, &hit_n) &&
 						hit_n.k > 0.35f)
 					{
 						real min_z = hit_pt.z + r;
+						if (body->pos[i].z <= min_z + 0.015f)
+						{
+							hit_flags[i] |= 3;
+							if (!(hit_flags[i] & 1) || hit_n.k >= hit_normal[i].k)
+								hit_normal[i] = hit_n;
+						}
 						if (body->pos[i].z < min_z)
-						{
 							body->pos[i].z = min_z;
-							if (body->prev_pos[i].z < min_z)
-								body->prev_pos[i].z = min_z;
-						}
-						if (iter == SPV3_RAGDOLL_SOLVER_ITERS - 1 && body->pos[i].z <= min_z + 0.01f)
-						{
-							real vx = body->pos[i].x - body->prev_pos[i].x;
-							real vy = body->pos[i].y - body->prev_pos[i].y;
-							real xy_len = (real)sqrt((double)(vx * vx + vy * vy));
-							real fric = (xy_len < 0.008f) ? 0.22f : (1.0f - 0.8f * 0.22f);
-							body->prev_pos[i].x = body->pos[i].x - vx * fric;
-							body->prev_pos[i].y = body->pos[i].y - vy * fric;
-						}
 					}
 				}
 			}
 		}
 	}
 
-	/* 3. Sleep check & output matrix rebuild (max_moving_seconds=6.0 safety sleep). */
+	/* 4. Derive post-constraint velocities safely (no depenetration sky-launch, no floor worming). */
+	max_allowed_spd = body_max_pre_spd + gravity_wu_per_sec2 * dt * 2.5f;
+	max_allowed_spd = PIN(max_allowed_spd, 0.40f, 18.0f);
+
 	for (i = 0; i < body->node_count; i++)
 	{
-		real_vector3d d;
+		real_vector3d nv;
 		real spd;
 
 		if (!body->is_sim[i])
 			continue;
-		d.i = body->pos[i].x - body->prev_pos[i].x;
-		d.j = body->pos[i].y - body->prev_pos[i].y;
-		d.k = body->pos[i].z - body->prev_pos[i].z;
-		spd = spv3_rd_vec_len(&d) / dt;
+		if (hit_flags[i] & 2)
+			grounded_nodes++;
+
+		nv.i = (body->pos[i].x - old_pos[i].x) / dt;
+		nv.j = (body->pos[i].y - old_pos[i].y) / dt;
+		nv.k = (body->pos[i].z - old_pos[i].z) / dt;
+		spd = spv3_rd_vec_len(&nv);
+		if (spd > max_allowed_spd && spd > 1.0e-5f)
+		{
+			real s = max_allowed_spd / spd;
+			nv.i *= s; nv.j *= s; nv.k *= s;
+		}
+
+		if (hit_flags[i] != 0)
+		{
+			real_vector3d n = hit_normal[i];
+			real pre_vn, vn, target_vn, vn_after;
+			real_vector3d vt;
+			real vt_len;
+
+			if (!spv3_rd_vec_norm(&n))
+			{
+				n.i = 0.0f; n.j = 0.0f; n.k = 1.0f;
+			}
+			pre_vn = spv3_rd_dot(&pre_vel[i], &n);
+			vn = spv3_rd_dot(&nv, &n);
+			target_vn = (pre_vn < -1.8f) ? MIN(-pre_vn * 0.12f, 1.1f) : 0.0f;
+			if (vn < 0.0f || vn > target_vn)
+			{
+				real corr = vn - target_vn;
+				nv.i -= corr * n.i;
+				nv.j -= corr * n.j;
+				nv.k -= corr * n.k;
+			}
+
+			vn_after = spv3_rd_dot(&nv, &n);
+			vt.i = nv.i - vn_after * n.i;
+			vt.j = nv.j - vn_after * n.j;
+			vt.k = nv.k - vn_after * n.k;
+			vt_len = spv3_rd_vec_len(&vt);
+			if (vt_len < 0.35f)
+			{
+				real stic = (body->age_sec > 0.12f) ? 0.0f : 0.25f;
+				vt.i *= stic; vt.j *= stic; vt.k *= stic;
+			}
+			else
+			{
+				real fric = (hit_flags[i] & 2) ? 0.80f : 0.88f;
+				vt.i *= fric; vt.j *= fric; vt.k *= fric;
+			}
+			nv.i = vt.i + vn_after * n.i;
+			nv.j = vt.j + vn_after * n.j;
+			nv.k = vt.k + vn_after * n.k;
+		}
+
+		spd = spv3_rd_vec_len(&nv);
+		if ((hit_flags[i] & 2) && body->age_sec > 0.25f && spd < 0.18f)
+		{
+			nv.i = 0.0f; nv.j = 0.0f; nv.k = 0.0f;
+			spd = 0.0f;
+		}
+
+		body->prev_pos[i].x = body->pos[i].x - nv.i * dt;
+		body->prev_pos[i].y = body->pos[i].y - nv.j * dt;
+		body->prev_pos[i].z = body->pos[i].z - nv.k * dt;
 		if (spd > max_speed)
 			max_speed = spd;
 	}
 
 	body->age_sec += dt;
 	body->moving_sec += dt;
-	if (body->age_sec > 0.50f && max_speed < 0.25f)
+	if ((grounded_nodes > 0 || gravity_wu_per_sec2 <= 0.01f) &&
+		body->age_sec > 0.50f && max_speed < 0.28f)
 	{
 		for (i = 0; i < body->node_count; i++)
 		{
 			if (!body->is_sim[i])
 				continue;
-			body->prev_pos[i].x = body->pos[i].x - (body->pos[i].x - body->prev_pos[i].x) * 0.75f;
-			body->prev_pos[i].y = body->pos[i].y - (body->pos[i].y - body->prev_pos[i].y) * 0.75f;
-			body->prev_pos[i].z = body->pos[i].z - (body->pos[i].z - body->prev_pos[i].z) * 0.75f;
+			body->prev_pos[i].x = body->pos[i].x - (body->pos[i].x - body->prev_pos[i].x) * 0.70f;
+			body->prev_pos[i].y = body->pos[i].y - (body->pos[i].y - body->prev_pos[i].y) * 0.70f;
+			body->prev_pos[i].z = body->pos[i].z - (body->pos[i].z - body->prev_pos[i].z) * 0.70f;
 		}
 	}
-	if (body->moving_sec >= 6.0f)
+
+	move_cap = (grounded_nodes > 0 || gravity_wu_per_sec2 <= 0.01f) ? 6.0f : 20.0f;
+	if (body->moving_sec >= move_cap)
 	{
 		body->sleeping = TRUE;
 	}
-	else if (body->age_sec > 0.45f && max_speed < 0.14f)
+	else if ((grounded_nodes > 0 || gravity_wu_per_sec2 <= 0.01f) &&
+		body->age_sec > 0.45f && max_speed < 0.16f)
 	{
 		body->sleep_timer += dt;
-		if (body->sleep_timer >= 0.60f)
+		if (body->sleep_timer >= 0.50f)
 			body->sleeping = TRUE;
 	}
-	else if (max_speed < 0.25f)
+	else if (max_speed < 0.25f && (grounded_nodes > 0 || gravity_wu_per_sec2 <= 0.01f))
 	{
 		body->sleep_timer = MAX(0.0f, body->sleep_timer - dt * 0.5f);
 	}
@@ -1771,6 +1863,9 @@ static void spv3_ragdoll_apply_impulse(
 	for (i = 0; i < body->node_count && i < SPV3_RAGDOLL_MAX_NODES; i++)
 	{
 		real w = 0.55f;
+		real max_vz = explosive ? 6.0f : 2.8f;
+		real max_spd = explosive ? 12.5f : 6.5f;
+		real nvx, nvy, nvz, nspd;
 
 		if (!body->is_sim[i])
 			continue;
@@ -1784,6 +1879,21 @@ static void spv3_ragdoll_apply_impulse(
 		body->prev_pos[i].x -= vel_wu_per_sec->i * mult * w * step_dt;
 		body->prev_pos[i].y -= vel_wu_per_sec->j * mult * w * step_dt;
 		body->prev_pos[i].z -= vel_wu_per_sec->k * mult * w * step_dt;
+
+		nvx = (body->pos[i].x - body->prev_pos[i].x) / step_dt;
+		nvy = (body->pos[i].y - body->prev_pos[i].y) / step_dt;
+		nvz = (body->pos[i].z - body->prev_pos[i].z) / step_dt;
+		if (nvz > max_vz)
+			nvz = max_vz;
+		nspd = (real)sqrt((double)(nvx * nvx + nvy * nvy + nvz * nvz));
+		if (nspd > max_spd && nspd > 1.0e-5f)
+		{
+			real s = max_spd / nspd;
+			nvx *= s; nvy *= s; nvz *= s;
+		}
+		body->prev_pos[i].x = body->pos[i].x - nvx * step_dt;
+		body->prev_pos[i].y = body->pos[i].y - nvy * step_dt;
+		body->prev_pos[i].z = body->pos[i].z - nvz * step_dt;
 	}
 }
 
@@ -1802,13 +1912,13 @@ void spv3_ragdoll_note_damage(
 	if (!spv3_ragdolls_active() || object_index == NONE || !direction)
 		return;
 
-	mag = acceleration_scale * 30.0f;
-	if (explosive && mag < 4.5f)
-		mag = 4.5f;
-	mag = PIN(mag, 0.25f, 12.0f);
+	mag = acceleration_scale * 14.0f;
+	if (explosive && mag < 3.2f)
+		mag = 3.2f;
+	mag = PIN(mag, 0.20f, explosive ? 7.5f : 4.2f);
 	vel.i = direction->i * mag;
 	vel.j = direction->j * mag;
-	vel.k = direction->k * mag + (explosive ? 1.4f : 0.35f);
+	vel.k = direction->k * mag + (explosive ? 1.1f : 0.15f);
 
 	active_body = spv3_ragdoll_find_slot(object_index);
 	if (active_body)
@@ -1876,14 +1986,20 @@ static void spv3_ragdoll_spawn_from_unit(long unit_index)
 	real step_dt = SPV3_RAGDOLL_FIXED_DT;
 	short node_sh_l = NONE, node_sh_r = NONE;
 
+	struct unit_datum const *unit;
+
 	if (!spv3_ragdolls_active() || unit_index == NONE)
 		return;
 	if (spv3_ragdoll_find_slot(unit_index))
 		return;
 	obj = object_try_and_get_and_verify_type(unit_index, _object_mask_biped);
+	unit = (struct unit_datum const *)obj;
 	if (!obj || obj->object.parent_object_index != NONE)
 		return;
-	if (TEST_FLAG(obj->object.flags, _object_invisible_bit))
+	if (TEST_FLAG(obj->object.flags, _object_invisible_bit) ||
+		TEST_FLAG(obj->object.flags, _object_outside_of_map_bit) ||
+		TEST_FLAG(unit->unit.flags, _unit_placed_here_dead_bit) ||
+		obj->object.animation.state.index == NONE)
 		return;
 
 	tag_name = tag_get_name(obj->definition_index);
@@ -1947,6 +2063,16 @@ static void spv3_ragdoll_spawn_from_unit(long unit_index)
 	init_vx = obj->object.translational_velocity.i * 30.0f;
 	init_vy = obj->object.translational_velocity.j * 30.0f;
 	init_vz = obj->object.translational_velocity.k * 30.0f;
+	{
+		real init_spd = (real)sqrt((double)(init_vx * init_vx + init_vy * init_vy + init_vz * init_vz));
+		if (init_spd > 8.0f && init_spd > 1.0e-5f)
+		{
+			real s = 8.0f / init_spd;
+			init_vx *= s; init_vy *= s; init_vz *= s;
+		}
+		if (init_vz > 4.0f)
+			init_vz = 4.0f;
+	}
 
 	for (i = 0; i < body->node_count; i++)
 	{
@@ -2122,13 +2248,23 @@ static void spv3_ragdoll_spawn_from_unit(long unit_index)
 	}
 
 	/* Apply matching cached killing impulse if recorded within the last 3 ticks. */
-	for (i = 0; i < SPV3_RAGDOLL_IMPULSE_RING; i++)
 	{
-		struct spv3_ragdoll_impulse_entry *imp = &spv3_ragdoll_impulses[i];
-		if (imp->object_index == unit_index && cur_tick - imp->tick >= 0 && cur_tick - imp->tick <= 3)
+		real init_spd = (real)sqrt((double)(init_vx * init_vx + init_vy * init_vy + init_vz * init_vz));
+		for (i = 0; i < SPV3_RAGDOLL_IMPULSE_RING; i++)
 		{
-			spv3_ragdoll_apply_impulse(body, &imp->velocity_delta, imp->node_index, imp->explosive);
-			imp->object_index = NONE;
+			struct spv3_ragdoll_impulse_entry *imp = &spv3_ragdoll_impulses[i];
+			if (imp->object_index == unit_index && cur_tick - imp->tick >= 0 && cur_tick - imp->tick <= 3)
+			{
+				real_vector3d delta = imp->velocity_delta;
+				if (init_spd > 1.5f)
+				{
+					delta.i *= 0.5f;
+					delta.j *= 0.5f;
+					delta.k *= 0.5f;
+				}
+				spv3_ragdoll_apply_impulse(body, &delta, imp->node_index, imp->explosive);
+				imp->object_index = NONE;
+			}
 		}
 	}
 
@@ -2167,6 +2303,13 @@ static boolean spv3_unit_ready_for_ragdoll(
 
 	if (!unit)
 		return FALSE;
+	/* Never convert pre-placed scenario corpses, startup silent kills, or unposed bind poses. */
+	if (TEST_FLAG(unit->unit.flags, _unit_placed_here_dead_bit) ||
+		unit->object.animation.state.index == NONE ||
+		TEST_FLAG(unit->object.flags, _object_invisible_bit) ||
+		TEST_FLAG(unit->object.flags, _object_outside_of_map_bit) ||
+		unit->unit.time_of_death <= 2)
+		return FALSE;
 	is_player = (unit->unit.player_index != NONE);
 	is_airborne = (unit->unit.animation.state == _unit_state_dying_airborne);
 	odef = object_definition_get(unit->definition_index);
@@ -2184,13 +2327,8 @@ static boolean spv3_unit_ready_for_ragdoll(
 
 void spv3_ragdoll_on_unit_died(long unit_index)
 {
-	struct unit_datum const *unit;
-
-	if (!spv3_ragdolls_active() || unit_index == NONE)
-		return;
-	unit = (struct unit_datum const *)object_try_and_get_and_verify_type(unit_index, _object_mask_biped);
-	if (unit && spv3_unit_ready_for_ragdoll(unit, game_time_get()))
-		spv3_ragdoll_spawn_from_unit(unit_index);
+	/* Deferred to spv3_ragdoll_step() so node_matrices reflect post-death animation & objects_update. */
+	(void)unit_index;
 }
 
 static struct spv3_loose_prop *spv3_loose_prop_acquire(
@@ -2490,7 +2628,7 @@ void spv3_ragdoll_note_explosion(
 	if (!rag_enabled && !spv3_world_physics_enabled)
 		return;
 
-	eff_force = PIN(force_scale, 0.25f, 18.0f) *
+	eff_force = PIN(force_scale, 0.25f, 8.0f) *
 		spv3_ragdoll_explosion_strength_multiplier(damage_tag_name);
 	cur_tick = game_time_get();
 
@@ -2508,9 +2646,9 @@ void spv3_ragdoll_note_explosion(
 				falloff_radius, cutoff_radius, &dir, NULL);
 			if (falloff <= 0.0f)
 				continue;
-			vel.i = dir.i * (eff_force * falloff * 1.35f);
-			vel.j = dir.j * (eff_force * falloff * 1.35f);
-			vel.k = dir.k * (eff_force * falloff * 1.35f) + 0.8f * falloff;
+			vel.i = dir.i * (eff_force * falloff * 0.95f);
+			vel.j = dir.j * (eff_force * falloff * 0.95f);
+			vel.k = dir.k * (eff_force * falloff * 0.95f) + 0.65f * falloff;
 			spv3_ragdoll_apply_impulse(b, &vel, NONE, TRUE);
 		}
 	}
@@ -2646,8 +2784,8 @@ void spv3_ragdoll_step(real game_time_sec)
 			}
 		}
 
-		/* Lazily pick up dead SPV3 bipeds once death-anim handoff condition completes. */
-		object_iterator_new(&iter, _object_mask_biped, 0);
+		/* Lazily pick up dead active SPV3 bipeds once death-anim handoff condition completes. */
+		object_iterator_new(&iter, _object_mask_biped, FLAG(_object_header_active_bit));
 		while (object_iterator_next(&iter))
 		{
 			struct unit_datum const *unit = (struct unit_datum const *)object_try_and_get_and_verify_type(iter.index, _object_mask_biped);

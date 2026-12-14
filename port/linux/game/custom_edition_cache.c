@@ -28,6 +28,7 @@ where its offset falls in their combined offset space.
 #include "cache/cache_files.h"
 #include "scenario/scenario_definitions.h"
 #include "cache_file_formats.h"
+#include "cache_subengine.h"
 #include "custom_edition_cache.h"
 #include "map_loading.h"
 #include "modern_shadows.h"
@@ -37,7 +38,7 @@ where its offset falls in their combined offset space.
 #include "map_wire_names.h"
 #include "custom_campaigns.h"
 #include "mcc_loading.h"
-#include "opensauce_hs.h"
+#include "opensauce_cache.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -112,10 +113,13 @@ struct custom_edition_cache_globals
 	not played, and its report */
 	boolean bundle_open;
 	struct custom_edition_load_report bundle_report;
-	boolean is_spv3;
+	/* the loaded map is one made for OpenSauce or SPV3
+	(custom_edition_cache_opensauce_map_loaded) */
+	boolean opensauce_map;
 	/* the loaded map's file (custom_edition_cache_loaded_path), while it
 	is open */
 	char map_path[MAP_PATH_SIZE];
+	char last_load_error[256];
 	/* the Halo PC behaviours the loaded map relies on (enum
 	custom_edition_behaviour, flags) */
 	uint32_t behaviours;
@@ -657,6 +661,13 @@ static boolean custom_edition_parent_dir(
 	return TRUE;
 }
 
+static boolean map_path_is_spv3_dir(
+	char const *map_path)
+{
+	return map_path != NULL &&
+		_strnicmp(map_path, SPV3_MAP_DIRECTORY, strlen(SPV3_MAP_DIRECTORY)) == 0;
+}
+
 static boolean custom_edition_resource_map_path_for_map_mod(
 	char const *map_path,
 	char const *mod_name,
@@ -667,7 +678,6 @@ static boolean custom_edition_resource_map_path_for_map_mod(
 	char map_dir[MAP_PATH_SIZE];
 	char prefixed[128];
 	char file_name[MAP_PATH_SIZE];
-	short folder;
 
 	/* port: (a mounted custom campaign's own, if it has them) */
 	if (strlen(name) + strlen(MAP_FILE_EXTENSION) < sizeof(file_name))
@@ -696,11 +706,9 @@ static boolean custom_edition_resource_map_path_for_map_mod(
 		return TRUE;
 	if (maps_folder_has(CUSTOM_EDITION_INSTALL_MAP_DIRECTORY, name, MAP_FILE_EXTENSION, path))
 		return TRUE;
-	for (folder = 0; folder < NUMBER_OF_MAPS_FOLDERS; folder++)
-	{
-		if (maps_folder_has(maps_folder(folder), name, MAP_FILE_EXTENSION, path))
-			return TRUE;
-	}
+	if (map_path_is_spv3_dir(map_path) &&
+		maps_folder_has(SPV3_MAP_DIRECTORY, name, MAP_FILE_EXTENSION, path))
+		return TRUE;
 	if (custom_edition_parent_dir(map_path, map_dir))
 		sprintf(path, "%s%s%s", map_dir, name, MAP_FILE_EXTENSION);
 	else
@@ -752,6 +760,8 @@ boolean custom_edition_locale_open(
 	custom_edition_locale_close();
 	for (folder = 0; folder < NUMBER_OF_MAPS_FOLDERS; folder++)
 	{
+		if (!strcmp(maps_folder(folder), SPV3_MAP_DIRECTORY))
+			continue;
 		if (maps_folder_has(maps_folder(folder), resource_map_type_describe(_resource_map_locale), MAP_FILE_EXTENSION, path))
 		{
 			break;
@@ -1243,12 +1253,16 @@ static boolean custom_edition_cache_tags_convert(
 	}
 
 	map_loading_conversion(.75f);
-	if (!custom_edition_cache_tags_validate(tag_cache, report)) return FALSE;
+	if (!custom_edition_cache_tags_validate(tag_cache, report))
+		return FALSE;
 	loaded_bytes = report->tag_data_bytes + report->resource_tag_bytes;
 	map_loading_conversion(.85f);
 	if (!custom_edition_bitmaps_verify(tag_cache, loaded_bytes) ||
 		!custom_edition_reordered_bitmaps_find(tag_cache, loaded_bytes, custom_edition_cache_globals.behaviours) ||
-		!custom_edition_scripts_convert(tag_cache, loaded_bytes)) return FALSE;
+		!custom_edition_scripts_convert(tag_cache, loaded_bytes))
+	{
+		return FALSE;
+	}
 	map_loading_conversion(.92f);
 	return custom_edition_cache_models_convert(tag_cache, report);
 }
@@ -1271,7 +1285,7 @@ static boolean custom_edition_cache_identify(
 		return FALSE;
 	}
 	if (cache_file_identify(&file.source, identity) == _cache_file_status_ok &&
-		identity->format == _cache_file_format_custom_edition_cache)
+		cache_file_format_is_custom_edition_family(identity->format))
 	{
 		identified = TRUE;
 	}
@@ -1528,7 +1542,9 @@ boolean custom_edition_cache_refuse(
 	enum cache_file_status status = _cache_file_status_read_failed;
 	char map_path[MAP_PATH_SIZE];
 
-	if (cache_file_header_format(header) != _cache_file_format_custom_edition_cache)
+	enum cache_file_format header_format = cache_file_header_format(header);
+
+	if (!cache_file_format_is_custom_edition_family(header_format))
 	{
 		return FALSE;
 	}
@@ -1544,8 +1560,9 @@ boolean custom_edition_cache_refuse(
 	}
 	error(
 		_error_silent,
-		"'%.96s' is a Halo Custom Edition cache (build %.31s) this build cannot run: %s (docs/custom_edition_caches.md)",
+		"'%.96s' is a %s (build %.31s) this build cannot run: %s (docs/custom_edition_caches.md)",
 		path,
+		header_format == _cache_file_format_opensauce_cache ? "OpenSauce cache" : "Halo Custom Edition cache",
 		build,
 		status != _cache_file_status_ok ? cache_file_status_describe(status) :
 		halo_custom_edition_tag_cache() ? "Custom Edition maps are played from the custom_maps folder" :
@@ -1800,6 +1817,8 @@ boolean custom_edition_resource_map_file_path(
 		return FALSE;
 	for (folder = 0; folder < NUMBER_OF_MAPS_FOLDERS; folder++)
 	{
+		if (!strcmp(maps_folder(folder), SPV3_MAP_DIRECTORY))
+			continue;
 		if (maps_folder_has(maps_folder(folder), resource_map_type_describe((enum resource_map_type)type),
 			MAP_FILE_EXTENSION, path))
 		{
@@ -1845,7 +1864,7 @@ boolean custom_edition_cache_identify_info(
 	if (out_file_bytes)
 		*out_file_bytes = (unsigned long)MIN(file.source.size, 0xFFFFFFFFULL);
 	if (cache_file_identify(&file.source, identity) == _cache_file_status_ok &&
-		identity->format == _cache_file_format_custom_edition_cache)
+		cache_file_format_is_custom_edition_family(identity->format))
 	{
 		identified = TRUE;
 	}
@@ -2044,14 +2063,14 @@ boolean custom_edition_cache_present(
 		status = cache_file_identify(&file.source, &identity);
 		/* (the resource maps the map's tags are read from: those its tag
 		index says it holds tags in) */
-		if (status == _cache_file_status_ok && identity.format == _cache_file_format_custom_edition_cache &&
+		if (status == _cache_file_status_ok && cache_file_format_is_custom_edition_family(identity.format) &&
 			cache_file_resource_maps_needed(&file.source, &needed) != _cache_file_status_ok)
 		{
 			needed = (1u << _resource_map_bitmaps) | (1u << _resource_map_sounds) | (1u << _resource_map_locale);
 		}
 		custom_edition_file_close(&file);
 	}
-	if (status != _cache_file_status_ok || identity.format != _cache_file_format_custom_edition_cache)
+	if (status != _cache_file_status_ok || !cache_file_format_is_custom_edition_family(identity.format))
 	{
 		error(_error_silent, "custom edition: '%s' cannot be played: %s", path,
 			status != _cache_file_status_ok ? cache_file_status_describe(status) :
@@ -2149,7 +2168,7 @@ short custom_edition_cache_file_scenario_type(
 		return NONE;
 	}
 	if (cache_file_identify(&file.source, &identity) == _cache_file_status_ok &&
-		((identity.format == _cache_file_format_custom_edition_cache && halo_custom_edition_tag_cache()) ||
+		((cache_file_format_is_custom_edition_family(identity.format) && halo_custom_edition_tag_cache()) ||
 			/* (an Xbox multiplayer map: custom_xbox_map_level) */
 			(identity.format == _cache_file_format_xbox_cache &&
 				identity.scenario_type == _scenario_type_multiplayer)))
@@ -2175,48 +2194,53 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 	enum cache_file_status status;
 
 	assert(!globals->tags_loaded && !globals->bundle_open);
+	globals->last_load_error[0] = '\0';
 	map_loading_begin(FALSE, modern_shadows_requested_mode());
 	if (!tag_cache)
 	{
-		error(_error_silent, "custom edition: cannot load the map '%s': %s", map_name,
-			custom_edition_unavailable_reason());
+		char const *reason = custom_edition_unavailable_reason();
+		error(_error_silent, "custom edition: cannot load the map '%s': %s", map_name, reason);
+		snprintf(globals->last_load_error, sizeof(globals->last_load_error), "%s", reason);
 		return NULL;
 	}
 	if (!custom_edition_map_path(map_name, path) || !custom_edition_file_open(&globals->map, path))
 	{
 		error(_error_silent, "custom edition: cannot open the map '%s' (it is looked for in the custom_maps folder)",
 			map_name);
+		snprintf(globals->last_load_error, sizeof(globals->last_load_error),
+			"Map file could not be opened (see debug.txt).");
 		return NULL;
 	}
 	strcpy(globals->map_path, path);
 	status = cache_file_identify(&globals->map.source, &identity);
 	if (status != _cache_file_status_ok ||
-		identity.format != _cache_file_format_custom_edition_cache ||
+		!cache_file_format_is_custom_edition_family(identity.format) ||
 		identity.file_size > COMBINED_DECODED_OFFSET ||
 		!globals->map.source.read(globals->map.source.context, 0, CACHE_FILE_HEADER_BYTES, header))
 	{
 		error(_error_silent, "custom edition: '%s' is not a loadable cache (%s)", path, cache_file_status_describe(status));
+		snprintf(globals->last_load_error, sizeof(globals->last_load_error),
+			"Not a loadable Custom Edition cache: %s.", cache_file_status_describe(status));
 		custom_edition_cache_files_close();
 		return NULL;
 	}
 	{
-		size_t plen = strlen(path);
-		boolean is_yelo_ext = (plen > 5 && !_stricmp(path + plen - 5, YELO_FILE_EXTENSION));
-		boolean is_spv3_dir = (_strnicmp(path, SPV3_MAP_DIRECTORY, strlen(SPV3_MAP_DIRECTORY)) == 0);
 		unsigned long cap = halo_custom_edition_tag_cache_capacity();
-		unsigned long commit_bytes = ((identity.opensauce_flags & 1U) || is_yelo_ext) ? cap : STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES;
+		unsigned long commit_bytes = opensauce_cache_commit_bytes(&identity, path, cap);
 
-		globals->is_spv3 = (identity.opensauce_flags != 0U) || is_yelo_ext || is_spv3_dir;
 		if (!commit_bytes || commit_bytes > cap || commit_bytes > CUSTOM_EDITION_TAG_CACHE_BYTES)
 		{
 			error(_error_silent, "custom edition: tag cache capacity %lu too small for '%s'",
 				(unsigned long)cap, path);
-			globals->is_spv3 = FALSE;
+			snprintf(globals->last_load_error, sizeof(globals->last_load_error),
+				"Tag cache capacity is too small for this map (see debug.txt).");
 			custom_edition_cache_files_close();
 			return NULL;
 		}
 		globals->tag_cache_bytes = (uint32_t)commit_bytes;
 	}
+	globals->opensauce_map = identity.opensauce_flags != 0U ||
+		opensauce_path_is_yelo(path) || opensauce_path_is_spv3(path);
 	/* (the length the loader went by: the whole file's where Invader left 0) */
 	{
 		uint32_t file_length = identity.file_length;
@@ -2248,18 +2272,39 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 			cache_file_status_describe(status),
 			(long)report.problem_tag_index,
 			(unsigned long)report.problem_location);
-		globals->is_spv3 = FALSE;
+		if (status == _cache_file_status_missing_resource_map)
+		{
+			snprintf(globals->last_load_error, sizeof(globals->last_load_error),
+				"Missing Custom Edition resource map (bitmaps.map, sounds.map, or loc.map). Copy them into custom_maps or yelo_maps.");
+		}
+		else if (status == _cache_file_status_missing_resource_item)
+		{
+			snprintf(globals->last_load_error, sizeof(globals->last_load_error),
+				"A tag entry is missing from bitmaps.map, sounds.map, or loc.map. Ensure matching Custom Edition resource maps are installed (see debug.txt).");
+		}
+		else
+		{
+			snprintf(globals->last_load_error, sizeof(globals->last_load_error),
+				"Could not load map: %s (see debug.txt).", cache_file_status_describe(status));
+		}
 		custom_edition_cache_files_close();
 		return NULL;
 	}
 	custom_edition_cache_report_log(&report);
-	opensauce_map_on_load(tag_cache, report.tag_data_bytes + report.resource_tag_bytes);
+	{
+		uint32_t initial_bytes = report.tag_data_bytes + report.resource_tag_bytes;
+		enum cache_subengine_kind kind = opensauce_cache_classify_loaded(
+			&identity, path, tag_cache, initial_bytes);
+
+		cache_subengine_activate(kind, tag_cache, initial_bytes, path);
+	}
 	map_loading_conversion(.15f);
 	if (!custom_edition_cache_tags_convert(tag_cache, &report))
 	{
 		error(_error_silent, "custom edition: cannot run '%s'", path);
-		globals->is_spv3 = FALSE;
-		opensauce_map_dispose();
+		snprintf(globals->last_load_error, sizeof(globals->last_load_error),
+			"Map tags failed validation or conversion (see debug.txt).");
+		cache_subengine_deactivate();
 		custom_edition_sounds_dispose();
 		custom_edition_models_dispose();
 		custom_edition_bitmaps_dispose();
@@ -2332,8 +2377,14 @@ boolean custom_edition_cache_tags_loaded(
 boolean custom_edition_cache_spv3_loaded(
 	void)
 {
+	return opensauce_cache_spv3_loaded();
+}
+
+boolean custom_edition_cache_opensauce_map_loaded(
+	void)
+{
 	return custom_edition_cache_globals.tags_loaded &&
-		custom_edition_cache_globals.is_spv3;
+		custom_edition_cache_globals.opensauce_map;
 }
 
 boolean custom_edition_cache_relies_on(
@@ -2347,19 +2398,15 @@ boolean custom_edition_cache_relies_on(
 void custom_edition_cache_tags_unload(
 	void)
 {
-	extern void xgpu_spv3_texture_reset(void);
-
 	/* the structure BSP goes first, as scenario_structure_bsp_unload would
 	have released it */
 	custom_edition_structure_bsp_unload();
-	xgpu_spv3_texture_reset();
-	opensauce_map_dispose();
+	cache_subengine_deactivate();
 	custom_edition_sounds_dispose();
 	custom_edition_models_dispose();
 	custom_edition_bitmaps_dispose();
 	custom_edition_cache_files_close();
 	custom_edition_cache_globals.tags_loaded = FALSE;
-	custom_edition_cache_globals.is_spv3 = FALSE;
 	custom_edition_cache_globals.behaviours = 0;
 	custom_edition_cache_globals.tag_cache = NULL;
 	custom_edition_cache_globals.loaded_bytes = 0;
@@ -2546,7 +2593,7 @@ void *custom_edition_cache_bundle_open(
 	snprintf(globals->map_path, sizeof(globals->map_path), "%s", path);
 	status = cache_file_identify(&globals->map.source, &identity);
 	if (status != _cache_file_status_ok ||
-		identity.format != _cache_file_format_custom_edition_cache ||
+		!cache_file_format_is_custom_edition_family(identity.format) ||
 		identity.file_size > COMBINED_DECODED_OFFSET)
 	{
 		error(_error_silent, "custom edition: '%s' is not a loadable cache (%s)", path, cache_file_status_describe(status));
@@ -2679,4 +2726,16 @@ boolean custom_edition_cache_read_raw(
 		return TRUE;
 
 	return file->source.read(file->source.context, file_offset, (uint32_t)size, buffer) != 0;
+}
+
+char const *custom_edition_cache_last_error(
+	void)
+{
+	return custom_edition_cache_globals.last_load_error;
+}
+
+void custom_edition_cache_last_error_clear(
+	void)
+{
+	custom_edition_cache_globals.last_load_error[0] = '\0';
 }

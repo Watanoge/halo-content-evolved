@@ -26,6 +26,7 @@ and yelo scenario initialization for OpenCE.
 #include "units/units.h"
 
 #include "cache_file_formats.h"
+#include "cache_subengine.h"
 #include "mcc_grenades.h"
 #include "opensauce_bsp_sets.h"
 #include "opensauce_hs.h"
@@ -573,8 +574,8 @@ static long opensauce_spv3_skulls_pack(
 static void opensauce_sync_initc_globals(
 	void)
 {
-	boolean spv3_active = launchpad_is_spv3_theme_active() ||
-		spv3_coop_is_spv3_map(NULL);
+	boolean spv3_active = cache_subengine_is_spv3() ||
+		launchpad_is_spv3_theme_active();
 
 	if (!opensauce_map_is_active || !spv3_active || main_menu_is_active())
 		return;
@@ -695,7 +696,7 @@ void opensauce_hs_sync_spv3_config(
 	f1_bits |= 1UL << (22 + (int)PIN(opensauce_spv3_cfg.colorblind_mode, 0L, 3L));
 	opensauce_sync_initc_globals();
 	if (opensauce_map_is_active &&
-		(launchpad_is_spv3_theme_active() || spv3_coop_is_spv3_map(NULL)) &&
+		(cache_subengine_is_spv3() || launchpad_is_spv3_theme_active()) &&
 		!main_menu_is_active())
 	{
 		rasterizer_debug_options.f[1] = (real)f1_bits;
@@ -773,6 +774,8 @@ void opensauce_map_on_load(
 	float gravity_scale = 1.0f;
 
 	opensauce_reset_runtime_state();
+	if (cache_subengine_is_opensauce())
+		opensauce_map_is_active = TRUE;
 	if (!tag_cache || loaded_bytes < 0x28UL)
 		return;
 	memcpy(&instances_addr, tag_cache + 0x00, sizeof(instances_addr));
@@ -873,35 +876,38 @@ void opensauce_map_on_load(
 	opensauce_transforms_on_load(tag_cache, loaded_bytes);
 	if (opensauce_map_is_active)
 	{
-		long saved_skulls;
-		long saved_custom;
-
 		if (opensauce_local_player_update_rate == 0)
 			opensauce_local_player_update_rate = 1;
 		if (opensauce_rasterizer_effects_level <= 0)
 			opensauce_rasterizer_effects_level = 4;
 
-		saved_skulls = config_integer("spv3.skulls_mask");
-		opensauce_speed_hack_log_level = saved_skulls & 0x7FFFL;
-		opensauce_vehicle_incremental_rate = (saved_skulls >> 15) & 0x7FFFL;
-		opensauce_last_skulls_mask = opensauce_spv3_skulls_pack();
+		if (cache_subengine_is_spv3())
+		{
+			long saved_skulls;
+			long saved_custom;
 
-		saved_custom = config_integer("spv3.customization_flags");
-		if ((saved_custom & 0x40000000L) != 0)
-		{
-			opensauce_projectile_incremental_rate = saved_custom & 0xFFL;
-			opensauce_biped_incremental_rate = (saved_custom >> 8) & 0x0FL;
-			opensauce_use_super_remote_players_action_update = ((saved_custom >> 12) & 1L) != 0;
-			opensauce_hud_filter = ((saved_custom >> 13) & 1L) != 0;
+			saved_skulls = config_integer("spv3.skulls_mask");
+			opensauce_speed_hack_log_level = saved_skulls & 0x7FFFL;
+			opensauce_vehicle_incremental_rate = (saved_skulls >> 15) & 0x7FFFL;
+			opensauce_last_skulls_mask = opensauce_spv3_skulls_pack();
+
+			saved_custom = config_integer("spv3.customization_flags");
+			if ((saved_custom & 0x40000000L) != 0)
+			{
+				opensauce_projectile_incremental_rate = saved_custom & 0xFFL;
+				opensauce_biped_incremental_rate = (saved_custom >> 8) & 0x0FL;
+				opensauce_use_super_remote_players_action_update = ((saved_custom >> 12) & 1L) != 0;
+				opensauce_hud_filter = ((saved_custom >> 13) & 1L) != 0;
+			}
+			else
+			{
+				opensauce_projectile_incremental_rate = 15;
+			}
+			opensauce_last_custom_flags = opensauce_spv3_custom_pack();
+			opensauce_persistence_ready = TRUE;
+			opensauce_hs_sync_spv3_config();
+			opensauce_last_custom_flags = opensauce_spv3_custom_pack();
 		}
-		else
-		{
-			opensauce_projectile_incremental_rate = 15;
-		}
-		opensauce_last_custom_flags = opensauce_spv3_custom_pack();
-		opensauce_persistence_ready = TRUE;
-		opensauce_hs_sync_spv3_config();
-		opensauce_last_custom_flags = opensauce_spv3_custom_pack();
 		error(_error_silent, "opensauce: initialized scenario (gravity=%.4f, widgets=%ld, grenades=%ld)",
 			(double)gravity_scale, opensauce_ui_widget_count, opensauce_grenade_count);
 	}
@@ -932,7 +938,8 @@ void opensauce_hs_tick(
 	long i;
 	boolean ctn_active = FALSE;
 
-	if (opensauce_map_is_active && opensauce_persistence_ready && main_menu_is_active())
+	if (cache_subengine_is_spv3() && opensauce_map_is_active &&
+		opensauce_persistence_ready && main_menu_is_active())
 	{
 		long cur_skulls = opensauce_spv3_skulls_pack();
 		long cur_custom = opensauce_spv3_custom_pack();
@@ -1062,8 +1069,8 @@ void opensauce_hs_get_postprocess_config(
 	struct opensauce_spv3_postprocess_config *out)
 {
 	long i;
-	boolean spv3_active = launchpad_is_spv3_theme_active() ||
-		spv3_coop_is_spv3_map(NULL);
+	boolean spv3_active = cache_subengine_is_spv3() ||
+		launchpad_is_spv3_theme_active();
 
 	if (!out)
 		return;
@@ -1074,7 +1081,7 @@ void opensauce_hs_get_postprocess_config(
 	if (!opensauce_map_is_active)
 		return;
 
-	if (!opensauce_spv3_cfg_initialized || opensauce_spv3_cfg_changes != config_changes())
+	if (spv3_active && (!opensauce_spv3_cfg_initialized || opensauce_spv3_cfg_changes != config_changes()))
 		opensauce_hs_sync_spv3_config();
 
 	if (!opensauce_pp_internal_enabled)

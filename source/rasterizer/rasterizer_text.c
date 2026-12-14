@@ -878,10 +878,13 @@ static long hires_text_font_get(
 	short row;
 	long hires_font;
 	static unsigned long hires_text_fonts_generation = 0;
+	static int hires_text_fonts_spv3_theme = -1;
 	static real hires_text_font_spv3_scales[MAXIMUM_HIRES_TEXT_FONTS];
 	unsigned long gen;
+	int spv3_theme;
 	float spv3_scale = 1.0f;
 	int force_caps = 0;
+	extern int launchpad_is_spv3_theme_active(void);
 
 	if (out_spv3_scale)
 		*out_spv3_scale = 1.0f;
@@ -890,13 +893,15 @@ static long hires_text_font_get(
 	if (font_index == NONE || !text_hires_enabled())
 		return NONE;
 	gen = text_hires_generation();
-	if (hires_text_fonts_generation != gen)
+	spv3_theme = launchpad_is_spv3_theme_active() ? 1 : 0;
+	if (hires_text_fonts_generation != gen || hires_text_fonts_spv3_theme != spv3_theme)
 	{
 		memset(hires_text_fonts, 0, sizeof(hires_text_fonts));
 		for (font_slot = 0; font_slot < MAXIMUM_HIRES_TEXT_FONTS; font_slot++)
 			hires_text_font_spv3_scales[font_slot] = 1.0f;
 		hires_text_next_font = 0;
 		hires_text_fonts_generation = gen;
+		hires_text_fonts_spv3_theme = spv3_theme;
 	}
 	font = font_definition_get(font_index);
 	for (font_slot = 0; font_slot < MAXIMUM_HIRES_TEXT_FONTS; font_slot++)

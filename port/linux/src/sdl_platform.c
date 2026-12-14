@@ -148,6 +148,8 @@ static void text_layout_update(void);
 #endif
 /* dsound_sdl.c's: the output device (and Android's realtime audio) followed */
 void dsound_sdl_output_device_check(void);
+/* crash_notice.c (port/linux/game): a phone's session left for another app */
+void crash_notice_focus(int focused);
 #ifndef HALO_ANDROID
 /* updater.c's: the desktop self-updater */
 void updater_start(void);
@@ -3348,6 +3350,24 @@ static void platform_pump_events_headless(void)
 	}
 }
 
+void platform_keep_responsive(void)
+{
+	/* (Android, the consoles and the browser have no window message queue of
+	the game's to answer, nor SDL_PumpEvents in the guest) */
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
+	static Uint64 last_pump_ms;
+	Uint64 now;
+
+	if (!platform_window || SDL_GetCurrentThreadID() != platform_event_thread)
+		return;
+	now = SDL_GetTicks();
+	if (now - last_pump_ms < 100)
+		return;
+	last_pump_ms = now;
+	SDL_PumpEvents();
+#endif
+}
+
 void platform_pump_events(void)
 {
 	SDL_Event event;
@@ -3659,6 +3679,7 @@ void platform_pump_events(void)
 			memset(input_state.mouse_buttons, 0, sizeof(input_state.mouse_buttons));
 			memset(mouse_buttons_pressed, 0, sizeof(mouse_buttons_pressed));
 			input_state.focused = FALSE;
+			crash_notice_focus(0);
 			/* (the scoreboard's pointer goes; the mouse is taken back for
 			the aim as the window has the focus again) */
 			scoreboard_pointer_active = FALSE;
@@ -3676,6 +3697,7 @@ void platform_pump_events(void)
 			break;
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
 			input_state.focused = TRUE;
+			crash_notice_focus(1);
 			look_at_clipboard = TRUE;
 #ifndef HALO_ANDROID
 			if (!input_state.mouse_released && !input_state.ui_pointer && !scoreboard_pointer_active)

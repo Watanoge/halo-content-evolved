@@ -124,6 +124,7 @@ symbols in this file:
 #include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
 #include "mcc_cache.h" /* port: port/linux/game/mcc_cache.h */
 #include "mcc_texture_cache.h" /* port: port/linux/game/mcc_texture_cache.h */
+#include "opensauce_cache.h" /* port: port/linux/game/opensauce_cache.c */
 
 extern boolean mod_bitmaps_contain(struct bitmap_data const *bitmap);
 extern pixel32 bitmap_2d_get_pixel(struct bitmap_data *bitmap, union real_point2d const *point, real lod);
@@ -1302,8 +1303,10 @@ void *_texture_cache_bitmap_get_hardware_format(
 	}
 
 	/* port: only a renderer with a direct-upload cache (OpenGL's; Vulkan's and
-	deko3d's, port/android/guest/spv3_render_disabled.c) */
-	if (xgpu_spv3_texture_supported() && custom_edition_cache_spv3_loaded() && !mcc_cache_tags_loaded() &&
+	deko3d's, port/android/guest/spv3_render_disabled.c, whose pool is
+	bounded: the maps made for OpenSauce alone) */
+	if (xgpu_spv3_texture_supported() && opensauce_cache_loaded() && !mcc_cache_tags_loaded() &&
+		(xgpu_spv3_texture_supported() != 2 || custom_edition_cache_opensauce_map_loaded()) &&
 		TEST_FLAG(bitmap->flags, _bitmap_cached_bit) &&
 		bitmap->format != _bitmap_format_p8_bump &&
 		!mod_bitmaps_contain(bitmap))

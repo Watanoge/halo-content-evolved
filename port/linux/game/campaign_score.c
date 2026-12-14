@@ -374,7 +374,7 @@ static boolean campaign_score_level(
 	if (!game_in_progress())
 		return FALSE;
 	/* (SPV3's and other OpenSauce maps keep their own scoring, for now) */
-	if (custom_edition_cache_spv3_loaded())
+	if (custom_edition_cache_opensauce_map_loaded())
 		return FALSE;
 	if (firefight_active())
 		return TRUE;
@@ -398,7 +398,7 @@ static boolean campaign_score_multiplayer(
 		enabled = config_boolean("game.multiplayer_scoring") != 0;
 	}
 	return enabled && game_in_progress() && game_engine_running() && !firefight_active() &&
-		!custom_edition_cache_spv3_loaded();
+		!custom_edition_cache_opensauce_map_loaded();
 }
 
 /* the difficulty, as an index of the tables */

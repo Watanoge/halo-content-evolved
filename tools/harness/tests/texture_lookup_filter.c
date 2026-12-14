@@ -32,6 +32,8 @@ static unsigned int launchpad_art_texture(const char *name, unsigned long *level
 	return next_texture++;
 }
 static int launchpad_is_spv3_theme_active(void) { return 0; }
+static int menu_art_last_spv3_theme = -1;
+static void halo_menus_art_invalidate_themed(void) { }
 static int menu_art_is_color_preserved(const char *name) { (void)name; return 0; }
 static unsigned char *hud_hires_png_decode(const unsigned char *png, unsigned long size, unsigned long *w, unsigned long *h)
 {

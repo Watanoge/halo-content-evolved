@@ -34,6 +34,9 @@ void launchpad_art_set_haloce_bitmap(
 /* Clears cached SPV3 cache bitmaps so newly installed files show immediately. */
 void launchpad_art_clear_cached_sources(void);
 
+/* Clears cached Xbox/OpenCE card backgrounds and logo when Xbox maps change. */
+void launchpad_art_clear_xbox_sources(void);
+
 /* Renders an antialiased Halo-styled status pill guaranteed to fit within its box. */
 unsigned char *launchpad_art_render_banner_rgba(
 	const char *text,

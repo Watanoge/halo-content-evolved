@@ -1168,6 +1168,8 @@ void halo_menus_art_forget(void)
 	memset(art_filter, 0, sizeof(art_filter));
 }
 
+static int menu_art_last_spv3_theme = -1;
+
 static int menu_art_is_color_preserved(const char *png)
 {
 	if (!png)
@@ -1235,6 +1237,7 @@ void halo_menus_art_invalidate_themed(void)
 {
 	long index;
 
+	menu_art_last_spv3_theme = launchpad_is_spv3_theme_active() ? 1 : 0;
 	for (index = 0; index < art_count; index++)
 	{
 		if (art[index].png && strncmp(art[index].png, "launchpad:", 10) != 0)
@@ -1297,6 +1300,13 @@ unsigned int menu_art_texture(unsigned long data, unsigned long *levels)
 	/* (no png: out of memory registering it) */
 	if (index == art_count || art[index].failed || !art[index].png)
 		return 0;
+	{
+		int spv3_theme_now = launchpad_is_spv3_theme_active() ? 1 : 0;
+
+		if (menu_art_last_spv3_theme != -1 && menu_art_last_spv3_theme != spv3_theme_now)
+			halo_menus_art_invalidate_themed();
+		menu_art_last_spv3_theme = spv3_theme_now;
+	}
 	if (!art[index].texture)
 	{
 		if (strncmp(art[index].png, "launchpad:", 10) == 0)

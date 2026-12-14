@@ -1206,6 +1206,10 @@ boolean custom_edition_models_convert(
 	tag_index = NONE;
 	while ((model = custom_edition_cache_tag_next(tag_cache, loaded_bytes, GBXMODEL_GROUP_TAG, sizeof(*model), &tag_index)) != NULL)
 	{
+		/* (a model two tags share is counted, and below converted, once: its
+		parts are this build's afterwards) */
+		if (custom_edition_cache_tag_repeats(tag_cache, loaded_bytes, tag_index))
+			continue;
 		custom_edition_model_part_shaders_bound(model, custom_edition_cache_tag_name(tag_cache, loaded_bytes, tag_index));
 		if (!custom_edition_model_verify(
 			model,
@@ -1239,6 +1243,8 @@ boolean custom_edition_models_convert(
 	while (success &&
 		(model = custom_edition_cache_tag_next(tag_cache, loaded_bytes, GBXMODEL_GROUP_TAG, sizeof(*model), &tag_index)) != NULL)
 	{
+		if (custom_edition_cache_tag_repeats(tag_cache, loaded_bytes, tag_index))
+			continue;
 		success = custom_edition_model_convert(model, report, model_data, scratch, &vertices, &strips,
 			&globals->models);
 		if (!success)

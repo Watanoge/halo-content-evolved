@@ -57,13 +57,41 @@ static void windows_startup(void)
 		if (length && length < sizeof(path) && (slash = strrchr(path, '\\')) &&
 			(size_t)(slash + 1 - path) + sizeof("halo.log") <= sizeof(path))
 		{
+			char previous[MAX_PATH + 8];
+
+			/* (the last session's log is kept beside it, for a report of
+			how that one ended: port/linux/game/debug_report.c) */
 			strcpy(slash + 1, "halo.log");
+			snprintf(previous, sizeof(previous), "%.*shalo.old.log", (int)(slash + 1 - path), path);
+			MoveFileExA(path, previous, MOVEFILE_REPLACE_EXISTING);
 			if (freopen(path, "w", stderr))
 				setvbuf(stderr, NULL, _IONBF, 0);
 		}
 	}
 	if (!crash_reporter_process())
 		mcc_memory_log_startup();
+}
+
+/* port/linux/src/session_process.c's, here: this process's number, and
+whether another still runs */
+long platform_process_number(void)
+{
+	return (long)GetCurrentProcessId();
+}
+
+int platform_process_running(long process)
+{
+	HANDLE handle;
+	int running;
+
+	if (process <= 0 || process == (long)GetCurrentProcessId())
+		return 0;
+	handle = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)process);
+	if (!handle)
+		return 0;
+	running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+	CloseHandle(handle);
+	return running;
 }
 
 static int errno_from_windows_error(DWORD error)

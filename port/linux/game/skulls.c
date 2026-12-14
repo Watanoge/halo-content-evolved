@@ -604,7 +604,7 @@ void skulls_level_loaded(long scenario_tag_index)
 		level_set = config_set();
 	/* (SPV3's and other OpenSauce maps play as they are, with their own
 	skulls: none of the port's, for now) */
-	if (custom_edition_cache_spv3_loaded())
+	if (custom_edition_cache_opensauce_map_loaded())
 		level_set = skull_set_none();
 	if (!skull_set_is_empty(&level_set))
 	{
@@ -657,7 +657,7 @@ int skull_active(int skull)
 	them: a revert to before one was taken takes it back) */
 	struct skull_set set = skull_set_union(level_set, found_set());
 
-	if (custom_edition_cache_spv3_loaded())
+	if (custom_edition_cache_opensauce_map_loaded())
 		return 0;
 	if (firefight_active() && firefight_40_skull_active(skull))
 		return 1;

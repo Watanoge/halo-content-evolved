@@ -1132,9 +1132,6 @@ static void lp_free_rgba_image(struct lp_rgba_image *img)
 
 void launchpad_art_clear_cached_sources(void)
 {
-	lp_free_rgba_image(&lp_bg_cache[LP_CARD_XBOX]);
-	lp_free_rgba_image(&lp_logo_cache[LP_CARD_XBOX]);
-	lp_free_rgba_image(&lp_bg_cache[LP_CARD_OPENCE]);
 	lp_free_rgba_image(&lp_bg_cache[LP_CARD_SPV3]);
 	lp_free_rgba_image(&lp_logo_cache[LP_CARD_SPV3]);
 	lp_free_rgba_image(&lp_spv3_ui.back_f0);
@@ -1152,6 +1149,13 @@ void launchpad_art_clear_cached_sources(void)
 	memset(&lp_qtype, 0, sizeof(lp_qtype));
 	if (!lp_fonts.has_spv3_qtype)
 		lp_fonts.spv3_qtype_attempted = 0;
+}
+
+void launchpad_art_clear_xbox_sources(void)
+{
+	lp_free_rgba_image(&lp_bg_cache[LP_CARD_XBOX]);
+	lp_free_rgba_image(&lp_logo_cache[LP_CARD_XBOX]);
+	lp_free_rgba_image(&lp_bg_cache[LP_CARD_OPENCE]);
 }
 
 static void lp_crop_spv3_card_frame(struct lp_rgba_image *img)
@@ -4347,12 +4351,20 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 			const char *title = lp_spv3_header_title(leaf, &eyebrow, title_buf, sizeof(title_buf));
 			float bw = (float)(bx1 - bx0);
 			float bh = (float)(by1 - by0);
-			float px_h = bh * 0.68f;
+			float px_h;
 			float track = 4.2f;
 			float tw;
+			int shifted_top = 0;
+
+			shifted_top = (strstr(leaf, "header_server_browser") != NULL ||
+				strstr(leaf, "header_internet") != NULL ||
+				strstr(leaf, "header_lan") != NULL ||
+				strstr(leaf, "header_direct_link") != NULL ||
+				strstr(leaf, "header_filters") != NULL);
+			px_h = shifted_top ? (bh * 0.54f) : (bh * 0.68f);
 
 			if (px_h < 36.0f) px_h = 36.0f;
-			if (px_h > 132.0f) px_h = 132.0f;
+			if (px_h > (shifted_top ? 124.0f : 132.0f)) px_h = shifted_top ? 124.0f : 132.0f;
 			tw = lp_measure_text_xy(qtype, px_h, 1.02f, track, title);
 			if (tw > bw - 32.0f && tw > 1.0f)
 			{
@@ -4365,11 +4377,14 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 			{
 				if (eyebrow && bh >= 140.0f)
 				{
-					lp_draw_qtype_glow_text(canvas, (int)w, (int)h, qtype, bh * 0.19f, 1.0f,
-						(float)bx0 + 8.0f, (float)by0 + 2.0f, 1.8f,
+					lp_draw_qtype_glow_text(canvas, (int)w, (int)h, qtype,
+						shifted_top ? (bh * 0.165f) : (bh * 0.19f), 1.0f,
+						(float)bx0 + 8.0f,
+						shifted_top ? ((float)by0 + bh * 0.20f) : ((float)by0 + 2.0f), 1.8f,
 						188, 208, 224, 225, 0, 8, 18, 95, 2, eyebrow);
 					lp_draw_qtype_glow_text(canvas, (int)w, (int)h, qtype, px_h, 1.02f,
-						(float)bx0 + 4.0f, (float)by0 + bh * 0.25f, track,
+						(float)bx0 + 4.0f,
+						shifted_top ? ((float)by0 + bh * 0.41f) : ((float)by0 + bh * 0.25f), track,
 						244, 250, 255, 255, 0, 8, 18, 125, 4, title);
 				}
 				else

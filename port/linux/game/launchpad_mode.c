@@ -8,6 +8,7 @@ Strict C89 (gnu89) for compatibility across Windows, Linux, Android, and Web.
 
 #include "cseries.h"
 #include "main/main.h"
+#include "cache_subengine.h"
 #include "launchpad_mode.h"
 #include "spv3_coop.h"
 
@@ -18,7 +19,6 @@ extern char const *config_string(char const *name);
 extern boolean main_menu_is_active(void);
 extern void main_menu_unload(void);
 extern void main_goto_main_menu(void);
-extern void text_hires_invalidate_fonts(void);
 
 static boolean lp_initialized = FALSE;
 static boolean lp_at_screen = FALSE;
@@ -86,7 +86,11 @@ boolean launchpad_spv3_full_ui_active(void)
 
 int launchpad_is_spv3_theme_active(void)
 {
-	return (launchpad_spv3_full_ui_active() || spv3_coop_is_spv3_map(NULL)) ? 1 : 0;
+	if (launchpad_spv3_full_ui_active())
+		return 1;
+	if (main_menu_is_active())
+		return 0;
+	return spv3_coop_is_spv3_map(NULL) ? 1 : 0;
 }
 
 enum launchpad_title launchpad_active_title(void)
@@ -106,8 +110,7 @@ void launchpad_select_title(enum launchpad_title title)
 	}
 	lp_active = title;
 	lp_at_screen = FALSE;
-	text_hires_invalidate_fonts();
-	spv3_menu_reset_for_mode_switch();
+	cache_subengine_on_mode_switch();
 	if (main_menu_is_active())
 		main_menu_unload();
 	main_goto_main_menu();
@@ -121,8 +124,7 @@ void launchpad_return_to_screen(void)
 	if (lp_at_screen && main_menu_is_active())
 		return;
 	lp_at_screen = TRUE;
-	text_hires_invalidate_fonts();
-	spv3_menu_reset_for_mode_switch();
+	cache_subengine_on_mode_switch();
 	if (main_menu_is_active())
 		main_menu_unload();
 	main_goto_main_menu();

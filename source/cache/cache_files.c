@@ -142,12 +142,14 @@ symbols in this file:
 #include "mcc_cache.h" /* port: port/linux/game/mcc_cache.c */
 #include "mcc_pause_runtime.h" /* port: port/linux/game/mcc_pause_runtime.c */
 #include "cache_file_formats.h" /* port: CUSTOM_EDITION_TAG_CACHE_BYTES */
+#include "cache_subengine.h" /* port: port/linux/game/cache_subengine.c */
 #include "map_share.h" /* port: port/linux/game/map_share.c */
 #include "firing_range.h" /* port: port/linux/game/firing_range.c */
 #include "mcc_share.h" /* port: port/linux/game/mcc_share.c */
 #include "custom_campaigns.h" /* port: port/linux/game/custom_campaigns.c */
 #include "halo_packed_maps.h" /* port: port/linux/game/packed_maps.c */
 #include "launchpad_mode.h" /* port: port/linux/game/launchpad_mode.c */
+#include "opensauce_cache.h" /* port: port/linux/game/opensauce_cache.c */
 #ifdef HALO_ANDROID
 /* port: geometry the map holds and does not write, drawn on Android from
 GL buffers of its own (port/linux/src/d3d8_gl.c) */
@@ -764,6 +766,7 @@ void scenario_tags_unload(
 	if (mcc_cache_tags_loaded())
 	{
 		mcc_cache_tags_unload();
+		cache_subengine_deactivate();
 		cache_file_globals.tags_loaded = FALSE;
 		global_tag_instances = NULL;
 		global_tag_count = 0;
@@ -788,6 +791,7 @@ void scenario_tags_unload(
 	only later (xgpu.h) */
 	xgpu_static_forget_all();
 #endif
+	cache_subengine_deactivate();
 	cache_file_globals.tags_loaded = FALSE;
 	global_tag_instances = NULL;
 	global_tag_count = 0;
@@ -1469,6 +1473,8 @@ long scenario_tags_load(
 	/* port: the map being loaded, by its name (cache_file_loaded_map_name) */
 	csstrncpy(cache_file_loaded_name, stripped_scenario_name, sizeof(cache_file_loaded_name) - 1);
 	cache_file_loaded_name[sizeof(cache_file_loaded_name) - 1] = 0;
+	/* port: no reason yet why it could not be (main.c says it) */
+	custom_edition_cache_last_error_clear();
 #ifdef HALO_ANDROID
 	/* port: the next map may reuse any of the previous map's geometry addresses */
 	xgpu_static_buffers_invalidate(NULL, 0);
@@ -1519,6 +1525,7 @@ long scenario_tags_load(
 			}
 			/* port: clear prior mods; MCC resources remain authored. */
 			mods_tags_loaded(scenario_name);
+			cache_subengine_activate(_cache_subengine_mcc, NULL, 0, scenario_name);
 			result = cache_file_globals.tag_header->scenario_tag_index;
 		}
 		else
@@ -1528,38 +1535,54 @@ long scenario_tags_load(
 		}
 		return result;
 	}
-	/* port: when the user selected SPV3.4 from Launchpad, load ui.yelo and route
-	native campaign/map names into d:\spv34_maps\. */
-	if (!custom_edition_level_name(scenario_name) && launchpad_spv3_full_ui_active())
+	/* port: delegate SPV3 Launchpad scenario routing to opensauce_cache.c. */
 	{
 		char spv3_level[128];
+		boolean is_spv3_ui = FALSE;
 
-		if (!csstrcasecmp(stripped_scenario_name, "ui") && custom_edition_spv3_ui_present())
+		if (opensauce_cache_route_scenario(
+			scenario_name,
+			stripped_scenario_name,
+			spv3_level,
+			sizeof(spv3_level),
+			&is_spv3_ui))
 		{
-			custom_edition_structure_bsp_proc_set(tag_validate_custom_edition_note_structure_bsp);
-			cache_file_globals.tag_header = custom_edition_cache_tags_load(
-				SPV3_LEVEL_NAME_PREFIX "ui",
-				&cache_file_globals.header);
-			if (cache_file_globals.tag_header)
+			if (is_spv3_ui)
 			{
-				extern void menu_tags_loaded(char const *map_name);
-				extern void hud_hires_tags_loaded(long scenario_index);
-				extern void mods_tags_loaded(char const *map_name);
+				custom_edition_structure_bsp_proc_set(tag_validate_custom_edition_note_structure_bsp);
+				cache_file_globals.tag_header = custom_edition_cache_tags_load(
+					spv3_level,
+					&cache_file_globals.header);
+				if (cache_file_globals.tag_header)
+				{
+					extern void menu_tags_loaded(char const *map_name);
+					extern void hud_hires_tags_loaded(long scenario_index);
+					extern void mods_tags_loaded(char const *map_name);
 
-				global_tag_instances = cache_file_globals.tag_header->tag_instances;
-				global_tag_count = cache_file_globals.tag_header->tag_count;
-				cache_file_globals.tags_loaded = TRUE;
-				menu_tags_loaded(cache_file_globals.header.name);
-				hud_hires_tags_loaded(cache_file_globals.tag_header->scenario_tag_index);
-				mods_tags_loaded("ui");
-				return cache_file_globals.tag_header->scenario_tag_index;
+#if defined(HALO_ANDROID) || defined(HALO_MOVABLE_WINDOW)
+					/* (to where its tag cache is, as a Custom Edition map's below) */
+					cache_file_rebase_tag_data(cache_file_globals.tag_header);
+#endif
+					global_tag_instances = cache_file_globals.tag_header->tag_instances;
+					global_tag_count = cache_file_globals.tag_header->tag_count;
+					tag_loaded_forget();
+					cache_file_globals.tags_loaded = TRUE;
+					menu_tags_loaded(cache_file_globals.header.name);
+					hud_hires_tags_loaded(cache_file_globals.tag_header->scenario_tag_index);
+					mods_tags_loaded("ui");
+					return cache_file_globals.tag_header->scenario_tag_index;
+				}
+				opensauce_cache_spv3_ui_load_failed();
 			}
-			error(_error_silent, "spv3.4 ui: failed to load spv34\\ui; returning to Launchpad");
-			launchpad_return_to_screen();
+			else
+			{
+				scenario_name = spv3_level;
+			}
 		}
 		/* port: (no ui.yelo where d:\spv34_maps leads: the stock menus with
 		SPV3's wiring over them were neither, and no SPV3 map would load) */
-		else if (!csstrcasecmp(stripped_scenario_name, "ui"))
+		else if (!custom_edition_level_name(scenario_name) && launchpad_spv3_full_ui_active() &&
+			!csstrcasecmp(stripped_scenario_name, "ui"))
 		{
 			extern void platform_translate_data_path(const char *xbox_path, char *host_path,
 				unsigned long host_path_size);
@@ -1571,11 +1594,6 @@ long scenario_tags_load(
 			error(_error_silent, "spv3 ui: no ui.yelo in '%s' (paths.spv34 '%s'); returning to Launchpad",
 				host_path, configured ? configured : "");
 			launchpad_return_to_screen();
-		}
-		else if (custom_edition_spv3_map_present(stripped_scenario_name))
-		{
-			csprintf(spv3_level, "%s%s", SPV3_LEVEL_NAME_PREFIX, stripped_scenario_name);
-			scenario_name = spv3_level;
 		}
 	}
 	/* port: a Halo Custom Edition map (custom_maps\<name>) is read in place
@@ -1756,6 +1774,11 @@ long scenario_tags_load(
 			}
 #endif
 			cache_file_globals.tags_loaded = TRUE;
+			cache_subengine_activate(
+				_cache_subengine_xbox,
+				(byte const *)tag_cache_base_address,
+				cache_file_globals.header.tag_data_size,
+				scenario_name);
 			/* port: a PAL map played as the NTSC maps are (port/linux/game/pal_tags.c) */
 			{
 				extern void pal_tags_loaded(char const *build);

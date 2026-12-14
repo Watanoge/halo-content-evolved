@@ -543,6 +543,78 @@ static int test_plant_spring_and_transform_fix(void)
 	return 0;
 }
 
+static int test_freefall_antipop_antiworm(void)
+{
+	struct spv3_ragdoll_body body;
+	int step;
+	int i;
+	real max_z;
+
+	/* 1. High-altitude freefall: drop unpinned body from z=12.0; must NOT sleep mid-air and must reach floor */
+	init_test_chain_body(&body, 1.6f, 0);
+	for (i = 0; i < 3; ++i) {
+		body.inv_mass[i] = 1.0f;
+		body.pos[i].z = 12.0f + 0.4f * (real)i;
+		body.prev_pos[i] = body.pos[i];
+	}
+	for (step = 0; step < 360; ++step) {
+		spv3_ragdoll_solve_body(&body, SPV3_RAGDOLL_FIXED_DT, 3.20866f, floor_collide, NULL);
+		if (body.pos[0].z > 1.0f && body.sleeping) {
+			fprintf(stderr, "FAIL body slept mid-air at z=%.3f (step=%d)\n", body.pos[0].z, step);
+			return 1;
+		}
+	}
+	if (body.pos[0].z > 0.35f) {
+		fprintf(stderr, "FAIL freefall body stalled at z=%.3f above floor\n", body.pos[0].z);
+		return 1;
+	}
+	for (step = 0; step < 360 && !body.sleeping; ++step) {
+		spv3_ragdoll_solve_body(&body, SPV3_RAGDOLL_FIXED_DT, 3.20866f, floor_collide, NULL);
+	}
+	if (!body.sleeping) {
+		fprintf(stderr, "FAIL landed body did not sleep after reaching floor\n");
+		return 1;
+	}
+
+	/* 2. Anti-sky-launch: penetrating floor must depenetrate without catapulting upward */
+	init_test_chain_body(&body, 1.6f, 0);
+	for (i = 0; i < 3; ++i) {
+		body.inv_mass[i] = 1.0f;
+		body.pos[i].z = -0.06f + 0.08f * (real)i;
+		body.prev_pos[i] = body.pos[i];
+	}
+	max_z = 0.0f;
+	for (step = 0; step < 60; ++step) {
+		spv3_ragdoll_solve_body(&body, SPV3_RAGDOLL_FIXED_DT, 3.20866f, floor_collide, NULL);
+		if (body.pos[0].z > max_z)
+			max_z = body.pos[0].z;
+	}
+	if (max_z > 0.30f) {
+		fprintf(stderr, "FAIL depenetration launched body upward (max_z=%.4f)\n", max_z);
+		return 1;
+	}
+
+	/* 3. Anti-worming: horizontal body resting on floor with small nudge stops cleanly */
+	init_test_chain_body(&body, 1.6f, 0);
+	for (i = 0; i < 3; ++i) {
+		body.inv_mass[i] = 1.0f;
+		body.pos[i].x = 0.4f * (real)i;
+		body.pos[i].y = 0.0f;
+		body.pos[i].z = 0.08f;
+		body.prev_pos[i] = body.pos[i];
+		body.prev_pos[i].x -= 0.20f * SPV3_RAGDOLL_FIXED_DT;
+	}
+	for (step = 0; step < 180; ++step) {
+		spv3_ragdoll_solve_body(&body, SPV3_RAGDOLL_FIXED_DT, 3.20866f, floor_collide, NULL);
+	}
+	if (fabsf(body.pos[0].x) >= 0.08f || !body.sleeping) {
+		fprintf(stderr, "FAIL body wormed/failed to settle on flat floor (x=%.4f sleeping=%d)\n",
+			body.pos[0].x, (int)body.sleeping);
+		return 1;
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
@@ -563,6 +635,9 @@ int main(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "plant-spring-and-transform-fix") == 0) {
 		return test_plant_spring_and_transform_fix();
+	}
+	if (strcmp(argv[1], "freefall-antipop-antiworm") == 0) {
+		return test_freefall_antipop_antiworm();
 	}
 	fprintf(stderr, "unknown subtest: %s\n", argv[1]);
 	return 2;

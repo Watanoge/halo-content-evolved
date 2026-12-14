@@ -1026,6 +1026,7 @@ int main(int argc, char **argv)
 			if (!quiet)
 				printf("%s: a resource map, passed over\n", argv[argument]);
 			continue;
+		case _cache_file_format_opensauce_cache:
 		case _cache_file_format_custom_edition_cache:
 			if (custom_edition_validate(argv[argument], custom_edition_tag_cache, &corrections, seed, fuzz_iterations))
 			{

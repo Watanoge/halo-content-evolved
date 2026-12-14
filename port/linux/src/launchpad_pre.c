@@ -605,6 +605,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 								if (platform_delete_xbox_maps(destination, status_banner, (int)sizeof(status_banner)))
 								{
 									launchpad_art_clear_cached_sources();
+									launchpad_art_clear_xbox_sources();
 									lp_pre_build_tex_set(renderer, destination, &tex);
 								}
 							}
@@ -669,6 +670,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 			if (xp.state == 2)
 			{
 				launchpad_art_clear_cached_sources();
+				launchpad_art_clear_xbox_sources();
 				lp_pre_build_tex_set(renderer, destination, &tex);
 				if (from_card_click && platform_has_xbox_maps(destination))
 				{

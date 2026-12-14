@@ -875,6 +875,7 @@ def test_caches_with_opensauce_flags_load(report_tool, tmp_path, flags):
     path = Map(opensauce_flags=flags).write(tmp_path)
     returncode, report = report_one(report_tool, path)
     assert returncode == 0
+    assert report["format"] == "OpenSauce cache"
     assert report["identify"] == "ok"
     assert report["load"] == "ok"
 
@@ -887,6 +888,7 @@ def test_caches_that_only_carry_opensauce_data_load(report_tool, tmp_path):
                                               ("gelo", "test\\project yellow globals", False)]).write(tmp_path)
     returncode, report = report_one(report_tool, path)
     assert returncode == 0
+    assert report["format"] == "OpenSauce cache"
     assert report["identify"] == "ok" and report["load"] == "ok"
 
 

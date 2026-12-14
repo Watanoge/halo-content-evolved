@@ -72,6 +72,22 @@ The `config.toml` settings are `display.startup_screen`, `paths.yelo_maps`,
 - Our map lists, Server Setup, custom campaigns and map sharing take the
   launcher's yelo kinds and SPV3 refusals alongside our own.
 
+### How the maps' kinds are kept apart
+
+`port/linux/game/cache_subengine.c` says which kind of map is loaded (Xbox,
+MCC, Custom Edition, OpenSauce or SPV3) and runs that kind's hooks alone:
+`source/game/game.c` calls it, and not Lua, OpenSauce or SPV3 itself.
+`port/linux/game/opensauce_cache.c` tells the last three apart. Three questions
+sound alike:
+
+- `custom_edition_cache_spv3_loaded()`: SPV3's own map, from `spv34_maps`;
+- `opensauce_cache_loaded()`: SPV3's, a `.yelo`, or a Custom Edition map with
+  OpenSauce's header or tags;
+- `custom_edition_cache_opensauce_map_loaded()` (this fork's): a map made for
+  OpenSauce or SPV3, which plays as it is: no Tag Injector, port skulls,
+  scoring or XP. A Custom Edition map that only carries OpenSauce's header
+  keeps them all.
+
 ## Platform notes
 
 | Platform | Builds | Notes |

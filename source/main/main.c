@@ -706,6 +706,7 @@ void packed_maps_update(void); /* port: port/linux/game/packed_maps.c */
 /* port: the Switch's link page (port/linux/src/link_page.c) */
 void link_page_update(void);
 #include "server_director.h" /* port: port/linux/game/server_director.c */
+#include "crash_notice.h" /* port: port/linux/game/crash_notice.c */
 
 /* ---------- prototypes */
 
@@ -1672,11 +1673,12 @@ static void main_new_map(
 	the main menu, saying so, rather than stopping */
 	else if (custom_edition_level_name(options->map_name))
 	{
-		char text[160];
+		char text[400];
+		char const *reason = custom_edition_cache_last_error();
 
-		snprintf(text, sizeof(text),
-			"The map %.64s could not be loaded. It may use something this version of the game does not support.",
-			tag_name_strip_path(options->map_name));
+		snprintf(text, sizeof(text), "The map %.64s could not be loaded. %s",
+			tag_name_strip_path(options->map_name),
+			reason[0] ? reason : "It may use something this version of the game does not support.");
 		error(_error_silent, "custom edition: '%s' could not be loaded; back to the main menu", options->map_name);
 		main_map_load_failed = TRUE;
 		main_globals.reset_map = FALSE;
@@ -1699,7 +1701,7 @@ static void main_new_map(
 	}
 	else
 	{
-		/* port: an MCC map that fails to load goes back to the menus (mcc_main.c) */
+		/* port: an MCC, Custom Edition, .yelo, or SPV3 map that fails to load goes back to the menus (mcc_main.c) */
 		if (mcc_main_load_failed(options->map_name) ||
 			custom_edition_main_load_failed(options->map_name))
 			return;
@@ -3719,6 +3721,8 @@ void halt_and_catch_fire(
 	char label[96];
 	#endif
 
+	/* port: the next session asks for a report of this one (port/linux/game/crash_notice.c) */
+	crash_notice_fault();
 #ifdef HALO_WEB
 	/* port: a browser shows only what a frame of its own main loop drew, and
 	this screen never returns to it: the game stops, and the page shows the

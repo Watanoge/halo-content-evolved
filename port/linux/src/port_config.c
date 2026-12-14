@@ -2517,7 +2517,8 @@ static const struct config_setting config_settings[] =
 	/* (read by the host before the game starts: port/android/host/host_main.c,
 	port/switch/host/host_main.c, port/ps5/host/host_main.c) */
 	{ "debug.halo_log", _config_boolean, "true", "HALO_HALO_LOG", _environment_value, PLATFORM_HOST,
-		"Write the program's log to halo.log too, begun again each start: beside\n"
+		"Write the program's log to halo.log too, begun again each start (the last\n"
+		"session's kept as halo.old.log): beside\n"
 		"the data on Android (logcat's lines of tag \"halo\"), beside the program\n"
 		"on the Switch (nxlink's), in /data/halo on the PS5 (the kernel log's).\n"
 		"false writes none. Takes effect the next start." },
@@ -4295,11 +4296,12 @@ static void config_retire_values(void)
 #ifdef HALO_GUEST
 /* the files the player reads, edits or deletes from outside the game made
 0666 at each launch, whatever made them or with what mode (an older build, a
-umask): config.toml, debug.txt, gamestate.txt and halo.log. After the file is
+umask): config.toml, debug.txt, gamestate.txt, halo.log and halo.old.log. After the file is
 read, as d:\'s folder may be paths.data's */
 static void config_share_files(void)
 {
-	static char const *const files[] = { "d:\\debug.txt", "d:\\gamestate.txt", "d:\\halo.log" };
+	static char const *const files[] = { "d:\\debug.txt", "d:\\gamestate.txt", "d:\\halo.log",
+		"d:\\halo.old.log" };
 	char path[1024];
 	size_t index;
 

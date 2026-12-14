@@ -2402,18 +2402,18 @@ BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GL
 	static const struct spv3_visor_layer_layout visor_layout[XGPU_SPV3_VISOR_LAYERS] =
 	{
 		{ 0.00f, 0.00f, 1.00f, 1.00f, 0.72f, FALSE }, /* 0: centralhelmetbit */
-		{ 0.00f, 0.64f, 0.34f, 1.00f, 0.85f, FALSE }, /* 1: buttomlefthelmetbit */
-		{ 0.66f, 0.64f, 1.00f, 1.00f, 0.85f, FALSE }, /* 2: buttomrighthelmetbit */
-		{ 0.00f, 0.83f, 1.00f, 1.00f, 0.80f, FALSE }, /* 3: buttomhelmetbit */
-		{ 0.00f, 0.00f, 1.00f, 0.16f, 0.75f, FALSE }, /* 4: topvisorlines */
-		{ 0.00f, 0.64f, 0.36f, 1.00f, 0.70f, FALSE }, /* 5: buttomleftvisorlines */
-		{ 0.64f, 0.64f, 1.00f, 1.00f, 0.70f, FALSE }, /* 6: buttomrightvisorlines */
-		{ 0.25f, 0.80f, 0.75f, 1.00f, 0.70f, FALSE }, /* 7: buttomvisorlines */
-		{ 0.00f, 0.00f, 1.00f, 0.14f, 0.62f, FALSE }, /* 8: topvisorholo */
-		{ 0.00f, 0.64f, 0.36f, 1.00f, 0.58f, FALSE }, /* 9: buttomleftvisorholo */
-		{ 0.64f, 0.64f, 1.00f, 1.00f, 0.58f, FALSE }, /* 10: buttomrightvisorholo */
-		{ 0.05f, 0.90f, 0.95f, 1.00f, 0.68f, FALSE }, /* 11: buttomvisorholo */
-		{ 0.00f, 0.00f, 1.00f, 0.14f, 0.95f, TRUE  }, /* 12: alert (additive only when alert>0) */
+		{ 0.00f, 0.50f, 0.36f, 1.00f, 0.85f, FALSE }, /* 1: buttomlefthelmetbit */
+		{ 0.64f, 0.50f, 1.00f, 1.00f, 0.85f, FALSE }, /* 2: buttomrighthelmetbit */
+		{ 0.00f, 0.75f, 1.00f, 1.00f, 0.80f, FALSE }, /* 3: buttomhelmetbit (1,4) */
+		{ 0.00f, 0.00f, 1.00f, 0.24f, 0.75f, FALSE }, /* 4: topvisorlines (1,4) */
+		{ 0.00f, 0.50f, 0.38f, 1.00f, 0.70f, FALSE }, /* 5: buttomleftvisorlines (2,2) */
+		{ 0.62f, 0.50f, 1.00f, 1.00f, 0.70f, FALSE }, /* 6: buttomrightvisorlines (2,2) */
+		{ 0.25f, 0.72f, 0.75f, 1.00f, 0.70f, FALSE }, /* 7: buttomvisorlines (3,4) */
+		{ 0.00f, 0.00f, 1.00f, 0.22f, 0.62f, FALSE }, /* 8: topvisorholo (1,4) */
+		{ 0.00f, 0.50f, 0.38f, 1.00f, 0.58f, FALSE }, /* 9: buttomleftvisorholo (2,2) */
+		{ 0.62f, 0.50f, 1.00f, 1.00f, 0.58f, FALSE }, /* 10: buttomrightvisorholo (2,2) */
+		{ 0.05f, 0.86f, 0.95f, 1.00f, 0.68f, FALSE }, /* 11: buttomvisorholo (1,8) */
+		{ 0.00f, 0.00f, 1.00f, 0.20f, 0.95f, TRUE  }, /* 12: alert */
 	};
 	float bounds[4], half_bounds[4], ability[4], extra[4], extra_b[4], post_a[4], post_b[4], post_c[4], post_d[4], half_metrics[4];
 	GLint half_corners[4];
@@ -2769,10 +2769,10 @@ BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GL
 					tint[3] = a_scale;
 					glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 				}
-				rect[0] = (visor_layout[i].x0 <= 0.001f) ? (visor_layout[i].x0 - 0.035f) : visor_layout[i].x0;
-				rect[1] = (visor_layout[i].y0 <= 0.001f) ? (visor_layout[i].y0 - 0.035f) : visor_layout[i].y0;
-				rect[2] = (visor_layout[i].x1 >= 0.999f) ? (visor_layout[i].x1 + 0.035f) : visor_layout[i].x1;
-				rect[3] = (visor_layout[i].y1 >= 0.999f) ? (visor_layout[i].y1 + 0.035f) : visor_layout[i].y1;
+				rect[0] = (visor_layout[i].x0 <= 0.001f) ? (visor_layout[i].x0 - 0.018f) : visor_layout[i].x0;
+				rect[1] = (visor_layout[i].y0 <= 0.001f) ? (visor_layout[i].y0 - 0.018f) : visor_layout[i].y0;
+				rect[2] = (visor_layout[i].x1 >= 0.999f) ? (visor_layout[i].x1 + 0.018f) : visor_layout[i].x1;
+				rect[3] = (visor_layout[i].y1 >= 0.999f) ? (visor_layout[i].y1 + 0.018f) : visor_layout[i].y1;
 				fx[0] = params->visor_sway[0] * sway_mul + params->visor_sway[2] * bob_mul;
 				fx[1] = params->visor_sway[1] * sway_mul + params->visor_sway[3] * bob_mul;
 				fx[2] = (i >= 8 && i <= 11) ? 0.004f : (i >= 4 && i <= 7) ? 0.0025f : 0.0f;

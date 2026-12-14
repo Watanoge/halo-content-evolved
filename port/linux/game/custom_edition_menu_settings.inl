@@ -839,7 +839,7 @@ static wchar_t const *const video_entry_helps[VIDEO_ENTRIES] =
 
 static boolean video_spv3_visible(void)
 {
-	return launchpad_is_spv3_theme_active() || opensauce_map_active();
+	return launchpad_is_spv3_theme_active() != 0;
 }
 
 struct video_choice

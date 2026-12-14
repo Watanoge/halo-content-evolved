@@ -5974,6 +5974,14 @@ static boolean network_game_server_setup_game_from_playlist(
 				server->game.map.name[sizeof(server->game.map.name) - 1] = '\0';
 			}
 		}
+		/* port: never inherit an SPV3 staged map while in OpenCE or Xbox mode */
+		else if (!launchpad_is_spv3_theme_active() &&
+			spv3_coop_is_spv3_map(server->game.map.name))
+		{
+			csstrncpy(server->game.map.name, "levels\\test\\carousel\\carousel",
+				sizeof(server->game.map.name) - 1);
+			server->game.map.name[sizeof(server->game.map.name) - 1] = '\0';
+		}
 
 		network_game_generate_local_machine_name(machine_name);
 		ustrncpy(server->game.name, machine_name, NETWORK_GAME_NAME_LENGTH - 1);

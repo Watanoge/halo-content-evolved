@@ -848,6 +848,7 @@ static char const *const cache_file_format_descriptions[NUMBER_OF_CACHE_FILE_FOR
 	"Xbox cache",
 	"cache of an unknown version",
 	"Custom Edition cache",
+	"OpenSauce cache",
 	"Custom Edition resource map",
 };
 
@@ -1149,9 +1150,13 @@ static enum cache_file_status cache_header_identify(
 	case CACHE_FILE_VERSION_XBOX:
 		identity->format = _cache_file_format_xbox_cache;
 		break;
-	case CACHE_FILE_VERSION_CUSTOM_EDITION:
 	case CACHE_FILE_VERSION_HALO_PC:
 		identity->format = _cache_file_format_custom_edition_cache;
+		break;
+	case CACHE_FILE_VERSION_CUSTOM_EDITION:
+		identity->format = (read_u32(bytes + CACHE_HEADER_OPENSAUCE_OFFSET) == OPENSAUCE_HEADER_SIGNATURE) ?
+			_cache_file_format_opensauce_cache :
+			_cache_file_format_custom_edition_cache;
 		break;
 	default:
 		identity->format = _cache_file_format_other_cache;
@@ -1169,6 +1174,7 @@ static enum cache_file_status cache_header_identify(
 		judges it */
 		return _cache_file_status_ok;
 	case _cache_file_format_custom_edition_cache:
+	case _cache_file_format_opensauce_cache:
 		return custom_edition_header_verify(bytes, identity);
 	default:
 		return _cache_file_status_unsupported_version;
@@ -2934,6 +2940,13 @@ char const *cache_file_format_describe(
 		"unknown format";
 }
 
+int cache_file_format_is_custom_edition_family(
+	enum cache_file_format format)
+{
+	return format == _cache_file_format_custom_edition_cache ||
+		format == _cache_file_format_opensauce_cache;
+}
+
 char const *resource_map_type_describe(
 	enum resource_map_type type)
 {
@@ -2983,9 +2996,13 @@ enum cache_file_format cache_file_header_format(
 	case CACHE_FILE_VERSION_XBOX:
 		format = _cache_file_format_xbox_cache;
 		break;
-	case CACHE_FILE_VERSION_CUSTOM_EDITION:
 	case CACHE_FILE_VERSION_HALO_PC:
 		format = _cache_file_format_custom_edition_cache;
+		break;
+	case CACHE_FILE_VERSION_CUSTOM_EDITION:
+		format = (read_u32(bytes + CACHE_HEADER_OPENSAUCE_OFFSET) == OPENSAUCE_HEADER_SIGNATURE) ?
+			_cache_file_format_opensauce_cache :
+			_cache_file_format_custom_edition_cache;
 		break;
 	default:
 		format = _cache_file_format_other_cache;
@@ -3091,7 +3108,7 @@ enum cache_file_status cache_file_resource_maps_needed(
 	enum cache_file_status status = cache_file_identify(source, &identity);
 
 	*types = 0;
-	if (status == _cache_file_status_ok && identity.format != _cache_file_format_custom_edition_cache)
+	if (status == _cache_file_status_ok && !cache_file_format_is_custom_edition_family(identity.format))
 	{
 		status = _cache_file_status_unsupported_version;
 	}
@@ -3347,7 +3364,7 @@ enum cache_file_status custom_edition_cache_load_ex(
 	report->problem_tag_index = NO_TAG_INDEX;
 
 	status = cache_file_identify(map, identity);
-	if (status == _cache_file_status_ok && identity->format != _cache_file_format_custom_edition_cache)
+	if (status == _cache_file_status_ok && !cache_file_format_is_custom_edition_family(identity->format))
 	{
 		status = _cache_file_status_unsupported_version;
 	}
@@ -3737,6 +3754,46 @@ void *custom_edition_cache_tag_next(
 	return NULL;
 }
 
+/* whether one of the `tag_index` first instances has the group and the
+address of the one after them */
+static int tag_instance_repeats(
+	uint8_t const *instances,
+	int32_t tag_index)
+{
+	uint8_t const *instance = instances + (uint32_t)tag_index * TAG_INSTANCE_BYTES;
+	uint32_t group_tag = read_u32(instance + TAG_INSTANCE_GROUP_OFFSET);
+	uint32_t address = read_u32(instance + TAG_INSTANCE_ADDRESS_OFFSET);
+	int32_t index;
+
+	for (index = 0; address && index < tag_index; index++)
+	{
+		uint8_t const *other = instances + (uint32_t)index * TAG_INSTANCE_BYTES;
+
+		if (read_u32(other + TAG_INSTANCE_ADDRESS_OFFSET) == address &&
+			read_u32(other + TAG_INSTANCE_GROUP_OFFSET) == group_tag)
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+int custom_edition_cache_tag_repeats(
+	uint8_t *tag_cache,
+	uint32_t loaded_bytes,
+	int32_t tag_index)
+{
+	struct load_state state;
+	uint8_t const *instances;
+	int32_t tag_count;
+
+	loaded_state_initialize(&state, tag_cache, loaded_bytes);
+	instances = loaded_tag_instances(&state, &tag_count);
+
+	return instances && tag_index >= 0 && tag_index < tag_count && tag_instance_repeats(instances, tag_index);
+}
+
 void *custom_edition_cache_tag_get(
 	uint8_t *tag_cache,
 	uint32_t loaded_bytes,
@@ -3839,7 +3896,7 @@ int custom_edition_cache_tag_names_walk(
 	int walked = 0;
 
 	if (!source || !visit || cache_file_identify(source, &identity) != _cache_file_status_ok ||
-		identity.format != _cache_file_format_custom_edition_cache || identity.tag_data_size < TAG_INDEX_BYTES ||
+		!cache_file_format_is_custom_edition_family(identity.format) || identity.tag_data_size < TAG_INDEX_BYTES ||
 		!source->read(source->context, identity.tag_data_offset, TAG_INDEX_BYTES, index))
 	{
 		return 0;
@@ -3945,7 +4002,7 @@ int custom_edition_cache_player_shields(
 	int found = 0;
 
 	if (!source || cache_file_identify(source, &identity) != _cache_file_status_ok ||
-		identity.format != _cache_file_format_custom_edition_cache || identity.tag_data_size < TAG_INDEX_BYTES ||
+		!cache_file_format_is_custom_edition_family(identity.format) || identity.tag_data_size < TAG_INDEX_BYTES ||
 		!source->read(source->context, identity.tag_data_offset, TAG_INDEX_BYTES, index))
 	{
 		return 0;
@@ -5194,6 +5251,12 @@ enum cache_file_status custom_edition_cache_convert(
 		uint32_t offset;
 
 		if (progress && !(tag_index % 32)) progress(tag_index, tag_count);
+		/* (a definition two tags share is converted once: a HUD's scales
+		halved, or a shader's flag turned, twice would be wrong) */
+		if (tag_instance_repeats(instances, tag_index))
+		{
+			continue;
+		}
 		if (group_tag == SHADER_MODEL_GROUP_TAG &&
 			flag_is_set(report->behaviours, _custom_edition_behaviour_invert_detail_after_reflection) &&
 			tag_cache_offset(&state, read_u32(instance + TAG_INSTANCE_ADDRESS_OFFSET), SHADER_MODEL_FLAGS_OFFSET + 2, &offset))

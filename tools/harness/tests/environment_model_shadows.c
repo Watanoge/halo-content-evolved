@@ -12,7 +12,10 @@ static struct object_definition { struct {struct {long index;} model;} object; }
 static struct object_definition *object_definition_get(long i){return definitions+i;}
 static struct { int rasterizer_target; } global_window_parameters;
 static struct { int draw_environment_shadows; } rasterizer_debug_options;
-static const void *cached_bsp;
+static const void *cached_bsp, *current_bsp;
+static short cached_bsp_index, current_bsp_index;
+static const void *global_structure_bsp_get(void){return current_bsp;}
+static short global_structure_bsp_index_get(void){return current_bsp_index;}
 static short prepared_sky = NONE;
 static int sun_enabled;
 static short sun_cluster_sky(int cluster){return cluster;}
@@ -52,7 +55,7 @@ int main(int argc,char **argv){
  p.lighting.distant_light_count=2;
  p.lighting.distant_lights[0].color.red=1;p.lighting.distant_lights[0].direction.k=-2;
  p.lighting.distant_lights[1].color.blue=1;p.lighting.distant_lights[1].direction.k=1;
- cached_bsp=&p;rasterizer_debug_options.draw_environment_shadows=1;
+ cached_bsp=current_bsp=&p;rasterizer_debug_options.draw_environment_shadows=1;
  modern_shadows_environment_model(&p,0);CHECK(!begins && !enabled,"Off skips GPU setup");
  mode=2;map_soft_filter=2;
  modern_shadows_environment_model(&p,0);
@@ -70,7 +73,9 @@ int main(int argc,char **argv){
  modern_shadows_environment_model(&p,0);CHECK(!enabled && begins==before,"secondary targets excluded");
  global_window_parameters.rasterizer_target=0;cached_bsp=NULL;
  modern_shadows_environment_model(&p,0);CHECK(!enabled && begins==before,"unloaded map excludes stale geometry");
- cached_bsp=&p;prepared_sky=1;p.lighting.distant_light_count=0;
+ cached_bsp=&p;current_bsp_index=1;
+ modern_shadows_environment_model(&p,0);CHECK(!enabled && begins==before,"another structure BSP at the same address excludes stale geometry");
+ current_bsp_index=0;prepared_sky=1;p.lighting.distant_light_count=0;
  objects[0].object.location.cluster_index=1;
  modern_shadows_environment_model(&p,0);CHECK(sun_enabled && !enabled,"sunlit sky participates without a distant family light");
  objects[0].object.location.cluster_index=0;

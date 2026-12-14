@@ -16099,6 +16099,8 @@ boolean playlist_profile_get_options(long index, struct game_variant_options *op
 boolean input_get_key(struct key_stroke *key);
 boolean game_engine_running(void);
 void game_engine_end_game(void);
+boolean game_engine_get_current_stage(struct game_variant *variant, char *map_name);
+void game_engine_override_map_name(char const *map_name);
 /* the platform layer's */
 int p2p_join_invite(char const *text);
 int p2p_join_listing(struct p2p_listing const *listing);
@@ -16748,6 +16750,20 @@ void spv3_menu_reset_for_mode_switch(void)
 	multiplayer.lobby_first = 0;
 	multiplayer.cooperative_maximum_players_set = FALSE;
 	spv3_pending_mp_mode = 0;
+	if (!launchpad_spv3_full_ui_active())
+	{
+		struct game_variant stage_variant;
+		char stage_map[128];
+
+		if (spv3_coop_is_spv3_map(main_get_multiplayer_map_name()))
+			main_set_multiplayer_map_name("levels\\test\\carousel\\carousel");
+		stage_map[0] = '\0';
+		if (game_engine_get_current_stage(&stage_variant, stage_map) &&
+			spv3_coop_is_spv3_map(stage_map))
+		{
+			game_engine_override_map_name("levels\\test\\carousel\\carousel");
+		}
+	}
 	lobby_browser_reset_for_mode_switch();
 	halo_menus_art_invalidate_themed();
 }
@@ -32801,6 +32817,7 @@ static boolean lp_setup_delete_xbox(void)
 	if (platform_delete_xbox_maps(root, lp_setup_ui.status_note, (int)sizeof(lp_setup_ui.status_note)))
 	{
 		launchpad_art_clear_cached_sources();
+		launchpad_art_clear_xbox_sources();
 		halo_menus_art_invalidate_launchpad();
 	}
 	return TRUE;
