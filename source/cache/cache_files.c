@@ -696,6 +696,15 @@ static void tag_loaded_forget(
 void scenario_tags_unload(
 	void)
 {
+	/* port: the firing range's structure BSP goes with the map it was written
+	over (a Custom Edition map's own goes below, with its tags): left behind,
+	the next map's first change of BSP released it instead of its own, from
+	memory that map's tags had taken */
+	if (firing_range_structure_bsp_written())
+	{
+		custom_edition_structure_bsp_unload();
+		firing_range_structure_bsp_unloaded();
+	}
 	/* port: the high-res HUD forgets this map's bitmaps (port/linux/game/hud_hires_tags.c) */
 	{
 		extern void hud_hires_tags_unloaded(void);

@@ -294,7 +294,7 @@
 		<string text="What the game draws at. Shown at 720p in handheld\nand 1080p docked; handheld draws 720p at most."/>
 		<string text="Draw one step lower while the frame rate would\nfall under 55, and back up once it fits again."/>
 		<string text="PC: Custom Edition's. Xbox: the original's, without\nthe server browser, internet play or these settings."/>
-		<string text="The HUD, model detail, anti-aliasing,\ndynamic lighting and shadows."/>
+		<string text="The HUD, model detail, draw distance,\nanti-aliasing, dynamic lighting and shadows."/>
 		<string text="The field of view, the reticle and the\nfirst-person weapon."/>
 		<string text="How fast the console runs the game: a steadier\nframe rate, or a cooler console."/>
 		<string text="Visual modifiers the stock game does not\nhave, such as HDR and overshields."/>

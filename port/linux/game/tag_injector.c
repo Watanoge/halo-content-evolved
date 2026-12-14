@@ -1483,6 +1483,24 @@ static void weapon_hud_original_note(
 	weapon_hud_count++;
 }
 
+long tag_injector_weapon_own_hud(
+	long datum)
+{
+	long index = weapon_hud_original(datum);
+
+	return index == NONE ? NONE : weapon_huds[index].hud;
+}
+
+void tag_injector_weapon_own_hud_set(
+	long datum,
+	long hud)
+{
+	long index = weapon_hud_original(datum);
+
+	if (index != NONE && hud != NONE)
+		weapon_huds[index].hud = hud;
+}
+
 /* the largest an added bitmap with mipmaps is drawn at (game.tag_injection_textures),
 or 0 for as it is */
 static short injected_bitmap_limit(

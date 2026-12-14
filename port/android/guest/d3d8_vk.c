@@ -219,6 +219,25 @@ void d3d8_gl_set_height_fade(float inverse_softness, float height, float offset,
 	(void)scale;
 }
 
+/* (display.bloom, the OpenGL renderer's too) */
+int halo_screen_bloom_available(void)
+{
+	return 0;
+}
+
+int halo_screen_bloom_active(void)
+{
+	return 0;
+}
+
+void halo_screen_bloom(short x0, short y0, short x1, short y1)
+{
+	(void)x0;
+	(void)y0;
+	(void)x1;
+	(void)y1;
+}
+
 void halo_screen_tone_map(short x0, short y0, short x1, short y1)
 {
 	(void)x0;

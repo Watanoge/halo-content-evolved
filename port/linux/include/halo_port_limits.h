@@ -80,8 +80,9 @@ MCC conversion holds a round's start out of an allowance; a player standing
 on a vehicle rides it (a unit's state carries the deck it stands on, the map's
 riding choice has its own message: port/linux/NETCODE.md).
 Version 44: MCC package offers are automatic under Map Sharing, and a joiner
-may satisfy omitted base resources with its own validated local files. */
-#define HALO_PORT_NETWORK_VERSION 44
+may satisfy omitted base resources with its own validated local files.
+Version 45: hosts announce support for optional features in the join. */
+#define HALO_PORT_NETWORK_VERSION 45
 /* The oldest network version this build plays with. A version raised for a
 change that machines of the version before it still play with (what they
 send each other laid out as before, and nothing either side does that the
@@ -101,6 +102,9 @@ while a newer version plays with an older one, keep this at the version the
 builds players have are of: theirs still join, and this build's join a host
 of either. */
 #define HALO_PORT_NETWORK_VERSION_ADVERTISED HALO_PORT_NETWORK_VERSION
+/* versions from here on are Forge sessions' own (port/forge/include/forge_engine.h,
+and Content Extended's), no number of OpenCE's */
+#define HALO_PORT_FORGE_VERSIONS 0x4000
 /* whether a machine of network version theirs plays with this one (mcc: in
 a game on an MCC map) */
 #define HALO_PORT_NETWORK_VERSION_PLAYS(theirs, mcc) \
@@ -151,10 +155,11 @@ the host only with all of them */
 /* the bytes from the setup's to the last of these */
 #define HALO_PORT_ADVERTISED_RANDOMIZER_SETUP_SIZE 12
 /* ... the campaign game is played with skulls (port/linux/game/skulls.c).
-The eight reserved bytes after the randomizer's are which (halo_skulls.h's
+(0x08 until mod version 113: OpenCE's capabilities flag, below, has it since
+its network version 45.) The eight reserved bytes after the randomizer's are which (halo_skulls.h's
 skull_set, little-endian: skull n bit n); a client plays with these, not
 its own */
-#define HALO_PORT_ADVERTISED_SKULLS_FLAG 0x08
+#define HALO_PORT_ADVERTISED_SKULLS_FLAG 0x80
 #define HALO_PORT_ADVERTISED_SKULLS_OFFSET 15
 #define HALO_PORT_ADVERTISED_SKULLS_SIZE 8
 /* ... and after the skulls' bytes, the randomizer's Go Crazy's parts: bit 0
@@ -231,11 +236,24 @@ points ('airt' markers, all of a point in its !FH:/!FU: team) and an AI spawn's
 GOAL (!FJ:); 111 Firefight's objectives (firefight_objectives.c's view, at the
 end of Firefight's state); 112 the objectives' marks in that view (Use X only's
 weapons, a camp's enemies, Collect's dropped skulls and its deposit's skull)
-and an ammo crate's pod the props' resupply rack. A Firefight game is always of this signature
+and an ammo crate's pod the props' resupply rack; 113 the skulls' flag moved
+out of the way of OpenCE's capabilities flag. A Firefight game is always of this signature
 (network_server_message_handler.c) */
-#define HALO_PORT_MOD_NETWORK_VERSION 112
+#define HALO_PORT_MOD_NETWORK_VERSION 113
 #define HALO_PORT_MODDED_VERSION_MARK 0xFF00
 #define HALO_PORT_ADVERTISED_MODDED_VERSION (HALO_PORT_MODDED_VERSION_MARK | HALO_PORT_MOD_NETWORK_VERSION)
+/* Only hosts setting this flag understand the high bits of the join word.
+A plain 43, 44 or 45 promises no extensions. */
+#define HALO_PORT_ADVERTISED_CAPABILITIES_FLAG 0x08
+#define HALO_PORT_JOIN_UTF8 0x4000
+#define HALO_PORT_CHAT_CAPABILITIES HALO_PORT_JOIN_UTF8
+
+#define HALO_PORT_JOIN_ENEMY_ENTRY 0x8000
+#define HALO_PORT_VEHICLE_CAPABILITIES HALO_PORT_JOIN_ENEMY_ENTRY
+
+#define HALO_PORT_JOIN_FEATURES (HALO_PORT_CHAT_CAPABILITIES | HALO_PORT_VEHICLE_CAPABILITIES)
+#define HALO_PORT_JOIN_MASK (HALO_PORT_JOIN_UTF8 | HALO_PORT_JOIN_ENEMY_ENTRY)
+#define HALO_PORT_JOIN_VERSION(value) (((value) & ~HALO_PORT_JOIN_MASK) == 45 ? 45 : (value))
 
 /* a message header's 12-bit length allows messages of up to 0xFFF bytes,
 header included; the per-tick update of 128 players is 3,857 */

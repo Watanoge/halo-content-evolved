@@ -174,6 +174,12 @@ void halo_screen_warp_blend(unsigned char on);
 /* whether a blur screen effect is drawn on small targets (the same file;
 the Switch's renderer only, debug.original_blur) */
 unsigned char halo_screen_fast_blur(void);
+/* display.bloom: whether this renderer draws it (the OpenGL one), whether it
+does now, and its pass over a window's 3D view, before display.hdr's tone
+mapping (source/render/render.c) */
+int halo_screen_bloom_available(void);
+int halo_screen_bloom_active(void);
+void halo_screen_bloom(short x0, short y0, short x1, short y1);
 /* display.hdr's tone mapping of a window's 3D view, before its
 anti-aliasing (source/render/render.c) */
 void halo_screen_tone_map(short x0, short y0, short x1, short y1);

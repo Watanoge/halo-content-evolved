@@ -3229,6 +3229,14 @@ static void sync_live_netgame_flags_to_scenario(void)
 			s_orig_nf_addr = (uint8_t *)scen->netgame_flags.address;
 			s_orig_nf_count = scen->netgame_flags.count;
 		}
+		/* (a level without flags of its own, a campaign's: those kept are the
+		level's before, whose memory is gone) */
+		else if (!scen->netgame_flags.address)
+		{
+			s_orig_nf_scen = scen;
+			s_orig_nf_addr = NULL;
+			s_orig_nf_count = 0;
+		}
 		if (s_live_nf_buf)
 		{
 			memset(s_live_nf_buf, 0, (size_t)out_count * 148u);

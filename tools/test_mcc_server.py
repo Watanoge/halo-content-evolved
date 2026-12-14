@@ -141,18 +141,25 @@ int randomizer_show_prefix(void){return 0;}
 boolean tag_multiplayer_hosted(void){return 0;}
 static boolean skulls_hosted(void){return 0;}
 static void p2p_set_game_listing_map_source(int source){(void)source;}
-static boolean mcc_level_name(char const *name){(void)name;return 0;}
 static boolean custom_edition_level_name(char const *name){(void)name;return 0;}
+static boolean mcc_level_name(char const *p){return !strncmp(p,"mcc_maps\\",9);}
+static unsigned int network_version_advertised(int mcc){return mcc?44:43;}
+static long forge_get_network_version(void){return 45;}
+static int enemy_entry;
+static int network_game_server_requires_enemy_entry(struct network_game_server *s){(void)s;return enemy_entry;}
+static unsigned int published_version;
 static void p2p_set_game_listing(char const *n,char const *m,char const *g,int e,int k,int o,int p,int t,int r,
-    int modded){
+    int modded,unsigned int version){
+    published_version=version;
     (void)n;(void)g;(void)e;(void)k;(void)o;(void)p;(void)t;(void)r;(void)modded;
     assert(strlen(m)<=32);strcpy(published,m);
 }
-''' + function(server, "listing_text") + '\n' + function(server, "network_game_server_list") + r'''
+''' + function(server, "listing_text") + '\n' + function(server, "network_game_server_advertised_version") + '\n' + function(server, "network_game_server_list") + r'''
 static void check(char const *level,char const *expected){
     struct network_game_server s;
     memset(&s,0,sizeof(s));s.game.variant.game_engine_index=1;
     strcpy(s.game.map.name,level);network_game_server_list(&s);
+    assert(published_version==(enemy_entry?45:mcc_level_name(level)?44:43));
     assert(!strcmp(published,expected));assert(!strcmp(s.game.map.name,level));
 }
 int main(void){
@@ -163,6 +170,7 @@ int main(void){
     title=NULL;check("mcc_maps\\missing\\2","2");
     check("custom_maps\\arena","arena");
     check("levels\\a10\\a10","a10");
+    enemy_entry=1;check("custom_maps\\arena","arena");
     return 0;
 }
 '''

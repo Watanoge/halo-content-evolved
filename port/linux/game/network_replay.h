@@ -47,6 +47,9 @@ and the count and fingerprint of the level's tags every machine had alike
 (skulls.c's), which a playback's level should have too */
 #define NETWORK_REPLAY_LEVEL_SETUP_SIZE 80
 #define NETWORK_REPLAY_SHARE_HASH_BYTES 32
+/* the skulls' bit in the file, whatever the advertisement's is now
+(HALO_PORT_ADVERTISED_SKULLS_FLAG, which moved: network_replay.c) */
+#define NETWORK_REPLAY_SKULLS_FLAG 0x08
 
 struct network_replay_level_setup
 {

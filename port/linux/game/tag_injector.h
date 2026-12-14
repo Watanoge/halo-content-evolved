@@ -197,6 +197,14 @@ row): a stock one the level has, else its own. FALSE when the stock HUD it
 names is not in the level (its own is drawn till the level loads again) */
 boolean tag_injector_weapon_hud_apply(
 	long datum);
+/* the HUD a weapon added is OWN with (NONE for a weapon not added): the one it
+was made with, or the Tag Editor's copy with its parts moved, which the HUD
+row then gives back */
+long tag_injector_weapon_own_hud(
+	long datum);
+void tag_injector_weapon_own_hud_set(
+	long datum,
+	long hud);
 /* the name the level loaded has a profile's tag by: "path#map" when it is
 added beside the level's of its path (or is a stock one), else its path */
 void tag_injector_tag_level_name(

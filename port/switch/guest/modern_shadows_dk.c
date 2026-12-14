@@ -59,7 +59,7 @@ static struct shadow_map
 /* the light being drawn */
 static struct
 {
-	int drawing, failed, slot, soft, ground;
+	int drawing, failed, slot, soft;
 	int count, bone_count;
 	struct dk_shadow_draw draws[SHADOW_DRAWS];
 	/* (the previous draw's poses, which the next shares when they are the same: a model's parts) */
@@ -105,7 +105,7 @@ void modern_shadow_preload(int sunlight, int distant_sun, int fixtures, long sun
 	(void)cheaper_filter;
 }
 
-int modern_shadow_begin(int slot, const float position[3], float radius, int soft, int ground_grenade)
+int modern_shadow_begin(int slot, const float position[3], float radius, int soft)
 {
 	int size;
 
@@ -130,7 +130,6 @@ int modern_shadow_begin(int slot, const float position[3], float radius, int sof
 	pass.failed = 0;
 	pass.slot = slot;
 	pass.soft = soft;
-	pass.ground = ground_grenade;
 	pass.count = pass.bone_count = 0;
 	pass.last_nodes = 0;
 	soft_filter = soft;
@@ -241,7 +240,8 @@ int modern_shadow_draw(int mesh, const float *matrices, int node_count, const vo
 	return 1;
 }
 
-int modern_shadow_end(void)
+/* view_receiver: whether the first-person weapon takes this light (without it, no map of its own) */
+int modern_shadow_end(int view_receiver)
 {
 	struct shadow_map *map = &maps[pass.slot];
 	struct dk_command_shadow_cube *command;
@@ -255,7 +255,7 @@ int modern_shadow_end(void)
 	map->view_map = 0;
 	if (pass.failed)
 		return 0;
-	for (index = 0; index < pass.count; index++)
+	for (index = 0; view_receiver && index < pass.count; index++)
 	{
 		if (pass.draws[index].views & MODERN_SHADOW_VIEW)
 			map->view_map = 1;
@@ -273,9 +273,8 @@ int modern_shadow_end(void)
 	command->slot = (uint32_t)pass.slot;
 	command->size = (uint32_t)cube_size;
 	memcpy(command->light, map->light, sizeof(command->light));
-	/* Half a raster subpixel of slope compensates for steep depth gradients under a settled grenade
-	(modern_shadows_gl.c's correct_ground_depth, there at 1024 only: never at this renderer's sizes) */
-	command->ground_bias = pass.ground && !pass.soft && cube_size == 1024 ? -1.0f : 0.0f;
+	/* (no slope for a settled grenade's light, as modern_shadows_gl.c has none now) */
+	command->ground_bias = 0.0f;
 	command->view_map = (uint32_t)map->view_map;
 	command->bones = (uint32_t)(uintptr_t)pose;
 	command->bone_count = (uint32_t)pass.bone_count;
