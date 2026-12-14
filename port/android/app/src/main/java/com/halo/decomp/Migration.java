@@ -157,6 +157,8 @@ final class Migration {
             // (the logs and diagnostics of the old app's runs)
             case "files/debug.txt":
             case "files/halo.log":
+            case "files/halo.old.log":
+            case "files/last_session.txt":
             case "files/memory_map.txt":
             case "files/profile.bin":
             case "files/vk_probe.txt":

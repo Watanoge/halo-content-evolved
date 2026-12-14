@@ -500,6 +500,14 @@ void *custom_edition_cache_tag_next(
 	uint32_t definition_bytes,
 	int32_t *tag_index);
 
+/* Whether an earlier tag of tag `tag_index`'s group has its definition at the
+same address (a map whose tool swapped one tag for another): what changes a
+definition in place once leaves the later tags alone. */
+int custom_edition_cache_tag_repeats(
+	uint8_t *tag_cache,
+	uint32_t loaded_bytes,
+	int32_t tag_index);
+
 /* Each tag of a Custom Edition cache's file, without loading it: its group
 and name to `visit`, which returns 0 to stop. The count of tags given it, 0
 for a file that is no such cache or whose tag index cannot be read. */

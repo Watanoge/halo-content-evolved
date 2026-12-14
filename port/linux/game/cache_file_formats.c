@@ -3669,6 +3669,46 @@ void *custom_edition_cache_tag_next(
 	return NULL;
 }
 
+/* whether one of the `tag_index` first instances has the group and the
+address of the one after them */
+static int tag_instance_repeats(
+	uint8_t const *instances,
+	int32_t tag_index)
+{
+	uint8_t const *instance = instances + (uint32_t)tag_index * TAG_INSTANCE_BYTES;
+	uint32_t group_tag = read_u32(instance + TAG_INSTANCE_GROUP_OFFSET);
+	uint32_t address = read_u32(instance + TAG_INSTANCE_ADDRESS_OFFSET);
+	int32_t index;
+
+	for (index = 0; address && index < tag_index; index++)
+	{
+		uint8_t const *other = instances + (uint32_t)index * TAG_INSTANCE_BYTES;
+
+		if (read_u32(other + TAG_INSTANCE_ADDRESS_OFFSET) == address &&
+			read_u32(other + TAG_INSTANCE_GROUP_OFFSET) == group_tag)
+		{
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+int custom_edition_cache_tag_repeats(
+	uint8_t *tag_cache,
+	uint32_t loaded_bytes,
+	int32_t tag_index)
+{
+	struct load_state state;
+	uint8_t const *instances;
+	int32_t tag_count;
+
+	loaded_state_initialize(&state, tag_cache, loaded_bytes);
+	instances = loaded_tag_instances(&state, &tag_count);
+
+	return instances && tag_index >= 0 && tag_index < tag_count && tag_instance_repeats(instances, tag_index);
+}
+
 void *custom_edition_cache_tag_get(
 	uint8_t *tag_cache,
 	uint32_t loaded_bytes,
@@ -5067,6 +5107,12 @@ enum cache_file_status custom_edition_cache_convert(
 		uint32_t offset;
 
 		if (progress && !(tag_index % 32)) progress(tag_index, tag_count);
+		/* (a definition two tags share is converted once: a HUD's scales
+		halved, or a shader's flag turned, twice would be wrong) */
+		if (tag_instance_repeats(instances, tag_index))
+		{
+			continue;
+		}
 		if (group_tag == SHADER_MODEL_GROUP_TAG &&
 			flag_is_set(report->behaviours, _custom_edition_behaviour_invert_detail_after_reflection) &&
 			tag_cache_offset(&state, read_u32(instance + TAG_INSTANCE_ADDRESS_OFFSET), SHADER_MODEL_FLAGS_OFFSET + 2, &offset))

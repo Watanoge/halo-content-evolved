@@ -1671,6 +1671,28 @@ static struct tag_validate_instance *instance_sharing_data(
 	return NULL;
 }
 
+/* port: whether an earlier tag of the same group has its data at the same
+address: a map's tool swapped one tag for another by pointing its entry at
+the other's data (Extincion_v3M's spectre is its gauss warthog, and five of
+its weapons are others), which Halo PC reads as each tag's own */
+static boolean instance_repeats_data(
+	struct tag_validate_instance const *instances,
+	long absolute_index)
+{
+	long other;
+
+	for (other = 0; other < absolute_index; other++)
+	{
+		if (instances[other].base_address == instances[absolute_index].base_address &&
+			instances[other].group_tag == instances[absolute_index].group_tag)
+		{
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
 /* port: how many bytes there are from address to the next tag's data, or 0
 when no tag's data follows it */
 static unsigned long instance_room(
@@ -1763,10 +1785,23 @@ static boolean validate_tag_table(
 			else the smaller; the other has no data, and what refers to it none
 			(validate_tag_index). (A failed claim here stopped at its first byte,
 			the other's.) */
-			struct tag_validate_instance *shared = tag_validate_globals.custom_edition &&
+			struct tag_validate_instance *shared;
+			struct tag_schema_group const *shared_group;
+
+			/* (two of one group are read as each tag's own: all of the root was
+			claimed by the first, and is walked again as this tag's, as shared
+			blocks are, claim_extent) */
+			if (tag_validate_globals.custom_edition &&
+				region_contains(validation, instance->base_address, group->definition->size) &&
+				instance_repeats_data(instances, absolute_index))
+			{
+				tag_validate_globals.shared_extents++;
+				continue;
+			}
+			shared = tag_validate_globals.custom_edition &&
 				region_contains(validation, instance->base_address, group->definition->size) ?
 				instance_sharing_data(instances, absolute_index) : NULL;
-			struct tag_schema_group const *shared_group = shared ? schema_group_get(shared->group_tag) : NULL;
+			shared_group = shared ? schema_group_get(shared->group_tag) : NULL;
 
 			if (shared_group && shared_group->definition)
 			{
@@ -1840,7 +1875,7 @@ static boolean validate_tag_table(
 	{
 		char message[MAXIMUM_MESSAGE_LENGTH];
 
-		snprintf(message, sizeof(message), "the map '%s' has %ld blocks and data that tags share, read as each tag's",
+		snprintf(message, sizeof(message), "the map '%s' has %ld tags, blocks and data that tags share, read as each tag's",
 			tag_validate_globals.map_name, tag_validate_globals.shared_extents);
 		tag_validate_report(message);
 	}

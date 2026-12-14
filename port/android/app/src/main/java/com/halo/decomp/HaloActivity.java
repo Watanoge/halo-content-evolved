@@ -1565,6 +1565,17 @@ public class HaloActivity extends SDLActivity {
     }
 
     /**
+     * How the app ended the last time it ran (LastExit), for the game's
+     * question about a session cut short; null when the system does not
+     * say. Called through JNI by name and signature (host_main.c's
+     * last_session_settle), so it must not be renamed, retyped or removed
+     * as unused.
+     */
+    public String lastExit() {
+        return LastExit.describe(this);
+    }
+
+    /**
      * Many phones drop the Wi-Fi's broadcast and multicast datagrams to
      * save power unless an app holds this: without it they would not see
      * system link games on the local network, nor be seen hosting one.

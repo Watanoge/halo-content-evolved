@@ -981,7 +981,9 @@ Open an [issue](https://github.com/thelinkin3000/halo-ce-universal/issues) or as
   build number from the main menu;
 - on Android, the renderer and driver line from the main menu;
 - `debug.txt` and `halo.log` from the game's folder
-  (`sdmc:/switch/halo/` on the Switch, the app's data folder on Android);
+  (`sdmc:/switch/halo/` on the Switch, the app's data folder on Android), and
+  `halo.old.log`, the log of the session before, if you started the game
+  again since;
 - on the Switch, if it crashed, the newest report in
   `sdmc:/atmosphere/crash_reports/`;
 - screenshots or a video of what looks wrong.

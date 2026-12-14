@@ -704,6 +704,7 @@ void packed_maps_update(void); /* port: port/linux/game/packed_maps.c */
 /* port: the Switch's link page (port/linux/src/link_page.c) */
 void link_page_update(void);
 #include "server_director.h" /* port: port/linux/game/server_director.c */
+#include "crash_notice.h" /* port: port/linux/game/crash_notice.c */
 
 /* ---------- prototypes */
 
@@ -3574,6 +3575,8 @@ void halt_and_catch_fire(
 	char label[96];
 	#endif
 
+	/* port: the next session asks for a report of this one (port/linux/game/crash_notice.c) */
+	crash_notice_fault();
 #ifdef HALO_WEB
 	/* port: a browser shows only what a frame of its own main loop drew, and
 	this screen never returns to it: the game stops, and the page shows the
