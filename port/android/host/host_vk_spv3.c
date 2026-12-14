@@ -6,10 +6,11 @@ a window's 3D view in a colour target, before the HUD and the menus are drawn ov
 xgpu_post_spv3 draws it for the OpenGL renderers, with the same shaders (port/linux/include/spv3_post_glsl.h).
 
 The composite (VISR, thermal, reflex and sprint, the colour modes, sharpening, grain, and, where the view's depth can be
-sampled, VISR's outlines, depth of field and motion blur) reads the view from a copy of it (host_vk_post_copy). Bloom, lens
-flare and lens dirt are made of the copy's bright parts, at half its size and blurred across and down in two passes before
-it. The others that need passes of their own - ambient occlusion, reflections, light shafts, adaptive HDR - are not drawn
-here: the guest asks for none of them, and their textures are the view's copy, which the shader then does not read.
+sampled, VISR's outlines, depth of field and motion blur) reads the view from a copy of it (host_vk_post_copy). What needs
+passes of its own is drawn before it, from the same copy, at half its size: the copy's bright parts, blurred, for bloom, lens
+flare and lens dirt; light shafts; and, where the depth buffer can be sampled, ambient occlusion and reflections. Adaptive
+HDR's is one texel, the view's brightness, kept from frame to frame. The texture of one that is not drawn is the view's copy,
+which the shader then does not read.
 The overlays (the visor's layers, the armor ability's icon, the boot-up) are blended onto the view, each where it is.
 
 Only colour is written: the game keeps values of its own in destination alpha.
@@ -29,7 +30,11 @@ enum
 {
 	TEXTURE_COLOR = 0,
 	TEXTURE_BLOOM = 1,
+	TEXTURE_OCCLUSION = 2,
 	TEXTURE_DEPTH = 3,
+	TEXTURE_SHAFTS = 4,
+	TEXTURE_REFLECTIONS = 5,
+	TEXTURE_BRIGHTNESS = 6,
 	TEXTURE_DIRT = 7,
 	TEXTURE_NOISE = 8,
 	COMPOSITE_TEXTURES = 9,
@@ -40,9 +45,14 @@ enum
 enum
 {
 	PIPELINE_COMPOSITE = NUMBER_OF_VK_SPV3_OVERLAYS,
-	/* (into the bloom's images: one sample a pixel whatever the target has) */
+	/* (into the passes' images: one sample a pixel whatever the target has) */
 	PIPELINE_BRIGHT,
 	PIPELINE_BLUR,
+	PIPELINE_OCCLUSION,
+	PIPELINE_OCCLUSION_BLUR,
+	PIPELINE_SHAFTS,
+	PIPELINE_REFLECTIONS,
+	PIPELINE_BRIGHTNESS,
 	NUMBER_OF_PIPELINES
 };
 
@@ -54,33 +64,63 @@ struct composite_uniforms
 	float prev_clip[16];
 };
 
-/* an overlay's push constants; a bloom pass's, which has its spv3_post_a in rect */
-struct overlay_constants
+/* a pass's push constants, an overlay's and those before the composite: after the first two, the uniforms its shader names,
+in order */
+struct pass_constants
 {
 	float metrics[4], bounds[4];
-	float rect[4], tint[4], fx[4];
+	float a[4], b[4], c[4];
+};
+
+/* a pass's textures: two, and the depth buffer */
+#define PASS_TEXTURES 3
+
+/* the windows of a split screen */
+#define WINDOWS 4
+
+/* the images the passes before the composite draw into */
+enum
+{
+	IMAGE_BLOOM,
+	IMAGE_BLOOM_ACROSS, /* between its blur's passes */
+	IMAGE_OCCLUSION_RAW,
+	IMAGE_OCCLUSION,
+	IMAGE_SHAFTS,
+	IMAGE_REFLECTIONS,
+	/* one texel each, a pair for each window: the last frame's is read as this one's is drawn */
+	IMAGE_BRIGHTNESS,
+	NUMBER_OF_IMAGES = IMAGE_BRIGHTNESS + WINDOWS * 2
+};
+
+/* (an attachment and filtered on every device; in eight bits, a brightness would stop short of what it follows) */
+#define BRIGHTNESS_FORMAT VK_FORMAT_R16G16B16A16_SFLOAT
+
+struct pass_image
+{
+	VkImage image;
+	VkDeviceMemory memory;
+	VkImageView view;
+	VkImageLayout layout;
+	uint32_t width, height;
 };
 
 static struct
 {
 	int made, failed;
-	VkShaderModule vertex, composite, visor, boot, bright, blur;
-	VkDescriptorSetLayout composite_set, overlay_set;
-	VkPipelineLayout composite_layout, overlay_layout;
+	VkShaderModule vertex;
+	VkShaderModule fragments[NUMBER_OF_PIPELINES];
+	VkDescriptorSetLayout composite_set, pass_set;
+	VkPipelineLayout composite_layout, pass_layout;
 	VkSampler linear, nearest, repeat;
 	/* by the samples a pixel of what they draw into: 1, 2, 4, 8 */
 	VkPipeline pipelines[4][NUMBER_OF_PIPELINES];
 	int pipelines_failed[4];
-	/* the bloom: the second image is the blur's, between its passes */
-	struct
-	{
-		VkImage image;
-		VkDeviceMemory memory;
-		VkImageView view;
-		VkImageLayout layout;
-	} half[2];
+	struct pass_image images[NUMBER_OF_IMAGES];
+	int images_failed[NUMBER_OF_IMAGES];
 	uint32_t half_width, half_height;
-	int half_failed; /* none could be made at this size (said once) */
+	/* each window's brightness: which of its pair is the latest, whether it is the last frame's, and the guest's resets seen */
+	int brightness_latest[WINDOWS], brightness_kept[WINDOWS];
+	uint32_t resets;
 } spv3;
 
 /* one triangle over the whole viewport */
@@ -122,7 +162,7 @@ static const char overlay_source[] =
 	"#version 450\n"
 	"layout(set = 0, binding = 0) uniform sampler2D color_texture;\n"
 	"layout(set = 0, binding = 1) uniform sampler2D bloom_texture;\n"
-	"layout(push_constant) uniform overlay_constants\n"
+	"layout(push_constant) uniform pass_constants\n"
 	"{\n"
 	"\tvec4 metrics;\n"
 	"\tvec4 bounds;\n"
@@ -132,16 +172,30 @@ static const char overlay_source[] =
 	"};\n"
 	"layout(location = 0) out vec4 result;\n";
 
-static const char half_source[] =
-	"#version 450\n"
-	"layout(set = 0, binding = 0) uniform sampler2D color_texture;\n"
-	"layout(push_constant) uniform half_constants\n"
-	"{\n"
-	"\tvec4 metrics;\n"
-	"\tvec4 bounds;\n"
-	"\tvec4 spv3_post_a;\n"
-	"};\n"
-	"layout(location = 0) out vec4 result;\n";
+/* a pass's before the composite: its textures' names by binding, and its uniforms' after metrics and bounds */
+#define PASS_SOURCE(textures, uniforms) \
+	"#version 450\n" \
+	textures \
+	"layout(push_constant) uniform pass_constants\n" \
+	"{\n" \
+	"\tvec4 metrics;\n" \
+	"\tvec4 bounds;\n" \
+	uniforms \
+	"};\n" \
+	"layout(location = 0) out vec4 result;\n"
+#define PASS_TEXTURE(binding, name) "layout(set = 0, binding = " #binding ") uniform sampler2D " #name ";\n"
+#define PASS_UNIFORM(name) "\tvec4 " #name ";\n"
+
+/* (the bright pass and the bloom's blur) */
+static const char bloom_source[] = PASS_SOURCE(PASS_TEXTURE(0, color_texture), PASS_UNIFORM(spv3_post_a));
+static const char occlusion_source[] = PASS_SOURCE(PASS_TEXTURE(2, depth_texture), PASS_UNIFORM(spv3_post_b));
+static const char occlusion_blur_source[] = PASS_SOURCE(PASS_TEXTURE(0, ao_texture), "");
+static const char shafts_source[] = PASS_SOURCE(PASS_TEXTURE(0, color_texture) PASS_TEXTURE(1, bloom_texture)
+	PASS_TEXTURE(2, depth_texture), PASS_UNIFORM(spv3_post_b) PASS_UNIFORM(spv3_sun) PASS_UNIFORM(spv3_sun_color));
+static const char reflections_source[] = PASS_SOURCE(PASS_TEXTURE(0, color_texture) PASS_TEXTURE(2, depth_texture),
+	PASS_UNIFORM(spv3_post_b) PASS_UNIFORM(spv3_post_d));
+static const char brightness_source[] = PASS_SOURCE(PASS_TEXTURE(0, color_texture) PASS_TEXTURE(1, luma_texture),
+	PASS_UNIFORM(spv3_extra_b));
 
 static VkShaderModule fragment_make(const char *declarations, const char *body, const char *what)
 {
@@ -199,25 +253,46 @@ static int layouts_make(uint32_t textures, int uniforms, uint32_t constants, VkD
 /* what every pipeline is made of; 0 if it cannot be made (said once) */
 static int parts_make(void)
 {
+	int which, shaders = 1;
+
 	if (spv3.made)
 		return 1;
 	if (spv3.failed)
 		return 0;
 	spv3.failed = 1;
 	spv3.vertex = host_vk_shader_module(vertex_source, 0, "SPV3 passes' vertex shader");
-	spv3.composite = fragment_make(composite_source, spv3_composite_body, "SPV3 composite's fragment shader");
-	spv3.visor = fragment_make(overlay_source, spv3_visor_body, "SPV3 visor's fragment shader");
-	spv3.boot = fragment_make(overlay_source, spv3_ctn_body, "SPV3 boot-up's fragment shader");
-	spv3.bright = fragment_make(half_source, spv3_bright_body, "SPV3 bloom's bright pass");
-	spv3.blur = fragment_make(half_source, spv3_blur_body, "SPV3 bloom's blur");
+	for (which = 0; which < NUMBER_OF_PIPELINES; which++)
+	{
+		const char *declarations = overlay_source, *body = spv3_visor_body;
+
+		switch (which)
+		{
+		case VK_SPV3_OVERLAY_BOOT: body = spv3_ctn_body; break;
+		case PIPELINE_COMPOSITE: declarations = composite_source; body = spv3_composite_body; break;
+		case PIPELINE_BRIGHT: declarations = bloom_source; body = spv3_bright_body; break;
+		case PIPELINE_BLUR: declarations = bloom_source; body = spv3_blur_body; break;
+		case PIPELINE_OCCLUSION: declarations = occlusion_source; body = spv3_mxao_body; break;
+		case PIPELINE_OCCLUSION_BLUR: declarations = occlusion_blur_source; body = spv3_ao_blur_body; break;
+		case PIPELINE_SHAFTS: declarations = shafts_source; body = spv3_volumetric_body; break;
+		case PIPELINE_REFLECTIONS: declarations = reflections_source; body = spv3_ssr_body; break;
+		case PIPELINE_BRIGHTNESS: declarations = brightness_source; body = spv3_luma_body; break;
+		default: break;
+		}
+		/* (the visor's kinds of overlay differ in their blending alone) */
+		if (which > 0 && which < VK_SPV3_OVERLAY_BOOT)
+			spv3.fragments[which] = spv3.fragments[0];
+		else
+			spv3.fragments[which] = fragment_make(declarations, body, "an SPV3 pass's fragment shader");
+		if (!spv3.fragments[which])
+			shaders = 0;
+	}
 	/* (VkSamplerAddressMode: 0 repeat, 2 clamp to edge) */
 	spv3.linear = sampler_make(1, 2);
 	spv3.nearest = sampler_make(0, 2);
 	spv3.repeat = sampler_make(1, 0);
-	if (!spv3.vertex || !spv3.composite || !spv3.visor || !spv3.boot || !spv3.bright || !spv3.blur ||
-		!spv3.linear || !spv3.nearest || !spv3.repeat ||
+	if (!spv3.vertex || !shaders || !spv3.linear || !spv3.nearest || !spv3.repeat ||
 		!layouts_make(COMPOSITE_TEXTURES, 1, 0, &spv3.composite_set, &spv3.composite_layout) ||
-		!layouts_make(2, 0, sizeof(struct overlay_constants), &spv3.overlay_set, &spv3.overlay_layout))
+		!layouts_make(PASS_TEXTURES, 0, sizeof(struct pass_constants), &spv3.pass_set, &spv3.pass_layout))
 	{
 		host_logf(HOST_LOG_ERROR, "vk: SPV3's post-processing cannot be made; its maps are drawn without it");
 		return 0;
@@ -237,6 +312,7 @@ static VkPipeline pipeline_make(int which, uint32_t samples)
 	VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
 	VkPipelineMultisampleStateCreateInfo multisample = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
 	VkPipelineDepthStencilStateCreateInfo depth_stencil = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+	VkFormat format = which == PIPELINE_BRIGHTNESS ? BRIGHTNESS_FORMAT : B.color_format;
 	VkPipelineColorBlendAttachmentState attachment;
 	VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
 	VkDynamicState dynamic_states[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
@@ -244,21 +320,12 @@ static VkPipeline pipeline_make(int which, uint32_t samples)
 	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
 	VkPipeline pipeline;
-	VkShaderModule fragment;
 
-	switch (which)
-	{
-	case PIPELINE_COMPOSITE: fragment = spv3.composite; break;
-	case PIPELINE_BRIGHT: fragment = spv3.bright; break;
-	case PIPELINE_BLUR: fragment = spv3.blur; break;
-	case VK_SPV3_OVERLAY_BOOT: fragment = spv3.boot; break;
-	default: fragment = spv3.visor; break;
-	}
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
 	stages[0].module = spv3.vertex;
 	stages[0].pName = "main";
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-	stages[1].module = fragment;
+	stages[1].module = spv3.fragments[which];
 	stages[1].pName = "main";
 	assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 	viewport.viewportCount = 1;
@@ -267,10 +334,12 @@ static VkPipeline pipeline_make(int which, uint32_t samples)
 	raster.cullMode = VK_CULL_MODE_NONE;
 	raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
 	raster.lineWidth = 1.0f;
-	multisample.rasterizationSamples = which == PIPELINE_BRIGHT || which == PIPELINE_BLUR ? VK_SAMPLE_COUNT_1_BIT :
+	multisample.rasterizationSamples = which > PIPELINE_COMPOSITE ? VK_SAMPLE_COUNT_1_BIT :
 		(VkSampleCountFlagBits)samples;
 	memset(&attachment, 0, sizeof(attachment));
 	attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+	if (which > PIPELINE_COMPOSITE)
+		attachment.colorWriteMask |= VK_COLOR_COMPONENT_A_BIT;
 	if (which < NUMBER_OF_VK_SPV3_OVERLAYS)
 	{
 		int by_alpha = which == VK_SPV3_OVERLAY_BLENDED || which == VK_SPV3_OVERLAY_ADDED;
@@ -289,7 +358,7 @@ static VkPipeline pipeline_make(int which, uint32_t samples)
 	dynamic.dynamicStateCount = 2;
 	dynamic.pDynamicStates = dynamic_states;
 	rendering.colorAttachmentCount = 1;
-	rendering.pColorAttachmentFormats = &B.color_format;
+	rendering.pColorAttachmentFormats = &format;
 	info.pNext = &rendering;
 	info.stageCount = 2;
 	info.pStages = stages;
@@ -301,7 +370,7 @@ static VkPipeline pipeline_make(int which, uint32_t samples)
 	info.pDepthStencilState = &depth_stencil;
 	info.pColorBlendState = &blend;
 	info.pDynamicState = &dynamic;
-	info.layout = which == PIPELINE_COMPOSITE ? spv3.composite_layout : spv3.overlay_layout;
+	info.layout = which == PIPELINE_COMPOSITE ? spv3.composite_layout : spv3.pass_layout;
 	info.basePipelineIndex = -1;
 	/* (a driver without dynamic rendering: a render pass of the renderings' formats and samples, host_vk_passes.c) */
 	info.renderPass = host_vk_pass_for_pipeline(&rendering, multisample.rasterizationSamples, 1);
@@ -344,53 +413,51 @@ static VkImageView image_view(uint32_t id)
 	return image && image->kind == VK_IMAGE_2D ? image->view : VK_NULL_HANDLE;
 }
 
-/* a set of the overlays' layout, of two textures; VK_NULL_HANDLE if there is no room for it */
-static VkDescriptorSet pair_set_make(VkImageView first, VkImageView second)
+/* a set of the passes' layout: two textures, and the depth buffer's view or VK_NULL_HANDLE; VK_NULL_HANDLE if there is no
+room for it */
+static VkDescriptorSet pass_set_make(VkImageView first, VkImageView second, VkImageView depth)
 {
-	VkDescriptorImageInfo images[2];
-	VkWriteDescriptorSet writes[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
-	VkDescriptorSet set = host_vk_set_allocate(&B.frames[B.frame], spv3.overlay_set);
+	VkDescriptorImageInfo images[PASS_TEXTURES];
+	VkWriteDescriptorSet writes[PASS_TEXTURES];
+	VkDescriptorSet set = host_vk_set_allocate(&B.frames[B.frame], spv3.pass_set);
 	uint32_t index;
 
 	if (!set)
 		return VK_NULL_HANDLE;
-	for (index = 0; index < 2; index++)
+	memset(writes, 0, sizeof(writes));
+	for (index = 0; index < PASS_TEXTURES; index++)
 	{
-		images[index].sampler = spv3.linear;
-		images[index].imageView = index ? second : first;
+		images[index].sampler = index == 2 && depth ? spv3.nearest : spv3.linear;
+		images[index].imageView = index == 2 && depth ? depth : index == 1 ? second : first;
 		images[index].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		writes[index].dstSet = set;
 		writes[index].dstBinding = index;
 		writes[index].descriptorCount = 1;
 		writes[index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		writes[index].pImageInfo = &images[index];
 	}
-	vkUpdateDescriptorSets(B.device, 2, writes, 0, NULL);
+	vkUpdateDescriptorSets(B.device, PASS_TEXTURES, writes, 0, NULL);
 	return set;
 }
 
-/* ---------- the bloom */
+/* ---------- the passes before the composite */
 
-static void half_release(void)
+static void pass_image_release(struct pass_image *image)
 {
-	int index;
-
-	for (index = 0; index < 2; index++)
+	if (image->view)
 	{
-		if (spv3.half[index].view)
-		{
-			host_vk_pass_view_forget(spv3.half[index].view);
-			vkDestroyImageView(B.device, spv3.half[index].view, NULL);
-		}
-		if (spv3.half[index].image)
-			vkDestroyImage(B.device, spv3.half[index].image, NULL);
-		if (spv3.half[index].memory)
-			vkFreeMemory(B.device, spv3.half[index].memory, NULL);
+		host_vk_pass_view_forget(image->view);
+		vkDestroyImageView(B.device, image->view, NULL);
 	}
-	memset(spv3.half, 0, sizeof(spv3.half));
+	if (image->image)
+		vkDestroyImage(B.device, image->image, NULL);
+	if (image->memory)
+		vkFreeMemory(B.device, image->memory, NULL);
+	memset(image, 0, sizeof(*image));
 }
 
-static int half_make(int index)
+static int pass_image_create(struct pass_image *image, uint32_t width, uint32_t height, VkFormat format)
 {
 	VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
 	VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
@@ -398,9 +465,9 @@ static int half_make(int index)
 	VkMemoryAllocateInfo allocation = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
 
 	info.imageType = VK_IMAGE_TYPE_2D;
-	info.format = B.color_format;
-	info.extent.width = spv3.half_width;
-	info.extent.height = spv3.half_height;
+	info.format = format;
+	info.extent.width = width;
+	info.extent.height = height;
 	info.extent.depth = 1;
 	info.mipLevels = 1;
 	info.arrayLayers = 1;
@@ -409,101 +476,117 @@ static int half_make(int index)
 	info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	if (!HOST_VK_CHECK(vkCreateImage(B.device, &info, NULL, &spv3.half[index].image)))
+	if (!HOST_VK_CHECK(vkCreateImage(B.device, &info, NULL, &image->image)))
 		return 0;
-	vkGetImageMemoryRequirements(B.device, spv3.half[index].image, &requirements);
+	vkGetImageMemoryRequirements(B.device, image->image, &requirements);
 	allocation.allocationSize = requirements.size;
 	allocation.memoryTypeIndex = host_vk_memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 	if (allocation.memoryTypeIndex == UINT32_MAX ||
-		!HOST_VK_CHECK(vkAllocateMemory(B.device, &allocation, NULL, &spv3.half[index].memory)) ||
-		!HOST_VK_CHECK(vkBindImageMemory(B.device, spv3.half[index].image, spv3.half[index].memory, 0)))
+		!HOST_VK_CHECK(vkAllocateMemory(B.device, &allocation, NULL, &image->memory)) ||
+		!HOST_VK_CHECK(vkBindImageMemory(B.device, image->image, image->memory, 0)))
 		return 0;
-	view.image = spv3.half[index].image;
+	view.image = image->image;
 	view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-	view.format = info.format;
+	view.format = format;
 	view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	view.subresourceRange.levelCount = 1;
 	view.subresourceRange.layerCount = 1;
-	if (!HOST_VK_CHECK(vkCreateImageView(B.device, &view, NULL, &spv3.half[index].view)))
+	if (!HOST_VK_CHECK(vkCreateImageView(B.device, &view, NULL, &image->view)))
 		return 0;
-	host_vk_pass_view_note(spv3.half[index].view, info.format, VK_SAMPLE_COUNT_1_BIT);
-	spv3.half[index].layout = VK_IMAGE_LAYOUT_UNDEFINED;
+	host_vk_pass_view_note(image->view, format, VK_SAMPLE_COUNT_1_BIT);
+	image->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+	image->width = width;
+	image->height = height;
 	return 1;
 }
 
-/* the bloom's images at half a target's size; 0 if they cannot be made */
-static int half_fit(uint32_t width, uint32_t height)
+/* an image of the passes', made the first time it is wanted; NULL if it cannot be (said once, until the size changes) */
+static struct pass_image *pass_image_get(int index)
 {
+	struct pass_image *image = &spv3.images[index];
+	int half = index < IMAGE_BRIGHTNESS;
+
+	if (image->view)
+		return image;
+	if (spv3.images_failed[index])
+		return NULL;
+	if (pass_image_create(image, half ? spv3.half_width : 1, half ? spv3.half_height : 1,
+		half ? B.color_format : BRIGHTNESS_FORMAT))
+		return image;
+	pass_image_release(image);
+	spv3.images_failed[index] = 1;
+	host_logf(HOST_LOG_ERROR, "vk: no image %d for SPV3's post-processing; what it is for is not drawn", index);
+	return NULL;
+}
+
+/* the size of the half-size images, half a target's; those of another are let go */
+static void half_fit(uint32_t width, uint32_t height)
+{
+	int index;
+
 	width = (width + 1) / 2;
 	height = (height + 1) / 2;
 	if (spv3.half_width == width && spv3.half_height == height)
-		return !spv3.half_failed;
-	/* (a new size comes with a new screen, between frames: what used the old images has only to finish) */
-	if (spv3.half[0].image)
+		return;
+	/* (a new size comes with a new screen: what used the old images has only to finish) */
+	if (spv3.half_width)
 		HOST_VK_CHECK(vkDeviceWaitIdle(B.device));
-	half_release();
+	for (index = 0; index < IMAGE_BRIGHTNESS; index++)
+	{
+		pass_image_release(&spv3.images[index]);
+		spv3.images_failed[index] = 0;
+	}
 	spv3.half_width = width;
 	spv3.half_height = height;
-	spv3.half_failed = !half_make(0) || !half_make(1);
-	if (spv3.half_failed)
-	{
-		half_release();
-		host_logf(HOST_LOG_ERROR, "vk: no images for SPV3's bloom; it is not drawn");
-	}
-	return !spv3.half_failed;
 }
 
-static void half_transition(VkCommandBuffer cmd, int index, VkImageLayout layout)
+static void pass_image_transition(VkCommandBuffer cmd, struct pass_image *image, VkImageLayout layout)
 {
 	VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
 	VkPipelineStageFlags source_stage, destination_stage;
 
-	host_vk_barrier_scope(spv3.half[index].layout, layout, &source_stage, &barrier.srcAccessMask, &destination_stage,
+	host_vk_barrier_scope(image->layout, layout, &source_stage, &barrier.srcAccessMask, &destination_stage,
 		&barrier.dstAccessMask);
-	barrier.oldLayout = spv3.half[index].layout;
+	barrier.oldLayout = image->layout;
 	barrier.newLayout = layout;
 	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	barrier.image = spv3.half[index].image;
+	barrier.image = image->image;
 	barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	barrier.subresourceRange.levelCount = 1;
 	barrier.subresourceRange.layerCount = 1;
 	vkCmdPipelineBarrier(cmd, source_stage, destination_stage, 0, 0, NULL, 0, NULL, 1, &barrier);
-	spv3.half[index].layout = layout;
+	image->layout = layout;
 }
 
-/* a pass into one of the bloom's images, over area, readable afterwards; 0 if it was not drawn */
-static int half_pass(VkCommandBuffer cmd, VkPipeline pipeline, int into, VkImageView from, const VkRect2D *area,
-	const float bounds[4], float x, float y)
+/* a pass into an image over area, readable afterwards, its constants' metrics put here; 0 if it was not drawn. Outside a
+rendering */
+static int pass_draw(VkCommandBuffer cmd, VkPipeline pipeline, struct pass_image *into, const VkRect2D *area,
+	struct pass_constants *constants, VkImageView first, VkImageView second, VkImageView depth)
 {
-	struct overlay_constants constants;
 	VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
 	VkRenderingInfo info = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-	VkDescriptorSet set = pair_set_make(from, from);
+	VkDescriptorSet set = pass_set_make(first, second, depth);
 	VkViewport viewport;
 
 	if (!set)
 		return 0;
-	memset(&constants, 0, sizeof(constants));
-	constants.metrics[0] = 1.0f / (float)spv3.half_width;
-	constants.metrics[1] = 1.0f / (float)spv3.half_height;
-	constants.metrics[2] = (float)spv3.half_width;
-	constants.metrics[3] = (float)spv3.half_height;
-	memcpy(constants.bounds, bounds, sizeof(constants.bounds));
-	constants.rect[0] = x;
-	constants.rect[1] = y;
-	half_transition(cmd, into, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-	color.imageView = spv3.half[into].view;
-	color.imageLayout = spv3.half[into].layout;
+	constants->metrics[0] = 1.0f / (float)into->width;
+	constants->metrics[1] = 1.0f / (float)into->height;
+	constants->metrics[2] = (float)into->width;
+	constants->metrics[3] = (float)into->height;
+	pass_image_transition(cmd, into, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+	color.imageView = into->view;
+	color.imageLayout = into->layout;
 	/* (what is read of it is what this draws) */
 	color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-	info.renderArea.extent.width = spv3.half_width;
-	info.renderArea.extent.height = spv3.half_height;
+	info.renderArea.extent.width = into->width;
+	info.renderArea.extent.height = into->height;
 	info.layerCount = 1;
 	info.colorAttachmentCount = 1;
 	info.pColorAttachments = &color;
-	host_vk_profile_rendering_begin(cmd, "SPV3 bloom");
+	host_vk_profile_rendering_begin(cmd, "SPV3 passes");
 	host_vk_cmd_begin_rendering(cmd, &info);
 	viewport.x = (float)area->offset.x;
 	viewport.y = (float)area->offset.y;
@@ -514,25 +597,73 @@ static int half_pass(VkCommandBuffer cmd, VkPipeline pipeline, int into, VkImage
 	vkCmdSetViewport(cmd, 0, 1, &viewport);
 	vkCmdSetScissor(cmd, 0, 1, area);
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, spv3.overlay_layout, 0, 1, &set, 0, NULL);
-	vkCmdPushConstants(cmd, spv3.overlay_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, spv3.pass_layout, 0, 1, &set, 0, NULL);
+	vkCmdPushConstants(cmd, spv3.pass_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(*constants), constants);
 	vkCmdDraw(cmd, 3, 1, 0, 0);
 	host_vk_cmd_end_rendering(cmd);
 	host_vk_profile_rendering_end(cmd);
-	half_transition(cmd, into, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+	pass_image_transition(cmd, into, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 	return 1;
 }
 
-/* the view's bright parts, blurred, from its copy: their view, or VK_NULL_HANDLE. Outside a rendering */
-static VkImageView bloom_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, uint32_t width, uint32_t height,
-	const VkRect2D *view, const float bounds[4], VkImageView copy, float exposure)
+/* what the composite reads: each a view, or VK_NULL_HANDLE where it is not asked for or cannot be had */
+struct composite_views
 {
-	VkRect2D area;
-	float half_bounds[4];
-	uint32_t x1, y1;
+	VkImageView view, depth, bloom, occlusion, shafts, reflections, brightness;
+};
 
-	if (!half_fit(width, height))
+/* the view's brightness, one texel a window that follows it from frame to frame (adaptive HDR's) */
+static VkImageView brightness_draw(VkCommandBuffer cmd, VkPipeline pipeline, const struct vk_command_spv3_post *command,
+	const float bounds[4], VkImageView view)
+{
+	static const VkRect2D area = { { 0, 0 }, { 1, 1 } };
+	uint32_t window = command->window < WINDOWS ? command->window : 0;
+	int next = !spv3.brightness_latest[window];
+	struct pass_image *into = pass_image_get(IMAGE_BRIGHTNESS + (int)window * 2 + next);
+	struct pass_image *last = &spv3.images[IMAGE_BRIGHTNESS + (int)window * 2 + !next];
+	struct pass_constants constants;
+
+	if (!into)
 		return VK_NULL_HANDLE;
+	memset(&constants, 0, sizeof(constants));
+	memcpy(constants.bounds, bounds, sizeof(constants.bounds));
+	constants.a[2] = command->extra_b[2];
+	constants.a[3] = spv3.brightness_kept[window] ? 1.0f : 0.0f;
+	if (!pass_draw(cmd, pipeline, into, &area, &constants, view, spv3.brightness_kept[window] ? last->view : view,
+		VK_NULL_HANDLE))
+		return VK_NULL_HANDLE;
+	spv3.brightness_latest[window] = next;
+	spv3.brightness_kept[window] = 1;
+	return into->view;
+}
+
+/* everything the composite asks for, made from the view's copy and its depth buffer (readable already). As xgpu_post.c's
+xgpu_post_spv3. Outside a rendering */
+static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const struct vk_command_spv3_post *command,
+	uint32_t width, uint32_t height, const VkRect2D *view, const float bounds[4], struct composite_views *views)
+{
+	int shafts = (command->flags & VK_SPV3_FLAG_SHAFTS) != 0;
+	int bloom = shafts || command->post_a[0] > 0.001f || command->post_a[1] > 0.001f || command->post_a[2] > 0.001f;
+	struct pass_constants constants;
+	struct pass_image *into, *between;
+	VkRect2D area;
+	float half_bounds[4], deep[4];
+	uint32_t window, x1, y1;
+
+	if (spv3.resets != command->resets)
+	{
+		memset(spv3.brightness_kept, 0, sizeof(spv3.brightness_kept));
+		spv3.resets = command->resets;
+	}
+	if (command->flags & VK_SPV3_FLAG_BRIGHTNESS)
+		views->brightness = brightness_draw(cmd, pipelines[PIPELINE_BRIGHTNESS], command, bounds, views->view);
+	else
+	{
+		window = command->window < WINDOWS ? command->window : 0;
+		spv3.brightness_kept[window] = 0;
+	}
+
+	half_fit(width, height);
 	area.offset.x = view->offset.x / 2;
 	area.offset.y = view->offset.y / 2;
 	x1 = ((uint32_t)view->offset.x + view->extent.width + 1) / 2;
@@ -543,18 +674,71 @@ static VkImageView bloom_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, 
 	half_bounds[1] = ((float)area.offset.y + 0.5f) / (float)spv3.half_height;
 	half_bounds[2] = ((float)x1 - 0.5f) / (float)spv3.half_width;
 	half_bounds[3] = ((float)y1 - 0.5f) / (float)spv3.half_height;
-	if (!half_pass(cmd, pipelines[PIPELINE_BRIGHT], 0, copy, &area, bounds, exposure, 0.0f) ||
-		!half_pass(cmd, pipelines[PIPELINE_BLUR], 1, spv3.half[0].view, &area, half_bounds, 1.0f, 0.0f) ||
-		!half_pass(cmd, pipelines[PIPELINE_BLUR], 0, spv3.half[1].view, &area, half_bounds, 0.0f, 1.0f))
-		return VK_NULL_HANDLE;
-	return spv3.half[0].view;
+	/* (near, far, reversed, whether there is depth) */
+	memcpy(deep, command->post_b, sizeof(deep));
+	deep[3] = views->depth ? 1.0f : 0.0f;
+
+	if (bloom && (into = pass_image_get(IMAGE_BLOOM)) != NULL && (between = pass_image_get(IMAGE_BLOOM_ACROSS)) != NULL)
+	{
+		int drawn;
+
+		memset(&constants, 0, sizeof(constants));
+		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
+		constants.a[0] = command->post_c[3];
+		drawn = pass_draw(cmd, pipelines[PIPELINE_BRIGHT], into, &area, &constants, views->view, views->view, VK_NULL_HANDLE);
+		memcpy(constants.bounds, half_bounds, sizeof(constants.bounds));
+		constants.a[0] = 1.0f;
+		drawn = drawn && pass_draw(cmd, pipelines[PIPELINE_BLUR], between, &area, &constants, into->view, into->view,
+			VK_NULL_HANDLE);
+		constants.a[0] = 0.0f;
+		constants.a[1] = 1.0f;
+		drawn = drawn && pass_draw(cmd, pipelines[PIPELINE_BLUR], into, &area, &constants, between->view, between->view,
+			VK_NULL_HANDLE);
+		if (drawn)
+			views->bloom = into->view;
+	}
+	if (views->depth && (command->flags & VK_SPV3_FLAGS_OCCLUSION) && (into = pass_image_get(IMAGE_OCCLUSION)) != NULL &&
+		(between = pass_image_get(IMAGE_OCCLUSION_RAW)) != NULL)
+	{
+		memset(&constants, 0, sizeof(constants));
+		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
+		memcpy(constants.a, deep, sizeof(constants.a));
+		constants.a[3] = (float)(command->flags & VK_SPV3_FLAGS_OCCLUSION);
+		if (pass_draw(cmd, pipelines[PIPELINE_OCCLUSION], between, &area, &constants, views->view, views->view, views->depth))
+		{
+			memcpy(constants.bounds, half_bounds, sizeof(constants.bounds));
+			if (pass_draw(cmd, pipelines[PIPELINE_OCCLUSION_BLUR], into, &area, &constants, between->view, between->view,
+				VK_NULL_HANDLE))
+				views->occlusion = into->view;
+		}
+	}
+	if (shafts && (into = pass_image_get(IMAGE_SHAFTS)) != NULL)
+	{
+		memset(&constants, 0, sizeof(constants));
+		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
+		memcpy(constants.a, deep, sizeof(constants.a));
+		memcpy(constants.b, command->sun, sizeof(constants.b));
+		memcpy(constants.c, command->sun_color, sizeof(constants.c));
+		if (pass_draw(cmd, pipelines[PIPELINE_SHAFTS], into, &area, &constants, views->view,
+			views->bloom ? views->bloom : views->view, views->depth))
+			views->shafts = into->view;
+	}
+	if (views->depth && (command->flags & VK_SPV3_FLAG_REFLECTIONS) && (into = pass_image_get(IMAGE_REFLECTIONS)) != NULL)
+	{
+		memset(&constants, 0, sizeof(constants));
+		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
+		memcpy(constants.a, deep, sizeof(constants.a));
+		memcpy(constants.b, command->post_d, sizeof(constants.b));
+		if (pass_draw(cmd, pipelines[PIPELINE_REFLECTIONS], into, &area, &constants, views->view, views->view, views->depth))
+			views->reflections = into->view;
+	}
 }
 
 /* ---------- the composite and the overlays */
 
 /* the composite's set; VK_NULL_HANDLE if there is no room for it */
 static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *command, const float metrics[4],
-	const float bounds[4], VkImageView view, VkImageView depth, VkImageView bloom)
+	const float bounds[4], const struct composite_views *views)
 {
 	struct composite_uniforms uniforms;
 	VkDescriptorImageInfo images[COMPOSITE_TEXTURES];
@@ -565,8 +749,16 @@ static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *com
 	uint32_t index, flags = command->flags;
 	unsigned char *place;
 
-	if (!depth)
+	if (!views->depth)
 		flags &= ~(uint32_t)(VK_SPV3_FLAG_DEPTH | VK_SPV3_FLAG_PREVIOUS_CAMERA);
+	if (!views->occlusion)
+		flags &= ~(uint32_t)VK_SPV3_FLAGS_OCCLUSION;
+	if (!views->shafts)
+		flags &= ~(uint32_t)VK_SPV3_FLAG_SHAFTS;
+	if (!views->reflections)
+		flags &= ~(uint32_t)VK_SPV3_FLAG_REFLECTIONS;
+	if (!views->brightness)
+		flags &= ~(uint32_t)VK_SPV3_FLAG_BRIGHTNESS;
 	if (!dirt)
 		flags &= ~(uint32_t)VK_SPV3_FLAG_DIRT;
 	if (!noise)
@@ -582,7 +774,7 @@ static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *com
 	memcpy(uniforms.post_d, command->post_d, sizeof(uniforms.post_d));
 	memcpy(uniforms.prev_clip, command->prev_clip, sizeof(uniforms.prev_clip));
 	uniforms.post_b[3] = (float)flags;
-	if (!bloom)
+	if (!views->bloom)
 		uniforms.post_a[0] = uniforms.post_a[1] = uniforms.post_a[2] = 0.0f;
 	place = host_vk_data_place(sizeof(uniforms), &block.buffer, &block.offset);
 	set = place ? host_vk_set_allocate(&B.frames[B.frame], spv3.composite_set) : VK_NULL_HANDLE;
@@ -593,16 +785,24 @@ static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *com
 	for (index = 0; index < COMPOSITE_TEXTURES; index++)
 	{
 		images[index].sampler = spv3.linear;
-		images[index].imageView = view;
+		images[index].imageView = views->view;
 		images[index].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	}
-	if (depth)
+	if (views->depth)
 	{
 		images[TEXTURE_DEPTH].sampler = spv3.nearest;
-		images[TEXTURE_DEPTH].imageView = depth;
+		images[TEXTURE_DEPTH].imageView = views->depth;
 	}
-	if (bloom)
-		images[TEXTURE_BLOOM].imageView = bloom;
+	if (views->bloom)
+		images[TEXTURE_BLOOM].imageView = views->bloom;
+	if (views->occlusion)
+		images[TEXTURE_OCCLUSION].imageView = views->occlusion;
+	if (views->shafts)
+		images[TEXTURE_SHAFTS].imageView = views->shafts;
+	if (views->reflections)
+		images[TEXTURE_REFLECTIONS].imageView = views->reflections;
+	if (views->brightness)
+		images[TEXTURE_BRIGHTNESS].imageView = views->brightness;
 	if (dirt)
 		images[TEXTURE_DIRT].imageView = dirt;
 	if (noise)
@@ -641,7 +841,7 @@ static int32_t overlay_edge(float at, int32_t low, int32_t length, int up)
 static void overlay_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const struct vk_spv3_overlay *overlay,
 	const float metrics[4], const float bounds[4], const VkRect2D *view)
 {
-	struct overlay_constants constants;
+	struct pass_constants constants;
 	VkImageView first, second;
 	VkDescriptorSet set;
 	VkRect2D scissor = *view;
@@ -667,18 +867,18 @@ static void overlay_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const
 		scissor.extent.width = (uint32_t)(x1 - x0);
 		scissor.extent.height = (uint32_t)(y1 - y0);
 	}
-	set = pair_set_make(first, second);
+	set = pass_set_make(first, second, VK_NULL_HANDLE);
 	if (!set)
 		return;
 	memcpy(constants.metrics, metrics, sizeof(constants.metrics));
 	memcpy(constants.bounds, bounds, sizeof(constants.bounds));
-	memcpy(constants.rect, overlay->rect, sizeof(constants.rect));
-	memcpy(constants.tint, overlay->tint, sizeof(constants.tint));
-	memcpy(constants.fx, overlay->fx, sizeof(constants.fx));
+	memcpy(constants.a, overlay->rect, sizeof(constants.a));
+	memcpy(constants.b, overlay->tint, sizeof(constants.b));
+	memcpy(constants.c, overlay->fx, sizeof(constants.c));
 	vkCmdSetScissor(cmd, 0, 1, &scissor);
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[overlay->kind]);
-	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, spv3.overlay_layout, 0, 1, &set, 0, NULL);
-	vkCmdPushConstants(cmd, spv3.overlay_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, spv3.pass_layout, 0, 1, &set, 0, NULL);
+	vkCmdPushConstants(cmd, spv3.pass_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
 	vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 
@@ -689,7 +889,7 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 	VkCommandBuffer cmd;
 	VkRenderingAttachmentInfo color;
 	VkRenderingInfo info = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-	VkImageView copy = VK_NULL_HANDLE, depth = VK_NULL_HANDLE, bloom = VK_NULL_HANDLE;
+	struct composite_views views;
 	VkDescriptorSet set = VK_NULL_HANDLE;
 	VkViewport viewport;
 	VkRect2D view;
@@ -740,19 +940,22 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 	host_vk_textures_flush();
 	if (command->composite)
 	{
-		copy = host_vk_post_copy(target, view.offset.x, view.offset.y, view.extent.width, view.extent.height);
-		if (copy && command->depth.kind == VK_SURFACE_DEPTH && (command->flags & VK_SPV3_FLAG_DEPTH))
+		memset(&views, 0, sizeof(views));
+		views.view = host_vk_post_copy(target, view.offset.x, view.offset.y, view.extent.width, view.extent.height);
+		if (views.view && command->depth.kind == VK_SURFACE_DEPTH && (command->flags & VK_SPV3_FLAG_DEPTH))
 			depth_target = host_vk_target_get(&command->depth);
 		if (depth_target && depth_target->key.pixel_width == width && depth_target->key.pixel_height == height)
-			depth = host_vk_target_depth_view(depth_target);
-		if (copy && (command->post_a[0] > 0.001f || command->post_a[1] > 0.001f || command->post_a[2] > 0.001f))
-			bloom = bloom_draw(host_vk_frame_command(), pipelines, width, height, &view, bounds, copy, command->post_c[3]);
-		if (copy)
-			set = composite_set_make(command, metrics, bounds, copy, depth, bloom);
+			views.depth = host_vk_target_depth_view(depth_target);
+		cmd = host_vk_frame_command();
+		if (views.depth)
+			host_vk_target_transition(cmd, depth_target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		if (views.view)
+		{
+			passes_draw(cmd, pipelines, command, width, height, &view, bounds, &views);
+			set = composite_set_make(command, metrics, bounds, &views);
+		}
 	}
 	cmd = host_vk_frame_command();
-	if (set && depth)
-		host_vk_target_transition(cmd, depth_target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
 	host_vk_target_attach(cmd, target, &color);
 	info.renderArea.extent.width = width;

@@ -95,8 +95,8 @@ sound alike:
 | Windows | yes | Everything, GL. |
 | Linux | yes | Everything, GL. 32-bit `off_t` builds may not read resource maps over 2 GB. |
 | Web | yes | SPV3.4's spv3a10 benchmarks at 59.7 fps over 20 s (Chrome on an M-series Mac) from packed maps. No pre-engine Launchpad: it is a desktop SDL renderer screen. |
-| Android | yes | SPV3 post-processing: all of it on GL ES, part of it on Vulkan (below). No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
-| macOS | yes | Vulkan (MoltenVK): part of SPV3's post-processing (below). SPV3.4's spv3a10 benchmarks at 57 fps over 30 s, spv3d30_evolved at 54 and spv3_lobby_flood at 60 (`debug.benchmark` `spv34\spv3a10:30`), with no texture cache evictions. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
+| Android | yes | SPV3 post-processing on GL ES and Vulkan (below). No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
+| macOS | yes | Vulkan (MoltenVK), with SPV3's post-processing (below). SPV3.4's spv3a10 benchmarks at 57 fps over 30 s, spv3d30_evolved at 54 and spv3_lobby_flood at 60 (`debug.benchmark` `spv34\spv3a10:30`), with no texture cache evictions. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
 | Switch | yes | deko3d, so no SPV3 post-processing (the stub in `port/android/guest/spv3_render_disabled.c`). Untested on device. |
 | PS5 | not built here | Shares the Android guest. Untested. |
 
@@ -109,13 +109,16 @@ Post-processing on Vulkan (`port/android/host/host_vk_spv3.c`, drawn by
 - VISR, thermal, reflex and sprint;
 - bloom, lens flare and lens dirt, made of the view's bright parts in three
   passes at half its size;
+- ambient occlusion (MXAO), reflections (SSR) and light shafts, also at half
+  the view's size;
+- adaptive HDR, from the view's brightness, followed from frame to frame for
+  each split-screen window;
 - depth of field, motion blur, sharpening, film grain, rain, vignette, gamma,
   debanding and the colourblind modes.
 
-It doesn't yet have ambient occlusion (MXAO), reflections (SSR), light shafts
-or adaptive HDR, which need passes of their own first. With MSAA on, the depth
-buffer can't be read: VISR then finds its outlines from colour alone, and depth
-of field and motion blur are off.
+That is all of the OpenGL renderers' effects. With MSAA on, the depth buffer
+can't be read: VISR then finds its outlines from colour alone, and ambient
+occlusion, reflections, depth of field and motion blur are off.
 
 Notes for every platform:
 
