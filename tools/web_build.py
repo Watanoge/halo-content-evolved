@@ -70,6 +70,15 @@ SITE_FONTS = ["OpenCE-Regular.ttf", "Overpass-750.ttf", "Overpass-900.ttf"]
 # (port/web/src/web_memory_watch.c)
 WATCH_HASH = ANDROID_DIR / "host" / "host_watch_hash.c"
 
+# maps packed with zstd (docs/packed_maps.md), shared with the phones' and
+# consoles' hosts: the game reads SPV3's so (port/web/src/web_packed_maps.c,
+# in place of the file system's calls it names), and the page's packer
+# (port/web/packer) writes them
+PACKED_MAP_SOURCES = (ANDROID_DIR / "host" / "packed_map.c", ANDROID_DIR / "host" / "host_zstd.c")
+PACKED_MAP_CALLS = ("__syscall_openat", "__syscall_stat64", "__syscall_lstat64", "__syscall_fstat64",
+                    "__syscall_newfstatat", "__wasi_fd_read", "__wasi_fd_pread", "__wasi_fd_seek", "__wasi_fd_close")
+PACKER_DIR = PORT_DIR / "packer"
+
 # The Xbox window (port/linux/src/platform.h) is the top 256 MB of the
 # WebAssembly memory, 0x80000000 to 0x90000000; the C heap has everything
 # below it (port/web/src/web_main.c).
@@ -122,7 +131,8 @@ WEB_EXCLUDE = {
 
 # the web runtime's units that, like posix_*.c, are the C library's side of
 # the platform layer, with its own ABI
-WEB_POSIX_SOURCES = {"web_main.c", "web_net.c", "web_stubs.c", "web_touch.c", "web_mcc_storage.c"}
+WEB_POSIX_SOURCES = {"web_main.c", "web_net.c", "web_stubs.c", "web_touch.c", "web_mcc_storage.c",
+                     "web_packed_maps.c"}
 
 
 def find_emcc(sln: Any) -> Optional[str]:
@@ -252,6 +262,7 @@ def generate_web_build(n: Writer, sln: Any) -> None:
     # posix_*.c talk to the C library only, with its own ABI (as on Linux)
     posix_cflags = " ".join([
         abi, "-std=gnu11", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64", "-w", f"-I{platform_dir}",
+        f"-I{ANDROID_DIR}/host",
     ])
     for source in sorted(platform_dir.glob("*.c")):
         if source.name in WEB_EXCLUDE:
@@ -263,6 +274,8 @@ def generate_web_build(n: Writer, sln: Any) -> None:
     for source in sorted((PORT_DIR / "src").glob("*.c")):
         add_object(source, posix_cflags if source.name in WEB_POSIX_SOURCES else platform_cflags)
     add_object(WATCH_HASH, " ".join([abi, "-std=gnu11", "-w"]))
+    # (its Zstandard is the platform layer's, compression_benchmark_zstd.c)
+    add_object(PACKED_MAP_SOURCES[0], " ".join([abi, "-std=gnu11", "-w"]))
 
     # ---------- third-party libraries, as the other builds have them
 
@@ -283,6 +296,7 @@ def generate_web_build(n: Writer, sln: Any) -> None:
         # a call that does not match its callee's type is an error, not a
         # trap when it runs
         "-Wl,--fatal-warnings",
+        *(f"-Wl,--wrap={name}" for name in PACKED_MAP_CALLS),
         # the game's main on a thread of its own, where it may block; the
         # page's thread only passes events
         "-sPROXY_TO_PTHREAD=1",
@@ -341,11 +355,25 @@ def generate_web_build(n: Writer, sln: Any) -> None:
     # ---------- the site: the page, its service worker and the importer
 
     n.rule(name="web_copy", command=f'$python {BUILD_SUPPORT} copy $in $out', description="WEB STAGE $out")
+    n.rule(
+        name="web_packer",
+        command="$web_emcc -O3 -msimd128 -w -sMODULARIZE=1 -sEXPORT_NAME=createMapPacker -sSINGLE_FILE=1 "
+                "-sENVIRONMENT=worker,node -sINITIAL_MEMORY=32MB -sALLOW_MEMORY_GROWTH=0 -sSTACK_SIZE=1MB "
+                "-sFILESYSTEM=0 -sEXPORTED_RUNTIME_METHODS=HEAPU8 --no-entry $in -o $out",
+        description="WEB LINK $out",
+    )
     site_files: List[Path] = [halo_data]
     for source in site_sources():
         target = site_dir / source.relative_to(PORT_DIR / "site")
         n.build(outputs=target, rule="web_copy", inputs=source, implicit=[BUILD_SUPPORT])
         site_files.append(target)
+    # the page's packer of maps, a module of its own with its WebAssembly in it
+    # (no threads: each of the page's workers has one)
+    packer_js = site_dir / "map-packer.js"
+    n.build(outputs=packer_js, rule="web_packer",
+            inputs=[PACKER_DIR / "map_packer.c", *PACKED_MAP_SOURCES, ZLIB_DIR / "crc32.c"],
+            implicit=[ANDROID_DIR / "host" / "packed_map.h"])
+    site_files.append(packer_js)
     for name in SITE_FONTS:
         target = site_dir / "fonts" / name
         n.build(outputs=target, rule="web_copy", inputs=Path("port/assets/fonts") / name, implicit=[BUILD_SUPPORT])

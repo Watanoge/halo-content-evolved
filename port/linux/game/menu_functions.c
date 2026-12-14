@@ -31166,8 +31166,9 @@ int host_spv3_pick_result(char *buffer, unsigned int size);
 #if defined(HALO_SWITCH)
 /* the Switch takes no SPV3 source at all: its card cannot hold the release
 zip (FAT32, 4 GB a file) and the game cannot take it apart there, so SPV3
-.ZIP and SPV3 FOLDER are hidden and spv34_maps is copied in whole, made by the
-web launcher's Game data (spv3-worker.js's export) or another device's */
+.ZIP and SPV3 FOLDER are hidden and spv34_maps is copied in whole, written to
+the card by the web launcher's Game data (spv3-worker.js, its maps packed) or
+another device's */
 #define LP_SETUP_NO_SPV3_SOURCE 1
 #elif defined(HALO_PS5)
 /* the PS5 has no file dialog (sdl_platform.c's platform_pick_file is a
@@ -33124,11 +33125,11 @@ static void lp_setup_text(struct widget_instance *widget)
 #ifdef LP_SETUP_NO_SPV3_SOURCE
 			snprintf(buf, sizeof(buf),
 				"HALO SPV3.4: %s (%s)\n\n"
-				"Copy an extracted spv34_maps folder into the game's folder,\n"
-				"beside maps:\n  %s/spv34_maps\n\n"
-				"Make it on the web launcher (Game data > SPV3 >\n"
-				"Make spv34_maps.zip for a console) and unzip it there, or copy\n"
-				"spv34_maps from a PC, Mac or Android install.\n%s",
+				"Put the SD card in a computer and open the web launcher in\n"
+				"Chrome or Edge: Game data > SPV3. Add the SPV3.4 .zip, then\n"
+				"press Copy SPV3 to an SD card or folder, and choose the card.\n\n"
+				"Or copy a spv34_maps folder from another device to:\n"
+				"  %s/spv34_maps\n%s",
 				spv3_ok ? "INSTALLED" : "NOT INSTALLED", src_short, dst_short,
 				lp_setup_ui.status_note);
 #else

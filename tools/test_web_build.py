@@ -116,6 +116,12 @@ def test_the_link_exports_what_the_page_calls():
     called = set()
     for script in sorted(Path("port/web/site").glob("*.js")):
         called |= set(re.findall(r"\b(?:game|module)\.(_[A-Za-z0-9_]+)", script.read_text()))
+    # (the packer's, a module of its own: its KEEPALIVE functions are all the
+    # link of a module without threads or a main needs)
+    packer = {name for name in called if name.startswith("_packer_")}
+    kept = set(re.findall(r"EMSCRIPTEN_KEEPALIVE[^;{(]*?\b(packer_\w+)\(", Path("port/web/packer/map_packer.c").read_text()))
+    assert packer and packer <= {"_" + name for name in kept}
+    called -= packer
     assert called, "no calls found: the pattern is stale"
     assert not called - set(exported), f"called on the module, not exported: {sorted(called - set(exported))}"
     for name in exported:

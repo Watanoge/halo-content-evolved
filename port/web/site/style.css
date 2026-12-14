@@ -330,6 +330,7 @@ button, .button {
   text-transform: none;
   cursor: pointer;
 }
+a.button { text-decoration: none; }
 button:hover:not(:disabled), .button:hover { border-color: #77cf45; background: #102015; box-shadow: 0 0 12px rgba(0, 255, 65, 0.14); }
 button:focus-visible, .button:focus-within { outline: 2px solid var(--edge-bright); outline-offset: 3px; }
 button:disabled, .button.disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }

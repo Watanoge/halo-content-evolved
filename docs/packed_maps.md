@@ -32,6 +32,16 @@ yet, because the desktop builds don't read packed maps.
 The host calls are `host_packed_maps_install` and
 `host_packed_maps_install_status`.
 
+## On the web
+
+The launcher page packs SPV3's maps as it imports them
+(`port/web/site/spv3-worker.js`, with `port/web/packer/map_packer.c`, this
+packer built for the page's workers), at level 3: 6% larger than level 19, at
+some 100 MB/s a worker. The web game reads them in `spv34_maps` only
+(`port/web/src/web_packed_maps.c`, which stands in for WasmFS's file calls at
+the link). The same files go on a console's card as they are. See
+[launchpad_spv3.md](launchpad_spv3.md#on-the-web-and-for-the-switch-and-ps5).
+
 ## The format
 
 A packed map is still `<name>.map`. Its bytes are Zstandard's seekable

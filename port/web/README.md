@@ -534,6 +534,8 @@ jsDelivr).
 | `port/web/src/web_main.c` | The entry point: the page's arguments, storage mount and memory initialization |
 | `port/web/src/web_memory.c` | The ordinary heap limit and CE tag-window initialization; MCC reservations remain in `port/linux/src/mcc_memory.c` |
 | `port/web/src/web_mcc_storage.c`, `web_mcc_library.js` | MCC download publication, visibility, quota and bounded page requests |
+| `port/web/src/web_packed_maps.c` | SPV3's maps packed with zstd, read unpacked through WasmFS's file calls ([docs/packed_maps.md](../../docs/packed_maps.md)) |
+| `port/web/packer/map_packer.c` | The page's packer of those maps, built into `map-packer.js` for `spv3-worker.js` |
 | `port/web/src/web_net.c` | The sockets inside the page, the room's other browsers, and the brokers' WebSockets |
 | `port/web/src/web_p2p.c` | Internet play's WebRTC connections |
 | `port/web/src/web_memory_watch.c` | The memory watch by hashing |

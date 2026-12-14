@@ -17,6 +17,7 @@ NOTICES = [
     ("Expat (the menus' XML)", "port/third_party/expat/COPYING"),
     ("Opus (voice chat's and the talking timer's codec)", "port/third_party/opus/COPYING"),
     ("zlib", "port/third_party/zlib/LICENSE"),
+    ("Zstandard (SPV3's packed maps)", "port/third_party/zstd/LICENSE"),
     ("KCP (internet play's streams)", "port/third_party/kcp/LICENSE"),
     ("Monocypher (internet play's signatures)", "port/third_party/monocypher/LICENCE.md"),
     ("tomlc17 (config.toml, mod.toml, load_order.toml)", "port/third_party/tomlc17/LICENSE"),

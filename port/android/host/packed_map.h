@@ -92,6 +92,29 @@ typedef int (*packed_map_sink_proc)(void *context, const void *buffer, size_t co
 /* 1 to stop (asked between frames) */
 typedef int (*packed_map_stop_proc)(void *context);
 
+/* a packed file being written, for a caller that has the map's bytes come to
+it (the web page's import, port/web/packer/map_packer.c): each frame's packed
+bytes in `out`, then the seek table in `table`, written one after another */
+struct packed_map_writer
+{
+	struct ZSTD_CCtx_s *cctx;
+	unsigned char *out;
+	size_t room;
+	unsigned char *table;
+	unsigned long frame_count, entry_room;
+	uint64_t map_size;
+};
+
+/* 1 with a writer (closed by packed_map_writer_close), or 0: no memory */
+int packed_map_writer_open(struct packed_map_writer *writer, int level);
+/* packs the map's next `count` bytes (PACKED_MAP_FRAME_SIZE, the last frame's
+fewer) into writer->out: their packed size, or 0 if it failed */
+size_t packed_map_writer_frame(struct packed_map_writer *writer, const void *bytes, size_t count);
+/* the seek table, after the last frame, in writer->table: its size, or 0
+without a frame */
+size_t packed_map_writer_table(struct packed_map_writer *writer);
+void packed_map_writer_close(struct packed_map_writer *writer);
+
 /* packs a whole map, PACKED_MAP_FRAME_SIZE bytes a frame at level, then
 the seek table: 1, or 0 (stopped, or a read, write or pack failed) with
 *map_size what it had taken. Its memory: two frames and one ZSTD_CCtx. */

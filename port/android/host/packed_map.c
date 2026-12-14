@@ -203,23 +203,91 @@ size_t packed_map_frame_read(const struct packed_map *map, unsigned long frame, 
 	return unpacked;
 }
 
+int packed_map_writer_open(struct packed_map_writer *writer, int level)
+{
+	memset(writer, 0, sizeof(*writer));
+	writer->room = ZSTD_compressBound(PACKED_MAP_FRAME_SIZE);
+	writer->out = malloc(writer->room);
+	writer->cctx = ZSTD_createCCtx();
+	if (!writer->out || !writer->cctx ||
+		ZSTD_isError(ZSTD_CCtx_setParameter(writer->cctx, ZSTD_c_compressionLevel, level)) ||
+		ZSTD_isError(ZSTD_CCtx_setParameter(writer->cctx, ZSTD_c_checksumFlag, 1)))
+	{
+		packed_map_writer_close(writer);
+		return 0;
+	}
+	return 1;
+}
+
+size_t packed_map_writer_frame(struct packed_map_writer *writer, const void *bytes, size_t count)
+{
+	unsigned char *entry;
+	size_t packed;
+
+	if (!count || count > PACKED_MAP_FRAME_SIZE)
+		return 0;
+	packed = ZSTD_compress2(writer->cctx, writer->out, writer->room, bytes, count);
+	if (ZSTD_isError(packed) || packed > 0xFFFFFFFFUL)
+		return 0;
+	if (writer->frame_count == writer->entry_room)
+	{
+		unsigned long room = writer->entry_room ? writer->entry_room * 2 : 256;
+		unsigned char *grown;
+
+		/* (the table's head before the entries, its footer after them:
+		packed_map_writer_table) */
+		if (room > MAXIMUM_FRAMES ||
+			!(grown = realloc(writer->table, 8 + room * SEEK_ENTRY_SIZE + SEEK_FOOTER_SIZE)))
+		{
+			return 0;
+		}
+		writer->table = grown;
+		writer->entry_room = room;
+	}
+	entry = writer->table + 8 + writer->frame_count * SEEK_ENTRY_SIZE;
+	put32(entry, (uint32_t)packed);
+	put32(entry + 4, (uint32_t)count);
+	put32(entry + 8, (uint32_t)packed_map_xxh64(bytes, count));
+	writer->frame_count++;
+	writer->map_size += count;
+	return packed;
+}
+
+size_t packed_map_writer_table(struct packed_map_writer *writer)
+{
+	size_t entries = writer->frame_count * SEEK_ENTRY_SIZE;
+	unsigned char *footer;
+
+	if (!writer->frame_count)
+		return 0;
+	footer = writer->table + 8 + entries;
+	put32(writer->table, SKIPPABLE_MAGIC);
+	put32(writer->table + 4, (uint32_t)(entries + SEEK_FOOTER_SIZE));
+	put32(footer, (uint32_t)writer->frame_count);
+	footer[4] = CHECKSUM_FLAG;
+	put32(footer + 5, SEEKABLE_MAGIC);
+	return 8 + entries + SEEK_FOOTER_SIZE;
+}
+
+void packed_map_writer_close(struct packed_map_writer *writer)
+{
+	ZSTD_freeCCtx(writer->cctx);
+	free(writer->out);
+	free(writer->table);
+	memset(writer, 0, sizeof(*writer));
+}
+
 int packed_map_write(packed_map_source_proc source, packed_map_sink_proc sink, packed_map_stop_proc stop,
 	void *context, int level, uint64_t *map_size)
 {
-	size_t bound = ZSTD_compressBound(PACKED_MAP_FRAME_SIZE);
+	struct packed_map_writer writer;
 	unsigned char *in = malloc(PACKED_MAP_FRAME_SIZE);
-	unsigned char *out = malloc(bound);
-	unsigned char *entries = NULL;
-	unsigned long count = 0, room = 0;
-	ZSTD_CCtx *cctx = ZSTD_createCCtx();
+	size_t table;
 	int ok = 0;
 
 	*map_size = 0;
-	if (!in || !out || !cctx || ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level)) ||
-		ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1)))
-	{
+	if (!packed_map_writer_open(&writer, level) || !in)
 		goto done;
-	}
 	for (;;)
 	{
 		size_t filled = 0, packed;
@@ -239,44 +307,18 @@ int packed_map_write(packed_map_source_proc source, packed_map_sink_proc sink, p
 		}
 		if (!filled)
 			break;
-		packed = ZSTD_compress2(cctx, out, bound, in, filled);
-		if (ZSTD_isError(packed) || packed > 0xFFFFFFFFUL || !sink(context, out, packed))
+		packed = packed_map_writer_frame(&writer, in, filled);
+		if (!packed || !sink(context, writer.out, packed))
 			goto done;
-		if (count == room)
-		{
-			unsigned char *grown;
-
-			room = room ? room * 2 : 256;
-			if (room > MAXIMUM_FRAMES || !(grown = realloc(entries, room * SEEK_ENTRY_SIZE)))
-				goto done;
-			entries = grown;
-		}
-		put32(entries + count * SEEK_ENTRY_SIZE, (uint32_t)packed);
-		put32(entries + count * SEEK_ENTRY_SIZE + 4, (uint32_t)filled);
-		put32(entries + count * SEEK_ENTRY_SIZE + 8, (uint32_t)packed_map_xxh64(in, filled));
-		count++;
-		*map_size += filled;
+		*map_size = writer.map_size;
 		if (filled < PACKED_MAP_FRAME_SIZE)
 			break;
 	}
-	if (!count)
-		goto done;
-	{
-		unsigned char head[8], footer[SEEK_FOOTER_SIZE];
-
-		put32(head, SKIPPABLE_MAGIC);
-		put32(head + 4, (uint32_t)(count * SEEK_ENTRY_SIZE + SEEK_FOOTER_SIZE));
-		put32(footer, (uint32_t)count);
-		footer[4] = CHECKSUM_FLAG;
-		put32(footer + 5, SEEKABLE_MAGIC);
-		ok = sink(context, head, sizeof(head)) && sink(context, entries, count * SEEK_ENTRY_SIZE) &&
-			sink(context, footer, sizeof(footer));
-	}
+	table = packed_map_writer_table(&writer);
+	ok = table && sink(context, writer.table, table);
 
 done:
 	free(in);
-	free(out);
-	free(entries);
-	ZSTD_freeCCtx(cctx);
+	packed_map_writer_close(&writer);
 	return ok;
 }

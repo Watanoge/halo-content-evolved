@@ -21,28 +21,43 @@ What it takes, as the game's own extractor does
 
 An older SPV3 is refused, as the game refuses it.
 
+The release unpacks to 15 GB, more than most browsers give a site and slow to
+put on a card, so the maps are packed again as they come out: zstd, in the
+seekable form every phone's and console's game reads (docs/packed_maps.md),
+which the web game reads too (port/web/src/web_packed_maps.c). They take
+about what the zip does (5.6 GB), no file near the 4 GB a FAT32 card allows,
+and the same files serve the browser and a console. map-packer.js
+(port/web/packer) packs; a few workers, this script each, take a file apiece.
+
 The zip is the player's file (several GB, zip64) and nothing in it is
 trusted: its central directory is read at most 16 MB, names are checked
 before they become paths (no "..", no drive, no leading slash), and each
-file's size and CRC-32 are checked as it is written. A file already there at
-its size is kept, so an interrupted copy goes on where it stopped;
-spv34_installed.txt is written last.
+file's size and CRC-32 are checked as it is written. spv34_files.json, beside
+the files, names each one finished (its size and CRC in the release, and as
+it is stored), so an interrupted copy goes on where it stopped and another
+release replaces only what differs; spv34_installed.txt is written last.
 
-Messages from the page: { type: 'zip', file }, { type: 'folder', files }
-(a chosen folder's File objects, with webkitRelativePath) or
-{ type: 'remove' }. To the page: { type: 'progress', file, done, total },
-then { type: 'done', files, bytes, kept, leftOut } or { type: 'error', message }.
-{ type: 'export', file, handle } (or files, from a folder) makes a zip of
-spv34_maps instead, for a device whose game cannot take SPV3 apart itself (the
-Switch, the PS5): the same files, stored, under spv34_maps/, with its
-spv34_installed.txt; written to handle (the page's showSaveFilePicker) or,
-without one, to this site's storage (spv3_export/spv34_maps.zip) for the page
-to download. Its progress as the copy's, then { type: 'done', files, bytes,
-saved: 'handle' or 'storage' }.
-When the browser's room is short of all of it: { type: 'room', room, needed,
-fits, leftOut } (the levels that would fit, and the others), and nothing is
-copied; the same message again with fit: true copies what fits (the menus
-and shared maps, then levels in campaign order), the rest to add later.
+Messages from the page:
+
+- { type: 'zip', file }, { type: 'folder', files } (a chosen folder's File
+  objects, with webkitRelativePath): into this browser. With fit: true, what
+  fits when room is short.
+- { type: 'console', handle, file or files }: onto a card or into a folder
+  the player chose (showDirectoryPicker), for a Switch or a PS5. The files
+  this browser has are copied; the others are packed from the zip or folder,
+  when given.
+- { type: 'zips' }: the files this browser has as zips to download, for a
+  browser that cannot write to a folder. Each is under 4 GB, and made of the
+  stored files where they are, so it takes no more room.
+- { type: 'remove' }.
+
+To the page: { type: 'progress', file, done, total, verb }, then { type:
+'done', files, bytes, kept, leftOut } (bytes as stored; and where, for a
+console; or zips: [{ name, blob }]) or { type: 'error', message }. When the
+browser's room is short of all of it: { type: 'room', room, needed, fits,
+leftOut } (the levels that would fit, and the others), and nothing is copied;
+the same message again with fit: true copies what fits (the menus and shared
+maps, then levels in campaign order), the rest to add later.
 */
 
 'use strict';
@@ -56,6 +71,18 @@ const ZIP_MAX_CD_BYTES = 16 * 1024 * 1024;
 const METHOD_STORED = 0;
 const METHOD_DEFLATE = 8;
 const FOLDER = 'spv34_maps';
+const STAMP_NAME = 'spv34_installed.txt';
+const RECORD_NAME = 'spv34_files.json';
+// the level the maps are packed at: the release zip's own size, some 100 MB/s
+// a worker (the consoles' own packing, level 19, is 6% smaller and far slower)
+const PACK_LEVEL = 3;
+const ZSTD_MAGIC = 0xFD2FB528;
+// a file packed here against the same file deflated in the zip (bitmaps.map,
+// the worst, comes to 1.05), and against the plain file when a folder gives it
+const PACKED_TO_DEFLATED = 1.06;
+const PACKED_TO_PLAIN = 0.45;
+// a zip for a console: under the 4 GB a FAT32 card's file may have
+const ZIP_PART_BYTES = 3.9e9;
 const RESOURCE_MAPS = ['bitmaps.map', 'sounds.map', 'loc.map'];
 // (maps only 3.4 has: spv3_extractor.c's is_spv34_exclusive_map_name)
 const SPV34_MAPS = ['spv3_covieship_spartan.yelo', 'spv3_covieship_flood.yelo', 'spv3_engine_covenant.yelo',
@@ -272,7 +299,56 @@ function sourceStream(source) {
   return source.method === METHOD_DEFLATE ? inflated(stream) : stream;
 }
 
-// ---------- the storage
+// ---------- the packer (map-packer.js), one in each worker
+
+let packerMade = null;
+
+function packer() {
+  if (!packerMade) {
+    packerMade = (async () => {
+      if (typeof createMapPacker === 'undefined') importScripts('map-packer.js');
+      return createMapPacker();
+    })();
+  }
+  return packerMade;
+}
+
+// Fills the packer's input from a stream and gives take(count) each full
+// frame, then the last: how many bytes went by. A stream's error past
+// `size` bytes is let go (a deflated file followed by its data descriptor:
+// the inflater complains about the bytes after the end it already gave).
+async function eachFrame(module, stream, size, take) {
+  const input = module._packer_input();
+  const room = module._packer_input_size();
+  const reader = stream.getReader();
+  let total = 0;
+  let filled = 0;
+  while (total < size) {
+    let chunk;
+    try {
+      chunk = await reader.read();
+    } catch (error) {
+      if (total === size) break;
+      throw error;
+    }
+    if (chunk.done) break;
+    let bytes = chunk.value.subarray(0, size - total);
+    total += bytes.length;
+    while (bytes.length) {
+      const part = bytes.subarray(0, room - filled);
+      module.HEAPU8.set(part, input + filled);
+      filled += part.length;
+      bytes = bytes.subarray(part.length);
+      if (filled === room) { await take(filled); filled = 0; }
+    }
+  }
+  reader.cancel().catch(() => {});
+  if (filled) await take(filled);
+  return total;
+}
+
+// ---------- where the files go: a folder of this site's storage, or one
+// the player chose (both FileSystemDirectoryHandles)
 
 async function folderFor(root, path, create) {
   let directory = root;
@@ -282,68 +358,221 @@ async function folderFor(root, path, create) {
   return directory;
 }
 
-async function existingSize(root, path) {
+async function fileAt(root, path) {
   try {
     const directory = await folderFor(root, path, false);
-    const file = await (await directory.getFileHandle(path.split('/').pop())).getFile();
-    return file.size;
+    return await (await directory.getFileHandle(path.split('/').pop())).getFile();
   } catch {
-    return -1;
+    return null;
   }
 }
 
-function writeAll(access, bytes, position, name) {
-  let written = 0;
-  while (written < bytes.length) {
-    const result = access.write(bytes.subarray(written), { at: position + written });
-    if (!result) throw new Error(`Could not write ${name}: is the device full?`);
-    written += result;
+async function removeAt(root, path) {
+  try {
+    await (await folderFor(root, path, false)).removeEntry(path.split('/').pop());
+  } catch {
+    // not there
   }
 }
 
-// Writes a stream to spv34_maps/<path>, checking its size and CRC; a file
-// that fails is removed. With its size known (the zip's directory's),
-// no more than that is written.
-async function writeFile(root, path, stream, expected, progress) {
+// A file of root written front to back: { write(bytes), close(), abort() }.
+// This site's storage has its synchronous handles, much the faster; a folder
+// of the player's takes only a writable stream, which puts the file in place
+// as it closes.
+async function openOutput(root, path) {
   const directory = await folderFor(root, path, true);
   const leaf = path.split('/').pop();
   const handle = await directory.getFileHandle(leaf, { create: true });
-  const access = await handle.createSyncAccessHandle();
   let position = 0;
-  let crc = 0;
-  let ok = false;
-  try {
-    access.truncate(0);
-    const known = typeof expected.size === 'number';
-    const reader = stream.getReader();
-    while (!known || position < expected.size) {
-      let chunk;
-      try {
-        chunk = await reader.read();
-      } catch (error) {
-        // (a deflated file followed by its data descriptor: the inflater
-        // complains about the bytes after the end it already gave)
-        if (known && position === expected.size) break;
-        throw error;
+  let synchronous = null;
+  for (let tries = 0; typeof handle.createSyncAccessHandle === 'function' && !synchronous; tries++) {
+    try { synchronous = await handle.createSyncAccessHandle(); } catch (error) {
+      if (error.name === 'NoModificationAllowedError') {
+        // (held by a copy that stopped, whose page was closed or loaded again
+        // a moment ago: it lets go within seconds)
+        if (tries >= 60) throw new Error(`${leaf} is in use: close this site's other tabs, then try again.`);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
       }
-      if (chunk.done) break;
-      const bytes = known ? chunk.value.subarray(0, expected.size - position) : chunk.value;
-      writeAll(access, bytes, position, leaf);
-      crc = crc32(crc, bytes);
-      position += bytes.length;
-      progress(bytes.length);
+      // (a folder of the player's: not in this site's storage)
+      if (typeof handle.createWritable !== 'function') throw error;
+      break;
     }
-    reader.cancel().catch(() => {});
-    access.flush();
-    if (known && position !== expected.size) throw new Error(`${leaf} came out ${position} bytes, not ${expected.size}.`);
-    if (expected.crc !== null && expected.crc !== undefined && crc !== expected.crc) throw new Error(`${leaf} is damaged (CRC).`);
-    ok = true;
-  } finally {
-    access.close();
-    if (!ok) await directory.removeEntry(leaf).catch(() => {});
   }
-  return position;
+  if (synchronous) {
+    synchronous.truncate(0);
+    return {
+      write: async (bytes) => {
+        let written = 0;
+        while (written < bytes.length) {
+          const count = synchronous.write(bytes.subarray(written), { at: position });
+          if (!count) throw new Error(`Could not write ${leaf}: is the device full?`);
+          written += count;
+          position += count;
+        }
+      },
+      close: async () => { synchronous.flush(); synchronous.close(); },
+      abort: async () => { synchronous.close(); await directory.removeEntry(leaf).catch(() => {}); },
+    };
+  }
+  const writable = await handle.createWritable({ keepExistingData: false });
+  return {
+    write: async (bytes) => { await writable.write(bytes); },
+    close: () => writable.close(),
+    abort: async () => {
+      await writable.abort().catch(() => {});
+      await directory.removeEntry(leaf).catch(() => {});
+    },
+  };
 }
+
+async function writeText(root, path, text) {
+  const output = await openOutput(root, path);
+  try {
+    await output.write(new TextEncoder().encode(text));
+    await output.close();
+  } catch (error) {
+    await output.abort();
+    throw error;
+  }
+}
+
+// The files finished in root: { dest: { size, crc, stored, storedCrc } },
+// those still there at their stored size.
+async function readRecord(root) {
+  const record = {};
+  try {
+    const { files } = JSON.parse(await (await fileAt(root, RECORD_NAME)).text());
+    for (const [dest, entry] of Object.entries(files)) {
+      const file = safeRelative(dest) ? await fileAt(root, dest) : null;
+      if (file && file.size === entry.stored) record[dest] = entry;
+    }
+  } catch {
+    // none, or not one
+  }
+  return record;
+}
+
+function writeRecord(root, record) {
+  return writeText(root, RECORD_NAME, JSON.stringify({ format: 1, files: record }, null, 1) + '\n');
+}
+
+// ---------- one file
+
+function isMap(dest) {
+  return endsWithCi(dest, '.yelo') || endsWithCi(dest, '.map');
+}
+
+async function isPacked(file) {
+  return file.size > 4 && view(await readBytes(file, 0, 4)).getUint32(0, true) === ZSTD_MAGIC;
+}
+
+// Writes a job's file into root, packed if it is a map (and not yet), its
+// size and CRC checked; one that fails is removed. A job: { dest, size, crc
+// (null: not known), room (its size stored, guessed), file, entry (the
+// zip's) or stored (a file already as it is stored, and its record) }. Its
+// record comes back. progress(count) counts the release's bytes.
+async function writeJob(root, job, progress) {
+  const module = await packer();
+  const known = typeof job.crc === 'number';
+  const source = job.entry ? await entrySource(job.file, job.entry) : null;
+  const stream = source ? sourceStream(source) : job.file.stream();
+  const pack = isMap(job.dest) && !job.stored && (source || !await isPacked(job.file));
+  const length = job.stored ? job.stored.stored : job.size;
+  const output = await openOutput(root, job.dest);
+  const leaf = job.dest.split('/').pop();
+  let crc = 0;
+  let stored = 0;
+  try {
+    if (pack && !module._packer_start(PACK_LEVEL)) throw new Error('This page is out of memory.');
+    const total = await eachFrame(module, stream, length, async (count) => {
+      if (pack) {
+        const packed = module._packer_frame(count);
+        if (!packed) throw new Error(`Could not pack ${leaf}.`);
+        const at = module._packer_output();
+        await output.write(module.HEAPU8.subarray(at, at + packed));
+        stored += packed;
+      } else {
+        const at = module._packer_input();
+        crc = module._packer_crc(crc, count) >>> 0;
+        await output.write(module.HEAPU8.subarray(at, at + count));
+        stored += count;
+      }
+      progress(job.stored ? count * (job.size / Math.max(1, length)) : count);
+    });
+    let storedCrc = crc;
+    if (pack && total) {
+      const table = module._packer_finish();
+      const at = module._packer_output();
+      await output.write(module.HEAPU8.subarray(at, at + table));
+      stored += table;
+      crc = module._packer_map_crc() >>> 0;
+      storedCrc = module._packer_packed_crc() >>> 0;
+    }
+    if (total !== length) throw new Error(`${leaf} came out ${total} bytes, not ${length}.`);
+    if (job.stored) {
+      if (crc !== job.stored.storedCrc) throw new Error(`${leaf} is damaged here: add the SPV3 zip again.`);
+      crc = job.stored.crc;
+    } else if (known && crc !== job.crc) {
+      throw new Error(`${leaf} is damaged (CRC): download the zip again.`);
+    }
+    await output.close();
+    return { size: job.size, crc, stored, storedCrc };
+  } catch (error) {
+    await output.abort();
+    throw error;
+  }
+}
+
+// The jobs, each in a worker of its own while there are some free (this
+// script again), finished(job, record) called as each ends, one at a time.
+// Without workers inside workers, one after another here.
+async function runJobs(root, jobs, workers, progress, finished) {
+  if (workers < 2 || jobs.length < 2 || typeof Worker === 'undefined') {
+    for (const job of jobs) await finished(job, await writeJob(root, job, (count) => progress(job, count)));
+    return;
+  }
+  // (the largest first: bitmaps.map takes as long as five levels)
+  const waiting = jobs.slice().sort((a, b) => b.size - a.size);
+  const running = new Set();
+  const team = [];
+  let ending = Promise.resolve();
+  try {
+    await new Promise((resolve, reject) => {
+      let left = jobs.length;
+      const next = (worker) => {
+        const job = waiting.shift();
+        worker.job = job || null;
+        if (!job) return;
+        running.add(job);
+        worker.postMessage({ type: 'job', root, job });
+      };
+      for (let index = 0; index < Math.min(workers, jobs.length); index++) {
+        const worker = new Worker('spv3-worker.js');
+        team.push(worker);
+        worker.onerror = (event) => reject(new Error(event.message || 'The SPV3 copy stopped.'));
+        worker.onmessage = (event) => {
+          const { data } = event;
+          const job = worker.job;
+          if (data.type === 'count') { progress(job, data.count); return; }
+          if (data.type === 'error') { reject(new Error(data.message)); return; }
+          running.delete(job);
+          ending = ending.then(() => finished(job, data.record)).then(() => {
+            if (!--left) resolve();
+          });
+          ending.catch(reject);
+          next(worker);
+        };
+        next(worker);
+      }
+    });
+  } finally {
+    for (const worker of team) worker.terminate();
+    for (const job of running) await removeAt(root, job.dest);
+  }
+}
+
+// ---------- the copies
 
 // The room the browser still gives this site, a little kept back for the
 // game's own files (saved games, replays).
@@ -356,22 +585,6 @@ async function roomLeft() {
 function gb(bytes) {
   return `${(Math.floor(bytes / 1e8) / 10).toFixed(1)} GB`;
 }
-
-async function writeStamp(root, files, maps, leftOut) {
-  const handle = await root.getFileHandle('spv34_installed.txt', { create: true });
-  const access = await handle.createSyncAccessHandle();
-  try {
-    access.truncate(0);
-    const text = `SPV3.4 extracted=${files} maps=${maps} (web)\n` +
-      (leftOut.length ? `left_out=${leftOut.join(',')}\n` : '');
-    writeAll(access, new TextEncoder().encode(text), 0, 'spv34_installed.txt');
-    access.flush();
-  } finally {
-    access.close();
-  }
-}
-
-// ---------- the copies
 
 function isLevel(dest) {
   return endsWithCi(dest, '.yelo') && lower(dest) !== 'ui.yelo';
@@ -387,309 +600,117 @@ function levelRank(dest) {
   return index >= 0 ? index : LEVEL_ORDER.length;
 }
 
+function roomOf(jobs) {
+  return jobs.reduce((sum, job) => sum + job.room, 0);
+}
+
 // What to copy in `room` bytes: all of `work` when it fits; else what SPV3
 // needs to start (the resource maps, ui.yelo, the scripts) and then the
 // levels in campaign order while they fit. { chosen, leftOut, coreSize }
 function planRoom(work, room) {
   const core = work.filter((job) => !isLevel(job.dest));
-  const coreSize = core.reduce((sum, job) => sum + job.size, 0);
-  if (work.reduce((sum, job) => sum + job.size, 0) <= room) return { chosen: work, leftOut: [], coreSize };
+  const coreSize = roomOf(core);
+  if (roomOf(work) <= room) return { chosen: work, leftOut: [], coreSize };
   const levels = work.filter((job) => isLevel(job.dest))
     .sort((a, b) => levelRank(a.dest) - levelRank(b.dest) || lower(a.dest).localeCompare(lower(b.dest)));
   const chosen = core.slice();
   const leftOut = [];
   let used = coreSize;
   for (const level of levels) {
-    if (used + level.size <= room) { chosen.push(level); used += level.size; }
+    if (used + level.room <= room) { chosen.push(level); used += level.room; }
     else leftOut.push(levelName(level.dest));
   }
   return { chosen, leftOut, coreSize };
 }
 
-// Copies the jobs ({ dest, size, open: async () => ({ stream, size, crc }) })
-// into spv34_maps; one already there at its size is kept. When the browser's
-// room is short: without `options.fit`, nothing is copied and the error's
-// `room` tells what would fit; with it, what fits (planRoom), the other
-// levels left out to add later.
-async function copyJobs(jobs, options) {
-  const storage = await navigator.storage.getDirectory();
-  const root = await storage.getDirectoryHandle(FOLDER, { create: true });
+// Copies the jobs into root (a spv34_maps folder); a file its record names
+// as the same is kept. options: room (the bytes there are; none: not
+// known), fit (copy what fits of it), workers, verb. Short of room without
+// fit, nothing is copied and the error's `room` tells what would fit.
+async function copyJobs(root, jobs, options) {
+  const record = await readRecord(root);
   const work = [];
-  let kept = 0;
   for (const job of jobs) {
-    if (job.size && await existingSize(root, job.dest) === job.size) kept++;
-    else work.push(job);
+    const kept = record[job.dest];
+    if (kept && kept.size === job.size && (typeof job.crc !== 'number' || kept.crc === job.crc)) continue;
+    delete record[job.dest];
+    work.push(job);
   }
-  const room = await roomLeft();
-  const plan = planRoom(work, room);
-  if (plan.leftOut.length) {
-    if (plan.coreSize > room) {
-      throw new Error(`The browser lets this site keep ${gb(room)} more, and SPV3's menus and shared maps ` +
-        `alone need ${gb(plan.coreSize)}.`);
-    }
-    if (!options || !options.fit) {
-      const error = new Error('room');
-      error.room = {
-        room,
-        needed: work.reduce((sum, job) => sum + job.size, 0),
-        fits: plan.chosen.filter((job) => isLevel(job.dest)).map((job) => levelName(job.dest)),
-        leftOut: plan.leftOut,
-      };
-      throw error;
-    }
-  }
-  const total = plan.chosen.reduce((sum, job) => sum + job.size, 0);
-  let done = 0;
-  let lastReport = 0;
-  for (const job of plan.chosen) {
-    const opened = await job.open();
-    await writeFile(root, job.dest, opened.stream, { size: typeof job.size === 'number' ? job.size : opened.size, crc: job.size === 0 ? null : opened.crc }, (count) => {
-      done += count;
-      const now = Date.now();
-      if (now - lastReport > 150) {
-        lastReport = now;
-        postMessage({ type: 'progress', file: job.dest, done, total });
+  const kept = jobs.length - work.length;
+  let chosen = work;
+  if (typeof options.room === 'number') {
+    // (what a file written again leaves is room too)
+    let room = options.room;
+    for (const job of work) room += (await fileAt(root, job.dest) || { size: 0 }).size;
+    const plan = planRoom(work, room);
+    if (plan.leftOut.length) {
+      if (plan.coreSize > room) {
+        throw new Error(`The browser lets this site keep ${gb(room)} more, and SPV3's menus and shared maps ` +
+          `alone need ${gb(plan.coreSize)}.`);
       }
-    });
-  }
-  // (what is there now: kept from before, and written)
-  const present = new Set();
-  for await (const [name, handle] of root.entries()) if (handle.kind === 'file') present.add(lower(name));
-  const missing = jobs.filter((job) => isLevel(job.dest) && !present.has(lower(job.dest))).map((job) => levelName(job.dest));
-  const levels = jobs.filter((job) => isLevel(job.dest) && present.has(lower(job.dest))).length;
-  await writeStamp(root, jobs.length - missing.length, levels, missing);
-  return { files: plan.chosen.length + kept, bytes: total, kept, leftOut: missing };
-}
-
-// ---------- the export: a zip of spv34_maps to take to another device
-
-const EXPORT_FOLDER = 'spv3_export';
-const EXPORT_NAME = 'spv34_maps.zip';
-const ZIP_FLAG_UTF8 = 0x0800;
-const U32_MAX = 0xFFFFFFFF;
-
-function dosStamp(date) {
-  return {
-    time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
-    date: ((Math.max(1980, date.getFullYear()) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
-  };
-}
-
-// A zip written front to back through write(bytes, position), every file
-// stored: a local header with its CRC and sizes put back once the file has
-// gone by, then the central directory, zip64's records when the offsets pass
-// 4 GB (every file is smaller: none of SPV3's is near it).
-class ZipWriter {
-  constructor(write) {
-    this.write = write;
-    this.position = 0;
-    this.entries = [];
-    this.stamp = dosStamp(new Date());
-  }
-
-  async put(bytes) {
-    await this.write(bytes, this.position);
-    this.position += bytes.length;
-  }
-
-  // a file from a stream; expected.size (when known) caps it, expected.crc
-  // (when known) checks it
-  async add(name, stream, expected, progress) {
-    const nameBytes = new TextEncoder().encode(name);
-    const offset = this.position;
-    const header = new Uint8Array(30 + nameBytes.length);
-    const headerView = view(header);
-    headerView.setUint32(0, ZIP_LOCAL_SIG, true);
-    headerView.setUint16(4, 20, true);
-    headerView.setUint16(6, ZIP_FLAG_UTF8, true);
-    headerView.setUint16(8, METHOD_STORED, true);
-    headerView.setUint16(10, this.stamp.time, true);
-    headerView.setUint16(12, this.stamp.date, true);
-    headerView.setUint16(26, nameBytes.length, true);
-    header.set(nameBytes, 30);
-    await this.put(header);
-    const known = typeof expected.size === 'number';
-    const reader = stream.getReader();
-    let size = 0;
-    let crc = 0;
-    while (!known || size < expected.size) {
-      let chunk;
-      try {
-        chunk = await reader.read();
-      } catch (error) {
-        // (as writeFile: a deflated file followed by its data descriptor)
-        if (known && size === expected.size) break;
+      if (!options.fit) {
+        const error = new Error('room');
+        error.room = {
+          room,
+          needed: roomOf(work),
+          fits: plan.chosen.filter((job) => isLevel(job.dest)).map((job) => levelName(job.dest)),
+          leftOut: plan.leftOut,
+        };
         throw error;
       }
-      if (chunk.done) break;
-      const bytes = known ? chunk.value.subarray(0, expected.size - size) : chunk.value;
-      await this.put(bytes);
-      crc = crc32(crc, bytes);
-      size += bytes.length;
-      if (progress) progress(bytes.length);
     }
-    reader.cancel().catch(() => {});
-    if (known && size !== expected.size) throw new Error(`${name} came out ${size} bytes, not ${expected.size}.`);
-    if (expected.crc !== null && expected.crc !== undefined && crc !== expected.crc) throw new Error(`${name} is damaged (CRC).`);
-    if (size >= U32_MAX) throw new Error(`${name} is too large for this zip.`);
-    const sizes = new Uint8Array(12);
-    view(sizes).setUint32(0, crc, true);
-    view(sizes).setUint32(4, size, true);
-    view(sizes).setUint32(8, size, true);
-    await this.write(sizes, offset + 14);
-    this.entries.push({ nameBytes, offset, size, crc });
+    chosen = plan.chosen;
   }
-
-  async addBytes(name, bytes) {
-    await this.add(name, new Blob([bytes]).stream(), { size: bytes.length, crc: crc32(0, bytes) });
+  const total = chosen.reduce((sum, job) => sum + job.size, 0);
+  let done = 0;
+  let bytes = 0;
+  let lastReport = 0;
+  // (not whole until it ends, which the page says of a folder without it)
+  if (chosen.length) {
+    await removeAt(root, STAMP_NAME);
+    await writeRecord(root, record);
   }
-
-  async finish() {
-    const start = this.position;
-    for (const entry of this.entries) {
-      const far = entry.offset >= U32_MAX;
-      const record = new Uint8Array(46 + entry.nameBytes.length + (far ? 12 : 0));
-      const recordView = view(record);
-      recordView.setUint32(0, ZIP_CD_SIG, true);
-      recordView.setUint16(4, 45, true);
-      recordView.setUint16(6, far ? 45 : 20, true);
-      recordView.setUint16(8, ZIP_FLAG_UTF8, true);
-      recordView.setUint16(10, METHOD_STORED, true);
-      recordView.setUint16(12, this.stamp.time, true);
-      recordView.setUint16(14, this.stamp.date, true);
-      recordView.setUint32(16, entry.crc, true);
-      recordView.setUint32(20, entry.size, true);
-      recordView.setUint32(24, entry.size, true);
-      recordView.setUint16(28, entry.nameBytes.length, true);
-      recordView.setUint16(30, far ? 12 : 0, true);
-      recordView.setUint32(42, far ? U32_MAX : entry.offset, true);
-      record.set(entry.nameBytes, 46);
-      if (far) {
-        const extra = 46 + entry.nameBytes.length;
-        recordView.setUint16(extra, 0x0001, true);
-        recordView.setUint16(extra + 2, 8, true);
-        recordView.setBigUint64(extra + 4, BigInt(entry.offset), true);
-      }
-      await this.put(record);
+  await runJobs(root, chosen, options.workers || 1, (job, count) => {
+    done += count;
+    const now = Date.now();
+    if (options.progress && now - lastReport > 150) {
+      lastReport = now;
+      options.progress({ type: 'progress', file: job.dest, done: Math.min(done, total), total, verb: options.verb });
     }
-    const size = this.position - start;
-    const count = this.entries.length;
-    const zip64 = start >= U32_MAX || this.position >= U32_MAX || count >= 0xFFFF;
-    if (zip64) {
-      const recordAt = this.position;
-      const record = new Uint8Array(56 + 20);
-      const recordView = view(record);
-      recordView.setUint32(0, ZIP64_EOCD_SIG, true);
-      recordView.setBigUint64(4, 44n, true);
-      recordView.setUint16(12, 45, true);
-      recordView.setUint16(14, 45, true);
-      recordView.setBigUint64(24, BigInt(count), true);
-      recordView.setBigUint64(32, BigInt(count), true);
-      recordView.setBigUint64(40, BigInt(size), true);
-      recordView.setBigUint64(48, BigInt(start), true);
-      recordView.setUint32(56, ZIP64_LOCATOR_SIG, true);
-      recordView.setBigUint64(56 + 8, BigInt(recordAt), true);
-      recordView.setUint32(56 + 16, 1, true);
-      await this.put(record);
-    }
-    const end = new Uint8Array(22);
-    const endView = view(end);
-    endView.setUint32(0, ZIP_EOCD_SIG, true);
-    endView.setUint16(8, Math.min(count, 0xFFFF), true);
-    endView.setUint16(10, Math.min(count, 0xFFFF), true);
-    endView.setUint32(12, Math.min(size, U32_MAX), true);
-    endView.setUint32(16, Math.min(start, U32_MAX), true);
-    await this.put(end);
-    return this.position;
-  }
+  }, async (job, entry) => {
+    record[job.dest] = entry;
+    bytes += entry.stored;
+    await writeRecord(root, record);
+  });
+  const missing = jobs.filter((job) => !record[job.dest]).map((job) => levelName(job.dest));
+  // (another release's, or a copy cut short: not this one's)
+  for (const job of jobs) if (!record[job.dest]) await removeAt(root, job.dest);
+  const levels = jobs.filter((job) => isLevel(job.dest) && record[job.dest]).length;
+  await writeText(root, STAMP_NAME, `SPV3.4 extracted=${jobs.length - missing.length} maps=${levels} (web, packed)\n` +
+    (missing.length ? `left_out=${missing.join(',')}\n` : ''));
+  return { files: chosen.length + kept, bytes, kept, leftOut: missing };
 }
 
-// Where the export goes: the player's file (a FileSystemFileHandle the page
-// asked for), else this site's storage. { write, close, saved }
-async function exportTarget(handle, needed) {
-  if (handle) {
-    const writable = await handle.createWritable({ keepExistingData: false });
-    return {
-      write: (bytes, position) => writable.write({ type: 'write', position, data: bytes }),
-      close: () => writable.close(),
-      abort: () => writable.abort().catch(() => {}),
-      saved: 'handle',
-    };
-  }
-  const storage = await navigator.storage.getDirectory();
-  await storage.removeEntry(EXPORT_FOLDER, { recursive: true }).catch(() => {});
-  const room = await roomLeft();
-  if (needed > room) {
-    throw new Error(`The browser lets this site keep ${gb(room)} more, and the zip needs ${gb(needed)}. ` +
-      'A browser that can save straight to a file (Chrome, Edge) needs no room here.');
-  }
-  const folder = await storage.getDirectoryHandle(EXPORT_FOLDER, { create: true });
-  const access = await (await folder.getFileHandle(EXPORT_NAME, { create: true })).createSyncAccessHandle();
-  access.truncate(0);
-  return {
-    write: async (bytes, position) => writeAll(access, bytes, position, EXPORT_NAME),
-    close: async () => { access.flush(); access.close(); },
-    abort: async () => {
-      access.close();
-      await storage.removeEntry(EXPORT_FOLDER, { recursive: true }).catch(() => {});
-    },
-    saved: 'storage',
-  };
-}
+// ---------- what there is to copy
 
-// The jobs (as copyJobs takes them) into a zip: spv34_maps/<dest> each, and
-// the stamp the game's own extractor writes last.
-async function exportJobs(jobs, options) {
-  const total = jobs.reduce((sum, job) => sum + (job.size || 0), 0);
-  const target = await exportTarget(options.handle, total + 64 * 1024 * 1024);
-  let ok = false;
-  try {
-    const zip = new ZipWriter(target.write);
-    let done = 0;
-    let lastReport = 0;
-    for (const job of jobs) {
-      const opened = await job.open();
-      await zip.add(`${FOLDER}/${job.dest}`, opened.stream,
-        { size: typeof job.size === 'number' ? job.size : opened.size, crc: job.size === 0 ? null : opened.crc }, (count) => {
-          done += count;
-          const now = Date.now();
-          if (now - lastReport > 150) {
-            lastReport = now;
-            postMessage({ type: 'progress', file: job.dest, done, total, verb: 'Zipping' });
-          }
-        });
-    }
-    const levels = jobs.filter((job) => isLevel(job.dest)).length;
-    await zip.addBytes(`${FOLDER}/spv34_installed.txt`,
-      new TextEncoder().encode(`SPV3.4 extracted=${jobs.length} maps=${levels} (web export)\n`));
-    const bytes = await zip.finish();
-    await target.close();
-    ok = true;
-    return { files: jobs.length, bytes, saved: target.saved };
-  } finally {
-    if (!ok) await target.abort();
-  }
-}
-
-async function fromZip(file, options) {
+// The zip's or the folder's files as jobs (writeJob).
+async function zipJobs(file) {
   const jobs = [];
   for (const entry of await zipEntries(file)) {
     const dest = entry.size ? classifyPath(withoutRoot(entry.name)) : null;
     if (!dest) continue;
-    jobs.push({
-      dest,
-      size: entry.size,
-      open: async () => ({ stream: sourceStream(await entrySource(file, entry)), size: entry.size, crc: entry.crc }),
-    });
+    const room = !isMap(dest) ? entry.size :
+      entry.method === METHOD_DEFLATE ? entry.compressedSize * PACKED_TO_DEFLATED : entry.size * PACKED_TO_PLAIN;
+    jobs.push({ dest, size: entry.size, crc: entry.crc, room, file, entry });
   }
   checkSpv34(jobs.map((job) => job.dest), 'This zip');
-  return ((options && options.sink) || copyJobs)(jobs, options);
+  return jobs;
 }
 
 // A chosen folder: the release zip unpacked (maps/ui.yelo in it, or its maps
 // folder alone), or a spv34_maps (ui.yelo in it, its files where the game
-// has them).
-async function fromFolder(chosen, options) {
+// has them), packed or not.
+async function folderJobs(chosen) {
   const files = [...chosen].map((file) => ({ path: (file.webkitRelativePath || file.name).replace(/\\/g, '/'), file }));
   const ui = files.map(({ path }) => path).filter((path) => /(^|\/)ui\.yelo$/i.test(path))
     .sort((a, b) => a.length - b.length)[0];
@@ -703,41 +724,219 @@ async function fromFolder(chosen, options) {
     const relative = path.slice(root.length);
     // (in a spv34_maps the maps are at its top: as the release's maps/)
     const dest = classifyPath(relative) || (!release && !relative.includes('/') ? classify('maps', relative) : null);
-    if (dest) jobs.push({ dest, size: file.size, open: async () => ({ stream: file.stream(), size: file.size, crc: null }) });
+    if (!dest) continue;
+    const room = !isMap(dest) || await isPacked(file) ? file.size :
+      file.size * (lower(dest) === 'sounds.map' ? 1 : PACKED_TO_PLAIN);
+    jobs.push({ dest, size: file.size, crc: null, room, file, entry: null });
   }
   checkSpv34(jobs.map((job) => job.dest), 'This folder');
-  return ((options && options.sink) || copyJobs)(jobs, options);
+  return jobs;
+}
+
+// The files this browser has finished, as jobs that copy them as they are.
+async function storedJobs(root) {
+  const jobs = [];
+  for (const [dest, stored] of Object.entries(await readRecord(root))) {
+    jobs.push({ dest, size: stored.size, crc: stored.crc, room: stored.stored, file: await fileAt(root, dest), stored });
+  }
+  return jobs;
+}
+
+// ---------- a card or folder for a console
+
+async function childFolder(directory, name) {
+  for await (const [found, handle] of directory.entries()) {
+    if (handle.kind === 'directory' && lower(found) === lower(name)) return handle;
+  }
+  return null;
+}
+
+// The spv34_maps to fill for the folder the player chose, and its path from
+// there: the game's folder has it beside maps; a Switch's card has the
+// game's folder at switch/Halo; and a spv34_maps is itself.
+async function consoleFolder(chosen) {
+  if (lower(chosen.name) === FOLDER) return { root: chosen, where: chosen.name };
+  const homebrew = await childFolder(chosen, 'switch');
+  let game = chosen;
+  let where = chosen.name;
+  if (homebrew) {
+    game = await childFolder(homebrew, 'Halo') || await homebrew.getDirectoryHandle('halo', { create: true });
+    where = [chosen.name, homebrew.name, game.name].filter((name) => name && name !== '\\').join('/');
+  } else if (lower(chosen.name) === 'switch') {
+    game = await childFolder(chosen, 'Halo') || await chosen.getDirectoryHandle('halo', { create: true });
+    where = `${chosen.name}/${game.name}`;
+  }
+  return { root: await game.getDirectoryHandle(FOLDER, { create: true }), where: `${where}/${FOLDER}` };
+}
+
+// ---------- zips of the files this browser has, for a console
+
+const ZIP_FLAG_UTF8 = 0x0800;
+
+function dosStamp(date) {
+  return {
+    time: (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1),
+    date: ((Math.max(1980, date.getFullYear()) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+  };
+}
+
+// A zip of these ({ name, file, size, crc }: files stored as they are) as a
+// Blob of its headers around the files: nothing is read or copied until it
+// is saved. Under 4 GB, so without zip64.
+function zipBlob(files) {
+  const stamp = dosStamp(new Date());
+  const parts = [];
+  const directory = [];
+  let offset = 0;
+  for (const { name, file, size, crc } of files) {
+    const nameBytes = new TextEncoder().encode(name);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const central = new Uint8Array(46 + nameBytes.length);
+    // (the fields both have, from the version needed to the extra's length)
+    const fields = (dataView, at) => {
+      dataView.setUint16(at, 20, true);
+      dataView.setUint16(at + 2, ZIP_FLAG_UTF8, true);
+      dataView.setUint16(at + 4, METHOD_STORED, true);
+      dataView.setUint16(at + 6, stamp.time, true);
+      dataView.setUint16(at + 8, stamp.date, true);
+      dataView.setUint32(at + 10, crc, true);
+      dataView.setUint32(at + 14, size, true);
+      dataView.setUint32(at + 18, size, true);
+      dataView.setUint16(at + 22, nameBytes.length, true);
+    };
+    view(local).setUint32(0, ZIP_LOCAL_SIG, true);
+    fields(view(local), 4);
+    local.set(nameBytes, 30);
+    view(central).setUint32(0, ZIP_CD_SIG, true);
+    view(central).setUint16(4, 20, true);
+    fields(view(central), 6);
+    view(central).setUint32(42, offset, true);
+    central.set(nameBytes, 46);
+    parts.push(local, file);
+    directory.push(central);
+    offset += local.length + size;
+  }
+  const directorySize = directory.reduce((sum, record) => sum + record.length, 0);
+  const end = new Uint8Array(22);
+  view(end).setUint32(0, ZIP_EOCD_SIG, true);
+  view(end).setUint16(8, files.length, true);
+  view(end).setUint16(10, files.length, true);
+  view(end).setUint32(12, directorySize, true);
+  view(end).setUint32(16, offset, true);
+  return new Blob([...parts, ...directory, end], { type: 'application/zip' });
+}
+
+// The jobs of storedJobs shared among zips of at most `limit` bytes, the
+// stamp and the record with the last: [{ name, blob }].
+function zipParts(jobs, stamp, limit) {
+  const parts = [[]];
+  let used = 0;
+  const small = jobs.filter((job) => !isMap(job.dest));
+  for (const job of [...jobs.filter((entry) => isMap(entry.dest)), ...small]) {
+    if (parts.at(-1).length && used + job.stored.stored > limit) { parts.push([]); used = 0; }
+    parts.at(-1).push({ name: `${FOLDER}/${job.dest}`, file: job.file, size: job.stored.stored, crc: job.stored.storedCrc });
+    used += job.stored.stored + 1024;
+  }
+  const text = new TextEncoder().encode(stamp);
+  parts.at(-1).push({ name: `${FOLDER}/${STAMP_NAME}`, file: new Blob([text]), size: text.length, crc: crc32(0, text) });
+  return parts.map((files, index) => ({
+    name: parts.length > 1 ? `${FOLDER}_${index + 1}_of_${parts.length}.zip` : `${FOLDER}.zip`,
+    blob: zipBlob(files),
+  }));
+}
+
+// ---------- the messages
+
+async function storageFolder(create) {
+  const storage = await navigator.storage.getDirectory();
+  return storage.getDirectoryHandle(FOLDER, { create });
 }
 
 async function remove() {
   const storage = await navigator.storage.getDirectory();
   await storage.removeEntry(FOLDER, { recursive: true }).catch(() => {});
-  await storage.removeEntry(EXPORT_FOLDER, { recursive: true }).catch(() => {});
-  return { files: 0, bytes: 0, kept: 0 };
+  // (the copy of a zip an older page built here)
+  await storage.removeEntry('spv3_export', { recursive: true }).catch(() => {});
+  return { files: 0, bytes: 0, kept: 0, leftOut: [] };
+}
+
+// half the processors, which leaves the other half to the browser's own
+// inflating and writing
+function workerCount(most) {
+  return Math.max(1, Math.min(most, Math.floor((navigator.hardwareConcurrency || 2) / 2)));
+}
+
+async function sourceJobs(message) {
+  return message.file ? zipJobs(message.file) : message.files ? folderJobs(message.files) : null;
+}
+
+async function answer(message) {
+  const progress = (data) => postMessage(data);
+  if (message.type === 'remove') return remove();
+  if (message.type === 'zip' || message.type === 'folder') {
+    const jobs = await sourceJobs(message);
+    // (the zip an older page built here goes: its room is the maps')
+    await (await navigator.storage.getDirectory()).removeEntry('spv3_export', { recursive: true }).catch(() => {});
+    return copyJobs(await storageFolder(true), jobs,
+      { room: await roomLeft(), fit: !!message.fit, workers: workerCount(4), verb: 'Adding', progress });
+  }
+  const here = await storageFolder(false).then(storedJobs, () => []);
+  if (message.type === 'zips') {
+    if (!here.length) throw new Error('Add the SPV3 zip to this browser first.');
+    const stamp = await fileAt(await storageFolder(false), STAMP_NAME);
+    if (!stamp) throw new Error('The SPV3 copy here did not finish: add the zip again first.');
+    const zips = zipParts(here, await stamp.text(), ZIP_PART_BYTES);
+    return { files: here.length, bytes: roomOf(here), kept: 0, leftOut: [], zips };
+  }
+  // (a console: what this browser has, where it is the source's own)
+  const given = await sourceJobs(message);
+  const stored = new Map(here.map((job) => [job.dest, job]));
+  const jobs = given ? given.map((job) => {
+    const same = stored.get(job.dest);
+    return same && same.size === job.size && (job.crc === null || same.crc === job.crc) ? same : job;
+  }) : here;
+  if (!jobs.length) throw new Error('Choose the SPV3 zip first.');
+  const { root, where } = await consoleFolder(message.handle);
+  // (two at once: a card is slower than the packing)
+  const result = await copyJobs(root, jobs, { workers: workerCount(2), verb: 'Copying', progress });
+  return { ...result, where };
+}
+
+function messageOf(error) {
+  if (error && error.name === 'QuotaExceededError') {
+    return 'There is no more room. What was copied is kept: make room, then press it again to go on.';
+  }
+  if (error && error.name === 'NotAllowedError') return 'The browser did not let this page write to that folder.';
+  return error && error.message ? error.message : String(error);
 }
 
 if (typeof WorkerGlobalScope !== 'undefined') {
   onmessage = async (event) => {
+    const message = event.data;
     try {
-      const message = event.data;
-      const options = { fit: !!message.fit };
-      if (message.type === 'export') {
-        options.sink = exportJobs;
-        options.handle = message.handle || null;
+      if (message.type === 'job') {
+        // (one of the workers of runJobs)
+        let count = 0;
+        const record = await writeJob(message.root, message.job, (bytes) => {
+          count += bytes;
+          if (count < 8 * 1024 * 1024) return;
+          postMessage({ type: 'count', count });
+          count = 0;
+        });
+        postMessage({ type: 'count', count });
+        postMessage({ type: 'record', record });
+        return;
       }
-      const result = message.type === 'zip' || (message.type === 'export' && message.file) ?
-        await fromZip(message.file, options) :
-        message.type === 'folder' || message.type === 'export' ? await fromFolder(message.files, options) :
-          await remove();
-      postMessage({ type: 'done', ...result });
+      postMessage({ type: 'done', ...await answer(message) });
     } catch (error) {
       if (error && error.room) { postMessage({ type: 'room', ...error.room }); return; }
-      postMessage({ type: 'error', message: error && error.message ? error.message : String(error) });
+      postMessage({ type: 'error', message: messageOf(error) });
     }
   };
 }
 
 // (for the tests: port/web/tests)
 if (typeof module !== 'undefined') {
-  module.exports = { ZipWriter, exportJobs, fromZip, fromFolder, planRoom, zipEntries, entrySource, classify, withoutRoot, crc32 };
+  module.exports = { zipJobs, folderJobs, storedJobs, copyJobs, consoleFolder, zipParts, planRoom, zipEntries,
+    entrySource, classify, withoutRoot, crc32 };
 }

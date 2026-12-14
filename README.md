@@ -623,6 +623,11 @@ well. Saves go in `sdmc:/switch/halo/save/` and settings in
 `sdmc:/switch/halo/config.toml`. See
 [port/switch/README.md](port/switch/README.md).
 
+For SPV3.4, put the SD card in a computer and open the web version in Chrome
+or Edge: under Game data > SPV3, add the SPV3.4 zip, then press **Copy SPV3
+to an SD card or folder** and choose the card. The zip itself is too large
+for the card (FAT32 holds 4 GB a file), and doesn't need to go on it.
+
 ### PlayStation 5
 
 The PS5 build is a homebrew title, for a console on system software 13.60

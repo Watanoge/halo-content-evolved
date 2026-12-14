@@ -341,13 +341,8 @@ function setImporting(importing) {
   for (const id of mapImportLabels) $(id).classList.toggle('disabled', busy);
   $('mod-label').classList.toggle('disabled', busy);
   $('mod-input').disabled = busy;
-  for (const id of ['spv3-zip-label', 'spv3-folder-label', 'spv3-export-label']) $(id).classList.toggle('disabled', busy);
-  $('spv3-zip-input').disabled = busy;
-  $('spv3-folder-input').disabled = busy;
-  $('spv3-export-input').disabled = busy;
-  $('spv3-export-save').disabled = busy;
-  if (busy) $('spv3-remove').disabled = true;
-  else if (!spv3Busy) refreshSpv3().catch(() => {});
+  spv3Controls(busy);
+  if (!busy && !spv3Busy) refreshSpv3().catch(() => {});
   $('delete-data').disabled = busy || !dataReady;
   $('play').disabled = busy || !canPlay();
 }
@@ -477,12 +472,31 @@ $('custom-remove').addEventListener('click', () => {
 
 // ---------- SPV3 (spv3-worker.js): /data/spv34_maps, which the game's
 // Launchpad offers once ui.yelo and the resource maps are there
-// (port/linux/src/sdl_platform.c's platform_has_spv3_maps)
+// (port/linux/src/sdl_platform.c's platform_has_spv3_maps). Its maps are kept
+// packed, as the consoles read them too: the zip is chosen once, for both.
 
+// the zip or folder chosen since the page opened ({ file } or { files }), for
+// a console's copy of what there was no room for here
+let spv3Source = null;
+// the copy here: whole (but for the levels its stamp says were left out)
+let spv3Ready = false;
+let spv3LeftOut = 0;
+const spv3ToFolder = typeof window.showDirectoryPicker === 'function';
+
+function spv3Controls(busy) {
+  for (const id of ['spv3-zip', 'spv3-folder', 'spv3-export']) {
+    $(id + '-label').classList.toggle('disabled', busy);
+    $(id + '-input').disabled = busy;
+  }
+  if (busy) $('spv3-remove').disabled = true;
+  $('spv3-console').disabled = busy || !(spv3Ready || (spv3ToFolder && spv3Source));
+}
 
 async function refreshSpv3() {
   let text = 'None yet.';
   let present = false;
+  let ready = false;
+  let leftOut = 0;
   try {
     const root = await navigator.storage.getDirectory();
     const folder = await root.getDirectoryHandle('spv34_maps');
@@ -494,24 +508,38 @@ async function refreshSpv3() {
       if (/^(bitmaps|sounds|loc)\.map$/i.test(name)) resources++;
     }
     present = true;
-    let installed = false;
-    let leftOut = '';
     try {
       const stamp = await (await folder.getFileHandle('spv34_installed.txt')).getFile();
-      installed = true;
+      ready = resources === 3;
       const match = /^left_out=(.*)$/m.exec(await stamp.text());
-      if (match) leftOut = match[1].split(',').filter(Boolean).length + ' levels left out for room: add SPV3 again to add them.';
+      if (match) leftOut = match[1].split(',').filter(Boolean).length;
     } catch { /* not finished */ }
-    text = installed && resources === 3 ? `${maps} maps, ready.${leftOut ? ' ' + leftOut : ''}` :
+    text = ready ? `${maps} maps, ready.` + (leftOut ? ` ${leftOut} levels left out for room: add SPV3 again to add them.` : '') :
       `${maps} maps so far: the copy did not finish (add the zip again to go on).`;
   } catch {
     // none
   }
-  if (!spv3Busy) {
-    $('spv3-status').textContent = text;
-    $('spv3-remove').disabled = !present;
-  }
+  if (spv3Busy) return;
+  spv3Ready = ready;
+  spv3LeftOut = leftOut;
+  $('spv3-status').textContent = text;
+  spv3Controls(false);
+  $('spv3-remove').disabled = !present;
+  $('spv3-console-status').textContent = ready && !leftOut ? 'Ready to copy from here: no zip needed.' :
+    spv3ToFolder && spv3Source ? 'Ready to copy from the zip you chose.' :
+      ready ? `Ready to copy, without ${leftOut} levels.` : 'Add the SPV3 zip first.';
 }
+
+$('spv3-console').textContent = spv3ToFolder ? 'Copy SPV3 to an SD card or folder…' : 'Make the zips for a console…';
+$('spv3-export-label').hidden = !spv3ToFolder;
+$('spv3-console-help').textContent = spv3ToFolder ?
+  'Once SPV3 is here, put the console\'s SD card in this computer and choose it (or the game\'s folder on it): ' +
+  'everything goes in its place, as files a FAT32 card can hold. No card reader? Choose any folder, and copy the ' +
+  'spv34_maps it makes into the game\'s folder, beside maps. To leave nothing in this browser, choose the zip below ' +
+  'instead, then press Copy.' :
+  'Once SPV3 is here, this makes it into zips under 4 GB each, which take no more room until you save them. Unzip ' +
+  'them all into the game\'s folder (sdmc:/switch/halo on a Switch), so that spv34_maps sits beside maps. Chrome and ' +
+  'Edge on a computer can write straight to the SD card instead.';
 
 // Why the browser's room is short, and what raises it, for the browser in use.
 function spv3RoomHelp() {
@@ -527,35 +555,45 @@ function spv3RoomHelp() {
     'site keeps that you no longer need), then add SPV3 again.';
 }
 
+// A button to save each of the zips made for a console: the browser asks
+// about several downloads at once, and Safari starts only one.
+function showSpv3Parts(zips) {
+  const bar = $('spv3-parts');
+  for (const link of bar.querySelectorAll('a')) URL.revokeObjectURL(link.href);
+  bar.replaceChildren(...zips.map(({ name, blob }) => {
+    const link = document.createElement('a');
+    link.className = 'button';
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.textContent = `Save ${name} (${formatBytes(blob.size)})`;
+    return link;
+  }));
+  bar.hidden = !zips.length;
+}
+
 async function spv3Task(message) {
   const release = await beginStorageTask('spv3-status');
   if (!release) return;
+  const adding = message.type === 'zip' || message.type === 'folder';
   // (asked, and answered, before the room is measured: Firefox gives a site
   // its larger share only once it may keep its data)
-  if (message.type !== 'remove' && navigator.storage && navigator.storage.persist) {
+  if (adding && navigator.storage && navigator.storage.persist) {
     await navigator.storage.persist().catch(() => false);
     await refreshStorage().catch(() => {});
   }
   let worker;
   try { worker = new Worker('spv3-worker.js'); }
   catch (error) { await release(); $('spv3-status').textContent = error.message; return; }
-  const busy = (on) => {
-    spv3Busy = on;
-    for (const id of ['spv3-zip-label', 'spv3-folder-label', 'spv3-export-label']) $(id).classList.toggle('disabled', on);
-    $('spv3-zip-input').disabled = on;
-    $('spv3-folder-input').disabled = on;
-    $('spv3-export-input').disabled = on;
-    $('spv3-export-save').disabled = on;
-    $('spv3-remove').disabled = on;
-  };
-  busy(true);
+  spv3Busy = true;
+  spv3Controls(true);
+  // (the zips saved from here read the files this may change)
+  showSpv3Parts([]);
   $('import-progress').hidden = false;
   $('import-bar').style.width = '0';
-  $('import-text').textContent = message.type === 'remove' ? 'Removing SPV3…' :
-    message.type === 'export' ? 'Reading SPV3 for spv34_maps.zip…' : 'Reading SPV3…';
+  $('import-text').textContent = message.type === 'remove' ? 'Removing SPV3…' : 'Reading SPV3…';
   const finish = async (text) => {
     worker.terminate();
-    busy(false);
+    spv3Busy = false;
     await release();
     $('import-text').textContent = text;
     await refreshSpv3();
@@ -564,12 +602,13 @@ async function spv3Task(message) {
   worker.onmessage = async (event) => {
     const data = event.data;
     if (data.type === 'progress') {
-      showProgress({ ...data, verb: data.verb || 'Extracting' });
+      showProgress(data);
       return;
     }
     if (data.type === 'room') {
       const short = `The browser lets this site keep ${formatBytes(data.room)} more, and SPV3 needs ` +
-        `${formatBytes(data.needed)}. ${spv3RoomHelp()}`;
+        `${formatBytes(data.needed)}. ${spv3RoomHelp()}` +
+        (spv3ToFolder ? ' (Copying it to a console needs no room here.)' : '');
       logLine('spv3: ' + short);
       if (data.fits.length && confirm(`${short}\n\nOr add SPV3 now with the ${data.fits.length} levels that fit ` +
         `(${data.fits.join(', ')}), and the other ${data.leftOut.length} later, once there is room ` +
@@ -584,37 +623,23 @@ async function spv3Task(message) {
     if (data.type === 'error') {
       logLine('spv3: ' + data.message);
       await finish(data.message);
-    } else if (message.type === 'remove') {
+      return;
+    }
+    logLine(`spv3: ${message.type}: ${data.files} files, ${data.bytes} bytes, ${data.kept} kept, left out ${data.leftOut.join(' ')}`);
+    const already = data.kept ? ` (${data.kept} already there)` : '';
+    if (message.type === 'remove') {
       await finish('Removed SPV3.');
-    } else if (message.type === 'export') {
-      logLine(`spv3: spv34_maps.zip, ${data.files} files, ${data.bytes} bytes, to ${data.saved}`);
-      if (data.saved === 'storage') {
-        // (built in this site's storage: downloaded from there, and kept
-        // until the next one or Remove SPV3, since the download reads it
-        // as it goes)
-        try {
-          const storage = await navigator.storage.getDirectory();
-          const folder = await storage.getDirectoryHandle('spv3_export');
-          const zip = await (await folder.getFileHandle('spv34_maps.zip')).getFile();
-          const link = document.createElement('a');
-          link.href = URL.createObjectURL(zip);
-          link.download = 'spv34_maps.zip';
-          document.body.append(link);
-          link.click();
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(link.href), 60 * 60 * 1000);
-        } catch (error) {
-          await finish('spv34_maps.zip was made but could not be downloaded: ' + error.message);
-          return;
-        }
-      }
-      await finish(`spv34_maps.zip is ${data.saved === 'storage' ? 'downloading' : 'saved'}: ${data.files} files, ` +
-        `${formatBytes(data.bytes)}. Unzip it into the console's game folder (sdmc:/switch/halo on a Switch), ` +
-        'so that spv34_maps sits beside maps.' +
-        (data.saved === 'storage' ? ' Its copy here goes at the next one, or with Remove SPV3.' : ''));
+    } else if (message.type === 'console') {
+      await finish(`SPV3 is in ${data.where}: ${data.files} files${already}. ` +
+        (/switch\//i.test(data.where) ? 'Eject the card, put it back in the console and choose SPV3 on the Launchpad.' :
+          'On the console it goes in the game\'s folder, beside maps (sdmc:/switch/halo on a Switch).'));
+    } else if (message.type === 'zips') {
+      await finish(`Save ${data.zips.length > 1 ? `all ${data.zips.length} zips` : 'the zip'} below, then unzip ` +
+        `${data.zips.length > 1 ? 'them' : 'it'} into the game's folder (sdmc:/switch/halo on a Switch), so that ` +
+        'spv34_maps sits beside maps.');
+      showSpv3Parts(data.zips);
     } else {
-      logLine(`spv3: ${data.files} files, ${data.bytes} bytes, ${data.kept} kept, left out ${data.leftOut.join(' ')}`);
-      await finish(`SPV3 is ready: ${data.files} files` + (data.kept ? ` (${data.kept} already here)` : '') +
+      await finish(`SPV3 is ready: ${data.files} files${already}` +
         (data.leftOut.length ? `, without ${data.leftOut.length} levels there was no room for ` +
           `(${data.leftOut.join(', ')}): add SPV3 again once there is room` : '') +
         '. Choose it on the Launchpad.');
@@ -627,49 +652,43 @@ async function spv3Task(message) {
 $('spv3-zip-input').addEventListener('change', (event) => {
   const file = event.target.files[0];
   event.target.value = '';
-  if (file) spv3Task({ type: 'zip', file });
+  if (!file) return;
+  spv3Source = { file };
+  spv3Task({ type: 'zip', file });
 });
 $('spv3-folder-input').addEventListener('change', (event) => {
   const files = [...event.target.files];
   event.target.value = '';
-  if (files.length) spv3Task({ type: 'folder', files });
+  if (!files.length) return;
+  spv3Source = { files };
+  spv3Task({ type: 'folder', files });
 });
 $('spv3-remove').addEventListener('click', () => {
   if (confirm('Remove SPV3 from this browser?')) spv3Task({ type: 'remove' });
 });
-// spv34_maps.zip for a console: the release zip chosen, then a second press
-// to save it (showSaveFilePicker wants a press of its own: the file chooser's
-// has passed by the time it closes)
-let spv3ExportSource = null;
-$('spv3-export-input').addEventListener('change', (event) => {
+$('spv3-export-input').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  spv3ExportSource = file;
-  $('spv3-export-save').hidden = false;
-  $('spv3-export-save').textContent = `Save spv34_maps.zip from ${file.name}…`;
+  spv3Source = { file };
+  await refreshSpv3();
   $('import-progress').hidden = false;
   $('import-bar').style.width = '0';
-  $('import-text').textContent = `${file.name} chosen: press Save spv34_maps.zip to make it.`;
+  $('import-text').textContent = `${file.name} chosen: now press Copy SPV3 to an SD card or folder.`;
 });
-$('spv3-export-save').addEventListener('click', async () => {
-  const file = spv3ExportSource;
-  if (!file) return;
-  let handle = null;
-  if (window.showSaveFilePicker) {
-    try {
-      handle = await window.showSaveFilePicker({
-        suggestedName: 'spv34_maps.zip',
-        types: [{ description: 'Zip archive', accept: { 'application/zip': ['.zip'] } }],
-      });
-    } catch (error) {
-      if (error && error.name === 'AbortError') return;
-      handle = null;
-    }
+// (the folder picker wants a press of its own: a file chooser's has passed
+// by the time it closes)
+$('spv3-console').addEventListener('click', async () => {
+  if (!spv3ToFolder) { spv3Task({ type: 'zips' }); return; }
+  let handle;
+  try {
+    handle = await window.showDirectoryPicker({ id: 'spv3-console', mode: 'readwrite' });
+  } catch (error) {
+    if (error && error.name !== 'AbortError') $('import-text').textContent = error.message;
+    return;
   }
-  spv3ExportSource = null;
-  $('spv3-export-save').hidden = true;
-  spv3Task({ type: 'export', file, handle });
+  // (what is here is enough, unless levels were left out)
+  spv3Task({ type: 'console', handle, ...(spv3Ready && !spv3LeftOut ? {} : spv3Source || {}) });
 });
 
 // MCC: the shared resource maps (mcc-shared-worker.js) in

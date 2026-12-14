@@ -208,11 +208,10 @@
             <div class="row"><span class="row-label">SPV3</span>
               <span class="row-value" id="spv3-status">Looking…</span></div>
           </div>
-          <p class="help">SPV3.4's release zip (about 7 GB), as downloaded: the files the game runs are taken out of
-            it (about 15 GB), and the Launchpad then offers SPV3. Or the folder it unpacks to, or a spv34_maps
-            folder from another device. Older versions of SPV3 do not work. A copy that stopped goes on where it was.
-            Short of room, it can add the menus and the levels that fit (3.2 GB, then 0.25 to 0.55 GB a level), and
-            the others when added again.</p>
+          <p class="help">Choose SPV3.4's release zip as you downloaded it (about 6 GB): there is nothing to unpack. It
+            takes about as much room here, packed, and the Launchpad then offers SPV3. The folder it unpacks to works
+            too, or a spv34_maps folder from another device. Older versions of SPV3 do not. A copy that stopped goes
+            on where it was when you add the zip again.</p>
           <div class="button-bar">
             <label class="button" id="spv3-zip-label">Add the SPV3 zip…
               <input type="file" id="spv3-zip-input" accept=".zip,application/zip" hidden>
@@ -222,16 +221,18 @@
             </label>
             <button id="spv3-remove" class="danger" disabled>Remove SPV3</button>
           </div>
-          <p class="help">For a Switch or a PS5, whose game cannot take SPV3's zip apart: the release zip made into
-            spv34_maps.zip here, the files the game runs as they are (about 15 GB). Unzip it into the game's folder
-            (on a Switch, sdmc:/switch/halo), so that spv34_maps sits beside maps. Chrome and Edge save it straight to
-            a file; other browsers build it in this site's storage first, and need the room for it.</p>
+          <div class="rows">
+            <div class="row"><span class="row-label">SPV3 for a Switch or PS5</span>
+              <span class="row-value" id="spv3-console-status">Looking…</span></div>
+          </div>
+          <p class="help" id="spv3-console-help"></p>
           <div class="button-bar">
-            <label class="button" id="spv3-export-label">Make spv34_maps.zip for a console…
+            <button id="spv3-console" disabled>Copy SPV3 to an SD card or folder…</button>
+            <label class="button" id="spv3-export-label">Only for a console: choose the zip…
               <input type="file" id="spv3-export-input" accept=".zip,application/zip" hidden>
             </label>
-            <button id="spv3-export-save" hidden>Save spv34_maps.zip…</button>
           </div>
+          <div class="button-bar" id="spv3-parts" hidden></div>
         </section>
 
         <section class="screen" id="mcc-panel" data-page-view="game-data" aria-labelledby="mcc-title">

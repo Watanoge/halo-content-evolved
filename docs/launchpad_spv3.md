@@ -94,7 +94,7 @@ sound alike:
 | --- | --- | --- |
 | Windows | yes | Everything, GL. |
 | Linux | yes | Everything, GL. 32-bit `off_t` builds may not read resource maps over 2 GB. |
-| Web | yes | The tag cache is the stock 23 MB, so OpenSauce maps that need 64 MB refuse to load. No pre-engine Launchpad: it is a desktop SDL renderer screen. |
+| Web | yes | SPV3.4's spv3a10 benchmarks at 59.7 fps over 20 s (Chrome on an M-series Mac) from packed maps. No pre-engine Launchpad: it is a desktop SDL renderer screen. |
 | Android | yes | SPV3 post-processing works on GL ES only (the Vulkan image's stub: `port/android/guest/spv3_render_disabled.c`). No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
 | macOS | yes | Vulkan (MoltenVK), so no SPV3 post-processing. SPV3.4's spv3a10 benchmarks at 57 fps over 30 s, spv3d30_evolved at 54 and spv3_lobby_flood at 60 (`debug.benchmark` `spv34\spv3a10:30`), with no texture cache evictions. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
 | Switch | yes | deko3d, so no SPV3 post-processing. Untested on device. |
@@ -142,3 +142,33 @@ map only 3.4 has (`is_spv34_exclusive_map_name`). From the 12-07-26 release
 (7.0 GB) that is 15.2 GB, 30 maps among them, and 0.3 GB of videos. Each file's
 CRC-32 is checked. Afterwards the extractor writes `paths.spv34` to
 `config.toml` and leaves `spv34_installed.txt` in the folder.
+
+### On the web, and for the Switch and PS5
+
+A browser gives a site too little room for 15 GB (Firefox 10 GB at first,
+Chrome a share of the free disk), and a Switch's FAT32 card cannot hold the
+release zip. So the web launcher (Game data > SPV3) never writes the maps
+unpacked. Its workers inflate each one from the zip and pack it again with
+zstd, in the format of [packed_maps.md](packed_maps.md) at level 3. The
+12-13-26 release (5.7 GB) comes to 5.4 GB, and its largest file is 0.7 GB.
+
+The player chooses the zip once:
+
+- **Add the SPV3 zip** puts the packed files in the browser's storage. The web
+  game reads them there (`port/web/src/web_packed_maps.c`).
+- **Copy SPV3 to an SD card or folder** then writes the same files to the folder
+  the player picks, without the zip. It finds `switch/halo` on a card, or takes
+  the game's own folder. This needs `showDirectoryPicker` (Chrome, Edge).
+- **Only for a console** does the second step straight from the zip, with
+  nothing kept in the browser.
+- Firefox and Safari cannot write to a folder. There the second button makes
+  zips under 4 GB each from the stored files, which take no more room, and the
+  player unzips them all into the game's folder.
+
+`spv34_files.json` in the folder names each finished file with its size and
+CRC, so a copy that stopped goes on where it was, and a newer release replaces
+only the files that differ.
+
+Android, the Switch, the PS5 and the web game read these files. The desktop
+builds do not (they read no packed maps): `zstd -d` unpacks one.
+
