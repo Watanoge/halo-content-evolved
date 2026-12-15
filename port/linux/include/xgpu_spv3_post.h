@@ -52,6 +52,8 @@ struct xgpu_spv3_post_params
 	void const *lens_dirt_texture;
 	void const *noise_texture;
 	int window_index;
+	/* VISR's classes were written into the stencil as the view was drawn (rasterizer_port_visr_class) */
+	int visr_classes;
 };
 
 #endif /* __XGPU_SPV3_POST_H */

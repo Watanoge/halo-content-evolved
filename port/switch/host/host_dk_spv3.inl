@@ -428,6 +428,8 @@ struct spv3_area
 struct spv3_views
 {
 	spv3_texture view, depth, bloom, occlusion, shafts, reflections, brightness;
+	/* the depth buffer's stencil (VISR's classes) */
+	spv3_texture stencil;
 };
 
 static void spv3_metrics(float metrics[4], uint32_t width, uint32_t height)
@@ -586,7 +588,8 @@ static void spv3_composite_draw(const struct dk_command_spv3_post *command, cons
 {
 	const struct spv3_post *post = &command->post;
 	struct spv3_composite_uniforms uniforms;
-	DkResHandle handles[SPV3_COMPOSITE_TEXTURES];
+	/* (the composite's textures, then the stencil's: spv3_post_dk.c's binding 9) */
+	DkResHandle handles[SPV3_COMPOSITE_TEXTURES + 1];
 	spv3_texture noise = spv3_guest_texture(post->noise), dirt = spv3_guest_texture(post->dirt);
 	DkGpuAddr gpu = dkMemBlockGetGpuAddr(spv3.uniform_memory) + SPV3_UNIFORM_COMPOSITE;
 	uint32_t index, flags = post->flags;
@@ -595,6 +598,8 @@ static void spv3_composite_draw(const struct dk_command_spv3_post *command, cons
 		return;
 	if (!views->depth)
 		flags &= ~(uint32_t)(SPV3_FLAG_DEPTH | SPV3_FLAG_PREVIOUS_CAMERA);
+	if (!views->stencil)
+		flags &= ~(uint32_t)SPV3_FLAG_CLASSES;
 	if (!views->occlusion)
 		flags &= ~(uint32_t)SPV3_FLAGS_OCCLUSION;
 	if (!views->shafts)
@@ -622,6 +627,9 @@ static void spv3_composite_draw(const struct dk_command_spv3_post *command, cons
 		uniforms.post_a[0] = uniforms.post_a[1] = uniforms.post_a[2] = 0.0f;
 	for (index = 0; index < SPV3_COMPOSITE_TEXTURES; index++)
 		handles[index] = spv3_handle(views->view, spv3.linear);
+	/* (without the stencil, the view's copy, which the shader then does not read) */
+	handles[SPV3_COMPOSITE_TEXTURES] = views->stencil ? spv3_handle(views->stencil, spv3.nearest) :
+		spv3_handle(views->view, spv3.nearest);
 	if (views->depth)
 		handles[SPV3_TEXTURE_DEPTH] = spv3_handle(views->depth, spv3.nearest);
 	if (views->bloom)
@@ -641,7 +649,7 @@ static void spv3_composite_draw(const struct dk_command_spv3_post *command, cons
 	spv3_blend_bind(-1, DkColorMask_RGB);
 	dkCmdBufBindUniformBuffer(dk.commands, DkStage_Fragment, 0, gpu, DK_UNIFORM_BUF_ALIGNMENT);
 	dkCmdBufPushConstants(dk.commands, gpu, DK_UNIFORM_BUF_ALIGNMENT, 0, sizeof(uniforms), &uniforms);
-	dkCmdBufBindTextures(dk.commands, DkStage_Fragment, 0, handles, SPV3_COMPOSITE_TEXTURES);
+	dkCmdBufBindTextures(dk.commands, DkStage_Fragment, 0, handles, SPV3_COMPOSITE_TEXTURES + 1);
 	dkCmdBufDraw(dk.commands, DkPrimitive_Triangles, 3, 1, 0, 0);
 	dkCmdBufBindUniformBuffer(dk.commands, DkStage_Fragment, 0, dkMemBlockGetGpuAddr(spv3.uniform_memory) + SPV3_UNIFORM_PASS,
 		DK_UNIFORM_BUF_ALIGNMENT);
@@ -728,6 +736,27 @@ static spv3_texture spv3_depth_texture(struct target *depth)
 	return SPV3_TEXTURE_OF(depth->slot);
 }
 
+/* the depth buffer's stencil as a texture (VISR's classes, in its bits 4 and 5: rasterizer_port_visr_class), made the first
+time it is read, or 0 */
+static spv3_texture spv3_stencil_texture(struct target *depth)
+{
+	if (!depth->has_stencil_slot)
+	{
+		DkImageDescriptor *descriptors = (DkImageDescriptor *)dkMemBlockGetCpuAddr(tex.image_descriptors);
+		DkImageView view;
+
+		if (!slot_take(&depth->stencil_slot))
+			return 0;
+		slot_claim(depth->stencil_slot, SLOT_OWNER_TARGET | (uint32_t)(depth - dk.targets));
+		dkImageViewDefaults(&view, &depth->image);
+		view.dsSource = DkDsSource_Stencil;
+		dkImageDescriptorInitialize(&descriptors[depth->stencil_slot], &view, false, false);
+		depth->has_stencil_slot = 1;
+		barrier(DkBarrier_None, DkInvalidateFlags_Descriptors);
+	}
+	return SPV3_TEXTURE_OF(depth->stencil_slot);
+}
+
 /* DK_COMMAND_SPV3_POST */
 static void spv3_post_receive(const struct dk_command_spv3_post *command)
 {
@@ -811,10 +840,15 @@ static void spv3_post_receive(const struct dk_command_spv3_post *command)
 		tex.targets_copied = 0;
 		targets_sampled_forget();
 		views.view = SPV3_TEXTURE_OF(size->images[SPV3_IMAGE_VIEW].slot);
-		if (command->depth.kind == DK_SURFACE_DEPTH && (post->flags & SPV3_FLAG_DEPTH))
+		if (command->depth.kind == DK_SURFACE_DEPTH && (post->flags & (SPV3_FLAG_DEPTH | SPV3_FLAG_CLASSES)))
 			depth = target_get(&command->depth);
 		if (depth && SURFACE_PIXEL_WIDTH(&depth->surface) == width && SURFACE_PIXEL_HEIGHT(&depth->surface) == height)
-			views.depth = spv3_depth_texture(depth);
+		{
+			if (post->flags & SPV3_FLAG_DEPTH)
+				views.depth = spv3_depth_texture(depth);
+			if (post->flags & SPV3_FLAG_CLASSES)
+				views.stencil = spv3_stencil_texture(depth);
+		}
 	}
 	spv3_state_bind();
 	if (size)
@@ -828,7 +862,7 @@ static void spv3_post_receive(const struct dk_command_spv3_post *command)
 	for (index = 0; index < post->overlay_count && index < SPV3_OVERLAYS; index++)
 		spv3_overlay_draw(command, &post->overlays[index], metrics, bounds, &view, &blended);
 	/* (the passes' reads of the depth buffer done before the game draws into it again) */
-	if (views.depth)
+	if (views.depth || views.stencil)
 		barrier(DkBarrier_Fragments, 0);
 	/* (a stage that samples the target waits for this: target_sampled) */
 	target->drawn = 1;

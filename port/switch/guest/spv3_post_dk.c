@@ -62,7 +62,15 @@ static const char composite_source[] = SOURCE(TEXTURE(0, color_texture) TEXTURE(
 	TEXTURE(3, depth_texture) TEXTURE(4, vol_texture) TEXTURE(5, ssr_texture) TEXTURE(6, luma_texture)
 	TEXTURE(7, dirt_texture) TEXTURE(8, noise_texture),
 	UNIFORM(spv3_params) UNIFORM(spv3_extra) UNIFORM(spv3_extra_b) UNIFORM(spv3_post_a) UNIFORM(spv3_post_b)
-	UNIFORM(spv3_post_c) UNIFORM(spv3_post_d) "\tmat4 spv3_prev_clip;\n");
+	UNIFORM(spv3_post_c) UNIFORM(spv3_post_d) "\tmat4 spv3_prev_clip;\n")
+	/* (the depth buffer's stencil, VISR's classes in its bits 4 and 5: host_dk_spv3.inl binds it after the composite's
+	textures) */
+	"layout(binding = 9) uniform usampler2D class_texture;\n"
+	"int visr_class_at(vec2 uv)\n"
+	"{\n"
+	"\tivec2 size = textureSize(class_texture, 0);\n"
+	"\treturn int((texelFetch(class_texture, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).r >> 4) & 3u);\n"
+	"}\n";
 /* (the bright pass and the bloom's blur) */
 static const char bloom_source[] = SOURCE(TEXTURE(0, color_texture), UNIFORM(spv3_post_a));
 static const char occlusion_source[] = SOURCE(TEXTURE(2, depth_texture), UNIFORM(spv3_post_b));
@@ -179,7 +187,7 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 		(float)(now.tv_sec % 3600) + (float)now.tv_nsec * 1e-9f, xgpu_reversed_depth, post.depth.kind == DK_SURFACE_DEPTH,
 		image_get))
 		return;
-	if (!(post.post.flags & SPV3_FLAG_DEPTH))
+	if (!(post.post.flags & (SPV3_FLAG_DEPTH | SPV3_FLAG_CLASSES)))
 		memset(&post.depth, 0, sizeof(post.depth));
 	shaders_get(post.shaders);
 	if (!post.shaders[DK_SPV3_VERTEX])

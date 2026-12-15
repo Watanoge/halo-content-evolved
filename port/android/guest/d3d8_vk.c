@@ -1530,7 +1530,7 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 	if (!spv3_post_fill(&post.post, params, left, top, right, bottom, (float)(now.tv_sec % 3600) + (float)now.tv_nsec * 1e-9f,
 		xgpu_reversed_depth, post.depth.kind == VK_SURFACE_DEPTH, spv3_image))
 		return;
-	if (!(post.post.flags & SPV3_FLAG_DEPTH))
+	if (!(post.post.flags & (SPV3_FLAG_DEPTH | SPV3_FLAG_CLASSES)))
 		memset(&post.depth, 0, sizeof(post.depth));
 	if (!(said & 2))
 		platform_log("vk: SPV3's post-processing sent to the host (%ldx%ld, %u overlays, composite %u)", right - left,

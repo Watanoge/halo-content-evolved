@@ -127,9 +127,12 @@ struct target
 	draws that sample it */
 	uint32_t bound;
 	int drawn;
-	/* its image descriptor's slot, once it has been sampled (render-to-texture) */
+	/* its image descriptor's slot, once it has been sampled (render-to-texture); a depth buffer's reads its depth, and its
+	stencil has a slot of its own once that is sampled (SPV3's VISR classes: host_dk_spv3.inl) */
 	uint32_t slot;
 	int has_slot;
+	uint32_t stencil_slot;
+	int has_stencil_slot;
 	/* sampled since the last barrier: drawn into again only once the draws
 	that sampled it are done (textures_targets_changing) */
 	int sampled;

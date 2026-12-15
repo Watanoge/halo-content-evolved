@@ -32,6 +32,8 @@ if it has not */
 #define SPV3_FLAG_BRIGHTNESS 32768
 #define SPV3_FLAG_DIRT 65536
 #define SPV3_FLAG_NOISE 131072
+/* VISR's classes are in the stencil of the depth buffer (rasterizer_port_visr_class) */
+#define SPV3_FLAG_CLASSES 262144
 
 enum
 {

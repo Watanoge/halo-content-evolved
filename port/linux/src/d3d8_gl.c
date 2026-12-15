@@ -9575,7 +9575,7 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 	struct render_target_entry *target;
 	struct render_target_entry *depth;
 	struct xgpu_spv3_post_params local;
-	GLuint source, destination, depth_tex = 0;
+	GLuint source, destination, depth_tex = 0, stencil_tex = 0;
 	GLuint visor_gl[XGPU_SPV3_VISOR_LAYERS];
 	GLuint aa_icon_gl = 0;
 	GLuint ctn_gl[2] = { 0, 0 };
@@ -9620,6 +9620,19 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 			if (depth->target.unresolved)
 				render_target_resolve(&depth->target);
 			depth_tex = depth->target.texture;
+		}
+	}
+	/* (VISR's classes, in the depth buffer's stencil, whether or not its depth is asked for) */
+	if (local.visr_classes && local.visr > 0.001f)
+	{
+		depth = render_target_get(&device.depth_buffer);
+		if (depth && depth->target.depth && depth->target.texture &&
+			depth->target.gl_width == target->target.gl_width &&
+			depth->target.gl_height == target->target.gl_height)
+		{
+			if (depth->target.unresolved)
+				render_target_resolve(&depth->target);
+			stencil_tex = depth->target.texture;
 		}
 	}
 	memset(visor_gl, 0, sizeof(visor_gl));
@@ -9683,7 +9696,7 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 	destination = target->target.samples ? multisample_framebuffer(target->target.multisample, NULL) : source;
 	if (xgpu_post_spv3(source, target->target.texture, destination, target->target.format,
 		target->target.gl_width, target->target.gl_height, corners, depth_tex, visor_gl,
-		aa_icon_gl, ctn_gl, dirt_gl, noise_gl, &local) &&
+		aa_icon_gl, ctn_gl, dirt_gl, noise_gl, stencil_tex, &local) &&
 		target->target.samples)
 	{
 		target->target.unresolved = TRUE;

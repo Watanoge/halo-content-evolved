@@ -2715,6 +2715,77 @@ void _rasterizer_present(
 	return;
 }
 
+/* port: SPV3's VISR colours an outline by what it is the outline of: the
+level, an enemy, a friend, an item (opensauce_hs.h's _visr_class_*). While its
+view is drawn, each model writes its class into the stencil's bits 4 and 5,
+which the game's own modes leave alone (they use bits 0 and 1), and the
+level's opaque pass writes the level's, over objects it hides; the
+post-processing reads them (port/linux/include/spv3_post_glsl.h). NONE writes
+nothing, as the game draws. */
+static long visr_stencil_class = NONE;
+static long visr_stencil_applied = NONE;
+
+#define VISR_STENCIL_SHIFT 4
+#define VISR_STENCIL_MASK (3 << VISR_STENCIL_SHIFT)
+
+/* the class's write added to a stencil mode the switch below has set */
+static void visr_stencil_apply(
+	short mode)
+{
+	unsigned long reference;
+
+	visr_stencil_applied = visr_stencil_class;
+	if (visr_stencil_class == NONE)
+		return;
+	reference = (unsigned long)visr_stencil_class << VISR_STENCIL_SHIFT;
+	switch (mode)
+	{
+	case RASTERIZER_STENCIL_MODE_NONE:
+		/* (everything passes: the class written where the depth test is) */
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILENABLE, TRUE);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILREF, reference);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILMASK, 0);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILWRITEMASK, VISR_STENCIL_MASK);
+		break;
+	case RASTERIZER_STENCIL_MODE_WRITE:
+		/* (the first-person weapon's bit as well) */
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILREF, 1 | reference);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILWRITEMASK, 1 | VISR_STENCIL_MASK);
+		break;
+	case RASTERIZER_STENCIL_MODE_REJECT:
+	case RASTERIZER_STENCIL_MODE_ACCEPT:
+		/* (their test reads bit 0 alone, and the reference's is still 0) */
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILREF, reference);
+		IDirect3DDevice8_SetRenderState(global_d3d_device, D3DRS_STENCILWRITEMASK, VISR_STENCIL_MASK);
+		break;
+	default:
+		/* (a decal's modes: decals keep what is under them) */
+		break;
+	}
+	return;
+}
+
+void rasterizer_port_visr_class(
+	long visr_class)
+{
+	if (visr_class != visr_stencil_class)
+	{
+		visr_stencil_class = visr_class;
+		/* (before a mode is set, the first sets it with the class) */
+		if (rasterizer_state_cache.stencil_mode >= 0 &&
+			rasterizer_state_cache.stencil_mode < NUMBER_OF_RASTERIZER_STENCIL_MODES)
+		{
+			rasterizer_set_stencil_mode(rasterizer_state_cache.stencil_mode);
+		}
+	}
+	return;
+}
+
 short rasterizer_get_stencil_mode(
 	void)
 {
@@ -2733,7 +2804,8 @@ void rasterizer_set_stencil_mode(
 	if (!rasterizer_debug_options.stencil_mask_enabled)
 		stencil_mode = RASTERIZER_STENCIL_MODE_NONE;
 	mode = (short)stencil_mode;
-	if (mode != rasterizer_state_cache.stencil_mode)
+	/* port: or VISR's class to write is another (rasterizer_port_visr_class) */
+	if (mode != rasterizer_state_cache.stencil_mode || visr_stencil_applied != visr_stencil_class)
 	{
 		switch (mode)
 		{
@@ -2906,6 +2978,7 @@ void rasterizer_set_stencil_mode(
 			system_exit(-1);
 			break;
 		}
+		visr_stencil_apply(mode);
 		rasterizer_state_cache.stencil_mode = mode;
 	}
 	return;

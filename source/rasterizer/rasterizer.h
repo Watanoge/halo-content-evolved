@@ -972,6 +972,10 @@ boolean rasterizer_port_hold_capture(
 	void);
 void rasterizer_port_hold_draw(
 	void);
+/* port: VISR's class (opensauce_hs.h) written into the stencil by what is
+drawn from now on, or NONE: nothing (rasterizer_xbox.c) */
+void rasterizer_port_visr_class(
+	long visr_class);
 
 /* ---------- globals */
 

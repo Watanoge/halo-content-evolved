@@ -8,6 +8,9 @@ and yelo scenario initialization for OpenCE.
 #include "cseries.h"
 #include "errors.h"
 
+#include "game/game.h"
+#include "game/game_allegiance.h"
+#include "game/game_engine.h"
 #include "game/players.h"
 #include "hs/hs.h"
 #include "hs/object_lists.h"
@@ -2350,4 +2353,89 @@ void opensauce_hs_opence_ui_evaluate(
 	(void)initialize;
 	launchpad_return_to_screen();
 	hs_return(thread_index, 0);
+}
+
+/* ---------- VISR's classes */
+
+/* the view being drawn: whether VISR is seen in it, and its player's team */
+static boolean opensauce_visr_classes_active;
+static long opensauce_visr_player_unit = NONE;
+static short opensauce_visr_player_team = NONE;
+
+void opensauce_hs_visr_window(
+	short local_player_index,
+	boolean active)
+{
+	opensauce_visr_classes_active = active;
+	opensauce_visr_player_unit = NONE;
+	opensauce_visr_player_team = NONE;
+	if (active && local_player_index >= 0 && local_player_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS)
+	{
+		long player_index = local_player_get_player_index(local_player_index);
+
+		/* (the player's team, which its unit is given, and is there before it: players.c) */
+		if (player_index != NONE)
+		{
+			struct player_datum const *player = player_get(player_index);
+
+			opensauce_visr_player_unit = player->unit_index;
+			opensauce_visr_player_team = (short)player->team_index;
+		}
+	}
+	return;
+}
+
+long opensauce_hs_visr_model_class(
+	long object_index,
+	boolean first_person)
+{
+	struct object_datum const *object;
+	short depth;
+
+	if (!opensauce_visr_classes_active)
+		return NONE;
+	/* (the player's own arms and weapon) */
+	if (first_person)
+		return _visr_class_friend;
+	/* (an object's index has an identifier: a flag's or a hill's model is
+	drawn with 1, and the sky's with none) */
+	if (object_index == NONE || !(object_index >> 16))
+		return NONE;
+	object = object_try_and_get(object_index);
+	if (!object)
+		return NONE;
+	/* an item held, or anything else on a unit: the unit's class */
+	for (depth = 0;
+		depth < 4 && !TEST_FLAG(_object_mask_unit, object->object.type) &&
+		object->object.parent_object_index != NONE;
+		depth++)
+	{
+		struct object_datum const *parent = object_try_and_get(object->object.parent_object_index);
+
+		if (!parent || !TEST_FLAG(_object_mask_unit, parent->object.type))
+			break;
+		object_index = object->object.parent_object_index;
+		object = parent;
+	}
+	if (TEST_FLAG(_object_mask_unit, object->object.type))
+	{
+		short team = object->object.owner_team_index;
+
+		if (TEST_FLAG(object->object.damage_flags, _object_dead_bit))
+			return _visr_class_world;
+		if (object_index == opensauce_visr_player_unit)
+			return _visr_class_friend;
+		/* (the campaign's humans are the player's friends whether or not its script made them allies: a10's crew) */
+		if (!game_engine_running() && (team == _game_team_player || team == _game_team_human))
+			return _visr_class_friend;
+		if (team == NONE || opensauce_visr_player_team == NONE)
+			return _visr_class_enemy;
+		return game_team_is_enemy(opensauce_visr_player_team, team) ? _visr_class_enemy : _visr_class_friend;
+	}
+	if (TEST_FLAG(_object_mask_item, object->object.type))
+		return _visr_class_item;
+	/* (a projectile is mostly see-through: what is behind it keeps its class) */
+	if (TEST_FLAG(_object_mask_projectile, object->object.type))
+		return NONE;
+	return _visr_class_world;
 }

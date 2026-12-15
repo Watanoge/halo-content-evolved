@@ -40,8 +40,10 @@ enum
 	NUMBER_OF_PIPELINES
 };
 
-/* (the uniforms' binding: after the textures) */
+/* (the uniforms' binding: after the textures; then the depth buffer's stencil, VISR's classes, which an unsigned sampler
+reads) */
 #define COMPOSITE_UNIFORMS SPV3_COMPOSITE_TEXTURES
+#define COMPOSITE_STENCIL (COMPOSITE_UNIFORMS + 1)
 
 /* a pass's textures: two, and the depth buffer */
 #define PASS_TEXTURES 3
@@ -124,7 +126,14 @@ static const char composite_source[] =
 	"\tvec4 spv3_post_d;\n"
 	"\tmat4 spv3_prev_clip;\n"
 	"};\n"
-	"layout(location = 0) out vec4 result;\n";
+	"layout(set = 0, binding = 10) uniform usampler2D class_texture;\n"
+	"layout(location = 0) out vec4 result;\n"
+	"\n"
+	"int visr_class_at(vec2 uv)\n"
+	"{\n"
+	"\tivec2 size = textureSize(class_texture, 0);\n"
+	"\treturn int((texelFetch(class_texture, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).r >> 4) & 3u);\n"
+	"}\n";
 
 static const char overlay_source[] =
 	"#version 450\n"
@@ -186,21 +195,22 @@ static VkSampler sampler_make(uint32_t filter, uint32_t address)
 	return host_vk_sampler_get(&state);
 }
 
-/* a set's layout of textures, then a uniform block if it has one, and the pipelines' of it */
-static int layouts_make(uint32_t textures, int uniforms, uint32_t constants, VkDescriptorSetLayout *set, VkPipelineLayout *layout)
+/* a set's layout of textures, then a uniform block if it has one and textures after it (extra), and the pipelines' of it */
+static int layouts_make(uint32_t textures, int uniforms, uint32_t extra, uint32_t constants, VkDescriptorSetLayout *set,
+	VkPipelineLayout *layout)
 {
-	VkDescriptorSetLayoutBinding bindings[SPV3_COMPOSITE_TEXTURES + 1];
+	VkDescriptorSetLayoutBinding bindings[SPV3_COMPOSITE_TEXTURES + 2];
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	VkPushConstantRange range;
 	VkPipelineLayoutCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-	uint32_t index, count = textures + (uniforms ? 1 : 0);
+	uint32_t index, count = textures + (uniforms ? 1 : 0) + extra;
 
 	memset(bindings, 0, sizeof(bindings));
 	for (index = 0; index < count; index++)
 	{
 		bindings[index].binding = index;
-		bindings[index].descriptorType = index < textures ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER :
-			VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		bindings[index].descriptorType = index < textures || (uniforms && index > textures) ?
+			VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		bindings[index].descriptorCount = 1;
 		bindings[index].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 	}
@@ -259,8 +269,8 @@ static int parts_make(void)
 	spv3.nearest = sampler_make(0, 2);
 	spv3.repeat = sampler_make(1, 0);
 	if (!spv3.vertex || !shaders || !spv3.linear || !spv3.nearest || !spv3.repeat ||
-		!layouts_make(SPV3_COMPOSITE_TEXTURES, 1, 0, &spv3.composite_set, &spv3.composite_layout) ||
-		!layouts_make(PASS_TEXTURES, 0, sizeof(struct spv3_pass_constants), &spv3.pass_set, &spv3.pass_layout))
+		!layouts_make(SPV3_COMPOSITE_TEXTURES, 1, 1, 0, &spv3.composite_set, &spv3.composite_layout) ||
+		!layouts_make(PASS_TEXTURES, 0, 0, sizeof(struct spv3_pass_constants), &spv3.pass_set, &spv3.pass_layout))
 	{
 		host_logf(HOST_LOG_ERROR, "vk: SPV3's post-processing cannot be made; its maps are drawn without it");
 		return 0;
@@ -578,6 +588,8 @@ static int pass_draw(VkCommandBuffer cmd, VkPipeline pipeline, struct pass_image
 struct composite_views
 {
 	VkImageView view, depth, bloom, occlusion, shafts, reflections, brightness;
+	/* the depth buffer's stencil (VISR's classes) */
+	VkImageView stencil;
 };
 
 /* the view's brightness, one texel a window that follows it from frame to frame (adaptive HDR's) */
@@ -709,7 +721,7 @@ static VkDescriptorSet composite_set_make(const struct spv3_post *post, const fl
 	const float bounds[4], const struct composite_views *views)
 {
 	struct spv3_composite_uniforms uniforms;
-	VkDescriptorImageInfo images[SPV3_COMPOSITE_TEXTURES];
+	VkDescriptorImageInfo images[SPV3_COMPOSITE_TEXTURES], stencil;
 	VkDescriptorBufferInfo block;
 	VkWriteDescriptorSet writes[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
 	VkImageView noise = image_view(post->noise), dirt = image_view(post->dirt);
@@ -719,6 +731,8 @@ static VkDescriptorSet composite_set_make(const struct spv3_post *post, const fl
 
 	if (!views->depth)
 		flags &= ~(uint32_t)(SPV3_FLAG_DEPTH | SPV3_FLAG_PREVIOUS_CAMERA);
+	if (!views->stencil)
+		flags &= ~(uint32_t)SPV3_FLAG_CLASSES;
 	if (!views->occlusion)
 		flags &= ~(uint32_t)SPV3_FLAGS_OCCLUSION;
 	if (!views->shafts)
@@ -793,6 +807,13 @@ static VkDescriptorSet composite_set_make(const struct spv3_post *post, const fl
 		writes[0].pImageInfo = &images[index];
 		vkUpdateDescriptorSets(B.device, index ? 1 : 2, writes, 0, NULL);
 	}
+	/* (without the stencil, the view's copy, which the shader then does not read) */
+	stencil.sampler = spv3.nearest;
+	stencil.imageView = views->stencil ? views->stencil : views->view;
+	stencil.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	writes[0].dstBinding = COMPOSITE_STENCIL;
+	writes[0].pImageInfo = &stencil;
+	vkUpdateDescriptorSets(B.device, 1, writes, 0, NULL);
 	return set;
 }
 
@@ -919,12 +940,17 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 	{
 		memset(&views, 0, sizeof(views));
 		views.view = host_vk_post_copy(target, view.offset.x, view.offset.y, view.extent.width, view.extent.height);
-		if (views.view && command->depth.kind == VK_SURFACE_DEPTH && (post->flags & SPV3_FLAG_DEPTH))
+		if (views.view && command->depth.kind == VK_SURFACE_DEPTH && (post->flags & (SPV3_FLAG_DEPTH | SPV3_FLAG_CLASSES)))
 			depth_target = host_vk_target_get(&command->depth);
 		if (depth_target && depth_target->key.pixel_width == width && depth_target->key.pixel_height == height)
-			views.depth = host_vk_target_depth_view(depth_target);
+		{
+			if (post->flags & SPV3_FLAG_DEPTH)
+				views.depth = host_vk_target_depth_view(depth_target);
+			if (post->flags & SPV3_FLAG_CLASSES)
+				views.stencil = host_vk_target_stencil_view(depth_target);
+		}
 		cmd = host_vk_frame_command();
-		if (views.depth)
+		if (views.depth || views.stencil)
 			host_vk_target_transition(cmd, depth_target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 		if (views.view)
 		{

@@ -854,6 +854,33 @@ VkImageView host_vk_target_depth_view(struct host_vk_target *target)
 	return target->depth_view;
 }
 
+/* a depth buffer's stencil, sampled as unsigned integers (SPV3's VISR classes), as host_vk_target_depth_view's depth; it
+is said once if it cannot be had */
+VkImageView host_vk_target_stencil_view(struct host_vk_target *target)
+{
+	VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+	static int said;
+
+	if (target->key.kind != VK_SURFACE_DEPTH || target->samples || !(depth_usage & VK_IMAGE_USAGE_SAMPLED_BIT))
+		return VK_NULL_HANDLE;
+	if (target->stencil_view)
+		return target->stencil_view;
+	view.image = target->image;
+	view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	view.format = B.depth_format;
+	view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+	view.subresourceRange.levelCount = 1;
+	view.subresourceRange.layerCount = 1;
+	if (!HOST_VK_CHECK(vkCreateImageView(B.device, &view, NULL, &target->stencil_view)))
+	{
+		target->stencil_view = VK_NULL_HANDLE;
+		if (!said)
+			host_logf(HOST_LOG_ERROR, "vk: the depth buffer's stencil cannot be sampled; VISR's outlines are all one colour");
+		said = 1;
+	}
+	return target->stencil_view;
+}
+
 /* ---------- rendering */
 
 void host_vk_rendering_end(void)

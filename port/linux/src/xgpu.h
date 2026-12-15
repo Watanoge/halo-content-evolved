@@ -481,6 +481,8 @@ BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GL
 	GLuint depth_texture, const GLuint visor_textures[XGPU_SPV3_VISOR_LAYERS],
 	GLuint aa_icon_texture, const GLuint ctn_textures[2],
 	GLuint lens_dirt_texture, GLuint noise_texture,
+	/* the depth buffer, for its stencil's VISR classes (params->visr_classes), or 0 */
+	GLuint stencil_texture,
 	const struct xgpu_spv3_post_params *params);
 void xgpu_post_spv3_reset(void);
 #ifndef HALO_GLES

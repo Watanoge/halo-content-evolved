@@ -156,8 +156,9 @@ struct host_vk_target
 	rendering of the next draw that samples it need not end to make it so - an object's shadow map, cast onto the
 	level in the screen's rendering */
 	int sampled;
-	/* a depth buffer's depth alone, for sampling (host_vk_target_depth_view) */
-	VkImageView depth_view;
+	/* a depth buffer's depth alone, for sampling (host_vk_target_depth_view), and its stencil alone
+	(host_vk_target_stencil_view) */
+	VkImageView depth_view, stencil_view;
 	struct host_vk_target *next_in_bucket;
 };
 
@@ -396,6 +397,7 @@ too, where it has an image of them): the attachment is filled in. The samples a 
 uint32_t host_vk_target_attach(VkCommandBuffer command, struct host_vk_target *target, VkRenderingAttachmentInfo *color);
 /* a depth buffer's view for sampling, or VK_NULL_HANDLE where its format cannot be or its samples are elsewhere */
 VkImageView host_vk_target_depth_view(struct host_vk_target *target);
+VkImageView host_vk_target_stencil_view(struct host_vk_target *target);
 
 /* a memory type allowed by bits with the properties wanted, else the first allowed; UINT32_MAX if none */
 uint32_t host_vk_memory_type(uint32_t bits, VkMemoryPropertyFlags preferred);

@@ -112,6 +112,8 @@ static int spv3_post_fill(struct spv3_post *post, const struct xgpu_spv3_post_pa
 			(post->dirt ? SPV3_FLAG_DIRT : 0) | (post->noise ? SPV3_FLAG_NOISE : 0));
 		if (deep && has_depth)
 			post->flags |= SPV3_FLAG_DEPTH | (local.has_prev_camera ? SPV3_FLAG_PREVIOUS_CAMERA : 0);
+		if (local.visr_classes && local.visr > 0.001f && has_depth)
+			post->flags |= SPV3_FLAG_CLASSES;
 		window = local.window_index >= 0 && local.window_index < 4 ? local.window_index : 0;
 		elapsed = spv3_post_times[window] > 0.0f ? local.time_sec - spv3_post_times[window] : 0.0f;
 		spv3_post_times[window] = local.time_sec;

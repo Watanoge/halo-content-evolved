@@ -470,6 +470,8 @@ static void render_window(
 {
 	struct rasterizer_window_begin_parameters parameters;
 	short rendered_cluster_index;
+	/* port: VISR's classes written as this view is drawn (rasterizer_port_visr_class) */
+	boolean visr_classes = FALSE;
 
 	profile_render_window_start(TRUE);
 	render.scene_index++;
@@ -511,13 +513,27 @@ static void render_window(
 		/* port: feature-owned depth maps after submission, before lighting.
 		The original Classic shadow passes remain unchanged. */
 		modern_shadows_prepare(rasterizer_target == _render_target_primary);
+		/* port: SPV3's VISR, seen in this view: each model's class into the stencil (opensauce_hs.c), which its outlines
+		are coloured by */
+		if (rasterizer_target == _render_target_primary)
+		{
+			struct opensauce_spv3_postprocess_config visr_cfg;
+
+			opensauce_hs_get_postprocess_config(&visr_cfg);
+			visr_classes = visr_cfg.visr > 0.001f;
+		}
+		opensauce_hs_visr_window(local_player_index, visr_classes);
 		halo_render_marker("objects");
 		render_objects();
 		structure_render_preprocess();
 		/* port: identify world receivers without modifying model lighting. */
 		modern_shadows_environment_receivers(rasterizer_target == _render_target_primary);
 		halo_render_marker("lightmaps");
+		/* port: the level's class, over the objects it hides (they are drawn first) */
+		if (visr_classes)
+			rasterizer_port_visr_class(_visr_class_world);
 		structure_render_lightmaps();
+		rasterizer_port_visr_class(NONE);
 		modern_shadows_environment_receivers(FALSE);
 		halo_render_marker("lens flare tests");
 		rasterizer_lens_flares_submit_occlusion_tests();
@@ -687,6 +703,7 @@ static void render_window(
 
 					csmemset(&pp_params, 0, sizeof(pp_params));
 					pp_params.window_index = (int)widx;
+					pp_params.visr_classes = visr_classes;
 					pp_params.visr = pp_cfg.visr;
 					pp_params.visr_flare = pp_cfg.visr_flare;
 					pp_params.thermal = pp_cfg.thermal;
@@ -1028,6 +1045,7 @@ static void render_window(
 	editor_render();
 	rasterizer_debug_draw();
 	rasterizer_window_end();
+	opensauce_hs_visr_window(NONE, FALSE); /* port: no class after the view */
 	profile_render_window_end();
 	object_functions_set_for_render(FALSE);
 

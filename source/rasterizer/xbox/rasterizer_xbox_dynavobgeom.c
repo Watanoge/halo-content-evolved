@@ -79,6 +79,8 @@ symbols in this file:
 #include "render/render_cameras.h"
 #include "shaders/shader_definitions.h"
 #include "rasterizer_xbox_pixel_shader.h"
+#include "cache_file_formats.h" /* port: port/linux/game/cache_file_formats.c */
+#include "custom_edition_cache.h" /* port: port/linux/game/custom_edition_cache.c */
 
 /* The January translation unit retains the XDK's out-of-line D3D wrappers.
  * Keep the stock D3DINLINE definition: the real calls below make VC7 emit
@@ -466,6 +468,17 @@ void _rasterizer_psuedo_dynamic_screen_quad_draw(
 		pixel_shader.constant_1[2] = meter->flash_color;
 		pixel_shader.alpha_inputs[2] = 0x0820B220;
 		pixel_shader.alpha_outputs[2] = 0x00000C00;
+		/* port: the mux below draws a texel whose fill order is under the
+		meter's value and empties one equal to it. Halo PC fills that one
+		too: an SPV3 rifle's last bullet (its order equals the value at full
+		magazine) was drawn empty. The order times 254/255 (c0.a, unused by
+		this stage otherwise) is under the value exactly when the order is at
+		most the value, for every 8-bit order. */
+		if (custom_edition_cache_relies_on(_custom_edition_behaviour_gearbox_meters))
+		{
+			pixel_shader.constant_0[2] = (meter->gradient_min_color & 0x00FFFFFF) | 0xFE000000;
+			pixel_shader.alpha_inputs[2] = 0x0811B220;
+		}
 		pixel_shader.rgb_inputs[2] =
 			0x0C201C00 | (meter->flash_color_is_negative ? 0x000000E2 : 0x00000002);
 		pixel_shader.rgb_outputs[2] = 0x00000C00;

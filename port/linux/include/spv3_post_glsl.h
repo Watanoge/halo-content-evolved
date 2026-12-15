@@ -401,7 +401,8 @@ static const char spv3_ssr_body[] =
 
 /* the composite: color_texture, bloom_texture, ao_texture, depth_texture, vol_texture, ssr_texture, luma_texture,
 dirt_texture, noise_texture, metrics, bounds, spv3_params, spv3_extra, spv3_extra_b, spv3_post_a to spv3_post_d,
-spv3_prev_clip (what each holds is said where xgpu_post.c declares it) */
+spv3_prev_clip (what each holds is said where xgpu_post.c declares it), and int visr_class_at(vec2 uv): VISR's class of what
+is drawn at uv (SPV3_FLAG_CLASSES: rasterizer_port_visr_class), 0 where the renderer has none */
 static const char spv3_composite_body[] =
 	"\n"
 	"vec3 sample_clamped(vec2 uv)\n"
@@ -689,7 +690,36 @@ static const char spv3_composite_body[] =
 	"\t\tfloat nv_gain = pow(max(lum, 0.002), 0.56) * 1.24 + 0.04;\n"
 	"\t\tvec3 nv_rgb = mix(base * vec3(0.68, 0.86, 1.06), vec3(nv_gain * 0.62, nv_gain * 0.85, nv_gain * 1.08), 0.54);\n"
 	"\t\tfloat scan = 0.985 + 0.015 * sin(gl_FragCoord.y * 1.57 + spv3_extra.y * 6.0);\n"
-	"\t\tvec3 edge_tint = vec3(1.0, 0.78, 0.16) * (geom_edge * 1.05) + vec3(0.35, 0.78, 1.0) * (sonar * (0.28 + 0.45 * geom_edge));\n"
+	/* the outline's colour by what it is of (visr_class_at: the level 0, an enemy 1, a friend 2, an item 3), the class of the
+	pixel or of one beside it, an enemy's first, then a friend's, then an item's: the level's blue where there are none */
+	"\t\tvec3 class_rgb = vec3(0.22, 0.56, 1.0);\n"
+	"\t\tfloat class_fill = 0.0;\n"
+	"\t\tif ((flags & 262144) != 0)\n"
+	"\t\t{\n"
+	"\t\t\tint best = 0;\n"
+	"\t\t\tint best_rank = 0;\n"
+	"\t\t\tint own = 0;\n"
+	"\t\t\tfor (int tap = 0; tap < 5; tap++)\n"
+	"\t\t\t{\n"
+	"\t\t\t\tvec2 offset = tap == 1 ? vec2(step_uv.x, 0.0) : tap == 2 ? vec2(-step_uv.x, 0.0) :\n"
+	"\t\t\t\t\ttap == 3 ? vec2(0.0, step_uv.y) : tap == 4 ? vec2(0.0, -step_uv.y) : vec2(0.0);\n"
+	"\t\t\t\tint c = visr_class_at(clamp(scene_uv + offset, bounds.xy, bounds.zw));\n"
+	"\t\t\t\tint rank = c == 1 ? 3 : c == 2 ? 2 : c == 3 ? 1 : 0;\n"
+	"\t\t\t\tif (tap == 0)\n"
+	"\t\t\t\t\town = c;\n"
+	"\t\t\t\tif (rank > best_rank)\n"
+	"\t\t\t\t{\n"
+	"\t\t\t\t\tbest_rank = rank;\n"
+	"\t\t\t\t\tbest = c;\n"
+	"\t\t\t\t}\n"
+	"\t\t\t}\n"
+	"\t\t\tclass_rgb = best == 1 ? vec3(1.0, 0.14, 0.10) : best == 2 ? vec3(0.22, 1.0, 0.26) :\n"
+	"\t\t\t\tbest == 3 ? vec3(0.80, 0.96, 1.0) : class_rgb;\n"
+	"\t\t\tclass_fill = own == 1 ? 0.30 : own != 0 ? 0.15 : 0.0;\n"
+	"\t\t\tif (own != 0)\n"
+	"\t\t\t\tnv_rgb = mix(nv_rgb, vec3(dot(nv_rgb, vec3(0.333))) * class_rgb * 1.7, class_fill);\n"
+	"\t\t}\n"
+	"\t\tvec3 edge_tint = class_rgb * (geom_edge * 1.05) + vec3(0.35, 0.78, 1.0) * (sonar * (0.28 + 0.45 * geom_edge));\n"
 	"\t\tvec3 visr_col = nv_rgb * scan + edge_tint;\n"
 	"\t\tcol = mix(col, visr_col, visr);\n"
 	"\t\tcol += vec3(0.42, 0.82, 1.0) * (flare * 0.28);\n"
