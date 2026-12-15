@@ -1065,6 +1065,23 @@ void opensauce_hs_get_local_postprocess(
 	if (sprint) *sprint = sp;
 }
 
+/* port: why opensauce_hs_get_postprocess_config gives nothing to draw, or NULL when it may (render.c logs it when it
+changes: the Android report of 2026-12-15 had neither the visor nor VISR and no line saying why) */
+char const opensauce_hs_not_opensauce_reason[] = "the map is not an OpenSauce map";
+
+char const *opensauce_hs_postprocess_off_reason(void)
+{
+	boolean spv3_active = cache_subengine_is_spv3() || launchpad_is_spv3_theme_active();
+
+	if (!opensauce_map_is_active)
+		return opensauce_hs_not_opensauce_reason;
+	if (!opensauce_pp_internal_enabled)
+		return spv3_active ? "spv3.post_processing (POST-PROCESSING) is off" : "the map's post-processing is off";
+	if (spv3_active && !opensauce_spv3_post_enabled)
+		return "spv3.post_processing (POST-PROCESSING) is off";
+	return NULL;
+}
+
 void opensauce_hs_get_postprocess_config(
 	struct opensauce_spv3_postprocess_config *out)
 {

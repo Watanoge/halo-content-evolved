@@ -1507,12 +1507,20 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 	float scale[2], depth_scale[2];
 	long left, top, right, bottom;
 
+	static int said;
+
 	if (!device.video_ready || !params)
 		return;
 	memset(&post, 0, sizeof(post));
 	surface_describe(&device.back_buffer, FALSE, &post.target, scale);
 	if (post.target.kind != VK_SURFACE_COLOR)
+	{
+		if (!(said & 1))
+			platform_log("vk: SPV3's post-processing has no colour back buffer (at 0x%08lx); it is not drawn",
+				(unsigned long)device.back_buffer.Data);
+		said |= 1;
 		return;
+	}
 	surface_describe(&device.depth_buffer, TRUE, &post.depth, depth_scale);
 	left = (long)floorf(x0 * scale[0] + 0.5f);
 	top = (long)floorf(y0 * scale[1] + 0.5f);
@@ -1524,6 +1532,10 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 		return;
 	if (!(post.post.flags & SPV3_FLAG_DEPTH))
 		memset(&post.depth, 0, sizeof(post.depth));
+	if (!(said & 2))
+		platform_log("vk: SPV3's post-processing sent to the host (%ldx%ld, %u overlays, composite %u)", right - left,
+			bottom - top, (unsigned)post.post.overlay_count, (unsigned)post.post.composite);
+	said |= 2;
 	command = stream_command(VK_COMMAND_SPV3_POST, sizeof(*command));
 	post.header = command->header;
 	*command = post;

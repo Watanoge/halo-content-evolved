@@ -105,6 +105,9 @@ void opensauce_hs_get_local_postprocess(
 void opensauce_hs_sync_spv3_config(
 	void);
 
+/* port: why no SPV3 post-processing is drawn, or NULL */
+char const *opensauce_hs_postprocess_off_reason(void);
+extern char const opensauce_hs_not_opensauce_reason[];
 void opensauce_hs_get_postprocess_config(
 	struct opensauce_spv3_postprocess_config *out);
 

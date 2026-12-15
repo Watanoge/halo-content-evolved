@@ -655,6 +655,24 @@ static void render_window(
 					pp_cfg.rain > 0.001f || pp_cfg.vignette > 0.001f ||
 					pp_cfg.mxao_level > 0 || pp_cfg.dof_level > 0 || pp_cfg.motion_blur_level > 0 ||
 					pp_cfg.colorblind_mode > 0 || (pp_cfg.gamma - 1.0f) > 0.005f || (1.0f - pp_cfg.gamma) > 0.005f);
+				/* port: debug.txt says when SPV3's post-processing starts or stops being asked for, and why not (a stock
+				map, which is no OpenSauce map, says nothing until an OpenSauce map has said something) */
+				{
+					static char const *spv3_post_said = NULL;
+					char const *reason = opensauce_hs_postprocess_off_reason();
+
+					if (!reason)
+						reason = active ? "asked for" : "every effect is off";
+					if (reason != spv3_post_said && (spv3_post_said || reason != opensauce_hs_not_opensauce_reason))
+					{
+						if (active)
+							error(_error_silent, "spv3 post-processing: asked for (visor %.2f, VISR %.2f, bloom %.2f, gamma %.2f, deband %.2f)",
+								pp_cfg.visor, pp_cfg.visr, pp_cfg.bloom, pp_cfg.gamma, pp_cfg.deband);
+						else
+							error(_error_silent, "spv3 post-processing: not drawn: %s", reason);
+						spv3_post_said = reason;
+					}
+				}
 				if (active)
 				{
 					struct xgpu_spv3_post_params pp_params;

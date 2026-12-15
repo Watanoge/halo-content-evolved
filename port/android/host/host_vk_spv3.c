@@ -870,7 +870,15 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 		return;
 	target = host_vk_target_get(&command->target);
 	if (!target)
+	{
+		static int said;
+
+		if (!said)
+			host_logf(HOST_LOG_ERROR, "vk: SPV3's post-processing has no target at %08x (%ux%u); it is not drawn",
+				(unsigned)command->target.data, (unsigned)command->target.pixel_width, (unsigned)command->target.pixel_height);
+		said = 1;
 		return;
+	}
 	width = target->key.pixel_width;
 	height = target->key.pixel_height;
 	x0 = post->rectangle[0];

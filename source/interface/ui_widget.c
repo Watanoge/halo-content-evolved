@@ -1086,6 +1086,11 @@ struct ui_widget_definition
 	struct tag_block child_widgets;
 };
 
+/* port: (defined with ui_check_for_pause_game) */
+static struct ui_widget_event_handler_reference *ui_widget_port_start_as_a(
+	struct ui_widget_definition *definition,
+	struct ui_widget_event_handler_reference *handler);
+
 typedef char verify_ui_widget_game_data_input_reference_size[
 	sizeof(struct ui_widget_game_data_input_reference) == 0x24 ? 1 : -1];
 typedef char verify_ui_widget_search_and_replace_reference_size[
@@ -9752,6 +9757,9 @@ static void widget_instance_process_one_event_recursive(
 					event->data.button.value == 1;
 				break;
 			}
+			/* port: (ui_widget_port_start_as_a) */
+			if (handler_matches && event->type == _event_type_button)
+				handler = ui_widget_port_start_as_a(definition, handler);
 			if (handler_matches)
 			{
 				event_handled = TRUE;
@@ -9901,6 +9909,39 @@ static boolean ui_check_for_ingame_join(
 		}
 	}
 	return FALSE;
+}
+
+/* port: a Start handler that runs a scenario script with no script's name,
+on a button whose A handler runs one, does what A does. SPV3's loadout
+buttons (spv3_loadout\firefight\buttons\button_1..5) close the screen
+on Start as on A, but only A's runs its setloadout<n>: Start closed the
+picker with no loadout chosen, and the level's scripts waited for one for
+ever (the Switch's +, 2026-12-15) */
+static struct ui_widget_event_handler_reference *ui_widget_port_start_as_a(
+	struct ui_widget_definition *definition,
+	struct ui_widget_event_handler_reference *handler)
+{
+	long index;
+
+	if (handler->event_type != _gamepad_binary_button_start ||
+		!TEST_FLAG(handler->flags, _event_handler_run_scenario_script_bit) ||
+		handler->script[0])
+	{
+		return handler;
+	}
+	for (index = 0; index < definition->event_handlers.count; index++)
+	{
+		struct ui_widget_event_handler_reference *a_handler =
+			(struct ui_widget_event_handler_reference *)TAG_BLOCK_ADDRESS(definition->event_handlers) + index;
+
+		if (a_handler->event_type == _gamepad_analog_button_a &&
+			TEST_FLAG(a_handler->flags, _event_handler_run_scenario_script_bit) &&
+			a_handler->script[0])
+		{
+			return a_handler;
+		}
+	}
+	return handler;
 }
 
 /* port: a map's own loadout screen (SPV3's spv3_loadout, a campaign level's
