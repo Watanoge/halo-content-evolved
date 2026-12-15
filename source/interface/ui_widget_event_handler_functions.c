@@ -940,6 +940,8 @@ symbols in this file:
 #include "mcc_ui.h" /* port: port/linux/game/mcc_ui.c */
 #include "spv3_coop.h" /* port: port/linux/game/spv3_coop.h */
 
+extern boolean launchpad_spv3_full_ui_active(void); /* port: port/linux/game/launchpad_mode.c */
+
 /* ---------- constants */
 
 /* ---------- macros */
@@ -1824,7 +1826,9 @@ static boolean new_campaign_decision(
 				}
 				else
 					error(2, "failed to create new player profile");
-				if (result)
+				/* port: SPV3's own menus begin no stock levels\a10\a10 (it
+				is not in an SPV3.4 install): the profile made is all */
+				if (result && !launchpad_spv3_full_ui_active())
 				{
 					main_set_map_name(event_handler_functions.map_name);
 					main_defer_map_map_change();

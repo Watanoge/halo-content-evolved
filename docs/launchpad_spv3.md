@@ -97,7 +97,7 @@ sound alike:
 | Web | yes | SPV3.4's spv3a10 benchmarks at 59.7 fps over 20 s (Chrome on an M-series Mac) from packed maps. No pre-engine Launchpad: it is a desktop SDL renderer screen. |
 | Android | yes | SPV3 post-processing on GL ES and Vulkan (below). No pre-engine Launchpad. Lua uses its own `setjmp` (`lua_port_jmp.c`) because the guest libc has none. |
 | macOS | yes | Vulkan (MoltenVK), with SPV3's post-processing (below). SPV3.4's spv3a10 benchmarks at 57 fps over 30 s, spv3d30_evolved at 54 and spv3_lobby_flood at 60 (`debug.benchmark` `spv34\spv3a10:30`), with no texture cache evictions. The pre-engine Launchpad is off: the guest has no SDL renderer. The SPV3 FOLDER picker does nothing: the guest has no folder dialog. Lua's `setjmp` leaves x21/x22 alone (base-register mode). |
-| Switch | yes | deko3d, so no SPV3 post-processing (the stub in `port/android/guest/spv3_render_disabled.c`). Untested on device. |
+| Switch | yes | deko3d, with SPV3's post-processing (below). Untested on device. |
 | PS5 | not built here | Shares the Android guest. Untested. |
 
 Post-processing on Vulkan (`port/android/host/host_vk_spv3.c`, drawn by
@@ -119,6 +119,21 @@ Post-processing on Vulkan (`port/android/host/host_vk_spv3.c`, drawn by
 That is all of the OpenGL renderers' effects. With MSAA on, the depth buffer
 can't be read: VISR then finds its outlines from colour alone, and ambient
 occlusion, reflections, depth of field and motion blur are off.
+
+The Switch's deko3d renderer has the same effects, from the same shaders
+(`port/switch/guest/spv3_post_dk.c`, drawn by `DK_COMMAND_SPV3_POST` in
+`port/switch/host/host_dk_spv3.inl`; it has no MSAA). It differs in two ways:
+
+- Its 11 shaders are compiled on the console, in the background, the first
+  time an SPV3 level is played. Each effect appears when its shader is ready,
+  and the shaders are kept on the card from then on.
+- Its images take about 21 MB at 1080p and 9 MB at 720p, in one block that
+  every size of the screen shares.
+
+What the passes cost the Switch's GPU has not been measured. If they are too
+much, `spv3.ssr`, `spv3.volumetric` and `spv3.mxao` are the first to turn
+off, and `spv3.post_processing = false` turns off all of it. What both
+renderers are asked for is filled in by `port/linux/include/spv3_post_fill.h`.
 
 Notes for every platform:
 

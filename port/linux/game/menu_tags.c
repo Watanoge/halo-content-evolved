@@ -4207,6 +4207,48 @@ static void spv3_ui_patch_virtual_keyboard(void)
 	}
 }
 
+/* SPV3's solo Firefight variant rows (ff_gamemode_select_list): Blitz,
+Standard and Endure end with a fourth button, *_no_skull_button (the
+set_*_no_skull scripts), drawn with the first button's NORMAL picture (SPV3
+has none of its own): a second NORMAL after FIESTA. Tyrant has none. Taken
+away, each row is NORMAL, PRO, FIESTA. */
+static void spv3_ff_no_skull_buttons_patch(void)
+{
+	static char const *const groups[] =
+	{
+		"ui\\shell\\main_menu\\firefight_level_select\\blitz_group",
+		"ui\\shell\\main_menu\\firefight_level_select\\standard_group",
+		"ui\\shell\\main_menu\\firefight_level_select\\tyrant_group",
+		"ui\\shell\\main_menu\\firefight_level_select\\endure_group",
+	};
+	long g;
+
+	for (g = 0; g < (long)NUMBEROF(groups); g++)
+	{
+		long group_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG, groups[g]);
+		struct ui_widget_definition *group = group_tag != NONE ? tag_get(UI_WIDGET_DEFINITION_TAG, group_tag) : NULL;
+		struct ui_widget_child_reference *children;
+		long read, written = 0;
+
+		if (!group || !group->child_widgets.address || group->child_widgets.count <= 0)
+			continue;
+		children = (struct ui_widget_child_reference *)group->child_widgets.address;
+		for (read = 0; read < group->child_widgets.count; read++)
+		{
+			char const *name = children[read].widget_tag.index != NONE ?
+				tag_get_name(children[read].widget_tag.index) : NULL;
+			size_t length = name ? strlen(name) : 0;
+
+			if (length > 16 && !strcmp(name + length - 16, "_no_skull_button"))
+				continue;
+			if (written != read)
+				children[written] = children[read];
+			written++;
+		}
+		group->child_widgets.count = written;
+	}
+}
+
 static void spv3_ui_settings_patch(
 	struct cache_file_tag_instance *instances)
 {
@@ -4264,6 +4306,7 @@ static void spv3_ui_settings_patch(
 		NONE,
 		NONE);
 	spv3_ui_patch_virtual_keyboard();
+	spv3_ff_no_skull_buttons_patch();
 	inject_spv3_mp_button(instances);
 	patch_spv3_map_preview(instances);
 	{

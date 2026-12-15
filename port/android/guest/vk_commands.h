@@ -23,6 +23,7 @@ header included; sizes are multiples of 4.
 #include <stdint.h>
 
 #include "vk_shaders.h"
+#include "../../linux/include/spv3_post_fields.h"
 
 /* the guest's command streams (d3d8_vk.c), written in turn: the host runs a stream on a thread of its own after
 host_vk_submit returns, which waits only until the stream the guest writes next is free (host_vk_render.c) */
@@ -535,43 +536,8 @@ struct vk_command_anti_alias
 	int32_t rectangle[4];
 };
 
-/* ---------- SPV3's post-processing (xgpu_spv3_post_params)
-
-Over a rectangle of a colour target, in place, as the anti-aliasing pass: the composite first, if it is asked for (what it
-reads made before it: the bloom where post_a asks for bloom, lens flare or lens dirt, its x, y and z, and what the flags
-ask for), then the overlays in their order (the visor's layers, the armor ability's icon, the boot-up), each blended onto the view. The shaders
-are the OpenGL renderers' (port/linux/include/spv3_post_glsl.h). */
-
-#define VK_SPV3_OVERLAYS 16
-
-/* the composite's flags (its spv3_post_b.w) that say it has the depth buffer, a texture of the guest's or one the host makes
-(ambient occlusion, its level; light shafts; reflections; the view's brightness, for adaptive HDR), which the host takes away
-if it has not */
-#define VK_SPV3_FLAGS_OCCLUSION 3
-#define VK_SPV3_FLAG_DEPTH 256
-#define VK_SPV3_FLAG_PREVIOUS_CAMERA 512
-#define VK_SPV3_FLAG_SHAFTS 8192
-#define VK_SPV3_FLAG_REFLECTIONS 16384
-#define VK_SPV3_FLAG_BRIGHTNESS 32768
-#define VK_SPV3_FLAG_DIRT 65536
-#define VK_SPV3_FLAG_NOISE 131072
-
-enum
-{
-	VK_SPV3_OVERLAY_BLENDED = 0, /* a visor layer, by its alpha */
-	VK_SPV3_OVERLAY_ADDED, /* a visor layer, added, times its alpha */
-	VK_SPV3_OVERLAY_ICON, /* added as it is */
-	VK_SPV3_OVERLAY_BOOT, /* the boot-up's crossfade from the first image to the second, added as it is */
-	NUMBER_OF_VK_SPV3_OVERLAYS
-};
-
-struct vk_spv3_overlay
-{
-	uint32_t kind;
-	/* the guest's images, 2D (the second the boot-up's alone) */
-	uint32_t images[2];
-	float rect[4], tint[4], fx[4];
-};
+/* ---------- SPV3's post-processing (port/linux/include/spv3_post_fields.h), over a rectangle of a colour target, in place, as
+the anti-aliasing pass */
 
 struct vk_command_spv3_post
 {
@@ -579,20 +545,7 @@ struct vk_command_spv3_post
 	struct vk_surface target;
 	/* the view's depth buffer (VK_SURFACE_NONE where the composite reads none) */
 	struct vk_surface depth;
-	int32_t rectangle[4];
-	uint32_t composite;
-	uint32_t flags;
-	/* the noise texture's image, and the lens dirt's, or 0 */
-	uint32_t noise, dirt;
-	/* the split screen's window, whose brightness is followed, and a number that changes when all of them are to be forgotten */
-	uint32_t window, resets;
-	/* where the sun is in the view, how far it is faced and whether there is one; its colour, and whether it has one */
-	float sun[4], sun_color[4];
-	/* the shader's uniforms of these names (the flags in post_b[3], and whether a brightness was kept in extra_b[3], are the
-	host's to put) */
-	float params[4], extra[4], extra_b[4], post_a[4], post_b[4], post_c[4], post_d[4], prev_clip[16];
-	uint32_t overlay_count;
-	struct vk_spv3_overlay overlays[VK_SPV3_OVERLAYS];
+	struct spv3_post post;
 };
 
 #endif

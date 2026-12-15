@@ -38,7 +38,7 @@ host's Vulkan backend (port/android/host/host_vk.c).
 #include "vk_device.h"
 #include "hud_hires.h"
 #include "loading_widescreen.h"
-#include "spv3_visor_layers.h"
+#include "spv3_post_fill.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1485,15 +1485,9 @@ void halo_screen_anti_alias(short x0, short y0, short x1, short y1)
 
 As d3d8_gl.c's. */
 
-/* the time of each window's last frame, for adaptive HDR, and how often they were forgotten: the host then forgets the
-brightness it follows */
-static float spv3_times[4];
-static uint32_t spv3_resets;
-
 void halo_screen_spv3_postprocess_reset(void)
 {
-	memset(spv3_times, 0, sizeof(spv3_times));
-	spv3_resets++;
+	spv3_post_forget();
 }
 
 /* the image of a bitmap of the visor's, by its texture header, or 0 (its texels may be sent: no command is open) */
@@ -1508,16 +1502,10 @@ static uint32_t spv3_image(const void *header)
 
 void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const struct xgpu_spv3_post_params *params)
 {
-	struct vk_command_spv3_post post;
-	struct vk_spv3_overlay *overlay;
-	struct xgpu_spv3_post_params local;
+	struct vk_command_spv3_post post, *command;
 	struct timespec now;
-	float scale[2], depth_scale[2], aspect;
+	float scale[2], depth_scale[2];
 	long left, top, right, bottom;
-	BOOL has_visor = FALSE, deep;
-	uint32_t image, second;
-	int layer, window;
-	float elapsed;
 
 	if (!device.video_ready || !params)
 		return;
@@ -1525,129 +1513,20 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1, const 
 	surface_describe(&device.back_buffer, FALSE, &post.target, scale);
 	if (post.target.kind != VK_SURFACE_COLOR)
 		return;
+	surface_describe(&device.depth_buffer, TRUE, &post.depth, depth_scale);
 	left = (long)floorf(x0 * scale[0] + 0.5f);
 	top = (long)floorf(y0 * scale[1] + 0.5f);
 	right = (long)floorf(x1 * scale[0] + 0.5f);
 	bottom = (long)floorf(y1 * scale[1] + 0.5f);
-	if (right <= left || bottom <= top)
-		return;
-	post.rectangle[0] = (int32_t)left;
-	post.rectangle[1] = (int32_t)top;
-	post.rectangle[2] = (int32_t)(right - left);
-	post.rectangle[3] = (int32_t)(bottom - top);
-	aspect = (float)(right - left) / (float)(bottom - top);
-	local = *params;
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	local.time_sec = (float)(now.tv_sec % 3600) + (float)now.tv_nsec * 1e-9f;
-
-	/* the overlays */
-	overlay = post.overlays;
-	if (local.visor > 0.001f)
-	{
-		for (layer = 0; layer < XGPU_SPV3_VISOR_LAYERS; layer++)
-		{
-			int blend;
-
-			if (!(image = spv3_image(local.visor_textures[layer])))
-				continue;
-			has_visor = TRUE;
-			blend = spv3_visor_layer(layer, &local, overlay->rect, overlay->tint, overlay->fx);
-			if (blend == SPV3_VISOR_HIDDEN)
-				continue;
-			overlay->kind = blend == SPV3_VISOR_ADDED ? VK_SPV3_OVERLAY_ADDED : VK_SPV3_OVERLAY_BLENDED;
-			overlay->images[0] = image;
-			overlay++;
-		}
-	}
-	if (local.aa_icon_alpha > 0.001f && (image = spv3_image(local.aa_icon_texture)) != 0)
-	{
-		spv3_visor_icon(&local, aspect, overlay->rect, overlay->tint, overlay->fx);
-		overlay->kind = VK_SPV3_OVERLAY_ICON;
-		overlay->images[0] = image;
-		overlay++;
-	}
-	if (local.ctn_alpha > 0.001f && (image = spv3_image(local.ctn_textures[0])) != 0 &&
-		(second = spv3_image(local.ctn_textures[1])) != 0)
-	{
-		overlay->kind = VK_SPV3_OVERLAY_BOOT;
-		overlay->images[0] = image;
-		overlay->images[1] = second;
-		overlay->rect[0] = 0.75f * aspect;
-		overlay->tint[0] = local.ctn_time;
-		overlay->tint[1] = local.ctn_alpha;
-		overlay++;
-	}
-	post.overlay_count = (uint32_t)(overlay - post.overlays);
-
-	/* the composite, where it changes anything: with the visor alone, the view is left as it is */
-	deep = local.gbuffer_enabled && (local.visr > 0.001f || local.visr_flare > 0.001f || local.dof_level > 0 ||
-		local.motion_blur_level > 0 || local.mxao_level > 0 || local.ssr > 0.001f || local.volumetric > 0.001f);
-	post.composite = local.visr > 0.001f || local.visr_flare > 0.001f || local.thermal > 0.001f || local.reflex > 0.001f ||
-		local.sprint > 0.001f || local.film_grain > 0.001f || local.sharpening > 0.001f || local.deband > 0.001f ||
-		local.rain > 0.001f || local.vignette > 0.001f || local.bloom > 0.001f || local.lens_flare > 0.001f ||
-		local.lens_dirt > 0.001f || local.volumetric > 0.001f || local.adaptive_hdr > 0.001f ||
-		local.colorblind_mode > 0 || fabsf(local.gamma - 1.0f) > 0.005f ||
-		(local.visor > 0.001f && !has_visor) || deep;
-	if (!post.composite && !post.overlay_count)
+	if (!spv3_post_fill(&post.post, params, left, top, right, bottom, (float)(now.tv_sec % 3600) + (float)now.tv_nsec * 1e-9f,
+		xgpu_reversed_depth, post.depth.kind == VK_SURFACE_DEPTH, spv3_image))
 		return;
-	if (post.composite)
-	{
-		if (deep)
-			surface_describe(&device.depth_buffer, TRUE, &post.depth, depth_scale);
-		if (local.rain > 0.001f || local.film_grain > 0.001f)
-			post.noise = spv3_image(local.noise_texture);
-		if (local.lens_dirt > 0.001f)
-			post.dirt = spv3_image(local.lens_dirt_texture);
-		post.flags = (uint32_t)((local.mxao_level & VK_SPV3_FLAGS_OCCLUSION) | ((local.dof_level & 3) << 2) |
-			((local.motion_blur_level & 3) << 4) | ((local.colorblind_mode & 3) << 6) |
-			(local.adaptive_hdr > 0.001f ? 1024 | VK_SPV3_FLAG_BRIGHTNESS : 0) |
-			(local.deband > 0.001f ? 2048 : 0) | (has_visor ? 4096 : 0) |
-			(local.volumetric > 0.001f ? VK_SPV3_FLAG_SHAFTS : 0) | (local.ssr > 0.001f ? VK_SPV3_FLAG_REFLECTIONS : 0) |
-			(post.dirt ? VK_SPV3_FLAG_DIRT : 0) | (post.noise ? VK_SPV3_FLAG_NOISE : 0));
-		if (post.depth.kind == VK_SURFACE_DEPTH)
-			post.flags |= VK_SPV3_FLAG_DEPTH | (local.has_prev_camera ? VK_SPV3_FLAG_PREVIOUS_CAMERA : 0);
-		window = local.window_index >= 0 && local.window_index < 4 ? local.window_index : 0;
-		elapsed = spv3_times[window] > 0.0f ? local.time_sec - spv3_times[window] : 0.0f;
-		spv3_times[window] = local.time_sec;
-		post.window = (uint32_t)window;
-		post.resets = spv3_resets;
-		memcpy(post.sun, local.sun_screen, sizeof(post.sun));
-		memcpy(post.sun_color, local.sun_color, sizeof(local.sun_color));
-		post.sun_color[3] = local.sun_color[0] > 0.01f || local.sun_color[1] > 0.01f || local.sun_color[2] > 0.01f ? 1.0f : 0.0f;
-		post.params[0] = local.visr;
-		post.params[1] = local.visr_flare;
-		post.params[2] = local.thermal;
-		post.params[3] = local.reflex;
-		post.extra[0] = local.sprint;
-		post.extra[1] = local.time_sec;
-		post.extra[2] = (float)(right - left);
-		post.extra[3] = (float)(bottom - top);
-		post.extra_b[0] = local.rain;
-		post.extra_b[1] = local.vignette;
-		post.extra_b[2] = elapsed > 0.0f && elapsed <= 1.0f ? elapsed : 1.0f / 60.0f;
-		post.post_a[0] = local.bloom;
-		post.post_a[1] = local.lens_flare;
-		post.post_a[2] = local.lens_dirt;
-		post.post_a[3] = local.visor;
-		post.post_b[0] = local.z_near;
-		post.post_b[1] = local.z_far;
-		post.post_b[2] = xgpu_reversed_depth ? 1.0f : 0.0f;
-		post.post_c[0] = local.film_grain;
-		post.post_c[1] = local.sharpening;
-		post.post_c[2] = local.gamma;
-		post.post_c[3] = local.bloom_exposure;
-		post.post_d[0] = local.tan_half_fov_x > 0.05f ? local.tan_half_fov_x : 0.9f;
-		post.post_d[1] = local.tan_half_fov_y > 0.05f ? local.tan_half_fov_y : 0.55f;
-		post.post_d[2] = local.volumetric;
-		post.post_d[3] = local.ssr;
-		memcpy(post.prev_clip, local.curr_to_prev_clip, sizeof(post.prev_clip));
-	}
-	{
-		struct vk_command_spv3_post *command = stream_command(VK_COMMAND_SPV3_POST, sizeof(*command));
-
-		post.header = command->header;
-		*command = post;
-	}
+	if (!(post.post.flags & SPV3_FLAG_DEPTH))
+		memset(&post.depth, 0, sizeof(post.depth));
+	command = stream_command(VK_COMMAND_SPV3_POST, sizeof(*command));
+	post.header = command->header;
+	*command = post;
 }
 
 /* the colour surfaces the game has bound as targets, by address, and when each was last bound: a texture whose data is one samples

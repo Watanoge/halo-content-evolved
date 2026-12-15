@@ -60,6 +60,14 @@ void platform_unimplemented(const char *name)
 /* ---------- last error */
 
 static __thread DWORD platform_last_error;
+/* the errno ERROR_GEN_FAILURE stands for, which no Win32 code does: debug.txt's
+file errors name it (files_windows.c's file_error) */
+static __thread int platform_last_unmapped_errno;
+
+int platform_last_unmapped_errno_get(void)
+{
+	return platform_last_unmapped_errno;
+}
 
 DWORD WINAPI GetLastError(void)
 {
@@ -89,7 +97,7 @@ DWORD platform_set_last_error_from_errno(int error_number)
 	case EINVAL: error = ERROR_INVALID_PARAMETER; break;
 	case EMFILE: case ENFILE: error = ERROR_TOO_MANY_OPEN_FILES; break;
 	case EBUSY: error = ERROR_BUSY; break;
-	default: error = ERROR_GEN_FAILURE; break;
+	default: error = ERROR_GEN_FAILURE; platform_last_unmapped_errno = error_number; break;
 	}
 	platform_last_error = error;
 	return error;

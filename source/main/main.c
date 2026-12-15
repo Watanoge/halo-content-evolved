@@ -4012,6 +4012,7 @@ PROFILE_SECTION(main_game_time_update_section, "game_time_update")
 PROFILE_SECTION(main_non_deterministic_update_section, "non_deterministic_update")
 PROFILE_SECTION(main_throttle_section, "throttle")
 PROFILE_SECTION(main_present_section, "present")
+PROFILE_SECTION(main_render_section, "render") /* port: for the slow frames' lines (frame_stall.c) */
 
 #ifdef HALO_WEB
 /* port: in a browser, the page's frames call the main loop one iteration at a
@@ -4389,9 +4390,11 @@ static boolean main_loop_iteration(
 				if (render_frame && !debug_no_drawing)
 				{
 					profile_render_start();
+					profile_scope_enter(main_render_section)
 					render_interpolation_frame_begin();
 					main_game_render((double)main_globals.seconds_elapsed);
 					render_interpolation_frame_end();
+					profile_scope_exit(main_render_section)
 					profile_render_end();
 				}
 			}
@@ -4416,6 +4419,8 @@ network_game_ended_this_frame:
 
 		input_frame_end();
 		profile_frame_end();
+		/* port: a slow frame's sections to debug.txt (port/linux/game/frame_stall.c) */
+		frame_stall_frame_end();
 		main_frame_rate_debug();
 
 		if (main_globals.restart_time)

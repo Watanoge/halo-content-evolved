@@ -9087,6 +9087,25 @@ static __inline void spinner_list_update(
 spinner list and the column list keep separate updaters rather than sharing one
 parameterised helper */
 
+/* port: a list off the focus path, its buttons drawn unlit (their frame 0),
+and its own lists' too: events, and with them column_list_update, go down
+the focused path alone, so a list the focus left kept its last button lit.
+SPV3's solo Firefight variant rows (a list of lists, one a variant) each kept
+the option passed over lit, and its BACK bar its BACK. */
+static void column_list_port_unlight(
+	struct widget_instance *list)
+{
+	struct widget_instance *child;
+
+	for (child = list->child; child; child = child->next)
+	{
+		if (child->type == _ui_widget_type_column_list || child->type == _ui_widget_type_spinner_list)
+			column_list_port_unlight(child);
+		else if (child->animation.number_of_sprite_frames == 2)
+			child->animation.current_frame_index = 0;
+	}
+}
+
 /* port: the row of a list last focused, kept while the focus is on the list's buttons */
 static void column_list_update(
 	struct widget_instance *widget,
@@ -9129,6 +9148,19 @@ static void column_list_update(
 			child->animation.current_frame_index = child == column_remembered_row && !unfocused ? 1 : 0;
 		else
 			child->animation.current_frame_index = child == focused && !unfocused ? 1 : 0;
+	}
+	/* port: (column_list_port_unlight) SPV3's menus alone: the Content
+	Evolved menus keep a list's row lit while its buttons have the focus */
+	if (launchpad_is_spv3_theme_active())
+	{
+		for (child = widget->child; child; child = child->next)
+		{
+			if ((child->type == _ui_widget_type_column_list || child->type == _ui_widget_type_spinner_list) &&
+				(child != focused || unfocused))
+			{
+				column_list_port_unlight(child);
+			}
+		}
 	}
 
 	return;

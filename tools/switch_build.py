@@ -597,8 +597,8 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
         f"-I{ANDROID_PORT_DIR}/include", f"-I{TOML_DIR}", f"-I{EXPAT_DIR}", f"-I{KCP_DIR}", f"-I{MONOCYPHER_DIR}", f"-I{ZLIB_DIR}", "-Isource -Isource/cseries",
         f"-I{SDL_DIR}/include", f"-I{gl_include}", *libc_includes, f"-idirafter {XDK_INCLUDE}",
     ])
-    # (launchpad's SPV3 post-processing is OpenGL's alone so far; its texture
-    # cache keeps SPV3's bitmaps out of the Xbox arena: spv3_render_disabled.c)
+    # (SPV3's bitmaps, kept out of the Xbox arena: launchpad's texture cache
+    # is OpenGL's alone)
     objects.append(guest_object(ANDROID_PORT_DIR / "guest" / "spv3_render_disabled.c", platform_cflags))
     guest_host_only = {"memory_watch.c"}  # replaced by guest_memory_watch.c
     # the OpenGL renderer's device, texture cache and anti-aliasing passes:
@@ -706,6 +706,8 @@ def generate_switch_build(n: Writer, sln: Any) -> None:
     dk_objects.append(guest_object(PORT_DIR / "guest" / "dk_shaders.c", platform_cflags))
     # Modern Dynamic Shadows' renderer half: the point lights' cubes, drawn by the host (host_dk_shadow.inl)
     dk_objects.append(guest_object(PORT_DIR / "guest" / "modern_shadows_dk.c", platform_cflags))
+    # SPV3's post-processing: its shaders and its command, drawn by the host (host_dk_spv3.inl)
+    dk_objects.append(guest_object(PORT_DIR / "guest" / "spv3_post_dk.c", platform_cflags))
     n.build(outputs=image, rule="switch_guest_link", inputs=dk_objects, implicit=[libguestc, linker_script])
 
     # ---------- the host, built with devkitA64

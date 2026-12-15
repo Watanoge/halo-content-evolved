@@ -930,8 +930,18 @@ static void file_error(
 		file_reference_get_const_info(file);
 	unsigned long error_code = GetLastError();
 
-	error(_error_silent, "%s('%s') error 0x%08x", function_name,
-		info->path, error_code);
+	/* port: ERROR_GEN_FAILURE is an errno no Win32 code stands for, named too
+	(Switch: blam.sav's "error 0x1f" left a profile unreadable until a restart) */
+	if (error_code == ERROR_GEN_FAILURE)
+	{
+		extern int platform_last_unmapped_errno_get(void);
+
+		error(_error_silent, "%s('%s') error 0x%08x (errno %d)", function_name,
+			info->path, error_code, platform_last_unmapped_errno_get());
+	}
+	else
+		error(_error_silent, "%s('%s') error 0x%08x", function_name,
+			info->path, error_code);
 	SetLastError(0);
 
 	return;

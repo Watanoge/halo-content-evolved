@@ -21,6 +21,7 @@ the header included; sizes are multiples of 4.
 
 #include <stdint.h>
 #include "dk_shaders.h"
+#include "../../linux/include/spv3_post_fields.h"
 
 enum
 {
@@ -52,6 +53,7 @@ enum
 	DK_COMMAND_SHADOW_CUBE,
 	DK_COMMAND_SHADOW_RECEIVER,
 	DK_COMMAND_SHADOW_RESET,
+	DK_COMMAND_SPV3_POST,
 };
 
 /* a surface's kind, as the host makes its image */
@@ -541,6 +543,37 @@ struct dk_command_shadow_receiver
 struct dk_command_shadow_reset
 {
 	struct dk_command_header header;
+};
+
+/* ---------- SPV3's post-processing (spv3_post_dk.c, host_dk_spv3.inl) */
+
+/* its shaders: the triangle they are all drawn with, and the fragment shaders of spv3_post_glsl.h */
+enum
+{
+	DK_SPV3_VERTEX = 0,
+	DK_SPV3_VISOR, /* the visor's layers and the armor ability's icon */
+	DK_SPV3_BOOT,
+	DK_SPV3_COMPOSITE,
+	DK_SPV3_BRIGHT,
+	DK_SPV3_BLUR,
+	DK_SPV3_OCCLUSION,
+	DK_SPV3_OCCLUSION_BLUR,
+	DK_SPV3_SHAFTS,
+	DK_SPV3_REFLECTIONS,
+	DK_SPV3_BRIGHTNESS,
+	NUMBER_OF_DK_SPV3_SHADERS
+};
+
+/* over a rectangle of a color target, in place, whatever targets are bound (they stay so) */
+struct dk_command_spv3_post
+{
+	struct dk_command_header header;
+	struct dk_surface target;
+	/* the view's depth buffer (DK_SURFACE_NONE where the composite reads none) */
+	struct dk_surface depth;
+	/* as host_dk_shader_find gave them (0: not compiled yet, and what it draws is left out) */
+	uint32_t shaders[NUMBER_OF_DK_SPV3_SHADERS];
+	struct spv3_post post;
 };
 
 /* how an input register of the vertex shader is fed */

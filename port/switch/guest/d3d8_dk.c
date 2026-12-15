@@ -1277,6 +1277,22 @@ static BOOL targets_bind(BOOL *has_depth)
 	return TRUE;
 }
 
+/* (dk_textures.h) the screen's color target and depth buffer, for the passes over a window's view (spv3_post_dk.c), and the
+rectangle x0, y0 to x1, y1 of the game's pixels in the target's own: left, top, right, bottom. 0 if there is no screen yet */
+int dk_screen_surfaces(const short rectangle[4], struct dk_surface *color, struct dk_surface *depth, long pixels[4])
+{
+	float scale[2], depth_scale[2];
+	int index;
+
+	surface_describe(&device.back_buffer, FALSE, color, scale);
+	if (color->kind != DK_SURFACE_COLOR)
+		return 0;
+	surface_describe(&device.depth_buffer, TRUE, depth, depth_scale);
+	for (index = 0; index < 4; index++)
+		pixels[index] = (long)floorf(rectangle[index] * scale[index & 1] + 0.5f);
+	return 1;
+}
+
 struct xgpu_render_target *xgpu_render_target_find(unsigned long data)
 {
 	(void)data;

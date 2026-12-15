@@ -2310,6 +2310,10 @@ static const struct config_setting config_settings[] =
 		"the first level played at debug.core_dump_tick, in place of writing\n"
 		"one: a core of a run whose window lay elsewhere, for trying saved games\n"
 		"across windows; empty for none." },
+	{ "debug.slow_frame_ms", _config_integer, "250", "HALO_SLOW_FRAME_MS", _environment_value, _platform_all,
+		"A frame of a game longer than this many milliseconds writes a line to\n"
+		"debug.txt (\"slow frame:\") naming the parts of the game that took its time\n"
+		"(port/linux/game/frame_stall.c), at most one a second; 0 for none." },
 	{ "debug.network_test", _config_string, "\"\"", "HALO_NETWORK_TEST", _environment_value, _platform_all,
 		"Automated system link sessions for testing (port/linux/game/network_test.c):\n"
 		"\"host:<map>\" hosts a game on that map, \"local:<map>\" plays a local (split\n"

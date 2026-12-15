@@ -25,26 +25,10 @@ Only colour is written: the game keeps values of its own in destination alpha.
 
 #define B host_vkb
 
-/* the composite's textures, by binding (xgpu_post.c's units) */
-enum
-{
-	TEXTURE_COLOR = 0,
-	TEXTURE_BLOOM = 1,
-	TEXTURE_OCCLUSION = 2,
-	TEXTURE_DEPTH = 3,
-	TEXTURE_SHAFTS = 4,
-	TEXTURE_REFLECTIONS = 5,
-	TEXTURE_BRIGHTNESS = 6,
-	TEXTURE_DIRT = 7,
-	TEXTURE_NOISE = 8,
-	COMPOSITE_TEXTURES = 9,
-	COMPOSITE_UNIFORMS = COMPOSITE_TEXTURES /* (the uniforms' binding) */
-};
-
 /* the pipelines: one for each kind of overlay, and the composite's */
 enum
 {
-	PIPELINE_COMPOSITE = NUMBER_OF_VK_SPV3_OVERLAYS,
+	PIPELINE_COMPOSITE = NUMBER_OF_SPV3_OVERLAYS,
 	/* (into the passes' images: one sample a pixel whatever the target has) */
 	PIPELINE_BRIGHT,
 	PIPELINE_BLUR,
@@ -56,27 +40,11 @@ enum
 	NUMBER_OF_PIPELINES
 };
 
-/* the composite's uniforms, as std140 lays them out */
-struct composite_uniforms
-{
-	float metrics[4], bounds[4];
-	float params[4], extra[4], extra_b[4], post_a[4], post_b[4], post_c[4], post_d[4];
-	float prev_clip[16];
-};
-
-/* a pass's push constants, an overlay's and those before the composite: after the first two, the uniforms its shader names,
-in order */
-struct pass_constants
-{
-	float metrics[4], bounds[4];
-	float a[4], b[4], c[4];
-};
+/* (the uniforms' binding: after the textures) */
+#define COMPOSITE_UNIFORMS SPV3_COMPOSITE_TEXTURES
 
 /* a pass's textures: two, and the depth buffer */
 #define PASS_TEXTURES 3
-
-/* the windows of a split screen */
-#define WINDOWS 4
 
 /* the images the passes before the composite draw into */
 enum
@@ -89,7 +57,7 @@ enum
 	IMAGE_REFLECTIONS,
 	/* one texel each, a pair for each window: the last frame's is read as this one's is drawn */
 	IMAGE_BRIGHTNESS,
-	NUMBER_OF_IMAGES = IMAGE_BRIGHTNESS + WINDOWS * 2
+	NUMBER_OF_IMAGES = IMAGE_BRIGHTNESS + SPV3_WINDOWS * 2
 };
 
 /* (an attachment and filtered on every device; in eight bits, a brightness would stop short of what it follows) */
@@ -119,7 +87,7 @@ static struct
 	int images_failed[NUMBER_OF_IMAGES];
 	uint32_t half_width, half_height;
 	/* each window's brightness: which of its pair is the latest, whether it is the last frame's, and the guest's resets seen */
-	int brightness_latest[WINDOWS], brightness_kept[WINDOWS];
+	int brightness_latest[SPV3_WINDOWS], brightness_kept[SPV3_WINDOWS];
 	uint32_t resets;
 } spv3;
 
@@ -221,7 +189,7 @@ static VkSampler sampler_make(uint32_t filter, uint32_t address)
 /* a set's layout of textures, then a uniform block if it has one, and the pipelines' of it */
 static int layouts_make(uint32_t textures, int uniforms, uint32_t constants, VkDescriptorSetLayout *set, VkPipelineLayout *layout)
 {
-	VkDescriptorSetLayoutBinding bindings[COMPOSITE_TEXTURES + 1];
+	VkDescriptorSetLayoutBinding bindings[SPV3_COMPOSITE_TEXTURES + 1];
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	VkPushConstantRange range;
 	VkPipelineLayoutCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
@@ -267,7 +235,7 @@ static int parts_make(void)
 
 		switch (which)
 		{
-		case VK_SPV3_OVERLAY_BOOT: body = spv3_ctn_body; break;
+		case SPV3_OVERLAY_BOOT: body = spv3_ctn_body; break;
 		case PIPELINE_COMPOSITE: declarations = composite_source; body = spv3_composite_body; break;
 		case PIPELINE_BRIGHT: declarations = bloom_source; body = spv3_bright_body; break;
 		case PIPELINE_BLUR: declarations = bloom_source; body = spv3_blur_body; break;
@@ -279,7 +247,7 @@ static int parts_make(void)
 		default: break;
 		}
 		/* (the visor's kinds of overlay differ in their blending alone) */
-		if (which > 0 && which < VK_SPV3_OVERLAY_BOOT)
+		if (which > 0 && which < SPV3_OVERLAY_BOOT)
 			spv3.fragments[which] = spv3.fragments[0];
 		else
 			spv3.fragments[which] = fragment_make(declarations, body, "an SPV3 pass's fragment shader");
@@ -291,8 +259,8 @@ static int parts_make(void)
 	spv3.nearest = sampler_make(0, 2);
 	spv3.repeat = sampler_make(1, 0);
 	if (!spv3.vertex || !shaders || !spv3.linear || !spv3.nearest || !spv3.repeat ||
-		!layouts_make(COMPOSITE_TEXTURES, 1, 0, &spv3.composite_set, &spv3.composite_layout) ||
-		!layouts_make(PASS_TEXTURES, 0, sizeof(struct pass_constants), &spv3.pass_set, &spv3.pass_layout))
+		!layouts_make(SPV3_COMPOSITE_TEXTURES, 1, 0, &spv3.composite_set, &spv3.composite_layout) ||
+		!layouts_make(PASS_TEXTURES, 0, sizeof(struct spv3_pass_constants), &spv3.pass_set, &spv3.pass_layout))
 	{
 		host_logf(HOST_LOG_ERROR, "vk: SPV3's post-processing cannot be made; its maps are drawn without it");
 		return 0;
@@ -340,13 +308,13 @@ static VkPipeline pipeline_make(int which, uint32_t samples)
 	attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
 	if (which > PIPELINE_COMPOSITE)
 		attachment.colorWriteMask |= VK_COLOR_COMPONENT_A_BIT;
-	if (which < NUMBER_OF_VK_SPV3_OVERLAYS)
+	if (which < NUMBER_OF_SPV3_OVERLAYS)
 	{
-		int by_alpha = which == VK_SPV3_OVERLAY_BLENDED || which == VK_SPV3_OVERLAY_ADDED;
+		int by_alpha = which == SPV3_OVERLAY_BLENDED || which == SPV3_OVERLAY_ADDED;
 
 		attachment.blendEnable = VK_TRUE;
 		attachment.srcColorBlendFactor = by_alpha ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
-		attachment.dstColorBlendFactor = which == VK_SPV3_OVERLAY_BLENDED ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA :
+		attachment.dstColorBlendFactor = which == SPV3_OVERLAY_BLENDED ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA :
 			VK_BLEND_FACTOR_ONE;
 		attachment.colorBlendOp = VK_BLEND_OP_ADD;
 		attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -562,7 +530,7 @@ static void pass_image_transition(VkCommandBuffer cmd, struct pass_image *image,
 /* a pass into an image over area, readable afterwards, its constants' metrics put here; 0 if it was not drawn. Outside a
 rendering */
 static int pass_draw(VkCommandBuffer cmd, VkPipeline pipeline, struct pass_image *into, const VkRect2D *area,
-	struct pass_constants *constants, VkImageView first, VkImageView second, VkImageView depth)
+	struct spv3_pass_constants *constants, VkImageView first, VkImageView second, VkImageView depth)
 {
 	VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
 	VkRenderingInfo info = { VK_STRUCTURE_TYPE_RENDERING_INFO };
@@ -613,21 +581,21 @@ struct composite_views
 };
 
 /* the view's brightness, one texel a window that follows it from frame to frame (adaptive HDR's) */
-static VkImageView brightness_draw(VkCommandBuffer cmd, VkPipeline pipeline, const struct vk_command_spv3_post *command,
+static VkImageView brightness_draw(VkCommandBuffer cmd, VkPipeline pipeline, const struct spv3_post *post,
 	const float bounds[4], VkImageView view)
 {
 	static const VkRect2D area = { { 0, 0 }, { 1, 1 } };
-	uint32_t window = command->window < WINDOWS ? command->window : 0;
+	uint32_t window = post->window < SPV3_WINDOWS ? post->window : 0;
 	int next = !spv3.brightness_latest[window];
 	struct pass_image *into = pass_image_get(IMAGE_BRIGHTNESS + (int)window * 2 + next);
 	struct pass_image *last = &spv3.images[IMAGE_BRIGHTNESS + (int)window * 2 + !next];
-	struct pass_constants constants;
+	struct spv3_pass_constants constants;
 
 	if (!into)
 		return VK_NULL_HANDLE;
 	memset(&constants, 0, sizeof(constants));
 	memcpy(constants.bounds, bounds, sizeof(constants.bounds));
-	constants.a[2] = command->extra_b[2];
+	constants.a[2] = post->extra_b[2];
 	constants.a[3] = spv3.brightness_kept[window] ? 1.0f : 0.0f;
 	if (!pass_draw(cmd, pipeline, into, &area, &constants, view, spv3.brightness_kept[window] ? last->view : view,
 		VK_NULL_HANDLE))
@@ -639,27 +607,27 @@ static VkImageView brightness_draw(VkCommandBuffer cmd, VkPipeline pipeline, con
 
 /* everything the composite asks for, made from the view's copy and its depth buffer (readable already). As xgpu_post.c's
 xgpu_post_spv3. Outside a rendering */
-static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const struct vk_command_spv3_post *command,
+static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const struct spv3_post *post,
 	uint32_t width, uint32_t height, const VkRect2D *view, const float bounds[4], struct composite_views *views)
 {
-	int shafts = (command->flags & VK_SPV3_FLAG_SHAFTS) != 0;
-	int bloom = shafts || command->post_a[0] > 0.001f || command->post_a[1] > 0.001f || command->post_a[2] > 0.001f;
-	struct pass_constants constants;
+	int shafts = (post->flags & SPV3_FLAG_SHAFTS) != 0;
+	int bloom = shafts || post->post_a[0] > 0.001f || post->post_a[1] > 0.001f || post->post_a[2] > 0.001f;
+	struct spv3_pass_constants constants;
 	struct pass_image *into, *between;
 	VkRect2D area;
 	float half_bounds[4], deep[4];
 	uint32_t window, x1, y1;
 
-	if (spv3.resets != command->resets)
+	if (spv3.resets != post->resets)
 	{
 		memset(spv3.brightness_kept, 0, sizeof(spv3.brightness_kept));
-		spv3.resets = command->resets;
+		spv3.resets = post->resets;
 	}
-	if (command->flags & VK_SPV3_FLAG_BRIGHTNESS)
-		views->brightness = brightness_draw(cmd, pipelines[PIPELINE_BRIGHTNESS], command, bounds, views->view);
+	if (post->flags & SPV3_FLAG_BRIGHTNESS)
+		views->brightness = brightness_draw(cmd, pipelines[PIPELINE_BRIGHTNESS], post, bounds, views->view);
 	else
 	{
-		window = command->window < WINDOWS ? command->window : 0;
+		window = post->window < SPV3_WINDOWS ? post->window : 0;
 		spv3.brightness_kept[window] = 0;
 	}
 
@@ -675,7 +643,7 @@ static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const 
 	half_bounds[2] = ((float)x1 - 0.5f) / (float)spv3.half_width;
 	half_bounds[3] = ((float)y1 - 0.5f) / (float)spv3.half_height;
 	/* (near, far, reversed, whether there is depth) */
-	memcpy(deep, command->post_b, sizeof(deep));
+	memcpy(deep, post->post_b, sizeof(deep));
 	deep[3] = views->depth ? 1.0f : 0.0f;
 
 	if (bloom && (into = pass_image_get(IMAGE_BLOOM)) != NULL && (between = pass_image_get(IMAGE_BLOOM_ACROSS)) != NULL)
@@ -684,7 +652,7 @@ static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const 
 
 		memset(&constants, 0, sizeof(constants));
 		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
-		constants.a[0] = command->post_c[3];
+		constants.a[0] = post->post_c[3];
 		drawn = pass_draw(cmd, pipelines[PIPELINE_BRIGHT], into, &area, &constants, views->view, views->view, VK_NULL_HANDLE);
 		memcpy(constants.bounds, half_bounds, sizeof(constants.bounds));
 		constants.a[0] = 1.0f;
@@ -697,13 +665,13 @@ static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const 
 		if (drawn)
 			views->bloom = into->view;
 	}
-	if (views->depth && (command->flags & VK_SPV3_FLAGS_OCCLUSION) && (into = pass_image_get(IMAGE_OCCLUSION)) != NULL &&
+	if (views->depth && (post->flags & SPV3_FLAGS_OCCLUSION) && (into = pass_image_get(IMAGE_OCCLUSION)) != NULL &&
 		(between = pass_image_get(IMAGE_OCCLUSION_RAW)) != NULL)
 	{
 		memset(&constants, 0, sizeof(constants));
 		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
 		memcpy(constants.a, deep, sizeof(constants.a));
-		constants.a[3] = (float)(command->flags & VK_SPV3_FLAGS_OCCLUSION);
+		constants.a[3] = (float)(post->flags & SPV3_FLAGS_OCCLUSION);
 		if (pass_draw(cmd, pipelines[PIPELINE_OCCLUSION], between, &area, &constants, views->view, views->view, views->depth))
 		{
 			memcpy(constants.bounds, half_bounds, sizeof(constants.bounds));
@@ -717,18 +685,18 @@ static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const 
 		memset(&constants, 0, sizeof(constants));
 		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
 		memcpy(constants.a, deep, sizeof(constants.a));
-		memcpy(constants.b, command->sun, sizeof(constants.b));
-		memcpy(constants.c, command->sun_color, sizeof(constants.c));
+		memcpy(constants.b, post->sun, sizeof(constants.b));
+		memcpy(constants.c, post->sun_color, sizeof(constants.c));
 		if (pass_draw(cmd, pipelines[PIPELINE_SHAFTS], into, &area, &constants, views->view,
 			views->bloom ? views->bloom : views->view, views->depth))
 			views->shafts = into->view;
 	}
-	if (views->depth && (command->flags & VK_SPV3_FLAG_REFLECTIONS) && (into = pass_image_get(IMAGE_REFLECTIONS)) != NULL)
+	if (views->depth && (post->flags & SPV3_FLAG_REFLECTIONS) && (into = pass_image_get(IMAGE_REFLECTIONS)) != NULL)
 	{
 		memset(&constants, 0, sizeof(constants));
 		memcpy(constants.bounds, bounds, sizeof(constants.bounds));
 		memcpy(constants.a, deep, sizeof(constants.a));
-		memcpy(constants.b, command->post_d, sizeof(constants.b));
+		memcpy(constants.b, post->post_d, sizeof(constants.b));
 		if (pass_draw(cmd, pipelines[PIPELINE_REFLECTIONS], into, &area, &constants, views->view, views->view, views->depth))
 			views->reflections = into->view;
 	}
@@ -737,42 +705,42 @@ static void passes_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const 
 /* ---------- the composite and the overlays */
 
 /* the composite's set; VK_NULL_HANDLE if there is no room for it */
-static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *command, const float metrics[4],
+static VkDescriptorSet composite_set_make(const struct spv3_post *post, const float metrics[4],
 	const float bounds[4], const struct composite_views *views)
 {
-	struct composite_uniforms uniforms;
-	VkDescriptorImageInfo images[COMPOSITE_TEXTURES];
+	struct spv3_composite_uniforms uniforms;
+	VkDescriptorImageInfo images[SPV3_COMPOSITE_TEXTURES];
 	VkDescriptorBufferInfo block;
 	VkWriteDescriptorSet writes[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
-	VkImageView noise = image_view(command->noise), dirt = image_view(command->dirt);
+	VkImageView noise = image_view(post->noise), dirt = image_view(post->dirt);
 	VkDescriptorSet set;
-	uint32_t index, flags = command->flags;
+	uint32_t index, flags = post->flags;
 	unsigned char *place;
 
 	if (!views->depth)
-		flags &= ~(uint32_t)(VK_SPV3_FLAG_DEPTH | VK_SPV3_FLAG_PREVIOUS_CAMERA);
+		flags &= ~(uint32_t)(SPV3_FLAG_DEPTH | SPV3_FLAG_PREVIOUS_CAMERA);
 	if (!views->occlusion)
-		flags &= ~(uint32_t)VK_SPV3_FLAGS_OCCLUSION;
+		flags &= ~(uint32_t)SPV3_FLAGS_OCCLUSION;
 	if (!views->shafts)
-		flags &= ~(uint32_t)VK_SPV3_FLAG_SHAFTS;
+		flags &= ~(uint32_t)SPV3_FLAG_SHAFTS;
 	if (!views->reflections)
-		flags &= ~(uint32_t)VK_SPV3_FLAG_REFLECTIONS;
+		flags &= ~(uint32_t)SPV3_FLAG_REFLECTIONS;
 	if (!views->brightness)
-		flags &= ~(uint32_t)VK_SPV3_FLAG_BRIGHTNESS;
+		flags &= ~(uint32_t)SPV3_FLAG_BRIGHTNESS;
 	if (!dirt)
-		flags &= ~(uint32_t)VK_SPV3_FLAG_DIRT;
+		flags &= ~(uint32_t)SPV3_FLAG_DIRT;
 	if (!noise)
-		flags &= ~(uint32_t)VK_SPV3_FLAG_NOISE;
+		flags &= ~(uint32_t)SPV3_FLAG_NOISE;
 	memcpy(uniforms.metrics, metrics, sizeof(uniforms.metrics));
 	memcpy(uniforms.bounds, bounds, sizeof(uniforms.bounds));
-	memcpy(uniforms.params, command->params, sizeof(uniforms.params));
-	memcpy(uniforms.extra, command->extra, sizeof(uniforms.extra));
-	memcpy(uniforms.extra_b, command->extra_b, sizeof(uniforms.extra_b));
-	memcpy(uniforms.post_a, command->post_a, sizeof(uniforms.post_a));
-	memcpy(uniforms.post_b, command->post_b, sizeof(uniforms.post_b));
-	memcpy(uniforms.post_c, command->post_c, sizeof(uniforms.post_c));
-	memcpy(uniforms.post_d, command->post_d, sizeof(uniforms.post_d));
-	memcpy(uniforms.prev_clip, command->prev_clip, sizeof(uniforms.prev_clip));
+	memcpy(uniforms.params, post->params, sizeof(uniforms.params));
+	memcpy(uniforms.extra, post->extra, sizeof(uniforms.extra));
+	memcpy(uniforms.extra_b, post->extra_b, sizeof(uniforms.extra_b));
+	memcpy(uniforms.post_a, post->post_a, sizeof(uniforms.post_a));
+	memcpy(uniforms.post_b, post->post_b, sizeof(uniforms.post_b));
+	memcpy(uniforms.post_c, post->post_c, sizeof(uniforms.post_c));
+	memcpy(uniforms.post_d, post->post_d, sizeof(uniforms.post_d));
+	memcpy(uniforms.prev_clip, post->prev_clip, sizeof(uniforms.prev_clip));
 	uniforms.post_b[3] = (float)flags;
 	if (!views->bloom)
 		uniforms.post_a[0] = uniforms.post_a[1] = uniforms.post_a[2] = 0.0f;
@@ -782,7 +750,7 @@ static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *com
 		return VK_NULL_HANDLE;
 	memcpy(place, &uniforms, sizeof(uniforms));
 	block.range = sizeof(uniforms);
-	for (index = 0; index < COMPOSITE_TEXTURES; index++)
+	for (index = 0; index < SPV3_COMPOSITE_TEXTURES; index++)
 	{
 		images[index].sampler = spv3.linear;
 		images[index].imageView = views->view;
@@ -790,28 +758,28 @@ static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *com
 	}
 	if (views->depth)
 	{
-		images[TEXTURE_DEPTH].sampler = spv3.nearest;
-		images[TEXTURE_DEPTH].imageView = views->depth;
+		images[SPV3_TEXTURE_DEPTH].sampler = spv3.nearest;
+		images[SPV3_TEXTURE_DEPTH].imageView = views->depth;
 	}
 	if (views->bloom)
-		images[TEXTURE_BLOOM].imageView = views->bloom;
+		images[SPV3_TEXTURE_BLOOM].imageView = views->bloom;
 	if (views->occlusion)
-		images[TEXTURE_OCCLUSION].imageView = views->occlusion;
+		images[SPV3_TEXTURE_OCCLUSION].imageView = views->occlusion;
 	if (views->shafts)
-		images[TEXTURE_SHAFTS].imageView = views->shafts;
+		images[SPV3_TEXTURE_SHAFTS].imageView = views->shafts;
 	if (views->reflections)
-		images[TEXTURE_REFLECTIONS].imageView = views->reflections;
+		images[SPV3_TEXTURE_REFLECTIONS].imageView = views->reflections;
 	if (views->brightness)
-		images[TEXTURE_BRIGHTNESS].imageView = views->brightness;
+		images[SPV3_TEXTURE_BRIGHTNESS].imageView = views->brightness;
 	if (dirt)
-		images[TEXTURE_DIRT].imageView = dirt;
+		images[SPV3_TEXTURE_DIRT].imageView = dirt;
 	if (noise)
 	{
-		images[TEXTURE_NOISE].sampler = spv3.repeat;
-		images[TEXTURE_NOISE].imageView = noise;
+		images[SPV3_TEXTURE_NOISE].sampler = spv3.repeat;
+		images[SPV3_TEXTURE_NOISE].imageView = noise;
 	}
 	writes[0].dstSet = set;
-	writes[0].dstBinding = TEXTURE_COLOR;
+	writes[0].dstBinding = SPV3_TEXTURE_COLOR;
 	writes[0].descriptorCount = 1;
 	writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 	writes[1].dstSet = set;
@@ -819,7 +787,7 @@ static VkDescriptorSet composite_set_make(const struct vk_command_spv3_post *com
 	writes[1].descriptorCount = 1;
 	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 	writes[1].pBufferInfo = &block;
-	for (index = 0; index < COMPOSITE_TEXTURES; index++)
+	for (index = 0; index < SPV3_COMPOSITE_TEXTURES; index++)
 	{
 		writes[0].dstBinding = index;
 		writes[0].pImageInfo = &images[index];
@@ -838,21 +806,21 @@ static int32_t overlay_edge(float at, int32_t low, int32_t length, int up)
 	return low + (pixel < (float)length ? (int32_t)pixel : length);
 }
 
-static void overlay_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const struct vk_spv3_overlay *overlay,
+static void overlay_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const struct spv3_overlay *overlay,
 	const float metrics[4], const float bounds[4], const VkRect2D *view)
 {
-	struct pass_constants constants;
+	struct spv3_pass_constants constants;
 	VkImageView first, second;
 	VkDescriptorSet set;
 	VkRect2D scissor = *view;
 
-	if (overlay->kind >= NUMBER_OF_VK_SPV3_OVERLAYS)
+	if (overlay->kind >= NUMBER_OF_SPV3_OVERLAYS)
 		return;
 	first = image_view(overlay->images[0]);
-	second = overlay->kind == VK_SPV3_OVERLAY_BOOT ? image_view(overlay->images[1]) : first;
+	second = overlay->kind == SPV3_OVERLAY_BOOT ? image_view(overlay->images[1]) : first;
 	if (!first || !second)
 		return;
-	if (overlay->kind != VK_SPV3_OVERLAY_BOOT)
+	if (overlay->kind != SPV3_OVERLAY_BOOT)
 	{
 		/* (only the pixels it can be on are shaded) */
 		int32_t x0 = overlay_edge(overlay->rect[0] + overlay->fx[0], view->offset.x, (int32_t)view->extent.width, 0);
@@ -884,6 +852,7 @@ static void overlay_draw(VkCommandBuffer cmd, const VkPipeline *pipelines, const
 
 void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 {
+	const struct spv3_post *post = &command->post;
 	struct host_vk_target *target, *depth_target = NULL;
 	const VkPipeline *pipelines;
 	VkCommandBuffer cmd;
@@ -904,10 +873,10 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 		return;
 	width = target->key.pixel_width;
 	height = target->key.pixel_height;
-	x0 = command->rectangle[0];
-	y0 = command->rectangle[1];
-	x1 = x0 + command->rectangle[2];
-	y1 = y0 + command->rectangle[3];
+	x0 = post->rectangle[0];
+	y0 = post->rectangle[1];
+	x1 = x0 + post->rectangle[2];
+	y1 = y0 + post->rectangle[3];
 	if (x0 < 0)
 		x0 = 0;
 	if (y0 < 0)
@@ -938,11 +907,11 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 	/* what the passes read, made readable between renderings */
 	host_vk_rendering_end();
 	host_vk_textures_flush();
-	if (command->composite)
+	if (post->composite)
 	{
 		memset(&views, 0, sizeof(views));
 		views.view = host_vk_post_copy(target, view.offset.x, view.offset.y, view.extent.width, view.extent.height);
-		if (views.view && command->depth.kind == VK_SURFACE_DEPTH && (command->flags & VK_SPV3_FLAG_DEPTH))
+		if (views.view && command->depth.kind == VK_SURFACE_DEPTH && (post->flags & SPV3_FLAG_DEPTH))
 			depth_target = host_vk_target_get(&command->depth);
 		if (depth_target && depth_target->key.pixel_width == width && depth_target->key.pixel_height == height)
 			views.depth = host_vk_target_depth_view(depth_target);
@@ -951,8 +920,8 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 			host_vk_target_transition(cmd, depth_target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 		if (views.view)
 		{
-			passes_draw(cmd, pipelines, command, width, height, &view, bounds, &views);
-			set = composite_set_make(command, metrics, bounds, &views);
+			passes_draw(cmd, pipelines, post, width, height, &view, bounds, &views);
+			set = composite_set_make(post, metrics, bounds, &views);
 		}
 	}
 	cmd = host_vk_frame_command();
@@ -979,8 +948,8 @@ void host_vk_spv3_post_command(const struct vk_command_spv3_post *command)
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, spv3.composite_layout, 0, 1, &set, 0, NULL);
 		vkCmdDraw(cmd, 3, 1, 0, 0);
 	}
-	for (index = 0; index < command->overlay_count && index < VK_SPV3_OVERLAYS; index++)
-		overlay_draw(cmd, pipelines, &command->overlays[index], metrics, bounds, &view);
+	for (index = 0; index < post->overlay_count && index < SPV3_OVERLAYS; index++)
+		overlay_draw(cmd, pipelines, &post->overlays[index], metrics, bounds, &view);
 	host_vk_cmd_end_rendering(cmd);
 	host_vk_profile_rendering_end(cmd);
 }

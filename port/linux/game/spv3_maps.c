@@ -188,6 +188,8 @@ static void spv3_enum_cb(const char *filename, void *context)
 	}
 }
 
+static void spv3_ff_maps_forget(void);
+
 void spv3_maps_scan(void)
 {
 	char host_dir[512];
@@ -208,6 +210,7 @@ void spv3_maps_scan(void)
 			spv3_maps.entries[k][i].display_index = (short)(base + i);
 	}
 	spv3_maps.scanned = TRUE;
+	spv3_ff_maps_forget();
 }
 
 static struct spv3_map_entry *entry_for_display_index(short display_index)
@@ -263,32 +266,36 @@ static wchar_t const * const spv3_difficulty_descriptions[SPV3_DIFFICULTY_COUNT]
 	L"SPV3 Noble\r\nExtreme Overhaul\r\n\r\nSingleplayer Rules",
 };
 
-/* ---- Firefight's variants and gamemodes (the co-op Map screen's steps
-between a Firefight map and its difficulty): each row's number for the
-maps' set_modes script, which reads rasterizer_effects_level for the
-variant (Blitz ends after one round, Endure plays the most; Pro adds random
-skulls, Fiesta rolls them) and local_player_update_rate for the gamemode
-(2, Generator Defense, is not offered: SPV3's own menu has no row for it) */
+/* ---- Firefight's options on the co-op Map screen, after its map: the
+faction, the gamemode, the main variant and the sub variant. The variant
+number the maps' set_modes script reads (rasterizer_effects_level) is a
+main variant's base and a sub variant: Blitz ends after one round, Endure
+plays the most; Pro adds random skulls, Fiesta rolls them. The gamemode is
+local_player_update_rate (2, Generator Defense, is not offered: SPV3's own
+menu has no row for it). */
 
 static struct
 {
-	short value;
+	short base;
 	wchar_t const *title;
 	wchar_t const *desc;
 } const spv3_ff_variants[SPV3_FF_VARIANT_COUNT] =
 {
 	{ 4, L"Standard", L"Firefight Variant\r\nFull Game\r\n\r\nA Skull Each Round" },
-	{ 5, L"Standard Pro", L"Firefight Variant\r\nFull Game\r\n\r\nRandom Skulls" },
-	{ 6, L"Standard Fiesta", L"Firefight Variant\r\nFull Game\r\n\r\nFiesta Skulls" },
 	{ 1, L"Blitz", L"Firefight Variant\r\nOne Round\r\n\r\nA Skull Each Wave" },
-	{ 2, L"Blitz Pro", L"Firefight Variant\r\nOne Round\r\n\r\nRandom Skulls" },
-	{ 3, L"Blitz Fiesta", L"Firefight Variant\r\nOne Round\r\n\r\nFiesta Skulls" },
 	{ 7, L"Tyrant", L"Firefight Variant\r\nFull Game\r\n\r\nTwo Skulls Each Round" },
-	{ 8, L"Tyrant Pro", L"Firefight Variant\r\nFull Game\r\n\r\nRandom Skull Pairs" },
-	{ 9, L"Tyrant Fiesta", L"Firefight Variant\r\nFull Game\r\n\r\nDouble Fiesta Skulls" },
 	{ 10, L"Endure", L"Firefight Variant\r\nLong Game\r\n\r\nA Skull Each Round" },
-	{ 11, L"Endure Pro", L"Firefight Variant\r\nLong Game\r\n\r\nRandom Skulls" },
-	{ 12, L"Endure Fiesta", L"Firefight Variant\r\nLong Game\r\n\r\nFiesta Skulls" },
+};
+
+static struct
+{
+	wchar_t const *title;
+	wchar_t const *desc;
+} const spv3_ff_subvariants[SPV3_FF_SUBVARIANT_COUNT] =
+{
+	{ L"Regular", L"Firefight Sub Variant\r\nThe Variant's Skulls\r\n\r\nAs It Plays" },
+	{ L"Pro", L"Firefight Sub Variant\r\nRandom Skulls\r\n\r\nHarder Rounds" },
+	{ L"Fiesta", L"Firefight Sub Variant\r\nFiesta Skulls\r\n\r\nRandom Weapons" },
 };
 
 static struct
@@ -303,7 +310,40 @@ static struct
 	{ 4, L"Juggernaut", L"Firefight Gamemode\r\nHeroes and Allies\r\n\r\nEverything Unlocked" },
 };
 
-/* (the Firefight map chosen: the variant and gamemode rows show its picture) */
+/* the factions, by their files' endings (spv3_<map>_<ending>.yelo); the
+last, a file of no ending known */
+static struct
+{
+	char const *ending;
+	wchar_t const *title;
+	wchar_t const *desc;
+} const spv3_ff_factions[SPV3_FF_FACTION_KINDS] =
+{
+	{ "_spartan", L"UNSC vs Covenant", L"Firefight Faction\r\nPlay the UNSC\r\n\r\nCovenant Waves" },
+	{ "_flood", L"UNSC vs Flood", L"Firefight Faction\r\nPlay the UNSC\r\n\r\nFlood Waves" },
+	{ "_covenant", L"Covenant vs Flood", L"Firefight Faction\r\nPlay an Elite\r\n\r\nFlood Waves" },
+	{ NULL, L"Default", L"Firefight Faction\r\nThe Map's Own\r\n\r\nShared Team Lives" },
+};
+
+/* the Firefight maps by name (spv3_ff_maps_build), in the Firefight list's
+order: each one's name, words, and its factions' entries in that list, in
+the factions' order */
+static struct
+{
+	short count;
+	boolean built;
+	struct
+	{
+		char key[64];
+		wchar_t title[48];
+		wchar_t desc[96];
+		short faction_count;
+		short factions[SPV3_FF_FACTION_KINDS];
+		short entries[SPV3_FF_FACTION_KINDS];
+	} maps[SPV3_FF_MAP_MAXIMUM];
+} spv3_ff_maps;
+
+/* (the Firefight map chosen: the faction, gamemode and variant rows show its picture) */
 static short spv3_ff_options_map = NONE;
 
 static boolean spv3_ff_variant_index(short display_index)
@@ -312,27 +352,58 @@ static boolean spv3_ff_variant_index(short display_index)
 		display_index < SPV3_FF_VARIANT_DISPLAY_BASE + SPV3_FF_VARIANT_COUNT;
 }
 
+static boolean spv3_ff_subvariant_index(short display_index)
+{
+	return display_index >= SPV3_FF_SUBVARIANT_DISPLAY_BASE &&
+		display_index < SPV3_FF_SUBVARIANT_DISPLAY_BASE + SPV3_FF_SUBVARIANT_COUNT;
+}
+
 static boolean spv3_ff_gamemode_index(short display_index)
 {
 	return display_index >= SPV3_FF_GAMEMODE_DISPLAY_BASE &&
 		display_index < SPV3_FF_GAMEMODE_DISPLAY_BASE + SPV3_FF_GAMEMODE_COUNT;
 }
 
-short spv3_ff_variant_value(short row)
+static boolean spv3_ff_map_index(short display_index)
 {
-	return spv3_ff_variants[PIN(row, 0, SPV3_FF_VARIANT_COUNT - 1)].value;
+	return display_index >= SPV3_FF_MAP_DISPLAY_BASE &&
+		display_index < SPV3_FF_MAP_DISPLAY_BASE + SPV3_FF_MAP_MAXIMUM;
 }
 
-short spv3_ff_variant_row(short value)
+static boolean spv3_ff_faction_index(short display_index)
+{
+	return display_index >= SPV3_FF_FACTION_DISPLAY_BASE &&
+		display_index < SPV3_FF_FACTION_DISPLAY_BASE + SPV3_FF_FACTION_KINDS;
+}
+
+/* (the options rows that show the chosen map's picture) */
+static boolean spv3_ff_option_index(short display_index)
+{
+	return spv3_ff_variant_index(display_index) || spv3_ff_subvariant_index(display_index) ||
+		spv3_ff_gamemode_index(display_index) || spv3_ff_faction_index(display_index);
+}
+
+short spv3_ff_variant_value(short variant_row, short subvariant_row)
+{
+	return (short)(spv3_ff_variants[PIN(variant_row, 0, SPV3_FF_VARIANT_COUNT - 1)].base +
+		PIN(subvariant_row, 0, SPV3_FF_SUBVARIANT_COUNT - 1));
+}
+
+void spv3_ff_variant_rows(short value, short *variant_row, short *subvariant_row)
 {
 	short row;
 
+	*variant_row = 0;
+	*subvariant_row = 0;
 	for (row = 0; row < SPV3_FF_VARIANT_COUNT; row++)
 	{
-		if (spv3_ff_variants[row].value == value)
-			return row;
+		if (value >= spv3_ff_variants[row].base && value < spv3_ff_variants[row].base + SPV3_FF_SUBVARIANT_COUNT)
+		{
+			*variant_row = row;
+			*subvariant_row = (short)(value - spv3_ff_variants[row].base);
+			return;
+		}
 	}
-	return 0;
 }
 
 long spv3_ff_gamemode_value(short row)
@@ -357,6 +428,169 @@ void spv3_ff_options_map_set(short display_index)
 	spv3_ff_options_map = display_index;
 }
 
+/* the Firefight list grouped by map name: spv3_<name>_<faction>.yelo is
+<name>'s faction; a file of no faction ending is a map of its own. Its name
+is its metadata title without the "(UNSC)" in it, else the file's. */
+static void spv3_ff_maps_build(void)
+{
+	short entry;
+
+	memset(&spv3_ff_maps, 0, sizeof(spv3_ff_maps));
+	spv3_ff_maps.built = TRUE;
+	for (entry = 0; entry < spv3_maps.counts[_spv3_list_firefight]; entry++)
+	{
+		struct spv3_map_entry const *e = &spv3_maps.entries[_spv3_list_firefight][entry];
+		char const *stem = strrchr(e->level_name, '\\');
+		char key[64];
+		size_t length;
+		short faction = SPV3_FF_FACTION_KINDS - 1;
+		short kind, map;
+
+		stem = stem ? stem + 1 : e->level_name;
+		snprintf(key, sizeof(key), "%s", stem);
+		length = strlen(key);
+		for (kind = 0; kind < SPV3_FF_FACTION_KINDS - 1; kind++)
+		{
+			size_t ending = strlen(spv3_ff_factions[kind].ending);
+
+			if (length > ending && !_stricmp(key + length - ending, spv3_ff_factions[kind].ending))
+			{
+				key[length - ending] = 0;
+				faction = kind;
+				break;
+			}
+		}
+		for (map = 0; map < spv3_ff_maps.count; map++)
+		{
+			if (!_stricmp(spv3_ff_maps.maps[map].key, key))
+				break;
+		}
+		if (map == spv3_ff_maps.count)
+		{
+			size_t k;
+
+			if (map >= SPV3_FF_MAP_MAXIMUM)
+				continue;
+			spv3_ff_maps.count++;
+			snprintf(spv3_ff_maps.maps[map].key, sizeof(spv3_ff_maps.maps[map].key), "%s", key);
+			ustrncpy(spv3_ff_maps.maps[map].title, e->display_name, NUMBEROF(spv3_ff_maps.maps[map].title) - 1);
+			/* ("Engine (UNSC)": "Engine") */
+			for (k = 0; spv3_ff_maps.maps[map].title[k] && spv3_ff_maps.maps[map].title[k] != L'('; k++)
+				;
+			if (spv3_ff_maps.maps[map].title[k] && faction != SPV3_FF_FACTION_KINDS - 1)
+			{
+				while (k > 0 && spv3_ff_maps.maps[map].title[k - 1] == L' ')
+					k--;
+				spv3_ff_maps.maps[map].title[k] = 0;
+			}
+		}
+		if (spv3_ff_maps.maps[map].faction_count < SPV3_FF_FACTION_KINDS)
+		{
+			short count = spv3_ff_maps.maps[map].faction_count;
+			short at = count;
+
+			/* (in the factions' order) */
+			while (at > 0 && spv3_ff_maps.maps[map].factions[at - 1] > faction)
+			{
+				spv3_ff_maps.maps[map].factions[at] = spv3_ff_maps.maps[map].factions[at - 1];
+				spv3_ff_maps.maps[map].entries[at] = spv3_ff_maps.maps[map].entries[at - 1];
+				at--;
+			}
+			spv3_ff_maps.maps[map].factions[at] = faction;
+			spv3_ff_maps.maps[map].entries[at] = entry;
+			spv3_ff_maps.maps[map].faction_count++;
+		}
+	}
+	{
+		short map;
+
+		for (map = 0; map < spv3_ff_maps.count; map++)
+		{
+			short count = spv3_ff_maps.maps[map].faction_count;
+
+			usnprintf(spv3_ff_maps.maps[map].desc, NUMBEROF(spv3_ff_maps.maps[map].desc),
+				L"Firefight Co-op\r\n%d Faction%hs\r\n\r\nShared Team Lives", (int)count, count == 1 ? "" : "s");
+		}
+	}
+}
+
+static void spv3_ff_maps_forget(void)
+{
+	spv3_ff_maps.built = FALSE;
+}
+
+static void spv3_ff_maps_want(void)
+{
+	if (!spv3_maps.scanned)
+		spv3_maps_scan();
+	if (!spv3_ff_maps.built)
+		spv3_ff_maps_build();
+}
+
+short spv3_ff_map_count(void)
+{
+	spv3_ff_maps_want();
+	return spv3_ff_maps.count;
+}
+
+short spv3_ff_map_display_index(short map)
+{
+	spv3_ff_maps_want();
+	return map >= 0 && map < spv3_ff_maps.count ? (short)(SPV3_FF_MAP_DISPLAY_BASE + map) : NONE;
+}
+
+short spv3_ff_faction_count(short map)
+{
+	spv3_ff_maps_want();
+	return map >= 0 && map < spv3_ff_maps.count ? spv3_ff_maps.maps[map].faction_count : 0;
+}
+
+short spv3_ff_faction_display_index(short map, short row)
+{
+	if (row < 0 || row >= spv3_ff_faction_count(map))
+		return NONE;
+	return (short)(SPV3_FF_FACTION_DISPLAY_BASE + spv3_ff_maps.maps[map].factions[row]);
+}
+
+short spv3_ff_faction_entry(short map, short row)
+{
+	if (row < 0 || row >= spv3_ff_faction_count(map))
+		return NONE;
+	return spv3_ff_maps.maps[map].entries[row];
+}
+
+void spv3_ff_entry_rows(short entry, short *map, short *row)
+{
+	short m, r;
+
+	spv3_ff_maps_want();
+	*map = NONE;
+	*row = NONE;
+	for (m = 0; m < spv3_ff_maps.count; m++)
+	{
+		for (r = 0; r < spv3_ff_maps.maps[m].faction_count; r++)
+		{
+			if (spv3_ff_maps.maps[m].entries[r] == entry)
+			{
+				*map = m;
+				*row = r;
+				return;
+			}
+		}
+	}
+}
+
+/* a map row's picture: its first faction's file's */
+static short spv3_ff_map_entry_display_index(short display_index)
+{
+	short map = (short)(display_index - SPV3_FF_MAP_DISPLAY_BASE);
+
+	spv3_ff_maps_want();
+	if (map < 0 || map >= spv3_ff_maps.count || !spv3_ff_maps.maps[map].faction_count)
+		return NONE;
+	return spv3_maps_display_index(_spv3_list_firefight, spv3_ff_maps.maps[map].entries[0]);
+}
+
 boolean spv3_maps_is_display_index(short display_index)
 {
 	if (display_index >= SPV3_DIFFICULTY_DISPLAY_BASE &&
@@ -364,8 +598,10 @@ boolean spv3_maps_is_display_index(short display_index)
 	{
 		return TRUE;
 	}
-	if (spv3_ff_variant_index(display_index) || spv3_ff_gamemode_index(display_index))
+	if (spv3_ff_option_index(display_index))
 		return TRUE;
+	if (spv3_ff_map_index(display_index))
+		return display_index - SPV3_FF_MAP_DISPLAY_BASE < spv3_ff_map_count();
 	return entry_for_display_index(display_index) != NULL;
 }
 
@@ -406,8 +642,18 @@ wchar_t *spv3_maps_name(short display_index)
 	}
 	if (spv3_ff_variant_index(display_index))
 		return (wchar_t *)spv3_ff_variants[display_index - SPV3_FF_VARIANT_DISPLAY_BASE].title;
+	if (spv3_ff_subvariant_index(display_index))
+		return (wchar_t *)spv3_ff_subvariants[display_index - SPV3_FF_SUBVARIANT_DISPLAY_BASE].title;
 	if (spv3_ff_gamemode_index(display_index))
 		return (wchar_t *)spv3_ff_gamemodes[display_index - SPV3_FF_GAMEMODE_DISPLAY_BASE].title;
+	if (spv3_ff_faction_index(display_index))
+		return (wchar_t *)spv3_ff_factions[display_index - SPV3_FF_FACTION_DISPLAY_BASE].title;
+	if (spv3_ff_map_index(display_index))
+	{
+		short map = (short)(display_index - SPV3_FF_MAP_DISPLAY_BASE);
+
+		return map < spv3_ff_map_count() ? spv3_ff_maps.maps[map].title : NULL;
+	}
 	e = entry_for_display_index(display_index);
 	return e ? e->display_name : NULL;
 }
@@ -423,8 +669,18 @@ wchar_t *spv3_maps_description(short display_index)
 	}
 	if (spv3_ff_variant_index(display_index))
 		return (wchar_t *)spv3_ff_variants[display_index - SPV3_FF_VARIANT_DISPLAY_BASE].desc;
+	if (spv3_ff_subvariant_index(display_index))
+		return (wchar_t *)spv3_ff_subvariants[display_index - SPV3_FF_SUBVARIANT_DISPLAY_BASE].desc;
 	if (spv3_ff_gamemode_index(display_index))
 		return (wchar_t *)spv3_ff_gamemodes[display_index - SPV3_FF_GAMEMODE_DISPLAY_BASE].desc;
+	if (spv3_ff_faction_index(display_index))
+		return (wchar_t *)spv3_ff_factions[display_index - SPV3_FF_FACTION_DISPLAY_BASE].desc;
+	if (spv3_ff_map_index(display_index))
+	{
+		short map = (short)(display_index - SPV3_FF_MAP_DISPLAY_BASE);
+
+		return map < spv3_ff_map_count() ? spv3_ff_maps.maps[map].desc : NULL;
+	}
 	e = entry_for_display_index(display_index);
 	return e ? e->description : NULL;
 }
@@ -436,8 +692,11 @@ boolean spv3_maps_is_campaign_display_index(short display_index)
 	{
 		return FALSE;
 	}
-	if (spv3_ff_variant_index(display_index) || spv3_ff_gamemode_index(display_index))
+	if (spv3_ff_option_index(display_index))
 		return FALSE;
+	/* (a Firefight map by name: as its files are) */
+	if (spv3_ff_map_index(display_index))
+		return spv3_ff_map_entry_display_index(display_index) != NONE;
 	if (display_index >= SPV3_CAMPAIGN_DISPLAY_BASE &&
 		display_index < SPV3_CAMPAIGN_DISPLAY_BASE + SPV3_MAPS_PER_LIST)
 		return TRUE;
@@ -461,15 +720,19 @@ short spv3_maps_preview_frame(short display_index)
 	{
 		return (short)(25 + (display_index - SPV3_DIFFICULTY_DISPLAY_BASE));
 	}
-	/* (a variant or gamemode: the Firefight map's own picture) */
-	if (spv3_ff_variant_index(display_index) || spv3_ff_gamemode_index(display_index))
+	/* (a faction, gamemode or variant: the Firefight map's own picture) */
+	if (spv3_ff_option_index(display_index))
 	{
-		if (spv3_ff_options_map != NONE && !spv3_ff_variant_index(spv3_ff_options_map) &&
-			!spv3_ff_gamemode_index(spv3_ff_options_map))
-		{
+		if (spv3_ff_options_map != NONE && !spv3_ff_option_index(spv3_ff_options_map))
 			return spv3_maps_preview_frame(spv3_ff_options_map);
-		}
 		return 21;
+	}
+	/* (a Firefight map by name: its first faction's file's) */
+	if (spv3_ff_map_index(display_index))
+	{
+		short entry_display = spv3_ff_map_entry_display_index(display_index);
+
+		return entry_display != NONE ? spv3_maps_preview_frame(entry_display) : 24;
 	}
 	if (display_index >= SPV3_CAMPAIGN_DISPLAY_BASE &&
 		display_index < SPV3_FIREFIGHT_DISPLAY_BASE + SPV3_MAPS_PER_LIST)

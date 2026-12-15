@@ -4599,6 +4599,7 @@ static void draw(const struct dk_command_draw *command)
 }
 
 #include "host_dk_shadow.inl"
+#include "host_dk_spv3.inl"
 
 /* runs size bytes of commands at commands (a guest address): one
 submission, which the guest numbers as this does (host_dk_retired) */
@@ -4707,6 +4708,10 @@ static void submit_run(const unsigned char *at, uint32_t size)
 			break;
 		case DK_COMMAND_SHADOW_RESET:
 			shadow_reset_receive();
+			break;
+		case DK_COMMAND_SPV3_POST:
+			if (header->size >= sizeof(struct dk_command_spv3_post))
+				spv3_post_receive((const struct dk_command_spv3_post *)header);
 			break;
 		case DK_COMMAND_TEXTURE_ROWS:
 			texture_rows_receive((const struct dk_command_texture_rows *)header);
@@ -5132,6 +5137,7 @@ static const char *trace_kind_name(uint32_t kind)
 	case DK_COMMAND_BLIT: return "blit";
 	case DK_COMMAND_VISIBILITY_END: return "visibility";
 	case DK_COMMAND_MARKER: return "pass";
+	case DK_COMMAND_SPV3_POST: return "SPV3 post-processing";
 	case TRACE_SUBMIT: return "SUBMISSION";
 	case TRACE_QUEUE: return "to the queue";
 	case TRACE_ROLLOVER: return "rollover";

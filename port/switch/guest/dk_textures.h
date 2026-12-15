@@ -38,5 +38,9 @@ void dk_stream_free_after_handover(void *buffer, unsigned long size);
 /* a buffer of size bytes for a command to name, maybe one the GPU is done with:
    hand it to dk_stream_free_after_handover with the same size */
 void *dk_stream_buffer(unsigned long size);
+/* d3d8_dk.c: the screen's color target and depth buffer, and a rectangle of the game's pixels (x0, y0, x1, y1) in theirs.
+0 if there is no screen yet */
+struct dk_surface;
+int dk_screen_surfaces(const short rectangle[4], struct dk_surface *color, struct dk_surface *depth, long pixels[4]);
 
 #endif

@@ -92,6 +92,7 @@ New, Switch only (copies of the GL renderer's files, adapted):
 | `port/switch/guest/xbox_textures_dk.c` | `xbox_textures.c` | format decoding kept; upload and cache go to the host |
 | `port/switch/guest/nv2a_vsh_dk.c`, `nv2a_psh_dk.c` | `nv2a_vsh.c`, `nv2a_psh.c` | GLSL for UAM (below) |
 | `port/switch/guest/hud_hires_dk.c`, `text_hires_dk.c` | `hud_hires.c`, `text_hires.c` | their few GL calls |
+| `port/switch/guest/spv3_post_dk.c`, `port/switch/host/host_dk_spv3.inl` | `d3d8_vk.c`, `host_vk_spv3.c` | SPV3's post-processing (`docs/launchpad_spv3.md`) |
 | `port/switch/host/host_dk.c` | — | the deko3d backend |
 | `port/switch/host/host_dk_shaders.c` | — | UAM compiling, the DKSH cache, the compile thread |
 

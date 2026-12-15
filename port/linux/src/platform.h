@@ -55,6 +55,8 @@ void platform_unimplemented(const char *name);
 
 /* translate errno into a Win32 error code and store it as GetLastError() */
 DWORD platform_set_last_error_from_errno(int error_number);
+/* the errno of the last ERROR_GEN_FAILURE set here (one no Win32 code stands for) */
+int platform_last_unmapped_errno_get(void);
 
 /* ---------- handles */
 
