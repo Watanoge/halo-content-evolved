@@ -22,10 +22,15 @@ struct frame_stall_section
 	/* the sections run this frame, in the order they first ran */
 	struct frame_stall_section *next;
 	int listed;
+	/* a count, not a time (frame_stall_count): its line gives the count */
+	int counter;
 };
 
 void frame_stall_enter(struct frame_stall_section *section);
 void frame_stall_exit(struct frame_stall_section *section);
+/* a count for this frame's line, as "name N" (as the textures the SPV3
+texture bridge read and let go: spv3_render_disabled.c) */
+void frame_stall_count(struct frame_stall_section *section, unsigned long count);
 
 /* once a frame, at its end (main.c) */
 void frame_stall_frame_end(void);

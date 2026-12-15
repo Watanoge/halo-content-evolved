@@ -665,6 +665,7 @@ struct widget_instance;
 #include "halo_upload_popup.h" /* port: a transfer's modal panel, port/linux/game/social_menu.c */
 #include "map_manager.h" /* port: port/linux/game/map_manager.c */
 #include "launchpad_mode.h"
+#include <ctype.h>
 #include "interface/ui_widget_event_handler_functions.h"
 #include "interface/ui_widget_text_search_and_replace_functions.h"
 #include "interface/virtual_keyboard.h"
@@ -9902,6 +9903,28 @@ static boolean ui_check_for_ingame_join(
 	return FALSE;
 }
 
+/* port: a map's own loadout screen (SPV3's spv3_loadout, a campaign level's
+loadout_select_*), which its scripts open and wait on until a loadout is
+chosen: Start leaves it open. Start closed it as it closes a pause menu,
+and the scripts waited for ever (Switch's +, a co-op game). */
+static boolean ui_widget_port_start_keeps(
+	struct widget_instance *widget)
+{
+	char const *name;
+	char lower[256];
+	size_t index;
+
+	if (!widget || widget->definition_tag_index == NONE)
+		return FALSE;
+	name = tag_get_name(widget->definition_tag_index);
+	if (!name)
+		return FALSE;
+	for (index = 0; name[index] && index < sizeof(lower) - 1; index++)
+		lower[index] = (char)tolower((unsigned char)name[index]);
+	lower[index] = 0;
+	return strstr(lower, "loadout") != NULL;
+}
+
 static boolean ui_check_for_pause_game(
 	void)
 {
@@ -9932,6 +9955,9 @@ static boolean ui_check_for_pause_game(
 			}
 		}
 	}
+	/* port: (ui_widget_port_start_keeps) */
+	if (pause_pressed && ui_widget_port_start_keeps(widget_globals.active_widgets[controller_index]))
+		return pause_pressed;
 	if (pause_pressed)
 	{
 		boolean pressed_by_first_local_player = TRUE;

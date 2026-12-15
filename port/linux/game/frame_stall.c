@@ -54,6 +54,8 @@ static struct
 	long setting_frames;
 } frame_stall = { 0 };
 
+static void frame_stall_list(struct frame_stall_section *section);
+
 static long long frame_stall_now(void)
 {
 	LARGE_INTEGER now;
@@ -82,16 +84,30 @@ void frame_stall_exit(
 	section->calls++;
 	if (elapsed > section->longest)
 		section->longest = elapsed;
-	if (!section->listed)
-	{
-		section->listed = TRUE;
-		section->next = NULL;
-		if (frame_stall.last)
-			frame_stall.last->next = section;
-		else
-			frame_stall.first = section;
-		frame_stall.last = section;
-	}
+	frame_stall_list(section);
+}
+
+static void frame_stall_list(
+	struct frame_stall_section *section)
+{
+	if (section->listed)
+		return;
+	section->listed = TRUE;
+	section->next = NULL;
+	if (frame_stall.last)
+		frame_stall.last->next = section;
+	else
+		frame_stall.first = section;
+	frame_stall.last = section;
+}
+
+void frame_stall_count(
+	struct frame_stall_section *section,
+	unsigned long count)
+{
+	section->counter = TRUE;
+	section->calls += count;
+	frame_stall_list(section);
 }
 
 static long frame_stall_ms(
@@ -116,7 +132,7 @@ static void frame_stall_write(
 	{
 		long at = chosen_count;
 
-		if (frame_stall_ms(section->total) < 1)
+		if (frame_stall_ms(section->total) < 1 || section->counter)
 			continue;
 
 		while (at > 0 && chosen[at - 1]->total < section->total)
@@ -141,6 +157,13 @@ static void frame_stall_write(
 		else
 			length += snprintf(line + length, sizeof(line) - (size_t)length, "%s %s %ld ms",
 				index ? ";" : "", section->name, frame_stall_ms(section->total));
+	}
+	/* (the counts after the times) */
+	for (section = frame_stall.first; section && length > 0 && length < (int)sizeof(line) - 1; section = section->next)
+	{
+		if (section->counter && section->calls)
+			length += snprintf(line + length, sizeof(line) - (size_t)length, "; %s %lu", section->name,
+				section->calls);
 	}
 	error(_error_silent, "%s", line);
 }

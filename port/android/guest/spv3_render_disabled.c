@@ -31,6 +31,7 @@ then, and the image goes when it is dropped from here
 #include "xgpu.h"
 #include "xgpu_spv3_post.h"
 #include "spv3_texture_bridge.h"
+#include "frame_stall.h"
 
 /* what the images may take, counted as the texture cache gives their pixels
 (compressed where they are), and how many there may be: the Switch's table
@@ -85,6 +86,9 @@ static unsigned long bridge_count;
 static unsigned long bridge_loads;
 static unsigned long bridge_evictions;
 static unsigned long bridge_frame = 1;
+/* (each frame's loads and evictions in debug.txt's slow frames: frame_stall.c) */
+static struct frame_stall_section bridge_loads_count = { "textures.bridge_loads" };
+static struct frame_stall_section bridge_evictions_count = { "textures.bridge_evictions" };
 
 static unsigned long bridge_bucket(void const *pointer)
 {
@@ -284,6 +288,7 @@ void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD s
 	{
 		bridge_release(bridge_oldest);
 		bridge_evictions++;
+		frame_stall_count(&bridge_evictions_count, 1);
 	}
 	if (bridge_bytes + charged > SPV3_BRIDGE_BYTES || bridge_count >= SPV3_BRIDGE_COUNT)
 		return NULL;
@@ -336,6 +341,7 @@ void *xgpu_spv3_texture_upload_pc(void const *bitmap, DWORD format_word, DWORD s
 	if (bridge_bytes > bridge_peak)
 		bridge_peak = bridge_bytes;
 	bridge_loads++;
+	frame_stall_count(&bridge_loads_count, 1);
 	return entry->header;
 }
 

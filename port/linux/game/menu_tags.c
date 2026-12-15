@@ -3747,6 +3747,38 @@ static void spv3_ui_patch_button(
 	}
 }
 
+/* SPV3's main menu's B and BACK (the keyboard's Escape) open ui.yelo's
+own quit screen, which closes the game; its QUIT button opens ours
+(spv3_ui_patch_button), which asks to go back to the picker too. Both open
+ours. */
+static void spv3_ui_patch_main_menu_back(
+	long quit_screen_idx)
+{
+	long menu_tag = tag_loaded(UI_WIDGET_DEFINITION_TAG, "ui\\shell\\main_menu\\main_menu");
+	struct ui_widget_definition *definition;
+	struct ui_widget_event_handler_reference *handlers;
+	long handler;
+
+	if (menu_tag == NONE || quit_screen_idx == NONE)
+		return;
+	definition = tag_get(UI_WIDGET_DEFINITION_TAG, menu_tag);
+	handlers = definition->event_handlers.address;
+	for (handler = 0; handler < definition->event_handlers.count; handler++)
+	{
+		/* (1 is B, 13 BACK) */
+		if ((handlers[handler].event_type == 1 || handlers[handler].event_type == 13) &&
+			TEST_FLAG(handlers[handler].flags, _event_handler_open_widget_bit))
+		{
+			reference_set(&handlers[handler].widget_tag, UI_WIDGET_DEFINITION_TAG,
+				build.widget_tags[quit_screen_idx]);
+			SET_FLAG(handlers[handler].flags, _event_handler_run_function_bit, FALSE);
+			SET_FLAG(handlers[handler].flags, _event_handler_try_to_branch_on_failure_bit, FALSE);
+			SET_FLAG(handlers[handler].flags, _event_handler_run_scenario_script_bit, FALSE);
+			handlers[handler].function = 0;
+		}
+	}
+}
+
 static boolean spv3_override_string_list(
 	struct halo_menu_strings const *list,
 	char const *const **out_strings,
@@ -4305,6 +4337,7 @@ static void spv3_ui_settings_patch(
 		quit_screen_idx,
 		NONE,
 		NONE);
+	spv3_ui_patch_main_menu_back(quit_screen_idx);
 	spv3_ui_patch_virtual_keyboard();
 	spv3_ff_no_skull_buttons_patch();
 	inject_spv3_mp_button(instances);

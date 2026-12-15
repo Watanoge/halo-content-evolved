@@ -13,6 +13,8 @@ SPV3 Campaign Co-op & Firefight Co-op runtime support:
 
 #include "cseries.h"
 #include "cseries/errors.h"
+#include "cseries/cseries_windows.h"
+#include "cache/cache_files.h"
 #include "camera/director.h"
 #include "cutscene/cinematics.h"
 #include "devices/devices.h"
@@ -25,6 +27,7 @@ SPV3 Campaign Co-op & Firefight Co-op runtime support:
 #include "interface/hud_messaging.h"
 #include "interface/ui_widget.h"
 #include "items/equipment.h"
+#include "items/weapon_definitions.h"
 #include "items/weapons.h"
 #include "main/main.h"
 #include "memory/data.h"
@@ -40,6 +43,7 @@ SPV3 Campaign Co-op & Firefight Co-op runtime support:
 #include "scenario/scenario_definitions.h"
 #include "sound/game_sound.h"
 #include "sound/sound_definitions.h"
+#include "tag_files/tag_files.h"
 #include "tag_files/tag_groups.h"
 #include "text/draw_string.h"
 #include "text/font_group.h"
@@ -527,6 +531,140 @@ static long spv3_find_scenario_weapon_tag(char const *object_name)
 	return NONE;
 }
 
+/* port: Firefight's Fiesta sub variants (rasterizer_effects_level 3, 6, 9
+and 12). SPV3's own maps only re-roll skulls for them (fiesta_roll, and
+only Blitz Fiesta counts any) and still show the loadout screen; here a
+Fiesta game has no loadout screen and every spawn gets two weapons at
+random from the map's own handheld ones. The map's scripts run on the
+host (or solo) alone, so this does too. */
+static boolean spv3_fiesta_active(void)
+{
+	short level = opensauce_rasterizer_effects_level;
+
+	if (game_connection() == _game_connection_network_client)
+		return FALSE;
+	if (level != 3 && level != 6 && level != 9 && level != 12)
+		return FALSE;
+	return hs_find_script_by_name("fiesta_roll") != NONE &&
+		hs_find_script_by_name("continue_life_lost") != NONE;
+}
+
+static boolean spv3_fiesta_weapon_ok(char const *name, boolean strict)
+{
+	static char const *const skipped[] = {
+		"sprint", "_hero", "_ai", "hunter_weapon", "enemy_", "suicide",
+		"jackal_shield", "\\effects\\", "_venting", "_firefight", "flag",
+		"ball", "\\vehicles\\", "\\characters\\", "\\devices\\", "grenade\\",
+	};
+	short i;
+
+	if (!name || !name[0])
+		return FALSE;
+	if (strict && _strnicmp(name, "cmt\\weapons\\", 12) != 0)
+		return FALSE;
+	for (i = 0; i < (short)NUMBEROF(skipped); i++)
+	{
+		if (spv3_stristr(name, skipped[i]))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static unsigned long spv3_fiesta_random(void)
+{
+	static unsigned long state;
+
+	if (!state)
+		state = 0x9E3779B9u ^ (unsigned long)game_time_get() ^ (unsigned long)system_milliseconds();
+	state ^= state << 13;
+	state ^= state >> 17;
+	state ^= state << 5;
+	state &= 0xFFFFFFFFu;
+	return state;
+}
+
+/* (a weapon tag at random, other than except; the strict pool is SPV3's
+own handheld weapons, the loose one any of the map's) */
+static long spv3_fiesta_pick_weapon(long except)
+{
+	long pool[256];
+	short count = 0;
+	short pass;
+
+	for (pass = 0; pass < 2 && count == 0; pass++)
+	{
+		struct tag_iterator tags;
+		long tag_index;
+
+		tag_iterator_new(&tags, WEAPON_DEFINITION_TAG);
+		while ((tag_index = tag_iterator_next(&tags)) != NONE && count < (short)NUMBEROF(pool))
+		{
+			if (tag_index != except && spv3_fiesta_weapon_ok(tag_get_name(tag_index), pass == 0))
+				pool[count++] = tag_index;
+		}
+	}
+	return count ? pool[spv3_fiesta_random() % (unsigned long)count] : NONE;
+}
+
+static boolean spv3_fiesta_equip_unit(long unit_index)
+{
+	struct unit_datum *unit = unit_try_and_get(unit_index);
+	long first = NONE;
+	short k;
+	boolean given = FALSE;
+
+	if (!unit || TEST_FLAG(unit->object.damage_flags, _object_dead_bit))
+		return FALSE;
+	unit_delete_all_weapons(unit_index);
+	for (k = 0; k < 2; k++)
+	{
+		long tag_index = spv3_fiesta_pick_weapon(first);
+		struct object_placement_data placement;
+		long weapon_index;
+
+		if (tag_index == NONE)
+			break;
+		if (k == 0)
+			first = tag_index;
+		object_placement_data_new(&placement, tag_index, unit_index);
+		weapon_index = object_new(&placement);
+		if (weapon_index == NONE)
+			continue;
+		if (unit_add_weapon_to_inventory(unit_index, weapon_index, k == 0))
+			given = TRUE;
+		else
+			object_delete(weapon_index);
+	}
+	unit = unit_try_and_get(unit_index);
+	if (unit && unit->unit.grenade_counts[0] == 0)
+		unit->unit.grenade_counts[0] = 2;
+	return given;
+}
+
+boolean spv3_fiesta_skip_loadout_ui(char const *widget_name)
+{
+	long player_index;
+
+	if (!widget_name || _stricmp(widget_name, "loadout_f") != 0 || !spv3_fiesta_active())
+		return FALSE;
+	/* (the script's sleep_until (!= 0 loadout) goes on, and its
+	loadout_loader has no loadout 6 to give) */
+	hs_runtime_port_scenario_global_set("loadout", 6);
+	player_index = local_player_get_player_index(0);
+	if (player_index != NONE)
+	{
+		struct player_datum const *player = player_try_and_get(player_index);
+
+		if (player && player->unit_index != NONE)
+			spv3_fiesta_equip_unit(player->unit_index);
+	}
+	error(_error_silent, "spv3 fiesta: loadout screen skipped, random weapons given (variant %d)",
+		(int)opensauce_rasterizer_effects_level);
+	if (!hs_evaluate_by_name("continue_life_lost"))
+		error(_error_silent, "spv3 fiesta: map has no continue_life_lost");
+	return TRUE;
+}
+
 static void spv3_equip_player_loadout(long player_index, byte loadout)
 {
 	static char const *const loadout_weapons[5][2] = {
@@ -548,8 +686,12 @@ static void spv3_equip_player_loadout(long player_index, byte loadout)
 	if (!unit || TEST_FLAG(unit->object.damage_flags, _object_dead_bit))
 		return;
 
-	unit_delete_all_weapons(player->unit_index);
-	for (k = 0; k < 2; k++)
+	/* (Fiesta: weapons at random, not the loadout) */
+	if (spv3_fiesta_active())
+		spv3_fiesta_equip_unit(player->unit_index);
+	else
+		unit_delete_all_weapons(player->unit_index);
+	for (k = spv3_fiesta_active() ? 2 : 0; k < 2; k++)
 	{
 		long tag_index = spv3_find_scenario_weapon_tag(loadout_weapons[loadout - 1][k]);
 		struct object_placement_data placement;

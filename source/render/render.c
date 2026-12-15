@@ -105,6 +105,7 @@ symbols in this file:
 #include "spv3_viewmodels.h" /* port: port/linux/game/spv3_viewmodels.h */
 #include "spv3_ragdolls.h" /* port: port/linux/game/spv3_ragdolls.h */
 #include "xgpu_spv3_post.h" /* port: port/linux/include/xgpu_spv3_post.h */
+#include "profile_sections.h" /* port: the slow frames' render parts (port/linux/game/frame_stall.c) */
 
 #include <math.h>
 
@@ -1180,6 +1181,14 @@ static void render_player_frame(
 	return;
 }
 
+/* port: the slow frames' parts of a frame's drawing (frame_stall.c): its
+begin, the players' views, the menus and HUD-only windows, and its end (the
+GPU's submission and the present) */
+PROFILE_SECTION(render_frame_begin_section, "render.frame_begin")
+PROFILE_SECTION(render_player_frame_section, "render.player_frame")
+PROFILE_SECTION(render_nonplayer_frame_section, "render.nonplayer_frame")
+PROFILE_SECTION(render_frame_end_section, "render.frame_end")
+
 void render_frame(
 	struct render_window *windoze,
 	short window_count,
@@ -1200,7 +1209,7 @@ void render_frame(
 	parameters.game_time_sec = render_interpolation_game_time_sec(game_time_get());
 	spv3_ragdoll_step(parameters.game_time_sec);
 	spv3_ragdoll_set_rendering(TRUE);
-	rasterizer_frame_begin(&parameters);
+	profile_scope(render_frame_begin_section, rasterizer_frame_begin(&parameters);)
 	halo_render_marker("frame");
 	rasterizer_windows_begin();
 
@@ -1224,9 +1233,11 @@ void render_frame(
 					screenshot_page_index->y * global_screenshot_size + screenshot_index->y;
 			}
 
+			profile_scope_enter(render_player_frame_section)
 			render_player_frame(
 				window,
 				screenshot_index != NULL ? &screenshot_combined_index : NULL);
+			profile_scope_exit(render_player_frame_section)
 			continue;
 		}
 		else
@@ -1234,7 +1245,7 @@ void render_frame(
 			window_type = 1;
 		}
 
-		render_nonplayer_frame(window, window_type);
+		profile_scope(render_nonplayer_frame_section, render_nonplayer_frame(window, window_type);)
 	}
 
 	halo_screen_ui_offset(TRUE);
@@ -1246,7 +1257,7 @@ void render_frame(
 	halo_render_marker("frame end");
 	rasterizer_windows_end();
 	spv3_ragdoll_set_rendering(FALSE);
-	rasterizer_frame_end();
+	profile_scope(render_frame_end_section, rasterizer_frame_end();)
 
 	return;
 }

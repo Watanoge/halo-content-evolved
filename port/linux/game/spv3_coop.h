@@ -27,6 +27,8 @@ boolean spv3_coop_firefight_lost(void);
 boolean spv3_coop_suppress_dead_camera(void);
 boolean spv3_coop_fast_spawn(void);
 void spv3_coop_host_note_loadout_ui_opened(char const *widget_name);
+/* port: a Fiesta Firefight game skips loadout_f: random weapons instead */
+boolean spv3_fiesta_skip_loadout_ui(char const *widget_name);
 boolean spv3_coop_client_handle_widget_script(char const *script_name);
 
 boolean spv3_coop_get_local_postprocess(real *visr, real *visr_flare, real *thermal, real *reflex, real *sprint);

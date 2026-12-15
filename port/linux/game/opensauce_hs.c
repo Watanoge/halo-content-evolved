@@ -1366,7 +1366,9 @@ void opensauce_hs_display_scripted_ui_widget_evaluate(
 
 		/* port: (an SPV3 loadout screen, Firefight's loadout_f or a
 		campaign level's: co-op's players are shown it too, spv3_coop.c) */
-		if (opensauce_open_scripted_ui_widget(widget_name) && widget_name)
+		if (spv3_fiesta_skip_loadout_ui(widget_name))
+			;
+		else if (opensauce_open_scripted_ui_widget(widget_name) && widget_name)
 			spv3_coop_host_note_loadout_ui_opened(widget_name);
 		hs_return(thread_index, 0);
 	}
