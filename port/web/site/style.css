@@ -872,3 +872,7 @@ body.android-device .android-download-link { display: inline-flex; width: min(10
 .touch-stick-knob { background: rgba(119, 207, 69, 0.55); }
 
 [hidden] { display: none !important; }
+
+/* the SPV3.4 page's list of what an update brings (spv34.js) */
+#spv34-news { white-space: pre-line; }
+#spv34-changes li, #spv34-files-changes li { text-transform: none; letter-spacing: 0; }

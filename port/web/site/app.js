@@ -265,7 +265,7 @@ async function refreshData() {
   $('data-status').textContent = text;
   $('delete-data').disabled = !dataReady;
   await refreshStorage();
-  updatePlay();
+  updatePlay();  if (window.spv34Refresh) window.spv34Refresh();
 }
 
 async function refreshStorage() {
@@ -345,6 +345,7 @@ function setImporting(importing) {
   if (!busy && !spv3Busy) refreshSpv3().catch(() => {});
   $('delete-data').disabled = busy || !dataReady;
   $('play').disabled = busy || !canPlay();
+  if (window.spv34Refresh) window.spv34Refresh();
 }
 
 $('image-input').addEventListener('change', (event) => {
@@ -528,6 +529,8 @@ async function refreshSpv3() {
   $('spv3-console-status').textContent = ready && !leftOut ? 'Ready to copy from here: no zip needed.' :
     spv3ToFolder && spv3Source ? 'Ready to copy from the zip you chose.' :
       ready ? `Ready to copy, without ${leftOut} levels.` : 'Add the SPV3 zip first.';
+  // (the SPV3.4 page's: spv34.js)
+  if (window.spv34Refresh) window.spv34Refresh();
 }
 
 $('spv3-console').textContent = spv3ToFolder ? 'Copy SPV3 to an SD card or folder…' : 'Make the zips for a console…';
@@ -1648,6 +1651,7 @@ document.addEventListener('visibilitychange', async () => {
       await refreshProfiles();
     }
     checkForUpdate();
+    if (window.spv34Startup) window.spv34Startup();
     return;
   }
   await isolate();
@@ -1666,6 +1670,8 @@ document.addEventListener('visibilitychange', async () => {
     updatePlay();
   }
   checkForUpdate();
+  // (SPV3.4's own update list, when it is here: spv34.js)
+  if (results.opfs === 'good' && window.spv34Startup) window.spv34Startup();
   if (/^[0-9a-f]{32}$/.test(params.get('room') || '')) await joinRoom(params.get('room'));
   if (params.has('play')) play();
 })();

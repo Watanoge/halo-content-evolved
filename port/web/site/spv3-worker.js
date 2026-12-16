@@ -288,6 +288,134 @@ async function entrySource(file, entry) {
   return { file, offset, size: entry.compressedSize, method: entry.method };
 }
 
+// ---------- a file on the internet, read as a File is (spv34-update-worker.js:
+// a package of SPV3.4's on MediaFire, or a file of its update list)
+
+const RESOLVE_PATH = '/spv3/resolve?url=';
+const REMOTE_TRIES = 6;
+
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+// MediaFire's direct address for one of its pages, which the community server
+// (api-opence's routes/routes_spv3.js) reads: a browser cannot follow its
+// redirect itself (the first answer lets in mediafire.com alone), though the
+// file's own host lets any site read it.
+async function resolveLink(api, source) {
+  const response = await fetch(api + RESOLVE_PATH + encodeURIComponent(source), { cache: 'no-store', credentials: 'omit' });
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON */ }
+  const url = body && body.data && body.data.url;
+  if (!response.ok || typeof url !== 'string' || !/^https:\/\/download\d*\.mediafire\.com\//.test(url)) {
+    throw new Error(`The community server could not find MediaFire's download for ${decodeURIComponent(source.split('/').slice(-2, -1)[0] || source)}` +
+      (body && body.error && body.error.type ? ` (${body.error.type})` : ` (HTTP ${response.status})`) + '.');
+  }
+  return url;
+}
+
+// { remote: true, url, total (the whole file's size), offset, size, source
+// (a MediaFire page, asked again when its download has expired), api }: a
+// slice of it is another; plain fields, so that it goes to another worker
+// as it is (remoteFile makes one of what arrives).
+class RemoteFile {
+  constructor(fields) {
+    this.remote = true;
+    this.url = fields.url;
+    this.total = fields.total;
+    this.offset = fields.offset || 0;
+    this.size = typeof fields.size === 'number' ? fields.size : fields.total - this.offset;
+    this.source = fields.source || null;
+    this.api = fields.api || null;
+  }
+
+  slice(start, end) {
+    const from = Math.max(0, Math.min(start, this.size));
+    const to = Math.max(from, Math.min(typeof end === 'number' ? end : this.size, this.size));
+    return new RemoteFile({ ...this, offset: this.offset + from, size: to - from });
+  }
+
+  // the answer for bytes from..to of the whole file (to past the last); the
+  // whole file is asked without a Range
+  async response(from, to) {
+    for (let tries = 1; ; tries++) {
+      const whole = from === 0 && to === this.total;
+      let response = null;
+      try {
+        response = await fetch(this.url, {
+          headers: whole ? {} : { Range: `bytes=${from}-${to - 1}` }, cache: 'no-store', credentials: 'omit',
+        });
+      } catch (error) {
+        if (tries >= REMOTE_TRIES) throw new Error(`Could not download from ${new URL(this.url).host}: ${error.message}`);
+        await sleep(1000 * tries);
+        continue;
+      }
+      if (response.status === 206 || (whole && response.status === 200)) {
+        const range = /\/(\d+)\s*$/.exec(response.headers.get('Content-Range') || '');
+        if (range && Number(range[1]) !== this.total) {
+          response.body && response.body.cancel().catch(() => {});
+          throw new Error(`${new URL(this.url).pathname.split('/').pop()} on the server is not the file SPV3.4's update list names ` +
+            '(its size differs): try again later.');
+        }
+        return response;
+      }
+      response.body && response.body.cancel().catch(() => {});
+      // (a MediaFire download expires: its page is asked again)
+      if (this.source && this.api && [401, 403, 404, 410].includes(response.status) && tries < REMOTE_TRIES) {
+        this.url = await resolveLink(this.api, this.source);
+        continue;
+      }
+      if (response.status >= 500 && tries < REMOTE_TRIES) { await sleep(1000 * tries); continue; }
+      throw new Error(`${new URL(this.url).host} answered HTTP ${response.status}.`);
+    }
+  }
+
+  async arrayBuffer() {
+    if (!this.size) return new ArrayBuffer(0);
+    const buffer = await (await this.response(this.offset, this.offset + this.size)).arrayBuffer();
+    if (buffer.byteLength !== this.size) throw new Error('A download came out short: try again.');
+    return buffer;
+  }
+
+  // its bytes, asked again from where they stopped when the connection drops
+  stream() {
+    const file = this;
+    const end = this.offset + this.size;
+    let position = this.offset;
+    let reader = null;
+    let failures = 0;
+    return new ReadableStream({
+      async pull(controller) {
+        for (;;) {
+          if (position >= end) { controller.close(); return; }
+          try {
+            if (!reader) reader = (await file.response(position, end)).body.getReader();
+            const { done, value } = await reader.read();
+            if (done) throw new Error('The download stopped early.');
+            const part = value.subarray(0, end - position);
+            position += part.length;
+            failures = 0;
+            controller.enqueue(part);
+            return;
+          } catch (error) {
+            reader = null;
+            if (++failures >= REMOTE_TRIES) { controller.error(error); return; }
+            await sleep(1000 * failures);
+          }
+        }
+      },
+      cancel() {
+        if (reader) reader.cancel().catch(() => {});
+      },
+    });
+  }
+}
+
+// A job's file again, after it came from another worker.
+function remoteFile(file) {
+  return file && file.remote === true && !(file instanceof RemoteFile) ? new RemoteFile(file) : file;
+}
+
 // ---------- streams
 
 function inflated(stream) {
@@ -467,17 +595,103 @@ async function isPacked(file) {
   return file.size > 4 && view(await readBytes(file, 0, 4)).getUint32(0, true) === ZSTD_MAGIC;
 }
 
+function hex(bytes) {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function shaOf(module) {
+  const at = module._packer_sha_finish();
+  return hex(module.HEAPU8.subarray(at, at + 32));
+}
+
+// The packer's SHA-256 is one at a time: work(module) for each in turn (a
+// worker's downloads at once, spv34-update-worker.js's).
+let packerTurn = Promise.resolve();
+
+function withPacker(work) {
+  const turn = packerTurn.then(async () => work(await packer()));
+  packerTurn = turn.catch(() => {});
+  return turn;
+}
+
+// The SHA-256 of `size` bytes of a stream (as SPV3.4's update list names a
+// file by), and their CRC-32: { sha256, crc }. count(bytes) as they go.
+function hashStream(stream, size, count) {
+  return withPacker((module) => hashStreamWith(module, stream, size, count));
+}
+
+async function hashStreamWith(module, stream, size, count) {
+  module._packer_sha_start();
+  let crc = 0;
+  const total = await eachFrame(module, stream, size, async (bytes) => {
+    module._packer_sha_input(bytes);
+    crc = module._packer_crc(crc, bytes) >>> 0;
+    if (count) count(bytes);
+  });
+  if (total !== size) throw new Error(`A file came out ${total} bytes, not ${size}.`);
+  return { sha256: shaOf(module), crc };
+}
+
+// A packed file's frames, from its seek table (Zstandard's seekable format:
+// docs/packed_maps.md): [{ offset, packed, size }].
+async function packedFrames(file) {
+  if (file.size < 17) throw new Error('A packed map is damaged.');
+  const footer = view(await readBytes(file, file.size - 9, file.size));
+  const count = footer.getUint32(0, true);
+  const entrySize = footer.getUint8(4) & 0x80 ? 12 : 8;
+  if (footer.getUint32(5, true) !== 0x8F92EAB1 || count > 1 << 20 || 17 + count * entrySize > file.size) {
+    throw new Error('A packed map is damaged (its seek table).');
+  }
+  const table = view(await readBytes(file, file.size - 9 - count * entrySize, file.size - 9));
+  const frames = [];
+  let offset = 0;
+  for (let index = 0; index < count; index++) {
+    const packed = table.getUint32(index * entrySize, true);
+    frames.push({ offset, packed, size: table.getUint32(index * entrySize + 4, true) });
+    offset += packed;
+  }
+  return frames;
+}
+
+// The SHA-256 of a file as the game reads it (a packed map's map): for a
+// file stored here before its record kept one.
+async function hashStored(file, count) {
+  if (!await isPacked(file)) return (await hashStream(file.stream(), file.size, count)).sha256;
+  const frames = await packedFrames(file);
+  return withPacker((module) => hashFrames(module, file, frames, count));
+}
+
+async function hashFrames(module, file, frames, count) {
+  const room = module._packer_unpack_input_size();
+  module._packer_sha_start();
+  for (const frame of frames) {
+    if (frame.packed > room) throw new Error('A packed map is damaged (a frame too large).');
+    module.HEAPU8.set(await readBytes(file, frame.offset, frame.offset + frame.packed), module._packer_unpack_input());
+    const size = module._packer_unpack(frame.packed);
+    if (size !== frame.size) throw new Error('A packed map is damaged (a frame does not unpack).');
+    module._packer_sha_input(size);
+    if (count) count(size);
+  }
+  return shaOf(module);
+}
+
 // Writes a job's file into root, packed if it is a map (and not yet), its
-// size and CRC checked; one that fails is removed. A job: { dest, size, crc
-// (null: not known), room (its size stored, guessed), file, entry (the
-// zip's) or stored (a file already as it is stored, and its record) }. Its
+// size and CRC checked (and its SHA-256, when the job names it: sha256, as
+// SPV3.4's update list does); one that fails is removed. A job: { dest,
+// size, crc (null: not known), room (its size stored, guessed), file, entry
+// (the zip's) or stored (a file already as it is stored, and its record);
+// plain: the file is not packed (one downloaded, not looked at first);
+// replace: written even where the record has one of its size and CRC }. Its
 // record comes back. progress(count) counts the release's bytes.
 async function writeJob(root, job, progress) {
   const module = await packer();
   const known = typeof job.crc === 'number';
+  job.file = remoteFile(job.file);
   const source = job.entry ? await entrySource(job.file, job.entry) : null;
   const stream = source ? sourceStream(source) : job.file.stream();
-  const pack = isMap(job.dest) && !job.stored && (source || !await isPacked(job.file));
+  const pack = isMap(job.dest) && !job.stored && (source || job.plain || !await isPacked(job.file));
+  // (a stored file's bytes are packed: its record's SHA-256 goes on)
+  const hashing = !job.stored;
   const length = job.stored ? job.stored.stored : job.size;
   const output = await openOutput(root, job.dest);
   const leaf = job.dest.split('/').pop();
@@ -485,7 +699,9 @@ async function writeJob(root, job, progress) {
   let stored = 0;
   try {
     if (pack && !module._packer_start(PACK_LEVEL)) throw new Error('This page is out of memory.');
+    if (hashing) module._packer_sha_start();
     const total = await eachFrame(module, stream, length, async (count) => {
+      if (hashing) module._packer_sha_input(count);
       if (pack) {
         const packed = module._packer_frame(count);
         if (!packed) throw new Error(`Could not pack ${leaf}.`);
@@ -516,8 +732,12 @@ async function writeJob(root, job, progress) {
     } else if (known && crc !== job.crc) {
       throw new Error(`${leaf} is damaged (CRC): download the zip again.`);
     }
+    const sha256 = hashing ? shaOf(module) : job.stored.sha256;
+    if (job.sha256 && sha256 !== job.sha256) {
+      throw new Error(`${leaf} is not the file SPV3.4's update list names (its SHA-256 differs).`);
+    }
     await output.close();
-    return { size: job.size, crc, stored, storedCrc };
+    return sha256 ? { size: job.size, crc, stored, storedCrc, sha256 } : { size: job.size, crc, stored, storedCrc };
   } catch (error) {
     await output.abort();
     throw error;
@@ -632,7 +852,7 @@ async function copyJobs(root, jobs, options) {
   const work = [];
   for (const job of jobs) {
     const kept = record[job.dest];
-    if (kept && kept.size === job.size && (typeof job.crc !== 'number' || kept.crc === job.crc)) continue;
+    if (kept && !job.replace && kept.size === job.size && (typeof job.crc !== 'number' || kept.crc === job.crc)) continue;
     delete record[job.dest];
     work.push(job);
   }
@@ -938,5 +1158,7 @@ if (typeof WorkerGlobalScope !== 'undefined') {
 // (for the tests: port/web/tests)
 if (typeof module !== 'undefined') {
   module.exports = { zipJobs, folderJobs, storedJobs, copyJobs, consoleFolder, zipParts, planRoom, zipEntries,
-    entrySource, classify, withoutRoot, crc32 };
+    entrySource, classify, classifyPath, withoutRoot, crc32, RemoteFile, remoteFile, resolveLink, hashStream,
+    hashStored, packedFrames, readRecord, writeRecord, storageFolder, fileAt, roomLeft, workerCount, isMap,
+    isLevel, inflated, packer, eachFrame, shaOf, view, readBytes, dosStamp, lower, safeRelative, messageOf };
 }

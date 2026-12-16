@@ -41,6 +41,7 @@
         <p class="nav-label">Workspace</p>
         <a href="#home" data-page-link="home">Home</a>
         <a href="#game-data" data-page-link="game-data">Game data</a>
+        <a href="#spv3" data-page-link="spv3">SPV3.4</a>
         <a href="#features" data-page-link="features">Features</a>
         <a href="#downloads" data-page-link="downloads">Downloads</a>
         <p class="nav-label nav-label-secondary">Manage</p>
@@ -58,6 +59,7 @@
               <div class="button-bar launch-actions">
                 <div class="play-row">
                   <button id="update-button" class="primary play" hidden>Update</button>
+                  <button id="spv34-home-update" class="primary play" hidden>Update SPV3.4</button>
                   <button id="play" class="primary play" disabled>Play</button>
                   <a class="data-link" href="#data-panel">Set up game data <span aria-hidden="true">→</span></a>
                   <a class="data-link" href="#downloads">Downloads <span aria-hidden="true">→</span></a>
@@ -73,6 +75,7 @@
                 <div><strong id="community-tag-profiles">–</strong><span>Tag profiles created</span></div>
               </div>
               <p id="update-text" class="help note" role="status" hidden></p>
+              <p id="spv34-home-text" class="help note" role="status" hidden></p>
               <p id="play-note" class="help note"></p>
             </div>
             <img class="game-art" src="icons/icon-512.png" alt="Halo Content Evolved emblem" width="192" height="192">
@@ -233,6 +236,62 @@
             </label>
           </div>
           <div class="button-bar" id="spv3-parts" hidden></div>
+        </section>
+
+        <section class="screen" id="spv34-panel" data-page-view="spv3" aria-labelledby="spv34-title">
+          <h2 id="spv34-title">SPV3.4</h2>
+          <p class="help">SPV3.4 keeps its own update list, the one its launcher reads. This page reads it, compares
+            it with your SPV3.4, and downloads only the files that changed, straight from SPV3.4's own hosts
+            (MediaFire and GitHub) to this browser, checking each one against the list. This site hosts none of
+            SPV3.4: the community server only looks up MediaFire's download address, as a browser cannot.</p>
+          <div class="rows">
+            <div class="row"><span class="row-label">News</span>
+              <span class="row-value" id="spv34-news-state">Looking…</span></div>
+          </div>
+          <p class="help note" id="spv34-news"></p>
+          <div class="rows">
+            <div class="row"><span class="row-label">In this browser</span>
+              <span class="row-value" id="spv34-browser-status">Looking…</span></div>
+            <div id="spv34-progress" class="row progress" hidden>
+              <div class="progress-bar"><div id="spv34-bar"></div></div>
+              <p id="spv34-text" class="note"></p>
+            </div>
+          </div>
+          <p class="help" id="spv34-browser-help">The copy the game plays here: with your disc image and SPV3.4 added
+            on the Game data page, an update downloads the files that changed and packs them as the rest. Levels
+            left out for room stay out.</p>
+          <div class="button-bar" id="spv34-browser-bar">
+            <button id="spv34-browser-check" disabled>Check for updates</button>
+            <button id="spv34-browser-update" class="primary" disabled>Update the SPV3.4 install</button>
+          </div>
+          <ul id="spv34-changes" class="mods"></ul>
+        </section>
+
+        <section class="screen" id="spv34-files-panel" data-page-view="spv3" aria-labelledby="spv34-files-title">
+          <h2 id="spv34-files-title">SPV3.4 for another device</h2>
+          <p class="help">For a PC, Mac, Linux, Android, Switch or PS5 game folder: choose your disc image of Halo:
+            Combat Evolved for the Xbox and SPV3.4's base zip (or its full zip). Neither is copied into this
+            browser: they are read where they are. The zip's files that are still current are taken from it as
+            they are, the others downloaded, and out comes one zip of <code>spv34_maps</code>: unzip it into the
+            game's folder, so that <code>spv34_maps</code> sits beside <code>maps</code>.</p>
+          <div class="rows">
+            <div class="row"><span class="row-label">Disc image</span>
+              <span class="row-value" id="spv34-iso-status">None chosen.</span></div>
+            <div class="row"><span class="row-label">SPV3.4 zip</span>
+              <span class="row-value" id="spv34-zip-status">None chosen.</span></div>
+          </div>
+          <div class="button-bar">
+            <label class="button" id="spv34-iso-label">Choose the disc image…
+              <input type="file" id="spv34-iso-input" accept=".iso,.xiso,application/octet-stream" hidden>
+            </label>
+            <label class="button" id="spv34-zip-label">Choose the SPV3.4 zip…
+              <input type="file" id="spv34-zip-input" accept=".zip,application/zip" hidden>
+            </label>
+            <button id="spv34-files-check" disabled>Check for updates</button>
+            <button id="spv34-build" class="primary" disabled>Make spv34_maps.zip…</button>
+          </div>
+          <div class="button-bar" id="spv34-save" hidden></div>
+          <ul id="spv34-files-changes" class="mods"></ul>
         </section>
 
         <section class="screen" id="mcc-panel" data-page-view="game-data" aria-labelledby="mcc-title">
@@ -480,5 +539,6 @@
 <script src="servers.js"></script>
 <script src="map-import-storage.js"></script>
 <script src="app.js"></script>
+<script src="spv34.js"></script>
 </body>
 </html>

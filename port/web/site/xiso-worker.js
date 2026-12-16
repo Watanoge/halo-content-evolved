@@ -41,7 +41,9 @@ none (loadingPicture; xiso.c's xiso_write_loading_picture does the same).
 Without it the light sweeps over black, as the game's own does.
 
 Messages from the page: { type: 'image', file } (the disc image) or
-{ type: 'folder', files } (a chosen folder's File objects). To the page:
+{ type: 'folder', files } (a chosen folder's File objects), or { type:
+'check', file }: the disc image's maps checked and nothing copied (the
+SPV3.4 page's, answered { type: 'checked', files, bytes }). To the page:
 { type: 'progress', file, done, total }, then { type: 'done', files, bytes }
 or { type: 'error', message }. A new copy first removes the old maps folder
 and writes maps/.complete ({"files":[...],"bytes":n}) last: the page takes
@@ -381,6 +383,12 @@ if (typeof onmessage !== 'undefined' || typeof WorkerGlobalScope !== 'undefined'
   onmessage = async (event) => {
     try {
       const message = event.data;
+      // (the SPV3.4 page's: the image looked at, its maps checked, nothing copied)
+      if (message.type === 'check') {
+        const found = await imageFiles(message.file);
+        postMessage({ type: 'checked', files: found.length, bytes: found.reduce((sum, file) => sum + file.size, 0) });
+        return;
+      }
       const files = message.type === 'folder' ? await folderFiles(message.files) : await imageFiles(message.file);
       postMessage({ type: 'done', ...(await copy(files)) });
     } catch (error) {

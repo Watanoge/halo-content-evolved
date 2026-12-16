@@ -1,10 +1,11 @@
 'use strict';
 
 (() => {
-  const pages = ['home', 'game-data', 'features', 'downloads', 'settings', 'about'];
+  const pages = ['home', 'game-data', 'spv3', 'features', 'downloads', 'settings', 'about'];
   const titles = {
     home: 'Home',
     'game-data': 'Game data',
+    spv3: 'SPV3.4',
     features: 'Features',
     downloads: 'Downloads',
     settings: 'Settings and data',
@@ -17,6 +18,8 @@
     'mods-panel': 'game-data',
     'profiles-panel': 'game-data',
     'checks-panel': 'game-data',
+    'spv34-panel': 'spv3',
+    'spv34-files-panel': 'spv3',
     'room-panel': 'home',
     'servers-panel': 'home',
     'downloads-panel': 'downloads',
