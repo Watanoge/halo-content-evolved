@@ -124,8 +124,11 @@ enum
 	_render_model_no_planar_fog_bit,
 	_render_model_first_person_bit,
 	/* port: drawn at once, over the menus, with its own depth
-	(port/linux/game/menu_chief.c) */
-	_render_model_menu_bit,
+	(port/linux/game/menu_chief.c). Past models.h's first-person legs bit
+	(4): sharing it drew the player's own legs as a menu model, unqueued,
+	and active camouflage on them then ended the legs' model while it was
+	still being drawn (a NULL local_parameters crash on picking up camo). */
+	_render_model_menu_bit = _render_model_first_person_legs_bit + 1,
 	NUMBER_OF_RENDER_MODEL_FLAGS
 };
 

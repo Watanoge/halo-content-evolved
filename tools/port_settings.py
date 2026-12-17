@@ -1999,7 +1999,8 @@ def _randomizer_hub_row(base: str, key: str, index: int) -> list:
 # the randomizer's screen's rows: each page's, and PLAYER LOADOUT's, a page of
 # its own (_randomizer_loadout_screen)
 RANDOMIZER_HUB_ROWS = [(key, title, help_text) for key, title, help_text, _ in RANDOMIZER_PAGES] + [
-    ("loadout", "PLAYER LOADOUT", "The weapons you start each level with.")]
+    ("loadout", "PLAYER LOADOUT", "The weapons you start each level with."),
+    ("vehicles", "VEHICLES", "Warthogs and Scorpions replaced by the Tag\\nInjector profile's vehicles.")]
 RANDOMIZER_HUB_TOP = 100
 RANDOMIZER_HUB_PITCH = 32
 
@@ -2066,6 +2067,7 @@ def _randomizer_screen() -> list:
     lines += _randomizer_profiles_screen(base)
     lines += _randomizer_tag_profiles_screen(base)
     lines += _randomizer_loadout_screen(base)
+    lines += _randomizer_vehicles_screen(base)
     return lines
 
 
@@ -2353,6 +2355,22 @@ def _randomizer_loadout_screen(base: str) -> list:
                             ["Default: the level's. Random: two for each player,\\nthe pickups' pool's. Set: the two below.",
                              "The weapon you start with in hand. Left and\\nright choose another.",
                              "The weapon on your back. A weapon a co-op\\nlevel lacks is left out."])
+
+
+def _randomizer_vehicles_screen(base: str) -> list:
+    """VEHICLES's page: what each Warthog and Scorpion of a level becomes,
+    KEEP, RANDOM or one of the Tag Injector profile's vehicles, the choices
+    menu_functions.c's ("randomizer vehicle left" and "right")"""
+    labels = "vehicles_labels"
+    row_lines = []
+    for index, key in enumerate(("warthog", "scorpion")):
+        row_lines += _randomizer_value_row(base, f"vehicle_{key}", index, labels,
+                                           "randomizer vehicle left", "randomizer vehicle right")
+    return _randomizer_page(base, "vehicles", "VEHICLES", "randomizer vehicles update",
+                            ["vehicle_warthog", "vehicle_scorpion"], row_lines,
+                            ["WARTHOG:", "SCORPION:"],
+                            ["What each Warthog becomes: Keep, Random (one of\\nthe profile's vehicles each) or one of them.",
+                             "What each Scorpion becomes. A vehicle a script\\nnames is kept."])
 
 
 def _randomizer_tag_profiles_screen(base: str) -> list:

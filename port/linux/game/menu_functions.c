@@ -1452,6 +1452,11 @@ static boolean map_kinds_solo_list;
 
 static boolean map_kind_allowed(short kind, boolean singleplayer, boolean forge_maps)
 {
+	/* (the campaign's New Game and split-screen co-op, outside Forge: its
+	singleplayer levels alone, never a multiplayer or Forge map played as one
+	(user, 2026-12-17)) */
+	if (map_kinds_solo_list && !g_forge_session_enabled && !map_kind_singleplayer(kind))
+		return FALSE;
 	if (map_kind_singleplayer(kind) && (!singleplayer || (g_forge_session_enabled && (!map_kinds_solo_list ||
 		(kind != MAP_KIND_SINGLEPLAYER && kind != MAP_KIND_CUSTOM_SINGLEPLAYER &&
 			kind != MAP_KIND_MCC_SINGLEPLAYER)))))
@@ -3288,7 +3293,7 @@ oldest first; a new name past eight drops the oldest. A setting added at
 the end is its default in a setup saved before it */
 #define RANDOMIZER_PROFILE_MAX 8
 #define RANDOMIZER_PROFILE_NAME 24
-#define RANDOMIZER_KEY_COUNT 31
+#define RANDOMIZER_KEY_COUNT 33
 /* the rows of the randomizer's pages (tools/port_settings.py's RANDOMIZER_ROWS) */
 #define RANDOMIZER_ROW_COUNT 27
 /* the longest value of a setup's setting (a custom type's name) */
@@ -3336,6 +3341,9 @@ static char const *const randomizer_keys[RANDOMIZER_KEY_COUNT] =
 	"game.randomizer_ally_jackal_rank",
 	"game.randomizer_ally_hunter_rank",
 	"game.randomizer_ally_flood_combat_rank",
+	/* (VEHICLES; a setup saved before it keeps the level's) */
+	"game.randomizer_vehicle_warthog",
+	"game.randomizer_vehicle_scorpion",
 };
 
 static struct
@@ -4153,6 +4161,14 @@ static void randomizer_hub_update(struct widget_instance *list)
 	text_set(named(list, "hub_pickups_value", 0), config_boolean("game.randomizer_pickups") ? L"ON" : L"OFF");
 	text_set(named(list, "hub_loadout_value", 0), loadout && !_stricmp(loadout, "random") ? L"RANDOM" :
 		loadout && !_stricmp(loadout, "set") ? L"SET" : L"DEFAULT");
+	{
+		char const *warthog = config_string("game.randomizer_vehicle_warthog");
+		char const *scorpion = config_string("game.randomizer_vehicle_scorpion");
+		boolean kept = (!warthog || !*warthog || !_stricmp(warthog, "keep")) &&
+			(!scorpion || !*scorpion || !_stricmp(scorpion, "keep"));
+
+		text_set(named(list, "hub_vehicles_value", 0), kept ? L"KEEP" : L"REPLACED");
+	}
 }
 
 /* the rows of TAG INJECTOR's custom types (tools/port_settings.py's
@@ -4429,6 +4445,138 @@ static void randomizer_loadout_update(struct widget_instance *list)
 				error(_error_silent, "randomizer: could not write %s", rows[index][2]);
 		}
 		if (!randomizer_loadout_choice(chosen, value, sizeof(value), shown, sizeof(shown)))
+			continue;
+		for (character = 0; shown[character] && character < (short)NUMBEROF(wide) - 1; character++)
+			wide[character] = (wchar_t)(unsigned char)shown[character];
+		wide[character] = 0;
+		text_set(text, wide);
+	}
+}
+
+/* VEHICLES's page (tools/port_settings.py's _randomizer_vehicles_screen):
+each row's choices, KEEP (the level's), RANDOM (one of the Tag Injector
+profile's vehicles for each placement), then the profile's vehicles, as
+randomizer.c's vehicle_swap reads them (randomizer_loadout_tag_value) */
+static struct
+{
+	char const *row;
+	char const *value;
+	char const *setting;
+} const randomizer_vehicle_rows[] =
+{
+	{ "op_vehicle_warthog", "vehicle_warthog_value", "game.randomizer_vehicle_warthog" },
+	{ "op_vehicle_scorpion", "vehicle_scorpion_value", "game.randomizer_vehicle_scorpion" },
+};
+
+/* a choice's value and the name it is shown by; FALSE past the last */
+static boolean randomizer_vehicle_choice(long place, char *value, unsigned int value_size, char *shown,
+	unsigned int shown_size)
+{
+	long profile = randomizer_tags.profile;
+	long count = profile == NONE ? 0 : port_tag_profiles_tag_count(profile);
+	long tag;
+	char name[256];
+
+	if (place < 2)
+	{
+		snprintf(value, value_size, "%s", place ? "random" : "keep");
+		snprintf(shown, shown_size, "%s", place ? "RANDOM" : "KEEP");
+		return TRUE;
+	}
+	place -= 2;
+	for (tag = 0; tag < count; tag++)
+	{
+		if (!tags_weapon_offered(profile, tag, 'vehi') || place--)
+			continue;
+		tag_injector_tag_key(profile, tag, name, sizeof(name));
+		randomizer_loadout_tag_value(name, value, value_size);
+		tag_injector_tag_display_name(profile, tag, name, sizeof(name));
+		upper_copy(shown, shown_size, name);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* how many choices a row has, and the place of the one its setting names */
+static long randomizer_vehicle_places(char const *setting, long *chosen)
+{
+	char const *current = config_string(setting);
+	char value[RANDOMIZER_LOADOUT_VALUE_LENGTH];
+	char shown[ROW_TEXT_LENGTH];
+	long place;
+
+	*chosen = NONE;
+	for (place = 0; randomizer_vehicle_choice(place, value, sizeof(value), shown, sizeof(shown)); place++)
+	{
+		if (current && !_stricmp(value, current))
+			*chosen = place;
+	}
+	return place;
+}
+
+static char const *randomizer_vehicle_setting(struct widget_instance *widget)
+{
+	short index;
+
+	for (; widget; widget = widget->parent)
+	{
+		for (index = 0; index < (short)NUMBEROF(randomizer_vehicle_rows); index++)
+		{
+			if (!strcmp(widget->name, randomizer_vehicle_rows[index].row))
+				return randomizer_vehicle_rows[index].setting;
+		}
+	}
+	return NULL;
+}
+
+/* "randomizer vehicle left" and "right" (and A): a row's choice before or
+after */
+static boolean randomizer_vehicle_step(struct widget_instance *widget, short step)
+{
+	char const *setting = randomizer_vehicle_setting(widget);
+	long chosen;
+	long count;
+
+	randomizer_tags_refresh();
+	count = setting ? randomizer_vehicle_places(setting, &chosen) : 0;
+	if (count > 1)
+	{
+		char value[RANDOMIZER_LOADOUT_VALUE_LENGTH];
+		char shown[ROW_TEXT_LENGTH];
+		long place = chosen == NONE ? 0 : (chosen + step + count) % count;
+
+		if (randomizer_vehicle_choice(place, value, sizeof(value), shown, sizeof(shown)) &&
+			config_write(setting, value))
+		{
+			ui_play_audio_feedback_sound(SOUND_CURSOR);
+			return TRUE;
+		}
+	}
+	ui_play_audio_feedback_sound(SOUND_ERROR);
+	return TRUE;
+}
+
+/* "randomizer vehicles update": each row its choice, KEEP while its setting
+names none of them (a vehicle of a profile no longer played) */
+static void randomizer_vehicles_update(struct widget_instance *list)
+{
+	short index;
+
+	randomizer_tags_refresh();
+	for (index = 0; index < (short)NUMBEROF(randomizer_vehicle_rows); index++)
+	{
+		struct widget_instance *row = named(list, randomizer_vehicle_rows[index].row, 0);
+		struct widget_instance *text = row ? named(row, randomizer_vehicle_rows[index].value, 0) : NULL;
+		char value[RANDOMIZER_LOADOUT_VALUE_LENGTH];
+		char shown[ROW_TEXT_LENGTH];
+		wchar_t wide[ROW_TEXT_LENGTH];
+		long chosen;
+		short character;
+
+		if (!row || !text)
+			continue;
+		randomizer_vehicle_places(randomizer_vehicle_rows[index].setting, &chosen);
+		if (!randomizer_vehicle_choice(chosen == NONE ? 0 : chosen, value, sizeof(value), shown, sizeof(shown)))
 			continue;
 		for (character = 0; shown[character] && character < (short)NUMBEROF(wide) - 1; character++)
 			wide[character] = (wchar_t)(unsigned char)shown[character];
@@ -7651,7 +7799,11 @@ static void controls_update(struct widget_instance *list)
 				focus_row(list, 0);
 			continue;
 		}
-		row->vertical_offset = (short)(103 + (atoi(row->name + 11) - 1) * 30);
+		/* (our own screen's rows go where tools/port_settings.py has them; a
+		Custom Edition map's stay where its own tag puts them, below its
+		CATEGORY row: ours would put the first over it) */
+		if (!custom_edition_menu_widget(list))
+			row->vertical_offset = (short)(103 + (atoi(row->name + 11) - 1) * 30);
 		label = named(row, "command_label", 0);
 		if (label)
 			text_set(label, controls[control].label);
@@ -8564,6 +8716,9 @@ static struct tags_choice const tags_actor_factions[] =
 {
 	{ "", "AUTO" }, { "covenant", "COVENANT" }, { "flood", "FLOOD" }, { "human", "HUMAN" },
 	{ "none", "ANY POOL ONLY" },
+	/* (never one the randomizer or a campaign profile's rotation puts in
+	another's place: fauna, a Forge map's background AI) */
+	{ "skip", "SKIPPED BY RANDOMIZER" },
 };
 static struct tags_choice const tags_weapon_factions[] = { { "", "AUTO" }, { "covenant", "COVENANT" }, { "human", "HUMAN" } };
 static struct tags_choice const tags_actor_types[] =
@@ -30604,6 +30759,10 @@ boolean pc_menu_event_function_invoke(
 		{
 			return randomizer_page_ok(widget, widget_deleted);
 		}
+		else if (!strcmp(name, "randomizer vehicle left") || !strcmp(name, "randomizer vehicle right"))
+		{
+			return randomizer_vehicle_step(widget, (short)(!strcmp(name, "randomizer vehicle left") ? -1 : 1));
+		}
 		else if (!strcmp(name, "randomizer loadout left") || !strcmp(name, "randomizer loadout right"))
 		{
 			return randomizer_loadout_step(widget, (short)(!strcmp(name, "randomizer loadout left") ? -1 : 1));
@@ -30975,6 +31134,8 @@ void pc_menu_game_data_function_invoke(
 		randomizer_hub_update(widget);
 	else if (!strcmp(name, "randomizer loadout update"))
 		randomizer_loadout_update(widget);
+	else if (!strcmp(name, "randomizer vehicles update"))
+		randomizer_vehicles_update(widget);
 	else if (!strcmp(name, "randomizer tag profiles update"))
 		randomizer_tag_profiles_update(widget);
 	else if (!strcmp(name, "mp tag profiles update"))

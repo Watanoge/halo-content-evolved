@@ -1111,6 +1111,16 @@ static const struct config_setting config_settings[] =
 		_environment_value, _platform_all,
 		"The PLAYER LOADOUT screen's SECONDARY: as\n"
 		"game.randomizer_loadout_primary, or \"none\"." },
+	{ "game.randomizer_vehicle_warthog", _config_string, "\"keep\"", "HALO_RANDOMIZER_VEHICLE_WARTHOG",
+		_environment_value, _platform_all,
+		"The randomizer's VEHICLES page: what each unnamed Warthog of a\n"
+		"campaign level becomes. \"keep\", \"random\" (one of the Tag\n"
+		"Injector profile's vehicles for each), or one of them as the screen\n"
+		"writes it. Played alone or as a co-op host." },
+	{ "game.randomizer_vehicle_scorpion", _config_string, "\"keep\"", "HALO_RANDOMIZER_VEHICLE_SCORPION",
+		_environment_value, _platform_all,
+		"VEHICLES's SCORPION: as game.randomizer_vehicle_warthog, for\n"
+		"each unnamed Scorpion." },
 	{ "game.randomizer_crazy", _config_boolean, "false", "HALO_RANDOMIZER_CRAZY", _environment_value, _platform_all,
 		"Settings > Gameplay > Randomizer's Go Crazy. true: the parts of it on\n"
 		"(game.randomizer_crazy_weapons, _enemies, _flamethrower), and as many\n"

@@ -96,6 +96,17 @@ symbols in this file:
 
 #include "units/units.h"
 
+#include "opence_features.h" /* port: OPENCE_ENABLE_FORGE */
+/* port: a Forge AI spawn set PASSIVE takes no one for an enemy till it is
+attacked; INOFFENSIVE, never (port/forge/src/forge_ai.c) */
+#if OPENCE_ENABLE_FORGE
+extern boolean forge_ai_actor_holds_fire(long actor_index);
+extern boolean forge_ai_actor_attacked(long actor_index);
+#else
+#define forge_ai_actor_holds_fire(actor_index) FALSE
+#define forge_ai_actor_attacked(actor_index) FALSE
+#endif
+
 #include <stddef.h>
 
 /* ---------- constants */
@@ -651,6 +662,9 @@ void actor_stimulus_damage(
 	}
 
 	actor->stimuli.was_damaged = TRUE;
+	/* port: a PASSIVE Forge spawn attacked takes its enemies for enemies
+	from now on (its props' enemy flags set again, forge_ai.c) */
+	forge_ai_actor_attacked(actor_index);
 	if ((!prop || prop->enemy) && actor->state.mode < _actor_mode_combat)
 	{
 		actor_stimulus_surprise(
