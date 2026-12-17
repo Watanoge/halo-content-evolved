@@ -2370,7 +2370,7 @@ def _randomizer_vehicles_screen(base: str) -> list:
                             ["vehicle_warthog", "vehicle_scorpion"], row_lines,
                             ["WARTHOG:", "SCORPION:"],
                             ["What each Warthog becomes: Keep, Random (one of\\nthe profile's vehicles each) or one of them.",
-                             "What each Scorpion becomes. A vehicle a script\\nnames is kept."])
+                             "What each Scorpion becomes. A script's own\\nvehicles too, as its Pelican drops."])
 
 
 def _randomizer_tag_profiles_screen(base: str) -> list:

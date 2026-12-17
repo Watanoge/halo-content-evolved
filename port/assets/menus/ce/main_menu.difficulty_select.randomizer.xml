@@ -834,6 +834,6 @@
 	<strings name="main_menu/difficulty_select/randomizer/vehicles_help_strings">
 		<string text="OK keeps what this page shows. Cancel goes back\nwithout it."/>
 		<string text="What each Warthog becomes: Keep, Random (one of\nthe profile's vehicles each) or one of them."/>
-		<string text="What each Scorpion becomes. A vehicle a script\nnames is kept."/>
+		<string text="What each Scorpion becomes. A script's own\nvehicles too, as its Pelican drops."/>
 	</strings>
 </menus>

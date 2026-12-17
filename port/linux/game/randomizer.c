@@ -3613,8 +3613,10 @@ static char const *const vehicle_swap_names[VEHICLE_SWAPS] = { "warthog", "scorp
 
 /* VEHICLES's vehicle in place of a level's Warthog or Scorpion: the host's
 (or the solo player's), a client being given the host's in place of its own
-(network_objects.c). A named one stays, as the weapons' do: a script seats
-actors in it by its seats' names */
+(network_objects.c). A named one too, unlike the weapons: a level's own
+(b30's Pelican drops its Warthog, a script's object_create) is the one a
+player sees; the script finds the new one by the same name, and a seat it
+names that the new one has not got is left empty */
 static long vehicle_swap(long definition_index, struct scenario_object_datum *object)
 {
 	char lower[256];
@@ -3624,7 +3626,7 @@ static long vehicle_swap(long definition_index, struct scenario_object_datum *ob
 	long root;
 	short row;
 
-	if (network_game_distributed_client() || object->name_index != NONE || custom_root_count <= 0)
+	if (network_game_distributed_client() || custom_root_count <= 0)
 		return definition_index;
 	lower_copy(lower, sizeof(lower), tag_get_name(definition_index));
 	for (row = 0; row < VEHICLE_SWAPS && !strstr(lower, vehicle_swap_names[row]); row++)
@@ -3655,7 +3657,8 @@ static long vehicle_swap(long definition_index, struct scenario_object_datum *ob
 		return definition_index;
 	pool_sort(matches, match_count);
 	root = match_count == 1 ? 0 :
-		(long)(placement_seed(object->palette_entry_index, 0x7E41, 0, &object->position.x) % (unsigned long)match_count);
+		(long)(placement_seed(object->palette_entry_index, object->name_index, 0x7E41, &object->position.x) %
+		(unsigned long)match_count);
 	error(_error_silent, "randomizer: %s is %s", tag_name_strip_path(tag_get_name(definition_index)),
 		tag_name_strip_path(tag_get_name(matches[root])));
 	return matches[root];
