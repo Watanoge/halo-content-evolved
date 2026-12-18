@@ -17,17 +17,21 @@ def generated(fault=None):
     ranges = re.findall(r'^#define HALO_PORT_NETWORK_VERSION_\w+(?:.*\\\n)*.*',
                         read('port/linux/include/halo_port_limits.h'), re.M)
     enums = '\n'.join([f'#define HALO_PORT_NETWORK_VERSION {version}'] + ranges + [
+                       enum_with(header, 'P2P_MAP_UNKNOWN = 0'),
                        enum_with(header, 'P2P_LISTING_NAME_SIZE = 32'),
                        enum_with(header, 'P2P_LOBBY_SOURCE_ALL'),
                        enum_with(header, 'P2P_LOBBY_MAPS_YES'),
                        enum_with(header, 'P2P_LOBBY_MAP_INSTALLED'),
                        enum_with(header, 'P2P_LOBBY_SORT_DEDICATED'),
+                       structure(header, 'p2p_local_game'),
                        structure(header, 'p2p_listing'),
                        structure(header, 'p2p_lobby_choices')]) + '\n'
     source = read('port/linux/src/p2p_lobby.c')
     names = re.search(r'static const char \*const sort_names\[NUMBER_OF_P2P_LOBBY_SORTS\] =.*?\};', source,
                       re.S).group(0)
-    code = '\n'.join([names, function(source, 'p2p_lobby_filter'), function(source, 'text_order'),
+    code = '\n'.join([names, function(source, 'favourite_find'), function(source, 'p2p_listing_toggle_favourite'),
+                      function(source, 'p2p_listing_full'), function(source, 'p2p_lobby_filter'),
+                      function(source, 'listing_order'), function(source, 'text_order'),
                       function(source, 'sort_order'), function(source, 'sort_group'),
                       function(source, 'p2p_lobby_sort'),
                       function(source, 'p2p_lobby_sort_parse'), function(source, 'p2p_lobby_sort_text')])
@@ -49,20 +53,20 @@ def test_case(case):
 @pytest.mark.parametrize('fault,case', [
     (('(choices->source == P2P_LOBBY_SOURCE_PLAYERS && game->dedicated)',
       '(choices->source == P2P_LOBBY_SOURCE_PLAYERS && !game->dedicated)'), 'source'),
-    (('game->player_count >= game->maximum_player_count', 'game->player_count > game->maximum_player_count'),
+    (('occupied >= game->maximum_player_count', 'occupied > game->maximum_player_count'),
      'empty_full'),
     (('state == P2P_LOBBY_MAP_MISSING))', 'state != P2P_LOBBY_MAP_INSTALLED))'), 'maps'),
     (('difference = second->dedicated - first->dedicated;', 'difference = 0;'), 'dedicated_first'),
-    (('(reverse ? -difference : difference) <= 0', 'difference <= 0'), 'sort_each_way'),
+    (('return reverse ? -difference : difference;', 'return difference;'), 'sort_each_way'),
     (('before_group != group ? before_group < group :', 'before_group != group ? before_group > group :'),
      'other_version'),
-    (('return order == P2P_LOBBY_SORT_PING && game->ping < 0;', 'return 0;'), 'ping_order'),
+    (('return first->ping < 0 ? 1 : -1;', 'return first->ping < 0 ? -1 : 1;'), 'ping_order'),
     (('difference = first->ping - second->ping;', 'difference = second->ping - first->ping;'), 'ping_order'),
     (('*reverse = text && *text == \'-\';', '*reverse = 0;'), 'sort_text'),
     (('\treturn P2P_LOBBY_SORT_PLAYERS;', '\treturn P2P_LOBBY_SORT_DEDICATED;'), 'sort_text'),
     (('"dedicated", "players",', '"servers", "players",'), 'sort_text'),
-    (('\tif (!HALO_PORT_NETWORK_VERSION_PLAYS(game->network_version, 0))\n\t\treturn 2;',
-      '\tif (game->network_version != HALO_PORT_NETWORK_VERSION)\n\t\treturn 2;'), 'older_in_range'),
+    (('return !HALO_PORT_NETWORK_VERSION_PLAYS(game->network_version, 0);',
+      'return game->network_version != HALO_PORT_NETWORK_VERSION;'), 'older_in_range'),
 ])
 def test_negative_control(fault, case):
     status, output = run(build('lobby_browser', generated(fault)), case)

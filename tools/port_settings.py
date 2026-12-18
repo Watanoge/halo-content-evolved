@@ -2792,15 +2792,29 @@ SHIELD_EFFECTS_HELP = [
 # gametype_option_help shows (op_inf_ for Infection and Floodfection, op_gg_
 # for Gun Game and Tag Gun Game) below them; a row's values are menu_functions.c's gametype_options'
 PLAYLIST_EDIT = "main_menu/settings_select/multiplayer_setup/playlist_edit"
+KOTH_EDIT = f"{PLAYLIST_EDIT}/koth_edit"
+INDICATOR_EDIT = "main_menu/settings_select/multiplayer_setup/indicator_options_edit"
+SKULL_TARGETS = [1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100]
+SKULL_CHOICES = ["NO LIMIT", *map(str, SKULL_TARGETS), "UNCHANGED"]
+SKULL_HELP = ["There is no skull limit.",
+              *[f"Deliver {n} skull{'s' if n != 1 else ''} to a hill to win." for n in SKULL_TARGETS],
+              "Keep the current skull limit."]
+HILL_HELP = ["There will be only one Hill at a time.",
+             *[f"There will be {n} Hills at once." for n in ("two", "three", "four", "five")]]
+KOTH_ROWS = [
+    ("skulls_to_win", "SKULLS TO WIN:", SKULL_CHOICES, SKULL_HELP),
+    ("koth_multi_hill", "MULTI-HILL:", ["OFF", "2", "3", "4", "5"], HILL_HELP),
+]
 OPENCE_EDIT = "main_menu/settings_select/multiplayer_setup/opence_options_edit"
 OPENCE_ROWS = [
-    ("oce_mode", "MODE:", ["NONE", "SWAT", "INFECTION", "GUN GAME", "FLOODFECTION", "TAG GUN GAME"], [
+    ("oce_mode", "MODE:", ["NONE", "SWAT", "INFECTION", "GUN GAME", "FLOODFECTION", "TAG GUN GAME", "HEADHUNTER"], [
         "The game type's own rules.",
         "No shields, and a shot to the head kills. Slayer only.",
         "Humans killed join the zombies, who win when\\nno human is left. Team Slayer only.",
         "Each kill gives the next weapon; a kill with the\\nlast wins. Free for all Slayer only.",
         "Infection with green zombies, every map under\\nthe Flood's fog. Team Slayer only.",
-        "Gun Game with weapons drawn each game, a Tag\\nInjector profile's too. Free for all Slayer only."]),
+        "Gun Game with weapons drawn each game, a Tag\\nInjector profile's too. Free for all Slayer only.",
+        "The dead drop skulls; bring them to a hill to\\nscore. King of the Hill only."]),
     ("oce_hardcore", "HARDCORE:", ["OFF", "ON"], [
         "The motion sensor and aim assist as the game\\ntype has them.",
         "No motion sensor, no aim assist, and a kill\\nrestores the killer's health and shields."]),
@@ -2917,6 +2931,10 @@ BROWSER_FILTER_HELP_TOP = BROWSER_FILTER_TOP + BROWSER_FILTER_STEP * (
     len(BROWSER_FILTER_PC_ROWS) + len(BROWSER_FILTER_ROWS)) + 5
 
 STRING_INSERTS = {
+    f"{INDICATOR_EDIT}/var_radar display": [(3, ["IN VIEW"])],
+    f"{INDICATOR_EDIT}/cap_indicator_options": [(3, ["Show objective markers only while they are in view."])],
+    # gametype_option_help counts both score rows, whichever one is visible.
+    f"{KOTH_EDIT}/cap_koth": [(9, HILL_HELP), (7, SKULL_HELP)],
     # (Filters' SHOW MISSING MAPS' third value's help, after the PC version's:
     # menu_functions.c's filters_help)
     f"{MT}/join_game/filters/cap_filter_options": [(11, [
@@ -2926,7 +2944,7 @@ STRING_INSERTS = {
     # (the gametype editor's OPENCE OPTIONS' words, after the PC version's:
     # menu_functions.c's playlist_edit_description)
     f"{PLAYLIST_EDIT}/playlist_edit_list_extended_dsc_text": [(8, [
-        "Choose the rules of OpenCE's\\ngametypes: SWAT, Infection,\\nGun Game and Hardcore.\\nThis gametype:",
+        "Choose the rules of OpenCE's\\ngametypes: SWAT, Infection,\\nGun Game, Headhunter and\\nHardcore. This gametype:",
         # (and its FLOODFECTION's, a Floodfection gametype's: FLOOD_ITEM)
         "The Spartans' loadout and last\\nstands, and the infected's\\nforms.\\nThis gametype:"])],
     f"{PLAYER_EDIT}/player_options_labels": [(8, ["AIM ASSIST:", "SHIELD EFFECTS:", "THIRD PERSON:"])],
@@ -2964,6 +2982,19 @@ LOADOUT_WEAPONS = ["NONE", "RANDOM", "ASSAULT RIFLE", "PISTOL", "SHOTGUN", "SNIP
                    "PLASMA PISTOL", "PLASMA RIFLE", "NEEDLER"]
 
 
+# the grenades of a kind each player spawns with (game_engine.h's
+# _starting_grenades_game, then the counts from none to
+# MAXIMUM_STARTING_GRENADES)
+STARTING_GRENADES = ["DEFAULT", "0", "1", "2", "3", "4"]
+
+
+def STARTING_GRENADES_HELPS(kind: str, default: str) -> list:
+    """the helps of a kind's starting grenades' values"""
+    counts = ["no", "one", "two", "three", "four"]
+    return [default] + [f"Players spawn with {count} {kind} grenade{'' if count == 'one' else 's'}."
+                        for count in counts]
+
+
 def LOADOUT_HELPS(slot: str) -> list:
     """the helps of a custom loadout's weapon's values"""
     helps = [f"No {slot} weapon.", f"A random {slot} weapon, of those the map has,\\neach time you spawn."]
@@ -2995,7 +3026,7 @@ STRING_OVERRIDES.update({
     # gametype_options maps them to the engine's)
     "main_menu/settings_select/multiplayer_setup/item_options_edit/item_options_labels": ["INFINITE GRENADES:", "WEAPON SET:", "VEHICLE SET:", "STARTING EQUIPMENT:",
                                   "VEHICLE RESPAWN TIME:", "LOADOUT:", "PRIMARY WEAPON:", "SECONDARY WEAPON:",
-                                  "MAP WEAPONS:"],
+                                  "MAP WEAPONS:", "FRAG GRENADES:", "PLASMA GRENADES:"],
     # (the helps of each option's values in turn: menu_functions.c's
     # gametype_option_help)
     "main_menu/settings_select/multiplayer_setup/item_options_edit/cap_item_options": [
@@ -3023,6 +3054,8 @@ STRING_OVERRIDES.update({
         "Everyone starts with the primary and secondary\\nweapons below; the map's weapons are its own.",
         *LOADOUT_HELPS("primary"),
         *LOADOUT_HELPS("secondary"),
+        *STARTING_GRENADES_HELPS("frag", "Players spawn with the usual frag grenades: up to\\nfour, fewer with five or more players."),
+        *STARTING_GRENADES_HELPS("plasma", "Players spawn with the usual plasma grenades:\\nnone, unless the weapon set or map gives some."),
     ],
     "main_menu/settings_select/multiplayer_setup/item_options_edit/var_weapon_set": [
         "NORMAL", "PISTOLS", "RIFLES", "PLASMA WEAPONS", "SNIPER", "NO SNIPING", "ROCKET LAUNCHERS", "SHOTGUNS",
@@ -3043,7 +3076,7 @@ OVERRIDE_ORIGINALS = {
     # (the first's note that infinite grenades work only with 4 players or
     # fewer is left out: not so here)
     "main_menu/settings_select/multiplayer_setup/item_options_edit/cap_item_options":
-        [None] + list(range(1, 15)) + [None, 15, 16] + [None] * 24,
+        [None] + list(range(1, 15)) + [None, 15, 16] + [None] * 36,
     "main_menu/settings_select/multiplayer_setup/item_options_edit/var_weapon_set": list(range(13)) + [None],
 }
 
@@ -3477,13 +3510,16 @@ WIDGET_PATCHES = {
     f"{MT}/join_game/filters/filters_help": {"set": {"top": BROWSER_FILTER_HELP_TOP,
                                                      "height": 414 - BROWSER_FILTER_HELP_TOP}},
     f"{MT}/join_game/ticker_rules_info": {"set": {"text_y": 1}},
-    # (Item Options' loadout rows, over its buttons)
+    # (Item Options' loadout and starting grenade rows, over its buttons:
+    # menu_functions.c's gametype_option_help lays out those shown)
     "main_menu/settings_select/multiplayer_setup/item_options_edit/item_options_menu": {"insert_before": {
         "main_menu/settings_select/multiplayer_setup/item_options_edit/item_button_bar": [
             f'<child widget="main_menu/settings_select/multiplayer_setup/item_options_edit/op_map_weapons" x="54" y="163"/>',
             f'<child widget="main_menu/settings_select/multiplayer_setup/item_options_edit/op_loadout" x="54" y="193"/>',
             f'<child widget="main_menu/settings_select/multiplayer_setup/item_options_edit/op_primary_weapon" x="54" y="223"/>',
             f'<child widget="main_menu/settings_select/multiplayer_setup/item_options_edit/op_secondary_weapon" x="54" y="253"/>',
+            f'<child widget="main_menu/settings_select/multiplayer_setup/item_options_edit/op_frag_grenades" x="54" y="283"/>',
+            f'<child widget="main_menu/settings_select/multiplayer_setup/item_options_edit/op_plasma_grenades" x="54" y="313"/>',
         ]}},
     # (Teamplay Options' voice chat and vote kick rows, over its buttons:
     # Server Setup's only, _teamplay_options_extras)
@@ -3593,7 +3629,9 @@ def title_backdrop(width: float) -> str:
     return "\n".join([
         '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="64" viewBox="0 0 512 64">',
         "  <defs>",
-        '    <filter id="soft" filterUnits="userSpaceOnUse" x="-60" y="-60" width="632" height="184">',
+        # Blurring this dark blue in 8-bit linear RGB leaves visible bands around the title.
+        '    <filter id="soft" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" '
+        'x="-60" y="-60" width="632" height="184">',
         '      <feGaussianBlur stdDeviation="14.23 13.06"/>', "    </filter>",
         '    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="64">',
         '      <rect width="512" height="59" fill="#fff"/>', "    </mask>", "  </defs>",
@@ -4821,29 +4859,41 @@ def _setup_option_screen(base: str, key: str, rows: list, fit: bool = False, ext
                       '<child widget="common_button_cancel" x="510" y="1"/>'])
     lines += _button(f"{base}/{key}_button_ok", 1, ['<on event="a" run="port setup options save" back="true"/>',
                                                      '<on event="start" run="port setup options save" back="true"/>'])
+    lines += _setup_option_rows(base, key, rows, spacing)
+    lines += _strings(f"{base}/cap_{key}", [text for *_, helps in rows for text in helps] + list(extra_helps))
+    return lines
+
+
+def _setup_option_rows(base: str, key: str, rows: list, spacing: int) -> list:
+    # King's arrows line up with its existing score and team play rows.
+    king = base == KOTH_EDIT
+    x, width = (320, 146) if king else (286, 206)
+    left_arrow, right_arrow = ("7 -6 19 0", "7 150 19 156") if king else ("7 -13 19 -7", "7 208 19 214")
+    lines = []
     for index, (row_key, label, strings, _) in enumerate(rows):
         lines += _widget(f"{base}/op_{row_key}", [("width", 512), ("height", min(28, spacing)),
                                                  ("flags", "pass_unhandled_to_focused_child"),
                                                  ("bitmap", "bitmaps/option_bkds"), ("color", "#FF2896FF")],
                          [f'<child widget="{base}/{row_key}_label"/>',
-                          f'<child widget="{base}/{row_key}_spinner" x="286" y="1"/>'])
+                          f'<child widget="{base}/{row_key}_spinner" x="{x}" y="1"/>'])
         lines += _widget(f"{base}/{row_key}_label", [("type", "text"), ("controller", 1), ("width", 300),
                                                      ("height", 22), ("string_list", f"{base}/{key}_labels"),
                                                      ("string_index", index), ("font", "ui\\large_ui"),
                                                      ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4)], [])
         lines += _widget(f"{base}/{row_key}_spinner",
-                         [("type", "spinner"), ("top", 2), ("width", 206), ("height", 20),
+                         [("type", "spinner"), ("left", 4 if king else None), ("top", 2), ("width", width), ("height", 20),
                           ("flags", "pass_unhandled_to_focused_child left_right_tabs_items"),
                           ("string_list", f"{base}/var_{row_key}"), ("font", "ui\\large_ui"),
-                          ("color", "#FF2896FF"), ("align", "center"), ("text_y", 4),
+                          ("color", "#FF2896FF"), ("align", "center"), ("text_y", None if king else 4),
                           ("list_flags", "items_from_strings"),
                           ("header_bitmap", "bitmaps/arrow_sm_left"), ("footer_bitmap", "bitmaps/arrow_sm_right"),
-                          ("header_bounds", "7 -13 19 -7"), ("footer_bounds", "7 208 19 214")],
+                          ("header_bounds", left_arrow), ("footer_bounds", right_arrow)],
                          ['<on event="left_mouse" run="mouse spinner 1wide click"/>'])
         lines += _strings(f"{base}/var_{row_key}", strings)
     lines += _strings(f"{base}/{key}_labels", [label for _, label, *_ in rows])
-    lines += _strings(f"{base}/cap_{key}", [text for *_, helps in rows for text in helps] + list(extra_helps))
     return lines
+
+
 # Server Setup's rows of the gametype's options: the gametype editor's
 # screens
 SETUP_OPTION_SCREENS = [
@@ -5789,14 +5839,17 @@ def _host() -> list:
 
 
 def _item_options_extras() -> list:
-    """Item Options' rows of the port's: the map's weapons (YES or NO), and
-    the loadout, CATEGORY (the weapon set) or CUSTOM (each player's primary
-    and secondary weapons)"""
+    """Item Options' rows of the port's: the map's weapons (YES or NO), the
+    loadout, CATEGORY (the weapon set) or CUSTOM (each player's primary and
+    secondary weapons), and the frag and plasma grenades each player spawns
+    with (DEFAULT, the game's, or a count)"""
     base = "main_menu/settings_select/multiplayer_setup/item_options_edit"
     lines = []
     for key, strings, label in (("map_weapons", "var_map_weapons", 8), ("loadout", "var_loadout", 5),
                                 ("primary_weapon", "var_loadout_weapon", 6),
-                                ("secondary_weapon", "var_loadout_weapon", 7)):
+                                ("secondary_weapon", "var_loadout_weapon", 7),
+                                ("frag_grenades", "var_starting_grenades", 9),
+                                ("plasma_grenades", "var_starting_grenades", 10)):
         lines += _widget(f"{base}/op_{key}", [("width", 512), ("height", 28),
                                                ("flags", "pass_unhandled_to_focused_child"),
                                                ("bitmap", "bitmaps/option_bkds"), ("color", "#FF2896FF")],
@@ -5817,6 +5870,7 @@ def _item_options_extras() -> list:
     lines += _strings(f"{base}/var_map_weapons", ["YES", "NO"])
     lines += _strings(f"{base}/var_loadout", ["CATEGORY", "CUSTOM"])
     lines += _strings(f"{base}/var_loadout_weapon", LOADOUT_WEAPONS)
+    lines += _strings(f"{base}/var_starting_grenades", STARTING_GRENADES)
     return lines
 
 
@@ -6526,6 +6580,7 @@ def multiplayer_files() -> dict:
         VEHICLE_EDIT.replace("/", ".") + ".port.xml": head + _vehicle_option_row("vehicle_riding", 9) +
         _vehicle_option_row("enemy_vehicle_entry", 10) + ["</menus>", ""],
         TEAMPLAY_EDIT.replace("/", ".") + ".port.xml": head + _teamplay_options_extras() + ["</menus>", ""],
+        KOTH_EDIT.replace("/", ".") + ".port.xml": head + _setup_option_rows(KOTH_EDIT, "king", KOTH_ROWS, 30) + ["</menus>", ""],
         OPENCE_EDIT.replace("/", ".") + ".port.xml": head + _opence_options() + ["</menus>", ""],
         FLOOD_EDIT.replace("/", ".") + ".port.xml": head + _floodfection_options() + ["</menus>", ""],
         MODS.replace("/", ".") + ".xml": [head[0], "<!-- The port's Mods screen, in the PC version's style "

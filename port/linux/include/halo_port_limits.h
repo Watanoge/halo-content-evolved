@@ -81,8 +81,10 @@ on a vehicle rides it (a unit's state carries the deck it stands on, the map's
 riding choice has its own message: port/linux/NETCODE.md).
 Version 44: MCC package offers are automatic under Map Sharing, and a joiner
 may satisfy omitted base resources with its own validated local files.
-Version 45: hosts announce support for optional features in the join. */
-#define HALO_PORT_NETWORK_VERSION 45
+Version 45: hosts announce support for optional features in the join.
+Version 46: optional roster previews, lobby status, ballot level names
+and separate bot counts in signed browser listings. */
+#define HALO_PORT_NETWORK_VERSION 46
 /* The oldest network version this build plays with. A version raised for a
 change that machines of the version before it still play with (what they
 send each other laid out as before, and nothing either side does that the
@@ -101,7 +103,7 @@ there was a range joins only a host that advertises its own version, so
 while a newer version plays with an older one, keep this at the version the
 builds players have are of: theirs still join, and this build's join a host
 of either. */
-#define HALO_PORT_NETWORK_VERSION_ADVERTISED HALO_PORT_NETWORK_VERSION
+#define HALO_PORT_NETWORK_VERSION_ADVERTISED 44
 /* versions from here on are Forge sessions' own (port/forge/include/forge_engine.h,
 and Content Extended's), no number of OpenCE's */
 #define HALO_PORT_FORGE_VERSIONS 0x4000
@@ -172,8 +174,12 @@ forms swapped, in tenths (0, one in three, without go crazy) */
 /* ... the campaign game's enemies drop the host's locked skulls to be found
 (skulls.c): every machine copies in the skull they carry, the host tells
 its clients of each dropped and taken, and every player keeps those taken
-by the host's rules (a modded game) */
-#define HALO_PORT_ADVERTISED_SKULL_DROPS_FLAG 0x10
+by the host's rules (a modded game). The high bit of the skulls' last byte
+(skull 63, which no skull is), set with or without the skulls flag; 0x10 of
+the flags until mod version 114 (OpenCE's preview flag, below, has it since
+its network version 46) */
+#define HALO_PORT_ADVERTISED_SKULL_DROPS_OFFSET (HALO_PORT_ADVERTISED_SKULLS_OFFSET + 7)
+#define HALO_PORT_ADVERTISED_SKULL_DROPS_BIT 0x80
 /* ... the multiplayer game plays the weapons of the host's Tag Injector
 multiplayer profile (port/linux/game/tag_multiplayer.c): every machine adds
 the host's shared weapons to the level, a client downloading them first
@@ -237,14 +243,18 @@ GOAL (!FJ:); 111 Firefight's objectives (firefight_objectives.c's view, at the
 end of Firefight's state); 112 the objectives' marks in that view (Use X only's
 weapons, a camp's enemies, Collect's dropped skulls and its deposit's skull)
 and an ammo crate's pod the props' resupply rack; 113 the skulls' flag moved
-out of the way of OpenCE's capabilities flag. A Firefight game is always of this signature
-(network_server_message_handler.c) */
-#define HALO_PORT_MOD_NETWORK_VERSION 113
+out of the way of OpenCE's capabilities flag; 114 the skull drops' flag moved
+into the skulls' bytes, out of the way of OpenCE's preview flag. A Firefight
+game is always of this signature (network_server_message_handler.c) */
+#define HALO_PORT_MOD_NETWORK_VERSION 114
 #define HALO_PORT_MODDED_VERSION_MARK 0xFF00
 #define HALO_PORT_ADVERTISED_MODDED_VERSION (HALO_PORT_MODDED_VERSION_MARK | HALO_PORT_MOD_NETWORK_VERSION)
 /* Only hosts setting this flag understand the high bits of the join word.
-A plain 43, 44 or 45 promises no extensions. */
+A plain version promises no extensions. */
 #define HALO_PORT_ADVERTISED_CAPABILITIES_FLAG 0x08
+/* A host of version 46 can list as 44. Only this flag together with
+capabilities distinguishes it from a version 45 host listing the same way. */
+#define HALO_PORT_ADVERTISED_PREVIEW_FLAG 0x10
 #define HALO_PORT_JOIN_UTF8 0x4000
 #define HALO_PORT_CHAT_CAPABILITIES HALO_PORT_JOIN_UTF8
 
@@ -252,8 +262,10 @@ A plain 43, 44 or 45 promises no extensions. */
 #define HALO_PORT_VEHICLE_CAPABILITIES HALO_PORT_JOIN_ENEMY_ENTRY
 
 #define HALO_PORT_JOIN_FEATURES (HALO_PORT_CHAT_CAPABILITIES | HALO_PORT_VEHICLE_CAPABILITIES)
-#define HALO_PORT_JOIN_MASK (HALO_PORT_JOIN_UTF8 | HALO_PORT_JOIN_ENEMY_ENTRY)
-#define HALO_PORT_JOIN_VERSION(value) (((value) & ~HALO_PORT_JOIN_MASK) == 45 ? 45 : (value))
+#define HALO_PORT_JOIN_LOBBY 0x2000
+#define HALO_PORT_JOIN_MASK (HALO_PORT_JOIN_UTF8 | HALO_PORT_JOIN_ENEMY_ENTRY | HALO_PORT_JOIN_LOBBY)
+#define HALO_PORT_JOIN_VERSION(value) (((value) & ~HALO_PORT_JOIN_MASK) == 46 ? 46 : \
+	((value) & ~(HALO_PORT_JOIN_UTF8 | HALO_PORT_JOIN_ENEMY_ENTRY)) == 45 ? 45 : (value))
 
 /* a message header's 12-bit length allows messages of up to 0xFFF bytes,
 header included; the per-tick update of 128 players is 3,857 */

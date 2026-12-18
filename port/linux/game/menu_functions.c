@@ -116,6 +116,7 @@ their handlers open opens.
 */
 
 #include "cseries.h"
+#include "memory/byte_swapping.h"
 #include "lighting_menu.h"
 #include "modern_shadows.h"
 #include "cseries/errors.h"
@@ -133,6 +134,8 @@ their handlers open opens.
 #include "math/integer_math.h"
 #include "main/main.h"
 #include "networking/network_game_manager.h"
+#include "network_preview.h"
+#include "network_lobby.h"
 #include "saved games/player_profile.h"
 #include "saved games/playlist_profile.h" /* port: playlist_profile_changes */
 #include "saved games/saved_game_files.h" /* port: saved_game_files_index_generation */
@@ -266,6 +269,7 @@ short ui_widget_port_list_index(struct widget_instance *list_widget);
 boolean ui_widget_port_saved_game(char const **map_name, short *level, short *difficulty);
 char const *ui_widget_event_handler_function_name(long function_index);
 short main_get_solo_level_from_name(char const *name);
+char player_name_character_ascii(wchar_t character);
 boolean player_name_clean(wchar_t *name, long count);
 short players_port_local_player_count(void);
 
@@ -15815,6 +15819,7 @@ boolean ui_widget_port_open(struct widget_instance *widget, char const *name, bo
 boolean network_game_client_advertised_game_in_progress(void *client, struct advertised_game *game);
 byte network_game_client_advertised_game_kind(void *client, struct advertised_game *game);
 boolean network_game_client_advertised_game_dedicated(void *client, struct advertised_game *game);
+boolean network_game_client_joined_dedicated(void);
 void network_game_client_tell_version(unsigned int theirs, boolean distributed);
 boolean ui_widget_port_join(struct widget_instance *widget, void *advertised_game, char const *lobby_name,
 	unsigned long direct_address, boolean *widget_deleted);
@@ -15823,6 +15828,7 @@ struct network_advertised_game;
 boolean network_game_client_direct_start(unsigned long address);
 struct network_advertised_game *network_game_client_direct_poll(struct network_game_client *client);
 void network_game_client_direct_stop(void);
+unsigned long network_game_client_advertised_game_address(long index);
 int halo_parse_unicast_ipv4(const char *text, unsigned long *address); /* xnet.c */
 boolean ui_widget_port_multiplayer_player(short controller_index, long profile_index);
 boolean ui_widget_port_unjoin_player(struct widget_instance *widget, struct event_record *event,
@@ -17241,6 +17247,17 @@ static void gametype_rules_text(long profile_index, wchar_t *text, short size)
 			L"%s\r\nFree for all\r\nA kill with each weapon drawn" : L"%s\r\nFree for all\r\nA kill with each weapon",
 			kind);
 		break;
+	case _game_mode_headhunter:
+	{
+		wchar_t const *players = variant.universal_variant.teams ? L"Teams" : L"Free for all";
+
+		if (variant.universal_variant.score_to_win > 0)
+			usnprintf(text, size - 1, L"%s\r\n%s\r\nSkulls to win: %ld", kind, players,
+				variant.universal_variant.score_to_win);
+		else
+			usnprintf(text, size - 1, L"%s\r\n%s\r\nNo skull limit", kind, players);
+		break;
+	}
 	default:
 		usnprintf(text, size - 1, L"%s\r\n%s\r\nScore to win: %ld", kind ? kind : engine_names[engine],
 			variant.universal_variant.teams ? L"Teams" : L"Free for all", variant.universal_variant.score_to_win);
@@ -20388,8 +20405,8 @@ static int lobby_browser_map_source(struct p2p_listing const *game)
 	char const *const *names;
 	short index, count;
 
-	if (game->map_source != P2P_LISTING_MAP_SOURCE_UNKNOWN)
-		return game->map_source;
+	if (game->map_format != P2P_LISTING_MAP_SOURCE_UNKNOWN)
+		return game->map_format;
 	if (campaign_level_of(game->map) != NONE)
 		return P2P_LISTING_MAP_SOURCE_VANILLA;
 	count = ui_widget_port_xbox_multiplayer_maps(&names);
@@ -24994,11 +25011,19 @@ static boolean preview_leave(short controller)
 as the preview opened, and those added), whom the lobby asks the host for
 all at once ("net splitscreen prejoin players"): it starts the machine in
 the game once it has them all */
+/* whether the game has a slot for each player joining from here (split
+screen's too) */
+static boolean preview_has_room(struct advertised_game const *game, short players)
+{
+	return game && game->open && players <= MAXIMUM_LOCAL_PLAYERS &&
+		game->player_count + MAX(1, players) <= game->maximum_player_count;
+}
+
 static boolean preview_join(struct widget_instance *widget, short controller, boolean *widget_deleted)
 {
 	struct advertised_game *game = preview_game();
 
-	if (!game || !game->open)
+	if (!preview_has_room(game, lobby_local_player_count()))
 		return campaign_fail();
 	if (!lobby_local_player_count() && !multiplayer_player(controller))
 		return FALSE;
@@ -25589,10 +25614,10 @@ struct gametype_option
 static struct gametype_option const gametype_options[] =
 {
 	/* OPENCE OPTIONS (OpenCE's gametypes: game_modes.c) */
-	{ "oce_mode_spinner", _option_mode, 0, 0, 6,
+	{ "oce_mode_spinner", _option_mode, 0, 0, 7,
 		{ _game_mode_none, _game_mode_swat, _game_mode_infection, _game_mode_gun_game,
 			GAMETYPE_MODE_VALUE(_game_mode_infection, _game_mode_variant_floodfection),
-			GAMETYPE_MODE_VALUE(_game_mode_gun_game, _game_mode_variant_tag_gun_game) } },
+			GAMETYPE_MODE_VALUE(_game_mode_gun_game, _game_mode_variant_tag_gun_game), _game_mode_headhunter } },
 	{ "oce_hardcore_spinner", _option_option_byte, OPTIONS_FIELD(hardcore), 0, 2, { FALSE, TRUE } },
 	{ "inf_zombies_spinner", _option_option_byte, OPTIONS_FIELD(infection_initial_zombies), 0, 6, { 1, 2, 3, 4, 8, 16 } },
 	{ "inf_speed_spinner", _option_option_byte, OPTIONS_FIELD(infection_zombie_speed), 0, 6,
@@ -25649,9 +25674,15 @@ static struct gametype_option const gametype_options[] =
 		{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 } },
 	{ "secondary_weapon_spinner", _option_option_byte, OPTIONS_FIELD(secondary_weapon), 0, NUMBER_OF_LOADOUT_WEAPONS,
 		{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 } },
+	/* (the grenades each player spawns with: the game's, or none to four;
+	game_engine.c's game_engine_starting_grenade_count) */
+	{ "frag_grenades_spinner", _option_option_byte, OPTIONS_FIELD(starting_fragmentation_grenades), 0,
+		NUMBER_OF_STARTING_GRENADES_VALUES, { 0, 1, 2, 3, 4, 5 } },
+	{ "plasma_grenades_spinner", _option_option_byte, OPTIONS_FIELD(starting_plasma_grenades), 0,
+		NUMBER_OF_STARTING_GRENADES_VALUES, { 0, 1, 2, 3, 4, 5 } },
 	/* indicator options */
-	{ "indicator_options_radar display_spinner", _option_long, VARIANT_FIELD(universal_variant.goal_radar), 0, 3,
-		{ 0, 1, 2 } },
+	{ "indicator_options_radar display_spinner", _option_long, VARIANT_FIELD(universal_variant.goal_radar), 0, 4,
+		{ 0, 1, 2, 3 } },
 	{ "indicator_options_players_on_radar_spinner", _option_radar, OPTIONS_FIELD(radar_players), 0, 3,
 		{ _radar_players_all, _radar_players_friends, _radar_players_none } },
 	{ "indicator_options_friends_on_screen_spinner", _option_flag, 0, FLAG(_game_variant_allow_friendly_navpoints_bit),
@@ -25678,6 +25709,8 @@ static struct gametype_option const gametype_options[] =
 		{ 0, 2, 3, 4, 5 } },
 	{ "koth_score_to_win_spinner", _option_long, VARIANT_FIELD(universal_variant.score_to_win), 0, 5,
 		{ 1, 2, 5, 10, 15 } },
+	{ "skulls_to_win_spinner", _option_long, VARIANT_FIELD(universal_variant.score_to_win), 0, 14,
+		{ 0, 1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, NONE } },
 	{ "koth_team_play_spinner", _option_byte, VARIANT_FIELD(universal_variant.teams), 0, 2, { 1, 0 } },
 	/* oddball */
 	{ "trait_with_ball_spinner", _option_long, VARIANT_FIELD(game_engine_variant.oddball.trait_with_ball), 0, 4,
@@ -26079,9 +26112,32 @@ static void gametype_options_each(struct widget_instance *list, boolean save)
 			/* (a spinner: its label's name, cut to 31 characters, can be
 			the same as its own) */
 			struct gametype_option const *option = spinner->type == 2 ? gametype_option_named(spinner->name) : NULL;
+			boolean skulls;
 
 			if (!option)
 				continue;
+			/* King's score is in minutes, Headhunter's in skulls. Only the
+			row shown may write the shared score to win. */
+			skulls = !strcmp(option->spinner, "skulls_to_win_spinner");
+			if (skulls || !strcmp(option->spinner, "koth_score_to_win_spinner"))
+			{
+				boolean show = skulls == (game_modes_variant_mode(variant, options) == _game_mode_headhunter);
+
+				visible_set(row, show);
+				if (!show)
+					continue;
+			}
+			/* port: a Floodfection gametype keeps its settings where the
+			starting grenades are (game_engine.h): it plays the game's own
+			grenades, and its rows are hidden */
+			if (!strcmp(option->spinner, "frag_grenades_spinner") || !strcmp(option->spinner, "plasma_grenades_spinner"))
+			{
+				boolean show = options->mode_variant != _game_mode_variant_floodfection;
+
+				visible_set(row, show);
+				if (!show)
+					continue;
+			}
 			/* (the host's own settings: Server Setup's alone, their rows
 			hidden in Edit Gametypes', which edits a gametype for any game;
 			written on OK, as the gametype's are kept) */
@@ -26107,11 +26163,24 @@ static void gametype_options_each(struct widget_instance *list, boolean save)
 			{
 				short index = (short)PIN(spinner->parameters.list.selected_index, 0, option->count - 1);
 
-				gametype_option_value_set(option, option->values[index], variant, options);
+				if (!skulls || option->values[index] != NONE)
+					gametype_option_value_set(option, option->values[index], variant, options);
 			}
 			else
-				spinner->parameters.list.selected_index =
-					gametype_option_index(option, gametype_option_value(option, variant, options));
+			{
+				long value = gametype_option_value(option, variant, options);
+				short index;
+
+				if (skulls)
+				{
+					/* the last choice keeps a custom skull count unchanged */
+					for (index = 0; index < option->count - 1 && option->values[index] != value; index++)
+						;
+				}
+				else
+					index = gametype_option_index(option, value);
+				spinner->parameters.list.selected_index = index;
+			}
 		}
 	}
 }
@@ -27743,14 +27812,24 @@ static void gametype_option_help(struct widget_instance *list)
 	}
 
 	/* (Item Options: the weapon set's row for a category loadout, the two
-	weapons' for a custom one) */
+	weapons' for a custom one, and the rows shown one under another, so
+	that the grenades' rows below them fit above the help) */
 	if (named(list, "loadout_spinner", 0))
 	{
 		boolean custom = named(list, "loadout_spinner", 0)->parameters.list.selected_index == _loadout_custom;
+		short place = 73;
 
 		visible_set(named(list, "op_weapon_set", 0), !custom);
 		visible_set(named(list, "op_primary_weapon", 0), custom);
 		visible_set(named(list, "op_secondary_weapon", 0), custom);
+		for (row = list->child; row; row = row->next)
+		{
+			if (row->visible && !strncmp(row->name, "op_", 3))
+			{
+				row->vertical_offset = place;
+				place += 30;
+			}
+		}
 	}
 	/* (OPENCE OPTIONS: the mode's own rows, Infection's or Gun Game's, below
 	MODE and HARDCORE; Floodfection's Infection's but its zombies' speed and

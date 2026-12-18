@@ -40,12 +40,14 @@ static unsigned char seed[P2P_SEED_SIZE] = { 42 };
 static unsigned char signing_key[P2P_KEY_SIZE], x25519_secret[P2P_KEY_SIZE], x25519_public[P2P_KEY_SIZE];
 static unsigned char published[512];
 static int published_size, published_closing, publish_count;
+static int host_bots = -1;
+static int dedicated, master_changes;
 /* the game hosted (its invite's token; NULL: none) */
 static const unsigned char *hosting_token;
 
 void posix_random_bytes(void *buffer, unsigned long size) { memset(buffer, 0x5a, size); }
 unsigned long p2p_now(void) { return clock_now; }
-int config_boolean(const char *name) { (void)name; return 1; }
+int config_boolean(const char *name) { return strcmp(name, "server.list_on_brokers") != 0; }
 long config_integer(const char *name) { (void)name; return 0; }
 void platform_log(const char *format, ...) { (void)format; }
 
@@ -96,14 +98,17 @@ void p2p_signal_lobby_publish(const unsigned char *listing, int size, int closin
 	publish_count++;
 }
 void p2p_signal_lobby_quit(void) {}
-/* (not a dedicated server, and no master servers: master_list.c) */
-int halo_server_mode(void) { return 0; }
+int halo_server_mode(void) { return dedicated; }
+/* (this fork's: a dedicated server's listing, an older version's host, the brokers reached) */
+int halo_server_headless(void) { return dedicated; }
+unsigned char network_legacy_joinable(unsigned version) { (void)version; return 0; }
+int p2p_signal_connected(void) { return 1; }
 void master_list_browse(int on) { (void)on; }
 void master_list_refresh(void) {}
 /* (the token handed out with a listing, and the masters' prompt publish:
 p2p.c, server_master.c) */
 void p2p_token_listed(const unsigned char *token) { (void)token; }
-void server_master_changed(void) {}
+void server_master_changed(void) { master_changes++; }
 
 /* the probes asked for (p2p.c's), the last one's host and token, and the
 hosts in the order probed: each ends at once, its host not reached (as
@@ -142,7 +147,7 @@ static void lobby_update(const unsigned char *token, int player_count, int maxim
 {
 	probe_asked = 0;
 	pthread_mutex_lock(&p2p_lock);
-	p2p_lobby_update(token, player_count, maximum_player_count);
+	p2p_lobby_update(token, player_count, maximum_player_count, host_bots);
 	pthread_mutex_unlock(&p2p_lock);
 }
 
@@ -304,9 +309,7 @@ static void lobby_checks(void)
 	hosting_token = token;
 	/* hosting a public game: listed */
 	p2p_set_hosting_public(1);
-	/* (its map's source rides in the stamp's second byte) */
-	p2p_set_game_listing_map_source(P2P_LISTING_MAP_SOURCE_CUSTOM_EDITION);
-	p2p_set_game_listing("Test game", "bloodgulch", "Slayer", 2, 0x81, 1, 0, 1, 0, 0, network_version_advertised(0));
+	p2p_set_game_listing("Test game", "bloodgulch", P2P_MAP_UNKNOWN, "Slayer", 2, 0x81, 1, 0, 1, 0, 0, network_version_advertised(0));
 	lobby_update(token, 3, 16);
 	check(publish_count == 1 && !published_closing && p2p_lobby_listed(), "the host publishes its listing");
 	memcpy(first, published, (size_t)published_size);
@@ -315,7 +318,8 @@ static void lobby_checks(void)
 	p2p_lobby_browse(1);
 	hear(first, first_size, 0, NULL);
 	count = games(&listing);
-	check(count == 1, "the browser takes the listing");
+	check(count == 1 && listing.bot_count == -1, "a legacy listing has no bot count");
+	check(listing.map_format == P2P_MAP_UNKNOWN, "a legacy map name does not identify its format");
 	{
 		unsigned char bytes[P2P_KEY_HASH_SIZE + P2P_TOKEN_SIZE];
 		char text[2 * (P2P_KEY_HASH_SIZE + P2P_TOKEN_SIZE) + 1];
@@ -342,13 +346,13 @@ static void lobby_checks(void)
 		!strcmp(listing.gametype, "Slayer") && listing.player_count == 3 && listing.maximum_player_count == 16 &&
 		listing.engine_type == 2 && listing.kind == 0x81 && listing.open && listing.has_teams && !listing.in_progress,
 		"the listing's details");
-	check(count == 1 && listing.map_source == P2P_LISTING_MAP_SOURCE_CUSTOM_EDITION, "the listing's map source");
 	/* the next pass in the same millisecond as the probe's end (an even one) */
 	count = probe_count;
 	lobby_update(token, 3, 16);
 	check(probe_count == count, "a host just timed is not probed again in the same millisecond");
 	/* a change: published again after TRIGGER_INTERVAL */
-	p2p_set_game_listing(NULL, NULL, NULL, 2, 0x81, 1, 1, 1, 0, 0, network_version_advertised(0));
+	host_bots = 5;
+	p2p_set_game_listing(NULL, NULL, P2P_MAP_XBOX, NULL, 2, 0x81, 1, 1, 1, 0, 0, network_version_advertised(0));
 	clock_now += 1000;
 	lobby_update(token, 3, 16);
 	check(publish_count == 1, "no publish sooner than 5 s after the last");
@@ -356,8 +360,17 @@ static void lobby_checks(void)
 	lobby_update(token, 3, 16);
 	check(publish_count == 2, "a change published within 5 s");
 	hear(published, published_size, 0, NULL);
-	check(games(&listing) == 1 && listing.in_progress, "the browser takes the newer listing");
+	check(games(&listing) == 1 && listing.in_progress && listing.player_count == 3 && listing.bot_count == 5,
+		"the browser takes both counts from the newer listing");
+	check(listing.map_format == P2P_MAP_XBOX, "the signed listing identifies the Xbox map");
 	check(listing.ping == 42 && probe_count == 1, "the ping is kept, and not timed again soon");
+	host_bots = 0;
+	count = publish_count;
+	clock_now += 5000;
+	lobby_update(token, 3, 16);
+	check(publish_count == count + 1, "a bot-only change republishes the listing");
+	hear(published, published_size, 0, NULL);
+	check(games(&listing) == 1 && listing.bot_count == 0, "zero bots is distinct from unknown");
 	p2p_lobby_refresh();
 	lobby_update(token, 3, 16);
 	check(probe_count == 2 && games(&listing) == 1 && listing.ping == 42,
@@ -537,8 +550,9 @@ static void lobby_checks(void)
 	check(games(NULL) == 0, "without Refresh, a game whose host is silent goes at 90 s");
 	/* a master server's game: heard on the master's round, not on Refresh's
 	query */
-	check(p2p_lobby_take_master_listing(published, published_size, "Publisher", "EU", 0, 1, NULL) &&
-		games(&listing) == 1 && listing.master, "the browser takes a master server's listing");
+	check(p2p_lobby_take_master_listing(published, published_size, "Publisher", "EU", 0, 1, NULL, "4c5f15237c866f6f") &&
+		games(&listing) == 1 && listing.master && !strcmp(listing.favourite_id, "4c5f15237c866f6f"),
+		"the browser keeps the master server's instance id");
 	clock_now += 1000;
 	p2p_lobby_refresh();
 	lobby_update(token, 3, 16);
@@ -562,19 +576,16 @@ static void lobby_checks(void)
 	lobby_update(token, 3, 16);
 	check(games(NULL) == 0, "a game no master lists goes 7 s after Refresh's query");
 	/* a modded game: listed in format 2, which builds without the mod do
-	not read, with this build's mod version */
-	p2p_set_game_listing_map_source(P2P_LISTING_MAP_SOURCE_CUSTOM_EDITION);
-	p2p_set_game_listing(NULL, NULL, NULL, 0, 0, 1, 0, 0, 1, 1);
+	not read, with this build's mod version in the stamp's fifth byte */
+	p2p_set_game_listing(NULL, NULL, P2P_MAP_CE, NULL, 0, 0, 1, 0, 0, 1, 1, network_version_advertised(0));
 	clock_now += 6000;
 	lobby_update(token, 3, 16);
-	check(published[2] == 2 && published[published_size - P2P_SIGNATURE_SIZE - 8] == 0 &&
-		published[published_size - P2P_SIGNATURE_SIZE - 7] == HALO_PORT_MOD_NETWORK_VERSION &&
-		published[published_size - P2P_SIGNATURE_SIZE - 6] == P2P_LISTING_MAP_SOURCE_CUSTOM_EDITION,
-		"a modded game is listed in format 2, its mod version second in the stamp and its map's source third");
+	check(published[2] == 2 && published[published_size - P2P_SIGNATURE_SIZE - 5] == P2P_MAP_CE &&
+		published[published_size - P2P_SIGNATURE_SIZE - 4] == HALO_PORT_MOD_NETWORK_VERSION,
+		"a modded game is listed in format 2, its map's format fourth in the stamp and its mod version fifth");
 	hear(published, published_size, 0, NULL);
-	check(games(&listing) == 1 && listing.modded && listing.randomized &&
-		listing.map_source == P2P_LISTING_MAP_SOURCE_CUSTOM_EDITION,
-		"a modded game of this mod version is shown, with its map's source");
+	check(games(&listing) == 1 && listing.modded && listing.randomized && listing.map_format == P2P_MAP_CE,
+		"a modded game of this mod version is shown, with its map's format");
 	/* one of a newer mod version: counted, not shown */
 	{
 		static const char label[] = "hceu-lobby-1";
@@ -583,7 +594,7 @@ static void lobby_checks(void)
 
 		memcpy(old, published, (size_t)published_size);
 		old[9] = (unsigned char)(old[9] + 1);
-		old[signed_size - 7] = (unsigned char)(HALO_PORT_MOD_NETWORK_VERSION + 1);
+		old[signed_size - 4] = (unsigned char)(HALO_PORT_MOD_NETWORK_VERSION + 1);
 		memcpy(data, label, sizeof(label) - 1);
 		memcpy(data + sizeof(label) - 1, old, (size_t)signed_size);
 		p2p_sign(data, (int)(sizeof(label) - 1) + signed_size, old + signed_size);
@@ -596,27 +607,40 @@ static void lobby_checks(void)
 			check(games(NULL) == 0 && p2p_lobby_hidden_games(&newer, &wrong_clock) == 1 && newer == 1,
 				"a modded game of a newer mod version is counted, not shown");
 		}
-		/* an older host's: its mod version first, its map's source second */
-		old[9] = (unsigned char)(old[9] + 1);
-		old[signed_size - 8] = (unsigned char)HALO_PORT_MOD_NETWORK_VERSION;
-		old[signed_size - 7] = P2P_LISTING_MAP_SOURCE_VANILLA;
-		old[signed_size - 6] = 0;
-		memcpy(data + sizeof(label) - 1, old, (size_t)signed_size);
-		p2p_sign(data, (int)(sizeof(label) - 1) + signed_size, old + signed_size);
-		clock_now += 6000;
-		lobby_update(token, 3, 16);
-		hear(old, published_size, 0, NULL);
-		check(games(&listing) == 1 && listing.modded && listing.map_source == P2P_LISTING_MAP_SOURCE_VANILLA,
-			"an older host's modded game, its mod version first and its map's source second, is shown");
 	}
 	/* the mods turned off: format 1 again, for every build */
-	p2p_set_game_listing(NULL, NULL, NULL, 0, 0, 1, 0, 0, 0, 0);
+	p2p_set_game_listing(NULL, NULL, P2P_MAP_CE, NULL, 0, 0, 1, 0, 0, 0, 0, network_version_advertised(0));
 	clock_now += 6000;
 	lobby_update(token, 3, 16);
-	check(published[2] == 1 && published[published_size - P2P_SIGNATURE_SIZE - 8] == 0,
+	check(published[2] == 1 && published[published_size - P2P_SIGNATURE_SIZE - 4] == 0,
 		"a game with the mods off is listed in format 1");
 	hear(published, published_size, 0, NULL);
 	check(games(&listing) == 1 && !listing.modded, "a plain game is shown, not modded");
+
+	dedicated = 1;
+	p2p_set_game_listing(NULL, "Arena", P2P_MAP_MCC, NULL, 2, 0x81, 1, 1, 1, 0, 0, network_version_advertised(0));
+	lobby_update(token, 3, 16);
+	count = master_changes;
+	host_bots = 13;
+	lobby_update(token, 3, 16);
+	check(master_changes == count + 1 && !p2p_lobby_listed(), "bot change reaches a master without brokers");
+	first_size = p2p_lobby_host_listing(first, sizeof(first));
+	check(first_size && p2p_lobby_take_master_listing(first, first_size, "Publisher", "EU", 0, 1, NULL, "4c5f15237c866f6f") &&
+		games(&listing) == 1 && listing.dedicated && listing.player_count == 3 && listing.bot_count == 13,
+		"the master's signed listing keeps the split");
+	check(listing.map_format == P2P_MAP_MCC, "the master keeps the MCC format");
+	p2p_set_game_listing(NULL, "Arena", P2P_MAP_CE, NULL, 2, 0x81, 1, 1, 1, 0, 0, network_version_advertised(0));
+	lobby_update(token, 3, 16);
+	first_size = p2p_lobby_host_listing(first, sizeof(first));
+	check(first_size && p2p_lobby_take_master_listing(first, first_size, "Publisher", "EU", 0, 1, NULL, "4c5f15237c866f6f") &&
+		games(&listing) == 1 && listing.map_format == P2P_MAP_CE, "a new format replaces the same map title");
+	p2p_set_game_listing(NULL, "Arena", 255, NULL, 2, 0x81, 1, 1, 1, 0, 0, network_version_advertised(0));
+	lobby_update(token, 3, 16);
+	first_size = p2p_lobby_host_listing(first, sizeof(first));
+	check(first_size && p2p_lobby_take_master_listing(first, first_size, "Publisher", "EU", 0, 1, NULL, "4c5f15237c866f6f") &&
+		games(&listing) == 1 && listing.map_format == P2P_MAP_UNKNOWN, "an unrecognised map format stays unknown");
+	dedicated = 0;
+	host_bots = 0;
 }
 
 /* the server browser: the games shown in the order's (reverse: the other
@@ -654,7 +678,7 @@ static void probe_order_checks(void)
 		p2p_ed25519_public(seed, signing_key, x25519_secret);
 		p2p_x25519(x25519_public, x25519_secret, NULL);
 		p2p_set_hosting_public(1);
-		p2p_set_game_listing(names[index], "bloodgulch", "Slayer", 2, 0, 1, 0, 0, 0, 0, network_version_advertised(0));
+		p2p_set_game_listing(names[index], "bloodgulch", P2P_MAP_XBOX, "Slayer", 2, 0, 1, 0, 0, 0, 0, network_version_advertised(0));
 		clock_now += 6000;
 		lobby_update(token, player_counts[index], 16);
 		memcpy(payloads[index], published, (size_t)published_size);
@@ -720,7 +744,7 @@ static void probe_order_checks(void)
 			"a game not shown is probed after those shown");
 	/* Alpha listed by a master server too: neither marked by Refresh nor
 	timed */
-	check(p2p_lobby_take_master_listing(payloads[0], sizes[0], "", "EU", 0, 1, NULL), "a master server's listing is taken");
+	check(p2p_lobby_take_master_listing(payloads[0], sizes[0], "", "EU", 0, 1, NULL, "4c5f15237c866f6f"), "a master server's listing is taken");
 	probe_count = 0;
 	p2p_lobby_refresh();
 	{

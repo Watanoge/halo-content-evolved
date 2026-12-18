@@ -678,6 +678,7 @@ struct widget_instance;
 #include "game/game_engine_firefight.h" /* port: firefight */
 #include "touch_postgame.h" /* port: port/linux/game/touch_postgame.c */
 #include "social.h" /* port: port/linux/game/social.c */
+#include "network_chat.h" /* port: port/linux/game/network_chat.c */
 #include "rasterizer/rasterizer.h"
 #include "saved games/player_profile.h"
 #include "saved games/playlist_profile.h"
@@ -1750,13 +1751,15 @@ static __inline real compute_offset_coordinate(
 		1.0);
 }
 
-void draw_bitmap_in_rect(
+/* port: the PC lobby panels use nine sections of one bitmap. The game's
+ordinary bitmap rectangles specify only the size, always from (0,0). */
+static void draw_bitmap_rectangle(
 	struct bitmap_data *bitmap,
 	rectangle2d *rect,
 	rectangle2d *bitmap_rect,
 	rectangle2d *clip_rect,
 	pixel32 argb,
-	struct rasterizer_dynamic_screen_geometry_parameters *multitexture_params,
+	boolean use_source_origin,
 	boolean no_plasma)
 {
 	if (bitmap && rect)
@@ -1844,6 +1847,12 @@ void draw_bitmap_in_rect(
 				(vertex_index % 3) ? texture_width : 0.0f;
 			vertices[vertex_index].texture_coordinates.y =
 				(vertex_index > 1) ? texture_height : 0.0f;
+			/* port: keep the border widths and corner radii when a panel resizes */
+			if (use_source_origin)
+			{
+				vertices[vertex_index].texture_coordinates.x += bitmap_rect->x0 / bitmap_width;
+				vertices[vertex_index].texture_coordinates.y += bitmap_rect->y0 / bitmap_height;
+			}
 			vertices[vertex_index].position = points[vertex_index];
 		}
 
@@ -1917,6 +1926,33 @@ void draw_bitmap_in_rect(
 	}
 
 	return;
+}
+
+/* port: keep the original drawing contract for the game's callers */
+void draw_bitmap_in_rect(
+	struct bitmap_data *bitmap,
+	rectangle2d *rect,
+	rectangle2d *bitmap_rect,
+	rectangle2d *clip_rect,
+	pixel32 argb,
+	struct rasterizer_dynamic_screen_geometry_parameters *multitexture_params,
+	boolean no_plasma)
+{
+	draw_bitmap_rectangle(bitmap, rect, bitmap_rect, clip_rect, argb, FALSE, no_plasma);
+}
+
+/* port: a section of the lobby's plasma panel */
+void ui_widget_port_draw_panel_section(
+	struct bitmap_data *bitmap,
+	rectangle2d *bounds,
+	rectangle2d *source)
+{
+	real_argb_color saved = ui_plasma_effect_color;
+
+	/* (the same nifty effect as the original description widget) */
+	set_ui_plasma_effect_color(0.0f, 0.05f, 0.05f, 0.05f);
+	draw_bitmap_rectangle(bitmap, bounds, source, NULL, 0xFFFFFFFFUL, TRUE, FALSE);
+	ui_plasma_effect_color = saved;
 }
 
 void ui_widgets_set_fade_value(
@@ -2070,6 +2106,18 @@ boolean filesystem_check_thread_is_active(
 	void)
 {
 	return widget_globals.initialization_thread != NULL;
+}
+
+/* port: debug.menu_open can edit a profile and enumerate gametypes before
+the first frame. Let the startup scan finish first. process_ui_widgets
+still disposes the thread and reports any filesystem error. */
+boolean ui_widget_port_wait_for_profiles(
+	void)
+{
+	while (widget_globals.initialization_thread && !thread_has_exited(widget_globals.initialization_thread))
+		Sleep(1);
+
+	return widget_globals.filesystem_check_result == 0;
 }
 
 void display_error_when_main_menu_loaded(
@@ -4364,6 +4412,16 @@ short ui_widget_port_list_index(
 			index++;
 	}
 	return index;
+}
+
+/* port: Server Setup may have opened from Create Game or from the
+running lobby, whose stack entry it should return to after applying */
+boolean ui_widget_port_previous_screen(struct widget_instance *widget, long tag)
+{
+	short index = widget->local_player_index == NONE ? 0 : widget->local_player_index;
+	struct widget_stack_node *top = widget_globals.widget_stack[index];
+
+	return top && tag != NONE && top->data.previous_widget_tag == tag;
 }
 
 /* port: back to the screen before, for the menus' functions */
@@ -7596,6 +7654,22 @@ static struct widget_instance *ui_mouse_menu(
 	return NULL;
 }
 
+/* port: upstream's map selection screens' format and category tabs take
+Q/E and Z/C (xinput_sdl.c); this fork keeps its own map lists, which have
+none */
+boolean ui_widget_map_selection_active(void)
+{
+	return FALSE;
+}
+
+/* port: upstream's lobby chat panel's right edge (network_chat.c); this
+fork's lobby keeps its own layout and the social chat (social_chat.c), so
+the panel is not drawn */
+short ui_widget_lobby_chat_right(void)
+{
+	return 0;
+}
+
 static boolean ui_mouse_menus_active(
 	void)
 {
@@ -7726,9 +7800,8 @@ static void ui_debug_log_click(
 	return;
 }
 
-/* port: a press the menus post from their updates (menu_functions.c: the
-server browser's join, once its game is reached), posted where the mouse's
-are: one posted while the widgets update or draw would be overwritten by the
+/* port: post the menus' queued presses where the mouse's are. A press
+posted while the widgets update or draw would be overwritten by the
 next frame's events (queue_event keeps the latest) */
 static short ui_widget_port_press_controller = NONE;
 static short ui_widget_port_press_button;
