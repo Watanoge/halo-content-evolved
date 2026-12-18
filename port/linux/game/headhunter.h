@@ -16,6 +16,13 @@ oddball's skull, ball_blue, where the map's HUD has it; King of the Hill's
 crown, crown_blue, otherwise */
 char const *headhunter_hill_nav_point(void);
 
+/* (the host, the bots') the skulls on the ground: their objects and what
+each is worth, as many as maximum; how many */
+long headhunter_skulls_on_ground(long *object_indices, long *values, long maximum);
+/* (the host, the bots') the skulls a player (their team, on teams) still
+needs to win: NONE for a game of no score to win */
+long headhunter_skulls_to_win(long player_index);
+
 /* ---- the rules, shared with the tests */
 
 /* whether a death drops the dead player's own skull: a kill by an enemy

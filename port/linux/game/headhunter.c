@@ -438,6 +438,50 @@ long headhunter_player_skulls(
 	return headhunter.carrier[slot] == player_index ? headhunter.carried[slot] : 0;
 }
 
+/* (the host, the bots') the skulls on the ground: their objects and what
+each is worth, as many as maximum; how many */
+long headhunter_skulls_on_ground(
+	long *object_indices,
+	long *values,
+	long maximum)
+{
+	long count = 0;
+	short index;
+
+	if (!headhunter_enabled() || network_game_distributed_client())
+		return 0;
+	for (index = 0; index < HEADHUNTER_MAXIMUM_SKULLS && count < maximum; index++)
+	{
+		struct headhunter_skull const *skull = &headhunter.skulls[index];
+
+		if (skull->object_index == NONE || !headhunter_object_is_skull(skull->object_index) ||
+			game_time_get() >= skull->expiry_tick)
+		{
+			continue;
+		}
+		object_indices[count] = skull->object_index;
+		values[count] = skull->value;
+		count++;
+	}
+	return count;
+}
+
+/* (the host, the bots') the skulls a player (their team, on teams) still
+needs to win: NONE for a game of no score to win */
+long headhunter_skulls_to_win(
+	long player_index)
+{
+	long score_to_win;
+
+	if (!headhunter_enabled() || player_index == NONE || !headhunter.king.get_player_score)
+		return NONE;
+	score_to_win = game_engine_get_variant()->universal_variant.score_to_win;
+	if (score_to_win <= 0)
+		return NONE;
+	return MAX(score_to_win - headhunter.king.get_player_score(player_index, _get_score_team) / HEADHUNTER_SKULL_SCORE,
+		0);
+}
+
 void headhunter_name_with_skulls(
 	long skulls,
 	wchar_t *name,

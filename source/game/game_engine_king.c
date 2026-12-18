@@ -1622,3 +1622,64 @@ boolean game_engine_king_point_on_hill(
 	point.y = position->y;
 	return convex_hull2d_test_point(king_globals.hill_point_count, king_globals.convex_hull, &point, 0.0f);
 }
+
+/* port: (the bots') the hills in play: Multi-Hill's several, else the one */
+long game_engine_king_hill_count(
+	void)
+{
+	return king_globals.hill_point_count > 0 ? MAX(king_hill_count, 1) : 0;
+}
+
+/* port: (the bots') a hill in play, as game_engine_king_hill gives the
+first: FALSE for none at that index */
+boolean game_engine_king_hill_at(
+	long hill_index,
+	real_point3d *points,
+	long maximum,
+	long *point_count,
+	real *bottom,
+	real *top,
+	real_point3d *center,
+	long *hill_id)
+{
+	struct king_hill const *hill;
+	long index;
+
+	if (hill_index == 0)
+		return game_engine_king_hill(points, maximum, point_count, bottom, top, center, hill_id);
+	if (!VALID_INDEX(hill_index, king_hill_count) || king_hills[hill_index].hill_point_count <= 0)
+		return FALSE;
+	hill = &king_hills[hill_index];
+	*point_count = MIN(hill->hill_point_count, maximum);
+	for (index = 0; index < *point_count; index++)
+		points[index] = hill->hill_points[index];
+	*bottom = hill->hill_bottom;
+	*top = hill->hill_top;
+	*center = hill->hill_center;
+	*hill_id = hill->hill_id;
+	return TRUE;
+}
+
+/* port: (the bots') whether a point is on a hill in play, as a player's
+middle is counted: the hill's index, NONE for none */
+long game_engine_king_point_hill_index(
+	real_point3d const *position)
+{
+	long hill_index;
+
+	if (game_engine_king_point_on_hill(position))
+		return 0;
+	for (hill_index = 1; hill_index < king_hill_count; hill_index++)
+	{
+		struct king_hill const *hill = &king_hills[hill_index];
+		real_point2d point;
+
+		if (hill->hill_point_count <= 0 || position->z < hill->hill_bottom || position->z > hill->hill_top)
+			continue;
+		point.x = position->x;
+		point.y = position->y;
+		if (convex_hull2d_test_point(hill->hill_point_count, hill->convex_hull, &point, 0.0f))
+			return hill_index;
+	}
+	return NONE;
+}

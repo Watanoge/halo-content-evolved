@@ -937,6 +937,12 @@ boolean game_engine_king_hill(real_point3d *points, long maximum, long *point_co
 	real_point3d *center, long *hill_id);
 /* port: whether a point is on the hill, as a player's middle is counted */
 boolean game_engine_king_point_on_hill(real_point3d const *position);
+/* port: (game_engine_king.c, the bots') the hills in play (Multi-Hill's several, else one; none: 0), one of
+them as game_engine_king_hill gives the first, and the hill a point is on (NONE for none) */
+long game_engine_king_hill_count(void);
+boolean game_engine_king_hill_at(long hill_index, real_point3d *points, long maximum, long *point_count, real *bottom,
+	real *top, real_point3d *center, long *hill_id);
+long game_engine_king_point_hill_index(real_point3d const *position);
 
 /* port: (game_engine_oddball.c, for the Proving Grounds bots) a ball's object, NONE for none: the balls are the
 weapons weapon_is_flag says are, their owner team index the ball's; and the player holding it, NONE for none */
