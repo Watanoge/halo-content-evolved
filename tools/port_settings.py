@@ -148,7 +148,7 @@ SENSITIVITIES = [(f"{value:g}", f"{value:g}") for value in (0.1, 0.15, 0.25, 0.4
 VOLUMES = [(str(step), f"{step / 10:g}") for step in range(11)]
 # an HDR display's paper white and peak in nits (display.hdr_paper_white,
 # display.hdr_peak_brightness), in steps fine enough for HDR Calibration's
-# patterns (and BT.2408's reference white, 203); Extra Effects' rows have the
+# patterns (and BT.2408's reference white, 203); Display's rows have the
 # same, so they show what it chose
 PAPER_WHITES = [("AUTO", "0")] + [(str(nits), str(nits)) for nits in sorted({*range(80, 200, 10), 200, 203, *range(220, 401, 20), 250})]
 PEAK_BRIGHTNESSES = [("AUTO", "0")] + [(str(nits), str(nits)) for nits in
@@ -175,28 +175,10 @@ SCREENS = {
     "video_settings": {
         "screen": "video_settings_screen",
         "header": ("header_profile_video_settings", f"{PE}/video_settings/header_profile_video_settings"),
-        # Fit the desktop's eleven rows above the help and pack each
-        # platform's rows so hidden settings leave no gaps.
-        "spacing": 25,
-        # (below the desktop's last row, 351: its two lines clear of the
-        # buttons, 414)
-        "help_top": 358, "help_height": 54,
-        "platform_places": True,
-        # (rows in the place of the row before them: Window Size in
-        # Resolution's, port/linux/game/menu_functions.c showing the one the
-        # display mode chosen uses; Android's anti-aliasing in the desktop's.
-        # Android's backend and Vulkan driver take places of their own:
-        # platform_places packs each platform's rows)
-        "same_place": ["display.window_size", "anti_aliasing_android"],
-        # ("notes": lines of text among the rows, (text, platform, place),
-        # None the place after the platform's last row. Android's restart
-        # note is gone: below its ten rows it fell on the help, so the
-        # backend's and the driver's helps say it)
-        # (buttons of the bar's own, between DEFAULTS and OK: (key, words,
-        # menu function, platform, x). Android's IMPORT DRIVER, the app's file
-        # picker for a driver archive copied into freedreno_drivers:
-        # menu_functions.c, HaloActivity.importVkDrivers)
-        "bar_buttons": [("button_vk_driver_import", "IMPORT DRIVER", "port vk driver import", "android", 130)],
+        "spacing": 30,
+        "back_only": True,
+        # (sorted into Display, Graphics, User Interface and Extra Effects
+        # below: every platform's rows here, the screens' own settings there)
         "rows": [
             ("DISPLAY MODE:", "display.mode",
              [("FULLSCREEN", "fullscreen"), ("BORDERLESS", "borderless"), ("WINDOWED", "windowed")],
@@ -254,8 +236,6 @@ SCREENS = {
              "max_fps_android"),
             ("SMOOTH MOTION:", "display.interpolation", ON_OFF,
              "Draw a frame for every display refresh, blending\nbetween the game's 30 ticks a second.", None),
-            ("INSTANT AIM:", "display.direct_camera", ON_OFF,
-             "In first person, turn the view the moment the\nmouse moves, not up to two ticks later.", "desktop web"),
             # (the deko3d renderer's screen scale: port/switch/guest/d3d8_dk.c)
             ("RESOLUTION LIMIT:", "display.resolution_limit",
              [("480P", "480"), ("720P", "720"), ("900P", "900"), ("1080P", "1080")],
@@ -348,6 +328,8 @@ SCREENS = {
              "Moving the mouse forward looks down.", None),
             ("AIM ASSIST:", "input.mouse_aim_assist", ON_OFF,
              "Slow and drag the view along with a target while\naiming with the mouse, as with a controller.", None),
+            ("INSTANT AIM:", "display.direct_camera", ON_OFF,
+             "In first person, turn the view the moment the\nmouse moves, not up to two ticks later.", "desktop web"),
             # (port/linux/src/sdl_platform.c's menu_cursor_size; last, as the
             # other platforms have no row in its place)
             ("MENU CURSOR:", "display.menu_cursor",
@@ -476,11 +458,11 @@ SCREENS = {
             ("BUTTON STYLE:", "display.hud_button_style", XBOX_BUTTON_STYLES + PS_BUTTON_STYLES + SWITCH_BUTTON_STYLES + [("KEYBOARD", "keyboard")],
              "Manual style when auto detection is off. Keyboard\nuses current bindings; controllers need High-Res HUD.", None),
             ("BUTTON STYLE:", "display.hud_button_style_xbox", XBOX_BUTTON_STYLES,
-             "Preferred Xbox artwork for automatic detection.\nRequires High-Res HUD in Graphics.", None),
+             "Preferred Xbox artwork for automatic detection.\nRequires High-Res HUD in User Interface.", None),
             ("BUTTON STYLE:", "display.hud_button_style_ps", PS_BUTTON_STYLES,
-             "Preferred PlayStation artwork for auto detection.\nRequires High-Res HUD in Graphics.", None),
+             "Preferred PlayStation artwork for auto detection.\nRequires High-Res HUD in User Interface.", None),
             ("BUTTON STYLE:", "display.hud_button_style_switch", SWITCH_BUTTON_STYLES,
-             "Preferred Switch artwork for automatic detection.\nRequires High-Res HUD in Graphics.", None),
+             "Preferred Switch artwork for automatic detection.\nRequires High-Res HUD in User Interface.", None),
             ("BUTTON STYLE:", "display.detected_button_style", None,
              "Keyboard/mouse is active. Prompts use your current\nbindings. Turn detection off to choose a fixed style.", None),
             ("BUMPER STYLE:", "display.hud_bumper_style",
@@ -643,21 +625,56 @@ SCREENS["gamepad_setup/dead_zones"] = {
 # Video Setup's categories open ordinary settings screens. Each has the same
 # pending edits, Defaults, OK and Cancel as the other settings screens.
 _video = SCREENS["video_settings"]
-_graphics = {"display.widescreen_loading", "display.show_fps", "display.high_res_hud",
-             "display.high_res_text", "display.anti_aliasing",
-             "display.anisotropic_filtering", "display.per_pixel_lighting",
-             "display.model_detail", "display.draw_distance"}
-# (the visual modifiers: a screen of their own, Extra Effects)
+_video_header = _video["header"]
+_graphics = {"display.show_fps", "display.anti_aliasing", "display.anisotropic_filtering",
+             "display.per_pixel_lighting", "display.model_detail", "display.draw_distance"}
+_user_interface = {"display.menus", "display.high_res_hud", "display.high_res_text", "display.widescreen_loading"}
+# (Dynamic Lighting's last rows: LIGHTING's STOCK hides the others,
+# menu_functions.c's dynamic_lighting_rows_show)
 _shield_lighting = {"display.shield_glow", "display.shield_glow_intensity"}
-_extra_effects = {"display.overshield_effect", "display.hdr", "display.hdr_output", "display.hdr_tone_mapping",
-                  "display.hdr_paper_white", "display.hdr_peak_brightness"}
+_shield_rows = [row for row in _video["rows"] if row[1] in _shield_lighting]
+# (the OpenGL renderer's fade up the body: Extra Effects')
+_extra_effects = {"display.overshield_effect"}
+# Display: the mode, resolution, frame rate and HDR (each platform's rows
+# packed: Android's backend and Vulkan driver, the consoles' resolution
+# limits, take places of their own)
+SCREENS["video_settings/display"] = {
+    "screen": "display_settings_screen", "header": _video_header, "spacing": 24, "compact": True,
+    # (leave room for the twelfth row, HDR calibration, above two lines of help)
+    "platform_places": True, "help_top": 366, "help_height": 46,
+    # (Window Size in Resolution's place, menu_functions.c showing the one
+    # the display mode chosen uses)
+    "same_place": ["display.window_size"],
+    # (buttons of the bar's own, between DEFAULTS and OK: (key, words, menu
+    # function, platform, x). Android's IMPORT DRIVER, the app's file picker
+    # for a driver archive copied into freedreno_drivers: menu_functions.c,
+    # HaloActivity.importVkDrivers)
+    "bar_buttons": [("button_vk_driver_import", "IMPORT DRIVER", "port vk driver import", "android", 130)],
+    "rows": [row for row in _video["rows"]
+             if row[1] not in _graphics | _user_interface | _shield_lighting | _extra_effects],
+    # (shown only with an HDR display: menu_functions.c's
+    # hdr_calibration_row_show)
+    "categories": [
+        ("HDR CALIBRATION:", "video_settings/hdr_calibration",
+         "Set Peak Brightness and Paper White by eye,\nwith patterns brighter than white.", "desktop"),
+    ],
+}
+SCREENS["video_settings/user_interface"] = {
+    "screen": "user_interface_settings_screen", "header": _video_header, "spacing": 30,
+    "rows": [
+        *[row for row in _video["rows"] if row[1] == "display.menus"],
+        ("MENU STYLE:", "display.map_selection_layout", [("DEFAULT", "original"), ("MODERN", "filmstrip")],
+         "Default lists names. Modern adds thumbnails to\nlevel, map and gametype lists.", None),
+        ("THUMBNAIL STYLE:", "display.map_thumbnail_style", [("DEFAULT", "default"), ("ORIGINAL", "original")],
+         "Default fills the panel. Original centres a smaller\npicture with a border.", None),
+        *[row for row in _video["rows"] if row[1] in _user_interface - {"display.menus"}],
+    ],
+}
 # (each platform's rows packed: the Switch has none of the renderer's rows
-# between the text and the model detail, which left it gaps; the two
-# anti-aliasing rows land in the same place, each its platforms' next.
-# Eleven places on the desktop: a 25px step, as Video Setup's, puts the last
-# at 323, clear of the help at 358; at 28 it would be in the help)
+# between the frame counter and the model detail; the two anti-aliasing rows
+# land in the same place, each its platforms' next)
 SCREENS["video_settings/graphics"] = {
-    "screen": "graphics_settings_screen", "header": _video["header"], "spacing": 25,
+    "screen": "graphics_settings_screen", "header": _video_header, "spacing": 30,
     "platform_places": True, "help_top": 358, "help_height": 54,
     "rows": [row for row in _video["rows"] if row[1] in _graphics],
     "categories": [
@@ -666,16 +683,16 @@ SCREENS["video_settings/graphics"] = {
         ("SHADOWS:", "video_settings/shadows", "Choose the shadow system and shadow map size."),
     ],
 }
-_shield_rows = [row for row in _video["rows"] if row[1] in {"display.shield_glow", "display.shield_glow_intensity"}]
 SCREENS["video_settings/extra_effects"] = {
-    "screen": "extra_effects_settings_screen", "header": _video["header"], "spacing": 30,
+    "screen": "extra_effects_settings_screen", "header": _video_header, "spacing": 30,
     "platform_places": True,
-    "rows": [row for row in _video["rows"] if row[1] in _extra_effects and row not in _shield_rows],
-    # (shown only with an HDR display: menu_functions.c's
-    # hdr_calibration_row_show)
-    "categories": [
-        ("HDR CALIBRATION:", "video_settings/hdr_calibration",
-         "Set Peak Brightness and Paper White by eye,\nwith patterns brighter than white.", "desktop"),
+    "rows": [row for row in _video["rows"] if row[1] in _extra_effects] + [
+        ("ARM SHIELDS:", "display.viewmodel_shield", ON_OFF,
+         "The energy shield's flare on your first-person\narms too, as on your body.", None),
+        ("LEGS:", "display.first_person_legs", ON_OFF,
+         "Your legs in first person, seen looking down,\nmoving as you run. Your body as others see it.", None),
+        ("SHIELD COLOR:", "display.shield_color", [("DEFAULT", "default")] + [(c.upper(), c) for c in SHIELD_COLORS],
+         "Your shield's flare in an armor color, whatever\nyour armor. Only you see it. Default: its own.", None),
     ],
 }
 # HDR Calibration: the peak, then paper white, each row's pattern drawn by
@@ -683,7 +700,7 @@ SCREENS["video_settings/extra_effects"] = {
 # display takes while the screen is open (menu_functions.c's "port hdr
 # calibration", d3d8_gl.c's hdr_calibration_draw)
 SCREENS["video_settings/hdr_calibration"] = {
-    "screen": "hdr_calibration_settings_screen", "header": _video["header"], "spacing": 30,
+    "screen": "hdr_calibration_settings_screen", "header": _video_header, "spacing": 30,
     "inputs": ["port hdr calibration"],
     "rows": [
         ("PEAK BRIGHTNESS:", "display.hdr_peak_brightness", PEAK_BRIGHTNESSES,
@@ -692,21 +709,23 @@ SCREENS["video_settings/hdr_calibration"] = {
          "How bright white is (the menus, the HUD, the\ngrey bars), in nits. Choose what looks right.", None),
     ],
 }
-_video["rows"] = [row for row in _video["rows"] if row[1] not in _graphics | _extra_effects | _shield_lighting]
+_video["rows"] = []
 _video["categories"] = [
+    ("DISPLAY:", "video_settings/display",
+     "Resolution, V-Sync, frame rate, Smooth Motion\nand HDR."),
     ("GRAPHICS:", "video_settings/graphics",
-     "The HUD, model detail, draw distance,\nanti-aliasing, dynamic lighting and shadows."),
-    ("FOV AND VIEWMODELS:", "video_settings/fov_viewmodels",
-     "The field of view, the reticle and the\nfirst-person weapon."),
+     "Model detail, draw distance, anti-aliasing,\ndynamic lighting and shadows."),
+    ("USER INTERFACE:", "video_settings/user_interface",
+     "Main menu, HUD, text and loading screens."),
+    ("FOV AND VIEW:", "video_settings/fov_viewmodels",
+     "Field of view, reticle, first-person weapon\nand passenger camera."),
+    ("EXTRA EFFECTS:", "video_settings/extra_effects",
+     "Shield effects and first-person legs."),
     ("PERFORMANCE:", "video_settings/performance",
      "How fast the console runs the game: a steadier\nframe rate, or a cooler console.", "switch"),
-    # (with the shield glow's rows moved, the Switch and the PS5 have none of
-    # its rows left: the overshield and HDR are the OpenGL renderer's)
-    ("EXTRA EFFECTS:", "video_settings/extra_effects",
-     "Visual modifiers the stock game does not\nhave, such as HDR and overshields.", "desktop android web"),
 ]
 SCREENS["video_settings/shadows"] = {
-    "screen": "shadow_settings_screen", "header": _video["header"], "title": "SHADOWS", "spacing": 29,
+    "screen": "shadow_settings_screen", "header": _video_header, "title": "SHADOWS", "spacing": 29,
     "inputs": ["port shadow rows"], "help_font": "ui\\small_ui", "help_top": 368, "help_height": 42,
     "rows": [
         ("SHADOW MODE:", "display.modern_shadows",
@@ -737,7 +756,7 @@ SCREENS["video_settings/shadows"] = {
     ],
 }
 SCREENS["video_settings/dynamic_lighting"] = {
-    "screen": "dynamic_lighting_settings_screen", "header": _video["header"], "spacing": 28,
+    "screen": "dynamic_lighting_settings_screen", "header": _video_header, "spacing": 28,
     "help_top": 360, "help_height": 46,
     "rows": [
         ("PROJECTILE LIGHTS:", "display.plasma_lighting", ON_OFF,
@@ -767,14 +786,14 @@ SCREENS["video_settings/dynamic_lighting"]["rows"] = [
 SCREENS["video_settings/dynamic_lighting"]["platform_places"] = True
 # the Switch's clocks (port/switch/host/host_sdl2.c)
 SCREENS["video_settings/performance"] = {
-    "screen": "performance_settings_screen", "header": _video["header"], "spacing": 30,
+    "screen": "performance_settings_screen", "header": _video_header, "spacing": 30,
     "rows": [
         ("CPU CLOCK:", "performance.cpu_clock", [("STOCK", "stock"), ("1 GHZ", "1020"), ("1.7 GHZ", "1785")],
          "1.7 GHz is the fastest Nintendo's games use.\n1 GHz and stock run cooler, and the battery lasts.", None),
     ],
 }
 SCREENS["video_settings/fov_viewmodels"] = {
-    "screen": "fov_viewmodel_settings_screen", "header": _video["header"], "spacing": 30,
+    "screen": "fov_viewmodel_settings_screen", "header": _video_header, "spacing": 30,
     "rows": [
         ("FOV:", "display.fov", [("DEFAULT", "0")] + [(str(n), str(n)) for n in range(80, 151, 5)],
          "On foot, horizontal at 16:9, in degrees.\nDefault keeps the stock view.", None),
@@ -787,12 +806,6 @@ SCREENS["video_settings/fov_viewmodels"] = {
          "Draw first-person weapons, hands and attached\nvisuals. Gameplay and sound continue when off.", None),
         ("PASSENGER THIRD PERSON:", "display.passenger_third_person", ON_OFF,
          "Third-person Warthog and Scorpion passengers in\nthe campaign and co-op. Weapon zoom is disabled.", None),
-        ("ARM SHIELDS:", "display.viewmodel_shield", ON_OFF,
-         "The energy shield's flare on your first-person\narms too, as on your body.", None),
-        ("LEGS:", "display.first_person_legs", ON_OFF,
-         "Your legs in first person, seen looking down,\nmoving as you run. Your body as others see it.", None),
-        ("SHIELD COLOR:", "display.shield_color", [("DEFAULT", "default")] + [(c.upper(), c) for c in SHIELD_COLORS],
-         "Your shield's flare in an armor color, whatever\nyour armor. Only you see it. Default: its own.", None),
         # (players.c, game_engine.c's game_engine_player_has_change_color)
         ("CAMPAIGN ARMOR:", "game.campaign_armor_color", [("YOUR COLOR", "true"), ("STOCK", "false")],
          "Your armor color in the campaign too, or the\nMaster Chief's own green. Co-op uses your color.", None),
@@ -1442,6 +1455,7 @@ def _screen(folder: str, spec: dict, rows: list, list_inputs: list, list_handler
     lines += _widget(f"{base}/button_bar",
                      [("type", "column_list"), ("width", 640), ("height", 28),
                       ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
+                     ['<child widget="common_button_back" x="510" y="1"/>'] if spec.get("back_only") else
                      [f'<child{attributes([("widget", f"{base}/button_defaults"), ("y", 1)])}/>',
                       *[f'<child{attributes([("widget", f"{base}/{key}"), ("x", x), ("y", 1), ("platform", platform)])}/>'
                         for key, _, _, platform, x in spec.get("bar_buttons", [])],
@@ -1469,6 +1483,15 @@ def _placed(row: str, platform, members: list, places: dict) -> list:
 def _setting_screen(folder: str, spec: dict) -> list:
     base = f"{PE}/{folder}"
     rows, extra = [], []
+    background = "bitmaps/option_bkds"
+    inset = 2 if spec.get("compact") else 0
+    row_height = 28 - 2 * inset
+    if inset:
+        # Scale both frames together so the focus outline fits between neighbouring rows.
+        background = f"{base}/row_background"
+        extra += [f'<bitmap name="{background}">',
+                  *(f'<frame png="ce/shell/bitmaps/option_bkds__{frame}.png" width="512" height="27"/>'
+                    for frame in range(2)), '</bitmap>']
     place = -1
     # (platform_places: each platform's rows in places of their own, with
     # no gap where the others' are; a row in one place for all its
@@ -1494,14 +1517,14 @@ def _setting_screen(folder: str, spec: dict) -> list:
         if choices is None:
             wide_value = key in spec.get("wide_values", ())
             label_width, value_x, value_width = (130, 130, 382) if wide_value else (300, 286, 212)
-            extra += _widget(row, [("width", 512), ("height", 28), ("flags", "pass_unhandled_to_focused_child"),
-                                   ("bitmap", "bitmaps/option_bkds"), ("color", "#FF2896FF"), ("platform", platform)],
+            extra += _widget(row, [("width", 512), ("height", row_height), ("flags", "pass_unhandled_to_focused_child"),
+                                   ("bitmap", background), ("color", "#FF2896FF"), ("platform", platform)],
                              [f'<child{attributes([("widget", f"{base}/{key}_label")])}/>',
-                              f'<child{attributes([("widget", f"{base}/{key}_value"), ("x", value_x), ("y", 1)])}/>'])
+                              f'<child{attributes([("widget", f"{base}/{key}_value"), ("x", value_x), ("y", 1 - inset)])}/>'])
             extra += _widget(f"{base}/{key}_label",
                              [("type", "text"), ("controller", 1), ("width", label_width), ("height", 22),
                               ("string_list", f"{base}/labels"), ("string_index", index), ("font", "ui\\large_ui"),
-                              ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4)], [])
+                              ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4 - inset)], [])
             extra += _widget(f"{base}/{key}_value",
                              [("type", "text"), ("controller", 1), ("width", value_width), ("height", 22),
                               ("text", "KEYBOARD" if key == "detected_button_style" else None),
@@ -1520,15 +1543,15 @@ def _setting_screen(folder: str, spec: dict) -> list:
             label_width, spinner_x = 346, 350
         # Dynamic captions retain their help index without a string list that
         # would overwrite the player number during the engine's text update.
-        extra += _widget(row, [("width", 512), ("height", 28), ("flags", "pass_unhandled_to_focused_child"),
-                               ("bitmap", "bitmaps/option_bkds"), ("color", "#FF2896FF"), ("platform", platform)],
+        extra += _widget(row, [("width", 512), ("height", row_height), ("flags", "pass_unhandled_to_focused_child"),
+                               ("bitmap", background), ("color", "#FF2896FF"), ("platform", platform)],
                          [f'<child{attributes([("widget", f"{base}/{key}_label")])}/>',
-                          f'<child{attributes([("widget", f"{base}/{key}_spinner"), ("x", spinner_x), ("y", 1)])}/>'])
+                          f'<child{attributes([("widget", f"{base}/{key}_spinner"), ("x", spinner_x), ("y", 1 - inset)])}/>'])
         extra += _widget(f"{base}/{key}_label",
                          [("type", "text"), ("controller", 1), ("width", label_width), ("height", 22),
                           ("string_list", None if controller_style else f"{base}/labels"),
                           ("string_index", index), ("font", "ui\\large_ui"),
-                          ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4)], [])
+                          ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4 - inset)], [])
         extra += _widget(f"{base}/{key}_spinner",
                          [("type", "spinner"), ("left", None if wide else 3), ("top", 2), ("width", 252 if controller_style or bumper_style else 206 if wide else 147),
                           ("height", 20), ("flags", "pass_unhandled_to_focused_child left_right_tabs_items"),
@@ -1557,8 +1580,8 @@ def _setting_screen(folder: str, spec: dict) -> list:
             rows += _placed(row, platform, members, places)
         else:
             rows.append((row, platform, place + 1 + after + index))
-        extra += _widget(row, [("width", 512), ("height", 28), ("flags", "pass_unhandled_to_focused_child"),
-                               ("bitmap", "bitmaps/option_bkds"), ("color", "#FF2896FF"), ("platform", platform)],
+        extra += _widget(row, [("width", 512), ("height", row_height), ("flags", "pass_unhandled_to_focused_child"),
+                               ("bitmap", background), ("color", "#FF2896FF"), ("platform", platform)],
                          [f'<on event="a" run="port settings keep" open="{target}"/>',
                           f'<on event="start" run="port settings keep" open="{target}"/>',
                           '<on event="left_mouse" run="mouse emit accept event"/>',
@@ -1566,7 +1589,7 @@ def _setting_screen(folder: str, spec: dict) -> list:
         extra += _widget(f"{base}/{key}_label",
                          [("type", "text"), ("controller", 1), ("width", 512), ("height", 22),
                           ("string_list", f"{base}/labels"), ("string_index", len(spec["rows"]) + index),
-                          ("font", "ui\\large_ui"), ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4)], [])
+                          ("font", "ui\\large_ui"), ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4 - inset)], [])
     # (each action's row: its label, the function A runs, and its help, then
     # the helps that function shows)
     categories = len(spec.get("categories", ()))
@@ -2920,12 +2943,11 @@ BROWSER_FILTER_ROWS = [
     ("game_mode", "GAME MODE", "ALL|MULTIPLAYER|CAMPAIGN", "network.browser_mode", "all|multiplayer|campaign", [
         "Show both multiplayer and campaign co-op\\ngames.", "Show only multiplayer games.",
         "Show only campaign co-op games."]),
-    ("hosts", "HOSTS", "ALL|DEDICATED|P2P", "network.browser_source", "all|dedicated|players", [
-        "Show dedicated servers and the games players\\nhost.", "Show only dedicated servers.",
-        "Show only the games players host (P2P)."]),
-    ("favorites_only", "FAVORITES ONLY", "NO|YES", "network.browser_favorites_only", "false|true", [
-        "Show every game. FAVORITE (the left trigger, F\\non a keyboard) stars the game chosen.",
-        "Show only your favorite servers."]),
+    # (whose network a game's host is on: menu_functions.c's
+    # lobby_browser_more_filters; the source tab above the rows is upstream's)
+    ("network", "NETWORK", "ALL|OPENCE|CHUPATHINGY", "network.browser_network", "all|opence|chupathingy", [
+        "Show the games of OpenCE's and Chupathingy's\nplayers.", "Show only OpenCE's games, this build's\namong them.",
+        "Show only Chupathingy's games."]),
 ]
 BROWSER_FILTER_HELP_TOP = BROWSER_FILTER_TOP + BROWSER_FILTER_STEP * (
     len(BROWSER_FILTER_PC_ROWS) + len(BROWSER_FILTER_ROWS)) + 5
@@ -3337,8 +3359,8 @@ WIDGET_PATCHES = {
     # (straight to their screens: no "checking for updates" dialog, which
     # asked the PC version's servers)
     f"{MT}/multiplayer_type_join_internet_item": {"set": {"string_index": 6}, "handlers": [
-        f'<on event="a" run="mp type set mode" open="{MT}/join_game/join_game_screen"/>',
-        f'<on event="start" run="mp type set mode" open="{MT}/join_game/join_game_screen"/>',
+        f'<on event="a" run="mp type set mode" open="{MT}/join_game/internet/server_browser_screen"/>',
+        f'<on event="start" run="mp type set mode" open="{MT}/join_game/internet/server_browser_screen"/>',
         '<on event="left_mouse" run="mouse emit accept event"/>',
     ]},
     f"{MT}/multiplayer_type_create_internet_item": {"handlers": [
@@ -3535,6 +3557,9 @@ WIDGET_PATCHES = {
         '<on event="start" open="main_menu/settings_select/multiplayer_setup/vehicle_options_edit/vehicle_options_screen"/>',
         '<on event="left_mouse" run="mouse emit accept event"/>',
     ]},
+    f"{MT}/join_game/join_game_screen": {"swap": {
+        f"{MT}/join_game/join_game_items_list": f"{MT}/join_game/internet/join_game_items_list",
+    }},
     # (Direct Link's clipboard button in the place of the PC version's
     # Refresh, and Refresh in Get List's: the Server Browser's only, which
     # asks the public games' hosts again; "swap" puts another widget in a
@@ -3543,10 +3568,6 @@ WIDGET_PATCHES = {
         f"{MT}/join_game/join_game_button_refresh": f"{MT}/join_game/button_clipboard",
         f"{MT}/join_game/join_game_button_update": f"{MT}/join_game/join_game_button_refresh",
     },
-        # (the server browser's FAVORITE in the clipboard button's place,
-        # which Direct Link alone shows: menu_functions.c's browser_initialize)
-        "insert_before": {f"{MT}/join_game/join_game_button_filters": [
-            f'<child widget="{MT}/join_game/button_favorite" x="128" y="1" platform="desktop android web"/>']},
         # (the Switch's and the PS5's: hints of the buttons in their place,
         # browser_hints; a touchscreen keeps the buttons. Not even the
         # clipboard's, which they hide (their link comes from the link page):
@@ -3555,23 +3576,6 @@ WIDGET_PATCHES = {
         "child_platforms": {f"{MT}/join_game/{button}": "desktop android web"
                             for button in ("join_game_button_refresh", "button_clipboard", "join_game_button_filters",
                                            "join_game_button_join")} | {"common_button_back": "desktop android web"}},
-    # (the server browser's buttons, whatever row has the focus: the north
-    # face button - Y, a Switch's X, a PS5's Triangle - refreshes, the west -
-    # X, a Switch's Y, a PS5's Square - opens the filters, the shoulders
-    # change the source tab: menu_functions.c's browser_shortcut)
-    f"{MT}/join_game/join_game_items_list": {"handlers": [
-        '<on event="y" run="port browser refresh"/>', '<on event="x" run="port browser filters"/>',
-        '<on event="white" run="port browser mode previous"/>', '<on event="black" run="port browser mode next"/>',
-        # (the d-pad's left and right highlight a column; the right stick's
-        # up sorts by it the fewest or A first, down the most or Z first, as
-        # the column's arrow points; the d-pad's up and down, a touch drag
-        # and the wheel go through the rows, as they are pressed as the d-pad)
-        '<on event="left" run="port browser column previous"/>', '<on event="right" run="port browser column next"/>',
-        '<on event="right_stick_up" run="port browser sort increasing"/>',
-        '<on event="right_stick_down" run="port browser sort decreasing"/>',
-        # (the left trigger - F on a keyboard - stars the game chosen as a
-        # favorite, or takes its star: menu_functions.c's browser_shortcut)
-        '<on event="left_trigger" run="port browser favorite"/>']},
     # (Select Profile's buttons as hints on the Switch and the PS5,
     # PROFILE_HINTS; a touchscreen keeps them)
     f"{PROFILE}/profile_manager_button_bar": {"child_platforms": {
@@ -3581,9 +3585,6 @@ WIDGET_PATCHES = {
     f"{PROFILE}/player_profile_manager_screen": {"children": [
         f'<child widget="{PROFILE}/{key}" x="{x}" y="{y}" platform="{platform}"/>'
         for key, x, y, platform in PROFILE_HINT_PLACES]},
-    f"{MT}/join_game/join_game_screen": {"children": [
-        f'<child widget="{MT}/join_game/{key}" x="{x}" y="{y}" platform="{platform}"/>'
-        for key, x, y, platform in BROWSER_HINT_PLACES]},
 }
 
 # The outer panel supplies the plasma behind these pictures and labels.
@@ -3748,17 +3749,8 @@ def _value_row(base: str, key: str, label_index: int, run: str) -> list:
     return lines
 
 
-# the server browser's words (menu_functions.c's lobby_browser_update, in
-# this order: its _browser_word_*): the line below the rows, the rows' status,
-# the counts, and the error panel's
+# the server browser's messages in menu_functions.c's _browser_word_* order
 BROWSER_WORDS = [
-    # (the chosen game's line: "12 of 16 players", and its state)
-    "of", "players", "player", "under way", "full or starting",
-    # (where it was listed, and what it needs)
-    "Dedicated server by", "listed on", "master server", "master servers", "Dedicated server",
-    "Hosted by a player (anonymous listing)", "Password required",
-    "Needs the newer build: Settings > Network Setup > Check for updates",
-    "Runs an older build: it can be joined once it updates",
     # (a join, as it goes: p2p_join_progress)
     "Asking the brokers for the host...", "The host answered: connecting (UDP hole punching)...",
     "Connected: joining the game...",
@@ -3772,8 +3764,7 @@ BROWSER_WORDS = [
     "Looking for public games...", "Games on a newer version (update the game to join them):",
     "No public games found", "No games match the filters",
     "No master server answered: showing player-hosted games only",
-    # (the counts: "SERVERS: 8 (3 dedicated)"; the rows' status)
-    "dedicated", "JOINING", "NEWER", "OLDER", "FAILED", "LIVE", "CLOSED",
+    "JOINING", "NEWER", "OLDER", "FAILED", "LIVE", "CLOSED",
     # (the error panel: nothing can be listed)
     "Internet play is off:\\nSettings > Network Setup",
     "Neither the master servers\\nnor the brokers answer:\\ncheck the connection",
@@ -3797,11 +3788,78 @@ BROWSER_WORDS = [
 ]
 
 
+def _internet_browser() -> list:
+    """The list shares its event handlers and dialogs with Direct Link and LAN.
+    menu_lobby.c draws the rows. Their hit areas follow the screen width."""
+    join = f"{MT}/join_game"
+    base = f"{join}/internet"
+    vertical = "pass_unhandled_to_focused_child up_down_tabs_children"
+    horizontal = "pass_unhandled_to_focused_child left_right_tabs_items"
+    lines = _widget(f"{base}/server_browser_screen", [
+        ("width", 640), ("height", 480), ("flags", "pass_unhandled_to_focused_child"),
+        ("bitmap", "bitmaps/gradient_big")], [
+        '<on event="created" run="gamespy screen init"/>',
+        '<on event="deleted" run="gamespy screen dispose"/>',
+        '<on event="b" run="gamespy back handler"/>',
+        '<on event="back" run="gamespy back handler"/>',
+        f'<child widget="{join}/header_join_game" y="-21"/>',
+        f'<child widget="{base}/join_game_items_list"/>',
+        f'<child widget="{join}/gamespy_error_fullscreen"/>',
+        f'<child widget="{join}/filters/filters_screen"/>'])
+    lines += _widget(f"{base}/join_game_items_list", [
+        ("type", "column_list"), ("width", 640), ("height", 480), ("flags", vertical)], [
+        '<data input="gamespy screen update"/>',
+        # (the west face button - X, a Switch's Y, a PS5's Square - opens
+        # the filters, the shoulders change the source tab, whatever has the
+        # focus: menu_functions.c's browser_shortcut)
+        '<on event="x" run="port browser filters"/>',
+        '<on event="white" run="port browser mode previous"/>', '<on event="black" run="port browser mode next"/>',
+        f'<child widget="{base}/browser_surface"/>',
+        f'<child widget="{base}/join_game_header" y="65"/>',
+        *[f'<child widget="{base}/server_item_{row + 1}" y="{92 + 251 * row // 15}"/>' for row in range(15)],
+        f'<child widget="{base}/browser_navigation" y="343"/>',
+        f'<child widget="{base}/join_game_button_bar" y="450"/>'])
+    lines += _widget(f"{base}/browser_surface", [("type", "text"), ("controller", 1), ("width", 640),
+                                                ("height", 480), ("font", "ui\\small_ui"),
+                                                ("text_flags", "no_focus_test")], [])
+    mouse = '<on event="left_mouse" run="mouse emit accept event"/>'
+    for row in range(15):
+        height = 251 * (row + 1) // 15 - 251 * row // 15
+        lines += _widget(f"{base}/server_item_{row + 1}", [("width", 596), ("height", height)], [
+            '<on event="a" run="gamespy select item"/>', '<on event="start" run="gamespy select item"/>',
+            mouse, '<on event="double_click" run="gamespy select item"/>',
+            '<on event="y" run="port browser favourite"/>',
+            '<on event="left right stick_left stick_right" run="port browser page"/>'])
+    headers = ("server_name", "map", "type", "players", "bots", "ping")
+    navigation = ("source_prev", "source_next", "page_prev", "page_next")
+    for bar, height, children in (("join_game_header", 27, headers), ("browser_navigation", 28, navigation)):
+        lines += _widget(f"{base}/{bar}", [("type", "column_list"), ("width", 640), ("height", height),
+                                         ("flags", horizontal)],
+                         [f'<child widget="{base}/browser_{name}"/>' for name in children])
+        for name in children:
+            run = "gamespy select header" if children == headers else "port browser page"
+            lines += _widget(f"{base}/browser_{name}", [("width", 32), ("height", height)],
+                             [f'<on event="a" run="{run}"/>', f'<on event="start" run="{run}"/>', mouse])
+    buttons = ("refresh", "filters", "join", "back")
+    lines += _widget(f"{base}/join_game_button_bar", [("type", "column_list"), ("width", 640),
+                                                    ("height", 28), ("flags", horizontal)],
+                     [f'<child widget="{join}/button_clipboard" y="2"/>',
+                      *[f'<child widget="{base}/button_{key}" y="2"/>' for key in buttons]])
+    for key, label in zip(buttons, ("REFRESH", "FILTERS", "JOIN GAME", "BACK")):
+        run = "mouse emit back event" if key == "back" else "gamespy select button"
+        lines += _widget(f"{base}/button_{key}", [("type", "text"), ("width", 128), ("height", 24),
+                                                  ("flags", "nifty_fx"), ("bitmap", "bitmaps/text_button_background"),
+                                                  ("text", label), ("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
+                                                  ("align", "center"), ("text_y", 2)],
+                         [f'<on event="a" run="{run}"/>', f'<on event="start" run="{run}"/>', mouse])
+    return lines
+
+
 def _join_game_extras() -> list:
     """the browser's added titles, Direct Link's clipboard button, the
     password screen, and the browser's words"""
     base = f"{MT}/join_game"
-    lines = _password_screen() + _lan_direct_screen()
+    lines = _password_screen() + _lan_direct_screen() + _internet_browser()
     lines += _strings(f"{base}/browser_words", BROWSER_WORDS)
     # (the error panel's words, in a box as the error box: its own text is
     # the game's error messages')
@@ -3825,16 +3883,10 @@ def _join_game_extras() -> list:
     lines += _header(f"{base}/header_direct_link", f"{base}/header_direct_link")
     lines += _strings(f"{base}/direct_button_words", ["PASTE LINK", "CONNECT BY IP"])
     lines += _widget(f"{base}/button_clipboard", [("type", "text"), ("width", 128), ("height", 24),
-                                                  ("bitmap", "bitmaps/text_button_background"),
+                                                  ("flags", "nifty_fx"), ("bitmap", "bitmaps/text_button_background"),
                                                   ("string_list", f"{base}/direct_button_words"), ("font", "ui\\small_ui"),
                                                   ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
                      ['<on event="a" run="direct ip connect go"/>', '<on event="start" run="direct ip connect go"/>',
-                      '<on event="left_mouse" run="mouse emit accept event"/>'])
-    lines += _widget(f"{base}/button_favorite", [("type", "text"), ("width", 128), ("height", 24),
-                                                 ("bitmap", "bitmaps/text_button_background"),
-                                                 ("text", "FAVORITE"), ("font", "ui\\small_ui"),
-                                                 ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
-                     ['<on event="a" run="port browser favorite"/>', '<on event="start" run="port browser favorite"/>',
                       '<on event="left_mouse" run="mouse emit accept event"/>'])
     # (the Filters' rows of the port's, as the PC version's are: a label,
     # then a spinner of the setting, BROWSER_FILTER_ROWS)
@@ -4933,142 +4985,109 @@ def _lobby() -> list:
                      # it runs: menu_functions.c's map_vote_lobby_check. Y is
                      # the 4-way join screen's)
                      f'<on event="x" run="port map vote open" open="{base}/map_vote/map_vote_screen" branch="true"/>',
-                     # (no description backdrop: the docked chat has its own
-                     # box, where it was)
+                     f'<child widget="{base}/lobby_surface"/>',
                      f'<child widget="{base}/lobby_list"/>',
-                     f'<child widget="{base}/header_lobby"/>',
-                     f'<child widget="{base}/lobby_join_help"/>'])
+                     f'<child widget="{base}/header_lobby"/>'])
     lines += _header(f"{base}/header_lobby", f"{base}/header_lobby")
+    lines += _widget(f"{base}/lobby_surface", [("type", "text"), ("controller", 1), ("width", 640),
+                                               ("height", 480), ("font", "ui\\small_ui"),
+                                               ("text_flags", "no_focus_test")],
+                     ['<data input="port lobby update"/>'])
     lines += _widget(f"{base}/lobby_join_help", [("type", "text"), ("controller", 1), ("left", 355), ("top", 446),
                                                  ("width", 275), ("height", 24), ("font", "ui\\small_ui"),
                                                  ("color", "#FF2896FF"), ("align", "right"), ("text_y", 5),
                                                  ("text_flags", "no_focus_test")], [])
-    # (its rows: any controller's left switches its own player's team, on the
-    # rows only, so that it moves along the buttons; Right goes into the
-    # docked chat: menu_functions.c's lobby_chat_event_taken)
-    rows_left, rows_top, rows_width, row_height, row_step = LOBBY_ROWS
-    rows = [f'<child widget="{base}/list_item_{index}" x="{rows_left}" y="{rows_top + row_step * index}"/>'
-            for index in range(11)]
+    rows = [f'<child widget="{base}/list_item_{index}" x="{22 if index < 8 else 204}" '
+            f'y="{118 + (61 * (index % 8) + 1) // 2}"/>' for index in range(16)]
     lines += _widget(f"{base}/lobby_list", [("type", "column_list"), ("width", 640), ("height", 480),
-                                            ("flags", "pass_unhandled_to_focused_child up_down_tabs_children"),
-                                            ("description", f"{base}/lobby_desc")],
-                     ['<data input="net splitscreen prejoin players"/>', '<data input="port lobby update"/>',
-                      *rows,
-                      f'<child widget="{base}/lobby_button_bar" y="414"/>'])
-    # (each a player's: its name at the left, a chip of its team's colour
-    # before it, drawn by menu_functions.c's menu_functions_text_box_drawn,
-    # its speaker after it; A or a click opens the player's menu, the chat's:
-    # "port lobby player menu")
-    for index in range(11):
-        lines += _widget(f"{base}/list_item_{index}",
-                         [("width", rows_width), ("height", row_height),
-                          ("bitmap", "bitmaps/sel_list_item_bkd_top" if index == 0 else "bitmaps/sel_list_item_bkd"),
-                          ("color", "#FF2896FF")],
-                         ['<on event="left" run="swap player team"/>',
+                                            ("flags", "pass_unhandled_to_focused_child up_down_tabs_children")],
+                     ['<data input="net splitscreen prejoin players"/>', *rows,
+                      f'<child widget="{base}/lobby_pages" x="22" y="363"/>',
+                      f'<child widget="{base}/lobby_button_team" x="410" y="335"/>',
+                      f'<child widget="{base}/lobby_button_vote" x="410" y="335"/>',
+                      f'<child widget="{base}/lobby_client_bar" x="242" y="414"/>',
+                      f'<child widget="{base}/lobby_button_bar" x="360" y="414"/>',
+                      f'<child widget="{base}/lobby_host_bar" x="360" y="445"/>'])
+    for index in range(16):
+        # (port: A or a click on a player opens their menu, the chat's:
+        # menu_functions.c's "port lobby player menu")
+        lines += _widget(f"{base}/list_item_{index}", [("width", 181), ("height", 31 - index % 2)],
+                         ['<on event="left right stick_left stick_right" run="port lobby column"/>',
                           '<on event="a" run="port lobby player menu"/>',
-                          '<on event="left_mouse" run="port lobby player menu"/>',
-                          f'<child widget="{base}/list_item_text"/>'])
-    lines += _widget(f"{base}/list_item_text", [("type", "text"), ("controller", 1), ("left", 22), ("top", 0),
-                                                ("width", rows_width - 30), ("height", row_height),
-                                                ("font", "ui\\small_ui"), ("color", "#FF2896FF"), ("text_y", 3),
-                                                ("text_flags", "no_focus_test")], [])
-    lines += _widget(f"{base}/lobby_desc", [("width", 640), ("height", 480)],
-                     ['<child widget="main_menu/current_profile_name"/>',
-                      f'<child widget="{base}/lobby_right_item"/>',
-                      f'<child widget="{base}/lobby_chat"/>'])
-    # (the game's panel: the map's picture at its left, its name and the
-    # game's data beside it, over a box as the docked chat's, the whole
-    # panel wide: an empty text box, menu_functions.c's lobby_panel_drawn)
-    panel_left, panel_top, panel_width, panel_height = LOBBY_PANEL
-    lines += _widget(f"{base}/lobby_right_item", [("type", "text"), ("controller", 1), ("left", panel_left),
-                                                  ("top", panel_top), ("width", panel_width),
-                                                  ("height", panel_height), ("font", "ui\\small_ui"),
-                                                  ("color", "#FFFFFFFF"), ("text_flags", "no_focus_test")],
-                     # (a campaign level's picture and name in place of the
-                     # map's, for network co-op: menu_functions.c's
-                     # lobby_map_show)
-                     [f'<child widget="{base}/lobby_map_pic"/>', f'<child widget="{base}/lobby_map_name"/>',
-                      f'<child widget="{base}/lobby_level_pic"/>', f'<child widget="{base}/lobby_level_name"/>',
-                      f'<child widget="{base}/lobby_game_data"/>'])
-    for key, bitmap in (("map", "mp_map_grafix"), ("level", "sp_levels")):
-        lines += _widget(f"{base}/lobby_{key}_pic", [("controller", 1), ("left", panel_left + 6),
-                                                     ("top", panel_top + 6), ("width", 98), ("height", 80),
-                                                     ("bitmap", f"ui\\shell\\bitmaps\\{bitmap}")], [])
-    for key, strings in (("map", "main_menu/mp_map_list"), ("level", "main_menu/map_list")):
-        lines += _widget(f"{base}/lobby_{key}_name", [("type", "text"), ("controller", 1), ("left", panel_left + 112),
-                                                      ("top", panel_top + 3), ("width", panel_width - 116),
-                                                      ("height", 24), ("string_list", strings),
-                                                      ("font", "ui\\large_ui"), ("color", "#FF2896FF")], [])
-    lines += _widget(f"{base}/lobby_game_data", [("type", "text"), ("controller", 1), ("left", panel_left + 112),
-                                                 ("top", panel_top + 27), ("width", panel_width - 116),
-                                                 ("height", panel_height - 29),
-                                                 ("font", "ui\\small_ui"), ("color", "#FF2896FF")], [])
-    chat_left, chat_top, chat_width, chat_height = LOBBY_CHAT
-    lines += _widget(f"{base}/lobby_chat", [("type", "text"), ("controller", 1), ("left", chat_left),
-                                            ("top", chat_top), ("width", chat_width), ("height", chat_height),
-                                            ("font", "ui\\small_ui"), ("color", "#FFFFFFFF"),
-                                            ("text_flags", "no_focus_test")], [])
-    # (its words: menu_functions.c's lobby_update. "<name> - dedicated": the
-    # game's host is a dedicated server)
-    lines += _strings(f"{base}/lobby_words", ["dedicated"])
-    lines += _widget(f"{base}/lobby_button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
-                                                  ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
-                     # (SWITCH TEAM first: hidden in a game without teams, which
-                     # moves the focus to the first shown, START NOW; at the end
-                     # it traps none)
-                     [f'<child widget="{base}/lobby_button_team" x="120" y="1"/>',
-                      f'<child widget="{base}/lobby_button_start" x="250" y="1"/>',
-                      f'<child widget="{base}/lobby_button_add" x="380" y="1"/>',
-                      f'<child widget="{base}/lobby_button_leave" x="510" y="1"/>'])
+                          '<on event="left_mouse" run="port lobby player menu"/>'])
+    def lobby_bar(width, height):
+        return [("type", "column_list"), ("width", width), ("height", height),
+                ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")]
+
+    lines += _widget(f"{base}/lobby_pages", lobby_bar(363, 32),
+                     [f'<child widget="{base}/lobby_{direction}" x="{x}"/>'
+                      for x, direction in ((6, "previous"), (127, "next"), (188, "previous"), (309, "next"))])
+    for direction in ("previous", "next"):
+        lines += _widget(f"{base}/lobby_{direction}", [("width", 48), ("height", 32)],
+                         ['<on event="a" run="port lobby page"/>',
+                          '<on event="left_mouse" run="mouse emit accept event"/>'])
+    for key, run in (("team", "swap player team"), ("vote", "mouse emit x event")):
+        lines += _widget(f"{base}/lobby_button_{key}", [("width", 200), ("height", 34)],
+                         [f'<on event="a" run="{run}"/>', f'<on event="start" run="{run}"/>',
+                          '<on event="left_mouse" run="mouse emit accept event"/>'])
+    lines += _widget(f"{base}/lobby_client_bar", lobby_bar(396, 26),
+                     [f'<child widget="{base}/lobby_button_add" x="0" y="1"/>',
+                      f'<child widget="{base}/lobby_button_start" x="134" y="1"/>',
+                      f'<child widget="{base}/lobby_button_leave" x="268" y="1"/>'])
+    lines += _widget(f"{base}/lobby_button_bar", lobby_bar(262, 26),
+                     [f'<child widget="{base}/lobby_button_add" x="0" y="1"/>',
+                      f'<child widget="{base}/lobby_button_leave" x="134" y="1"/>'])
+    lines += _widget(f"{base}/lobby_host_bar", lobby_bar(262, 26),
+                     [f'<child widget="{base}/lobby_button_setup" x="0" y="1"/>',
+                      f'<child widget="{base}/lobby_button_host_start" x="134" y="1"/>'])
+    start_game = ['<on event="a" run="net game speed start"/>',
+                  '<on event="start" run="net game speed start"/>']
     for key, caption, handlers in (
         ("add", "ADD PLAYER", [f'<on event="a" run="port lobby add player" open="{base}/join4_screen"/>',
                                f'<on event="start" run="port lobby add player" open="{base}/join4_screen"/>']),
-        ("team", "SWITCH TEAM", ['<on event="a" run="swap player team"/>', '<on event="start" run="swap player team"/>']),
-        ("start", "START NOW", ['<on event="a" run="net game speed start"/>',
-                                '<on event="start" run="net game speed start"/>']),
+        ("setup", "GAME SETUP", ['<on event="a" run="port lobby setup"/>',
+                                 '<on event="start" run="port lobby setup"/>']),
+        ("start", "START NOW", start_game),
+        ("host_start", "START GAME", start_game),
         ("leave", "LEAVE", ['<on event="a" run="mouse emit back event"/>',
                             '<on event="start" run="mouse emit back event"/>'])):
         lines += _widget(f"{base}/lobby_button_{key}", [("type", "text"), ("width", 128), ("height", 24),
-                                                       ("bitmap", "bitmaps/text_button_background"),
+                                                       ("flags", "nifty_fx"), ("bitmap", "bitmaps/text_button_background"),
                                                        ("text", caption), ("font", "ui\\small_ui"),
                                                        ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
                          handlers + ['<on event="left_mouse" run="mouse emit accept event"/>'])
-    # a dedicated server's map vote (network_map_vote.c), laid out as the
-    # lobby: the focused choice's map and the time left in the game's panel,
-    # the choices a row each under it (A votes), the docked chat at the right;
-    # B (or the vote's end) goes back to the lobby
+    # Each ballot choice has its own bounds, set by the vote's data input
+    # for a list or grid. Older servers can still offer all eight choices.
     vote = f"{base}/map_vote"
     lines += _widget(f"{vote}/map_vote_screen", [("width", 640), ("height", 480),
                                                  ("flags", "pass_unhandled_to_focused_child"),
                                                  ("bitmap", "bitmaps/gradient")],
                      ['<on event="b" back="true"/>', '<on event="back" back="true"/>',
                       f'<child widget="{vote}/map_vote_list"/>',
+                      f'<child widget="{vote}/map_vote_right_item"/>',
                       f'<child widget="{vote}/map_vote_title"/>'])
     lines += _widget(f"{vote}/map_vote_title", [("type", "text"), ("controller", 1), ("left", 30), ("top", 30),
                                                 ("width", 580), ("height", 36), ("text", "VOTE FOR THE NEXT GAME"),
                                                 ("font", "ui\\large_ui"), ("color", "#FFFFFFFF"),
                                                 ("text_flags", "no_focus_test")], [])
-    vote_rows = [f'<child widget="{vote}/list_item_{index}" x="{rows_left}" y="{rows_top + row_step * index}"/>'
-                 for index in range(8)]
+    vote_rows = [f'<child widget="{vote}/list_item_{index}"/>' for index in range(8)]
+    moves = [f'<on event="{stick}{direction}" run="port map vote move"/>'
+             for stick in ("", "stick_") for direction in ("up", "down", "left", "right")]
     lines += _widget(f"{vote}/map_vote_list", [("type", "column_list"), ("width", 640), ("height", 480),
-                                               ("flags", "pass_unhandled_to_focused_child up_down_tabs_children"),
-                                               ("description", f"{base}/lobby_desc")],
-                     ['<data input="port map vote update"/>', *vote_rows,
-                      f'<child widget="{vote}/map_vote_button_bar" y="414"/>'])
+                                               ("flags", "pass_unhandled_to_focused_child")],
+                     ['<data input="port map vote update"/>', *moves, *vote_rows,
+                      f'<child widget="{vote}/map_vote_button_lobby" x="510" y="415"/>'])
     for index in range(8):
         lines += _widget(f"{vote}/list_item_{index}",
-                         [("width", rows_width), ("height", row_height),
-                          ("bitmap", "bitmaps/sel_list_item_bkd_top" if index == 0 else "bitmaps/sel_list_item_bkd"),
-                          ("color", "#FF2896FF")],
+                         [("type", "text"), ("width", 367), ("height", 70), ("font", "ui\\large_ui")],
                          ['<on event="a" run="port map vote choose"/>',
                           '<on event="start" run="port map vote choose"/>',
-                          '<on event="left_mouse" run="mouse emit accept event"/>',
-                          f'<child widget="{base}/list_item_text"/>'])
-    lines += _widget(f"{vote}/map_vote_button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
-                                                     ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
-                     [f'<child widget="{vote}/map_vote_button_lobby" x="510" y="1"/>'])
+                          '<on event="left_mouse" run="mouse emit accept event"/>'])
+    lines += _widget(f"{vote}/map_vote_right_item", [("type", "text"), ("left", 400), ("top", 83),
+                                                     ("width", 220), ("height", 313), ("font", "ui\\small_ui"),
+                                                     ("text_flags", "no_focus_test")], [])
     lines += _widget(f"{vote}/map_vote_button_lobby", [("type", "text"), ("width", 128), ("height", 24),
-                                                       ("bitmap", "bitmaps/text_button_background"),
+                                                       ("flags", "nifty_fx"), ("bitmap", "bitmaps/text_button_background"),
                                                        ("text", "LOBBY"), ("font", "ui\\small_ui"),
                                                        ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
                      ['<on event="a" run="mouse emit back event"/>', '<on event="start" run="mouse emit back event"/>',
@@ -5112,18 +5131,21 @@ def _lobby() -> list:
                       '<on event="back" run="port lobby preview leave" back="true"/>',
                       '<on event="start" run="port lobby preview add"/>',
                       f'<on event="y" run="port lobby add player" open="{base}/join4_screen"/>',
-                      # (no description backdrop: as the lobby's, the docked
-                      # chat has its own box)
+                      f'<child widget="{base}/preview_surface"/>',
                       f'<child widget="{base}/preview_list"/>',
                       f'<child widget="{base}/header_lobby"/>',
                       f'<child widget="{base}/lobby_join_help"/>'])
+    lines += _widget(f"{base}/preview_surface", [("type", "text"), ("controller", 1), ("width", 640),
+                                                 ("height", 480), ("font", "ui\\small_ui"),
+                                                 ("text_flags", "no_focus_test")],
+                     ['<data input="port lobby preview update"/>'])
     lines += _widget(f"{base}/preview_list", [("type", "column_list"), ("width", 640), ("height", 480),
-                                              ("flags", "pass_unhandled_to_focused_child up_down_tabs_children"),
-                                              ("description", f"{base}/lobby_desc")],
-                     ['<data input="port lobby preview update"/>',
-                      f'<child widget="{base}/preview_status" x="{LOBBY_ROWS[0] + 10}" y="{LOBBY_ROWS[1]}"/>',
-                      f'<child widget="{base}/preview_button_bar" y="414"/>'])
-    lines += _widget(f"{base}/preview_status", [("type", "text"), ("controller", 1), ("width", LOBBY_ROWS[2] - 10), ("height", 230),
+                                              ("flags", "pass_unhandled_to_focused_child up_down_tabs_children")],
+                     [f'<child widget="{base}/preview_button_bar" y="414"/>',
+                      f'<child widget="{base}/lobby_pages" x="22" y="363"/>',
+                      f'<child widget="{base}/preview_status" x="30" y="75"/>'])
+    lines += _widget(f"{base}/preview_status", [("type", "text"), ("controller", 1), ("width", 360), ("height", 300),
+                                                ("text", "The game is gone."), ("text_flags", "no_focus_test"),
                                                 ("font", "ui\\large_ui"), ("color", "#FF2896FF")], [])
     lines += _widget(f"{base}/preview_button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
                                                     ("flags", "pass_unhandled_to_focused_child left_right_tabs_items")],
@@ -5135,7 +5157,7 @@ def _lobby() -> list:
                               ("back", "BACK", "mouse emit back event")):
         opened = f' open="{base}/join4_screen"' if key == "add" else ""
         lines += _widget(f"{base}/preview_button_{key}", [("type", "text"), ("width", 128), ("height", 24),
-                                                         ("bitmap", "bitmaps/text_button_background"),
+                                                         ("flags", "nifty_fx"), ("bitmap", "bitmaps/text_button_background"),
                                                          ("text", caption), ("font", "ui\\small_ui"),
                                                          ("color", "#FFFFFFFF"), ("align", "center"), ("text_y", 2)],
                          [f'<on event="a" run="{run}"{opened}/>', f'<on event="start" run="{run}"{opened}/>',
@@ -5143,8 +5165,6 @@ def _lobby() -> list:
     lines += _join4(base)
     lines += _ingame_join(base)
     return lines
-
-
 def _ingame_join(base: str) -> list:
     """joining a network game in progress: a controller with no player
     presses START in the game, and this box of its own (in its quarter of

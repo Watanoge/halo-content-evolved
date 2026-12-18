@@ -659,7 +659,7 @@ int platform_display_resolutions(long *widths, long *heights, int maximum);
 int platform_window_sizes(long *widths, long *heights, int maximum);
 
 #define VIDEO_MAX 64
-#define VIDEO_CHOICES 34
+#define VIDEO_CHOICES 36
 enum
 {
 	VIDEO_MAIN,
@@ -674,7 +674,7 @@ enum
 
 enum
 {
-	V_MODE, V_RESOLUTION, V_WINDOW, V_SCALING, V_VSYNC, V_FPS, V_SMOOTH, V_MENUS,
+	V_MODE, V_RESOLUTION, V_WINDOW, V_SCALING, V_VSYNC, V_FPS, V_SMOOTH, V_MENUS, V_MENU_STYLE, V_THUMBNAIL_STYLE,
 	V_SHOW_FPS, V_HUD, V_TEXT, V_WIDE, V_AA, V_TEXFILTER, V_SHADOW, V_PPL, V_MODEL, V_DRAW,
 	V_FOV, V_RETICLE, V_VMFOV, V_VIEWMODELS, V_PASSENGER, V_ARMSHIELD, V_LEGS, V_SHIELDCOLOR,
 	V_OVERSHIELD, V_GLOW, V_GLOWINT, V_HDR, V_HDRDISPLAY, V_TONE, V_PAPER, V_PEAK
@@ -697,6 +697,10 @@ static struct settings_row const video_rows[VIDEO_CHOICES] =
 		L"Draw a frame for every display refresh, blending\r\nbetween the game's 30 ticks a second.", VIDEO_DISPLAY },
 	{ "display.menus", L"MAIN MENU:",
 		L"Choose the PC or Xbox menus for the next\r\nreturn to the main menu.", VIDEO_INTERFACE },
+	{ "display.map_selection_layout", L"MENU STYLE:",
+		L"Default lists names. Modern adds thumbnails to\r\nlevel, map and gametype lists.", VIDEO_INTERFACE },
+	{ "display.map_thumbnail_style", L"THUMBNAIL STYLE:",
+		L"Default fills the panel. Original centres a smaller\r\npicture with a border.", VIDEO_INTERFACE },
 	{ "display.show_fps", L"SHOW FRAMES:",
 		L"Draw the frame rate at the bottom right of a game,\r\ncounted over half a second.", VIDEO_GRAPHICS },
 	{ "display.high_res_hud", L"HIGH-RES HUD:",
@@ -905,6 +909,8 @@ static void video_choices_read(void)
 	video_choice_list(&video_choices[V_FPS], "AUTO:0;30:30;60:60;120:120;144:144;165:165;240:240;NONE:-1");
 	video_choice_list(&video_choices[V_SMOOTH], "ON:true;OFF:false");
 	video_choice_list(&video_choices[V_MENUS], "PC:pc;XBOX:xbox");
+	video_choice_list(&video_choices[V_MENU_STYLE], "DEFAULT:original;MODERN:filmstrip");
+	video_choice_list(&video_choices[V_THUMBNAIL_STYLE], "DEFAULT:default;ORIGINAL:original");
 	video_choice_list(&video_choices[V_SHOW_FPS], on_off);
 	video_choice_list(&video_choices[V_HUD], on_off);
 	video_choice_list(&video_choices[V_TEXT], on_off);
@@ -1037,6 +1043,8 @@ static boolean video_build(struct widget_instance *list, short page, short focus
 		places[choice] = NONE;
 		if (video_rows[choice].page != page)
 			continue;
+		if ((choice == V_MENU_STYLE || choice == V_THUMBNAIL_STYLE) && video_choices[V_MENUS].value != 0)
+			continue;
 		places[choice] = nth;
 		row = ui_widget_port_inject_row(&video_template, bar, (short)(73 + (page == VIDEO_DISPLAY ? 23 : 30) * nth),
 			video_rows[choice].label, video_rows[choice].help, video_choices[choice].pointers,
@@ -1076,6 +1084,18 @@ static void video_pages_update(struct widget_instance *list)
 
 	if (list != ce_video_list)
 		return;
+	if (video_page == VIDEO_INTERFACE)
+	{
+		struct widget_instance *menus = video_choice_spinner(list, V_MENUS);
+
+		/* (a map's list still tabs to hidden rows, so rebuild it when Main Menu changes) */
+		if (menus && (menus->parameters.list.selected_index == 0) != (video_places[V_MENU_STYLE] != NONE))
+		{
+			video_capture(list);
+			video_build(list, VIDEO_INTERFACE, 0);
+		}
+		return;
+	}
 	if (video_page != VIDEO_MAIN)
 		return;
 	for (index = 0; index < VIDEO_ENTRIES; index++)

@@ -301,11 +301,9 @@
 		<string text="Show both multiplayer and campaign co-op\ngames."/>
 		<string text="Show only multiplayer games."/>
 		<string text="Show only campaign co-op games."/>
-		<string text="Show dedicated servers and the games players\nhost."/>
-		<string text="Show only dedicated servers."/>
-		<string text="Show only the games players host (P2P)."/>
-		<string text="Show every game. FAVORITE (the left trigger, F\non a keyboard) stars the game chosen."/>
-		<string text="Show only your favorite servers."/>
+		<string text="Show the games of OpenCE's and Chupathingy's\nplayers."/>
+		<string text="Show only OpenCE's games, this build's\namong them."/>
+		<string text="Show only Chupathingy's games."/>
 	</strings>
 	<strings name="main_menu/multiplayer_type_select/join_game/filters/filter_options" map="ui\shell\main_menu\multiplayer_type_select\join_game\filters\filter_options">
 		<string text="SHOW EMPTY SERVERS" map="0"/>
