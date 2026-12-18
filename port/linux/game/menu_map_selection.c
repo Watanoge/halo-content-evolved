@@ -66,21 +66,100 @@ void menu_map_selection_bounds(boolean single_header, boolean difficulty, short 
 	set_rectangle2d(bounds, 20, top, strip ? 389 : 400, top + height);
 }
 
-/* port: the format tabs' words (menu_map_selection_formats) */
+/* port: the format tabs' words (menu_map_selection_formats), and their
+places between the two glyphs (x0 to x1 from the middle; empty for those
+scrolled away) */
+enum
+{
+	TABS_LEFT = -144,
+	TABS_RIGHT = 144,
+	/* (room at either side for the arrow that says there are more) */
+	TABS_ARROW = 12
+};
+
 static struct
 {
 	wchar_t const *labels[MENU_MAP_SELECTION_FORMATS];
-	short count;
-} selection_formats = { { L"XBOX", L"CUSTOM EDITION", L"MCC" }, 3 };
+	short count, first, shown;
+	unsigned long disabled;
+	short x0[MENU_MAP_SELECTION_FORMATS], x1[MENU_MAP_SELECTION_FORMATS];
+} selection_formats = { { L"XBOX", L"CUSTOM EDITION", L"MCC" }, 3, 0, 3, 0,
+	{ -144, -72, 72 }, { -72, 72, 144 } };
 
-void menu_map_selection_formats(wchar_t const *const *labels, short count)
+static short selection_tab_width(short tab)
 {
-	short index;
+	return (short)(menu_panel_width(selection_formats.labels[tab], TRUE, 0.75f) + 16);
+}
+
+/* how many tabs from the first fit in `room` (at least one) */
+static short selection_tabs_fitting(short first, short room)
+{
+	short shown = 0, used = 0;
+
+	while (first + shown < selection_formats.count)
+	{
+		short width = selection_tab_width((short)(first + shown));
+
+		if (shown && used + width > room)
+			break;
+		used += width;
+		shown++;
+	}
+	return shown;
+}
+
+void menu_map_selection_formats(wchar_t const *const *labels, short count, short selected, unsigned long disabled)
+{
+	short index, total = 0, left = TABS_LEFT, room = TABS_RIGHT - TABS_LEFT, used = 0;
 
 	selection_formats.count = (short)(count < 1 ? 1 : count > MENU_MAP_SELECTION_FORMATS ?
 		MENU_MAP_SELECTION_FORMATS : count);
+	selection_formats.disabled = disabled;
 	for (index = 0; index < selection_formats.count; index++)
+	{
 		selection_formats.labels[index] = labels[index];
+		total += selection_tab_width(index);
+	}
+	selected = (short)PIN(selected, 0, selection_formats.count - 1);
+	if (total <= room)
+		selection_formats.first = 0;
+	else
+	{
+		left += TABS_ARROW;
+		room -= 2 * TABS_ARROW;
+		/* (the window moves only as far as it must to show the one
+		selected, and keeps as many tabs as fit at the end) */
+		selection_formats.first = (short)PIN(selection_formats.first, 0, selection_formats.count - 1);
+		if (selected < selection_formats.first)
+			selection_formats.first = selected;
+		while (selection_formats.first < selected &&
+			selection_formats.first + selection_tabs_fitting(selection_formats.first, room) <= selected)
+		{
+			selection_formats.first++;
+		}
+		while (selection_formats.first > 0 &&
+			selection_formats.first - 1 + selection_tabs_fitting((short)(selection_formats.first - 1), room) >=
+				selection_formats.count)
+		{
+			selection_formats.first--;
+		}
+	}
+	selection_formats.shown = selection_tabs_fitting(selection_formats.first, room);
+	total = 0;
+	for (index = 0; index < selection_formats.shown; index++)
+		total += selection_tab_width((short)(selection_formats.first + index));
+	for (index = 0; index < selection_formats.count; index++)
+	{
+		short place = (short)(index - selection_formats.first);
+
+		selection_formats.x0[index] = selection_formats.x1[index] = 0;
+		if (place < 0 || place >= selection_formats.shown)
+			continue;
+		/* (each as wide as its words, spread over the room) */
+		selection_formats.x0[index] = (short)(left + used * room / MAX(total, 1));
+		used += selection_tab_width(index);
+		selection_formats.x1[index] = (short)(left + used * room / MAX(total, 1));
+	}
 }
 
 short menu_map_selection_format_count(void)
@@ -88,37 +167,68 @@ short menu_map_selection_format_count(void)
 	return selection_formats.count;
 }
 
+boolean menu_map_selection_format_disabled(short tab)
+{
+	return tab >= 0 && tab < selection_formats.count && (selection_formats.disabled & (1UL << tab)) != 0;
+}
+
 void menu_map_selection_tab(boolean gametype, boolean category, short tab, rectangle2d *bounds)
 {
-	static short const format_edges[] = { -175, -144, -72, 72, 144, 175 };
 	static short const category_edges[] = { -175, -144, 0, 144, 175 };
-	static short const bank_edges[] = { -175, -144, -48, 48, 144, 175 };
-	short const *edges = gametype ? bank_edges : category ? category_edges : format_edges;
 	short middle = menu_map_selection_rows() == FILMSTRIP_ROWS ? 205 : 210;
 	short y = category ? 99 : 75;
 	short count = selection_formats.count;
 
-	/* (port: other than the three formats, each tab as wide as its words
-	between the two glyphs') */
-	if (!category && count != 3)
+	(void)gametype;
+	if (category)
 	{
-		short widths[MENU_MAP_SELECTION_FORMATS], total = 0, left = -144, index;
-
-		if (tab < 0 || tab >= count)
-		{
-			short edge = tab < 0 ? -175 : 144;
-
-			set_rectangle2d(bounds, middle + edge, y, middle + edge + 31, y + 23);
-			return;
-		}
-		for (index = 0; index < count; index++)
-			total += widths[index] = (short)(menu_panel_width(selection_formats.labels[index], TRUE, 0.75f) + 16);
-		for (index = 0; index < tab; index++)
-			left += (short)(widths[index] * 288 / MAX(total, 1));
-		set_rectangle2d(bounds, middle + left, y, middle + left + widths[tab] * 288 / MAX(total, 1), y + 23);
+		set_rectangle2d(bounds, middle + category_edges[tab + 1], y, middle + category_edges[tab + 2], y + 23);
 		return;
 	}
-	set_rectangle2d(bounds, middle + edges[tab + 1], y, middle + edges[tab + 2], y + 23);
+	/* (port: the glyphs either side, and between them the tabs as
+	menu_map_selection_formats laid them out; one scrolled away is empty) */
+	if (tab < 0 || tab >= count)
+	{
+		short edge = tab < 0 ? -175 : TABS_RIGHT;
+
+		set_rectangle2d(bounds, middle + edge, y, middle + edge + 31, y + 23);
+		return;
+	}
+	if (selection_formats.x1[tab] <= selection_formats.x0[tab])
+	{
+		set_rectangle2d(bounds, 0, 0, 0, 0);
+		return;
+	}
+	set_rectangle2d(bounds, middle + selection_formats.x0[tab], y, middle + selection_formats.x1[tab], y + 23);
+}
+
+/* an arrow inside either glyph when tabs are scrolled away that side */
+static void selection_tab_arrows(boolean gametype, point2d offset)
+{
+	short side;
+
+	for (side = 0; side < 2; side++)
+	{
+		struct bitmap_data *arrow;
+		rectangle2d glyph, icon, source;
+		short x, y;
+
+		if (side ? selection_formats.first + selection_formats.shown >= selection_formats.count :
+			selection_formats.first <= 0)
+		{
+			continue;
+		}
+		arrow = menu_panel_bitmap(side ? "pc\\bitmaps\\arrow_sm_right" : "pc\\bitmaps\\arrow_sm_left", 0);
+		menu_map_selection_tab(gametype, FALSE, side ? selection_formats.count : -1, &glyph);
+		offset_rectangle2d(&glyph, offset.x, offset.y);
+		x = side ? (short)(glyph.x0 - TABS_ARROW + 3) : (short)(glyph.x1 + 3);
+		y = (glyph.y0 + glyph.y1) / 2;
+		/* (the 16 by 16 arrow frame has transparent padding on the right and below) */
+		set_rectangle2d(&source, 0, 0, 6, 11);
+		set_rectangle2d(&icon, x, y - 6, x + 6, y + 5);
+		if (arrow)
+			draw_bitmap_in_rect(arrow, &icon, &source, NULL, 0xFFFFFFFF, NULL, TRUE);
+	}
 }
 
 static void selection_tabs(struct map_selection_view const *view, point2d offset, boolean category)
@@ -146,8 +256,14 @@ static void selection_tabs(struct map_selection_view const *view, point2d offset
 			menu_button_glyph_tab(category, tab == count, view->port, &box);
 			continue;
 		}
+		/* (port: scrolled away) */
+		if (box.x1 <= box.x0)
+			continue;
 		label = category ? categories[tab] : formats[tab];
-		if (tab == selected)
+		/* (port: shown, but chooses nothing: YELO) */
+		if (!category && menu_map_selection_format_disabled(tab))
+			color = 0xFF3D5670;
+		else if (tab == selected)
 		{
 			struct bitmap_data *glow = menu_panel_bitmap("pc\\lobby\\highlight", 0);
 			short middle = (box.x0 + box.x1) / 2;
@@ -163,6 +279,8 @@ static void selection_tabs(struct map_selection_view const *view, point2d offset
 			color = 0xFF527290;
 		menu_panel_label(&box, label, TRUE, MENU_PANEL_CENTER, 0.75f, color);
 	}
+	if (!category)
+		selection_tab_arrows(view->gametype, offset);
 }
 
 static void selection_picture(struct map_selection_view const *view, short index, rectangle2d box,

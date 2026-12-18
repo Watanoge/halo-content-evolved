@@ -3039,10 +3039,11 @@ STRING_OVERRIDES.update({
         "Set all the attributes for your \\nmultiplayer gametypes and\\nkeep them for future use.",
     ],
     # (and the port's OPENCE: OpenCE's gametypes, port/linux/game/game_modes.c;
-    # and TAG INJECTION: this fork's takes on them, Floodfection and Tag Gun Game)
+    # and CONTENT EVOLVED: this fork's takes on them, Floodfection and Tag Gun
+    # Game; GAMETYPE_BANK_TAG_INJECTION)
     # (and Content Extended's banks: menu_functions.c's GAMETYPE_BANK_FIREFIGHT
     # and GAMETYPE_BANK_FORGE)
-    "main_menu/gametype_select/var_gametype_banks": ["STANDARD", "OPENCE", "CUSTOM", "TAG INJECTION", "FIREFIGHT",
+    "main_menu/gametype_select/var_gametype_banks": ["STANDARD", "OPENCE", "CUSTOM", "CONTENT EVOLVED", "FIREFIGHT",
                                                      "FORGE"],
     # (the PC's weapon sets, then the Xbox's NO GRENADES: menu_functions.c's
     # gametype_options maps them to the engine's)

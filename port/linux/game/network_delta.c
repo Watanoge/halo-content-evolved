@@ -111,7 +111,10 @@ static struct
 	word host_port;
 	int told_state;
 	struct dref_client client;
-} delta = { { 0 }, { 0 }, FALSE, FALSE, INVALID_SOCKET };
+/* (by name: a field added before `socket` once took its INVALID_SOCKET as
+`started`, and the client polled descriptor 0, stdin, each frame, which
+blocks the main loop when stdin is a terminal or a pipe) */
+} delta = { .joining = FALSE, .joining_chupathingy = FALSE, .started = FALSE, .socket = INVALID_SOCKET };
 
 /* the host's half */
 struct delta_host_machine

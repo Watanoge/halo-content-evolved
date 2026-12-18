@@ -70,8 +70,13 @@ static void gametype_bank_read(short bank)
 	multiplayer.gametype_first = multiplayer.gametype_chosen = 0;
 }
 #define ui_play_audio_feedback_sound(sound) ((void)0)
+#define SOUND_ERROR 4
 #define mcc_map_browser_open(browser,campaign) ((void)0)
 #define map_kind_count(kind,...) 31
+/* (the CE and MCC maps there are, by category: campaign's, multiplayer's) */
+static short ce_maps[2] = { 31, 31 }, mcc_maps[2] = { 31, 31 };
+#define custom_edition_maps_count(campaign) ce_maps[(campaign) ? 0 : 1]
+#define mcc_maps_type_count(campaign) mcc_maps[(campaign) ? 0 : 1]
 #define map_step_count() 31
 #define map_step_open(list,step,entry) ((void)0)
 #define map_list_update(list) ((void)0)
@@ -306,11 +311,69 @@ int main(int argc, char **argv)
 		for (kind = 0; kind < 6; kind++)
 		{
 			CHECK(map_kind_tab(kinds[kind], FALSE, FALSE, -1) == kinds[(kind + 4) % 6], "previous format changed category");
-			CHECK(map_kind_tab(kinds[kind], FALSE, FALSE, 3) == kinds[(kind + 2) % 6], "next format changed category");
+			/* (the bumpers pass YELO by, the tab after MCC that chooses nothing) */
+			CHECK(map_kind_tab(kinds[kind], FALSE, FALSE, MENU_MAP_SELECTION_FORMATS) == kinds[(kind + 2) % 6],
+				"next format changed category");
 			CHECK(map_kind_tab(kinds[kind], FALSE, FALSE, 1) == MAP_KIND_CUSTOM_SINGLEPLAYER + kind % 2, "CE tab");
 			CHECK(map_kind_tab(kinds[kind], FALSE, TRUE, 1) == kinds[kind | 1], "multiplayer tab");
 			CHECK(map_kind_tab(kinds[kind], FALSE, TRUE, -1) == kinds[kind ^ 1], "left trigger");
 			CHECK(map_kind_tab(kinds[kind], FALSE, TRUE, 2) == kinds[kind ^ 1], "right trigger");
+		}
+		/* (a source whose maps are all multiplayer: no category tabs there,
+		and a format tab from a campaign list lands on its multiplayer maps) */
+		map_list.kind = MAP_KIND_MCC_MULTIPLAYER;
+		CHECK(map_selection_categories(FALSE), "MCC with both kinds has categories");
+		mcc_maps[0] = 0;
+		CHECK(!map_selection_categories(FALSE), "MCC multiplayer alone has categories");
+		CHECK(map_kind_tab(MAP_KIND_SINGLEPLAYER, FALSE, FALSE, 2) == MAP_KIND_MCC_MULTIPLAYER, "empty MCC campaign chosen");
+		mcc_maps[0] = 31;
+		map_list.kind = MAP_KIND_FORGE;
+		CHECK(!map_selection_categories(FALSE), "FORGE has categories");
+		map_list.kind = MAP_KIND_MULTIPLAYER;
+		CHECK(map_selection_categories(FALSE), "XBOX lost its categories");
+		/* (YELO shown greyed after MCC: a click on it chooses nothing) */
+		{
+			struct widget_instance screen = { "connected_map_select_wrapper" };
+			struct widget_instance list = { "mp_map_select_list_2", &screen };
+
+			screen.child = &list;
+			map_list.kind = MAP_KIND_MULTIPLAYER;
+			map_selection_format_tabs(FALSE, map_list.kind);
+			CHECK(menu_map_selection_format_count() == 4 && menu_map_selection_format_disabled(3) &&
+				!menu_map_selection_format_disabled(2), "YELO tab");
+			CHECK(map_selection_change(&screen, FALSE, 3) && map_list.kind == MAP_KIND_MULTIPLAYER, "YELO chose a kind");
+		}
+		/* (more tabs than fit: the window follows the one selected, those
+		scrolled away have no place, the ones shown stay between the glyphs) */
+		{
+			static wchar_t const *const many[6] =
+				{ L"XBOX", L"CUSTOM EDITION", L"MCC", L"YELO", L"FORGE MAPS", L"DAILY CHALLENGES" };
+			short selected, tab;
+
+			for (selected = 0; selected < 6; selected++)
+			{
+				short shown = 0, right = -32768;
+
+				menu_map_selection_formats(many, 6, selected, 0);
+				for (tab = 0; tab < 6; tab++)
+				{
+					rectangle2d box;
+
+					menu_map_selection_tab(FALSE, FALSE, tab, &box);
+					if (box.x1 <= box.x0)
+						continue;
+					CHECK(box.x0 >= right && box.x0 >= 210 - 144 && box.x1 <= 210 + 144, "tab %d placed", tab);
+					right = box.x1;
+					shown++;
+				}
+				{
+					rectangle2d box;
+
+					menu_map_selection_tab(FALSE, FALSE, selected, &box);
+					CHECK(box.x1 > box.x0, "selected tab %d scrolled away", selected);
+				}
+				CHECK(shown >= 2 && shown < 6, "%d tabs shown", shown);
+			}
 		}
 	}
 	for (visible_rows = 5; visible_rows <= 10; visible_rows += 5)

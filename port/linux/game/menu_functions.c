@@ -1553,12 +1553,15 @@ static struct
 chooser row stays, hidden, the kind's store: map_kind_shown): the formats
 XBOX, CUSTOM EDITION and MCC, and ours, FORGE (multiplayer's alone) and
 DAILY (the campaign's alone), each shown where one of its kinds is allowed
-(map_kind_allowed); the categories CAMPAIGN and MULTIPLAYER under them */
+(map_kind_allowed), and YELO, always shown greyed: it has no kinds yet, so
+it chooses nothing and the bumpers pass it by (user, 2026-12-18); the
+categories CAMPAIGN and MULTIPLAYER under them */
 enum
 {
 	MAP_FORMAT_XBOX,
 	MAP_FORMAT_CUSTOM_EDITION,
 	MAP_FORMAT_MCC,
+	MAP_FORMAT_YELO,
 	MAP_FORMAT_FORGE,
 	MAP_FORMAT_DAILY,
 	NUMBER_OF_MAP_FORMATS
@@ -1570,13 +1573,14 @@ static short const map_format_kinds[NUMBER_OF_MAP_FORMATS][2] =
 	{ MAP_KIND_SINGLEPLAYER, MAP_KIND_MULTIPLAYER },
 	{ MAP_KIND_CUSTOM_SINGLEPLAYER, MAP_KIND_CUSTOM_MULTIPLAYER },
 	{ MAP_KIND_MCC_SINGLEPLAYER, MAP_KIND_MCC_MULTIPLAYER },
+	{ NONE, NONE },
 	{ NONE, MAP_KIND_FORGE },
 	{ MAP_KIND_DAILY, NONE },
 };
 
 static wchar_t const *const map_format_labels[NUMBER_OF_MAP_FORMATS] =
 {
-	L"XBOX", L"CUSTOM EDITION", L"MCC", L"FORGE", L"DAILY"
+	L"XBOX", L"CUSTOM EDITION", L"MCC", L"YELO", L"FORGE", L"DAILY"
 };
 
 static short map_kind_format(short kind)
@@ -1610,6 +1614,13 @@ static boolean map_selection_kind_allowed(boolean solo, short kind)
 	return allowed;
 }
 
+/* whether a format the list shows has a kind to choose (YELO: none yet) */
+static boolean map_selection_format_usable(boolean solo, short format)
+{
+	return map_selection_kind_allowed(solo, map_format_kinds[format][0]) ||
+		map_selection_kind_allowed(solo, map_format_kinds[format][1]);
+}
+
 /* the formats a list shows, in order (formats: NUMBER_OF_MAP_FORMATS); how many */
 static short map_selection_formats(boolean solo, short *formats)
 {
@@ -1617,21 +1628,10 @@ static short map_selection_formats(boolean solo, short *formats)
 
 	for (format = 0; format < NUMBER_OF_MAP_FORMATS; format++)
 	{
-		if (map_selection_kind_allowed(solo, map_format_kinds[format][0]) ||
-			map_selection_kind_allowed(solo, map_format_kinds[format][1]))
-		{
+		if (format == MAP_FORMAT_YELO || map_selection_format_usable(solo, format))
 			formats[count++] = format;
-		}
 	}
 	return count;
-}
-
-/* whether a list has the category tabs: the Map screen's while hosting
-(split screen's has no campaign), and a Forge session's New Game (which
-lists the multiplayer maps too) */
-static boolean map_selection_categories(boolean solo)
-{
-	return solo ? g_forge_session_enabled : map_list.hosting;
 }
 
 /* the format tabs' words for menu_map_selection.c, and the tab of the
@@ -1641,16 +1641,21 @@ static short map_selection_format_tabs(boolean solo, short kind)
 	short formats[NUMBER_OF_MAP_FORMATS];
 	wchar_t const *labels[NUMBER_OF_MAP_FORMATS];
 	short count = map_selection_formats(solo, formats), index, tab = 0;
+	unsigned long disabled = 0;
 
 	for (index = 0; index < count; index++)
 	{
 		labels[index] = map_format_labels[formats[index]];
 		if (formats[index] == map_kind_format(kind))
 			tab = index;
+		if (!map_selection_format_usable(solo, formats[index]))
+			disabled |= 1UL << index;
 	}
-	menu_map_selection_formats(labels, count);
+	menu_map_selection_formats(labels, count, tab, disabled);
 	return tab;
 }
+
+static boolean map_kind_has_maps(short kind);
 
 /* the kind a tab chooses (tab -1 and the tab past the last label are the
 two button glyphs: the one before and the one after): a format's, of the
@@ -1681,9 +1686,27 @@ static short map_kind_tab(short kind, boolean solo, boolean category, short tab)
 		if (formats[index] == format)
 			place = index;
 	}
-	place = tab < 0 ? (short)((place + count - 1) % count) : tab >= count ? (short)((place + 1) % count) : tab;
+	if (tab >= 0 && tab < count)
+		place = tab;
+	else
+	{
+		/* (the bumpers: the next or previous format that chooses a kind) */
+		short step = tab < 0 ? count - 1 : 1;
+
+		for (index = 0; index < count; index++)
+		{
+			place = (short)((place + step) % count);
+			if (map_selection_format_usable(solo, formats[place]))
+				break;
+		}
+	}
 	format = formats[place];
-	if (map_selection_kind_allowed(solo, map_format_kinds[format][mode]))
+	/* (a format whose maps are all of the other category: those, as it then
+	has no category tabs to reach them by) */
+	if (map_selection_kind_allowed(solo, map_format_kinds[format][mode]) &&
+		(map_kind_has_maps(map_format_kinds[format][mode]) ||
+			!map_selection_kind_allowed(solo, map_format_kinds[format][1 - mode]) ||
+			!map_kind_has_maps(map_format_kinds[format][1 - mode])))
 		return map_format_kinds[format][mode];
 	return map_selection_kind_allowed(solo, map_format_kinds[format][1 - mode]) ?
 		map_format_kinds[format][1 - mode] : kind;
@@ -2809,6 +2832,42 @@ static struct
 	maps' kinds say LOADING */
 	boolean maps_waiting;
 } level_list;
+
+/* whether a kind has any map to list (its folders' too) */
+static boolean map_kind_has_maps(short kind)
+{
+	switch (kind)
+	{
+	case MAP_KIND_CUSTOM_SINGLEPLAYER:
+		return custom_edition_maps_count(TRUE) > 0;
+	case MAP_KIND_CUSTOM_MULTIPLAYER:
+		return custom_edition_maps_count(FALSE) > 0;
+	case MAP_KIND_MCC_SINGLEPLAYER:
+		return mcc_maps_type_count(TRUE) > 0;
+	case MAP_KIND_MCC_MULTIPLAYER:
+		return mcc_maps_type_count(FALSE) > 0;
+	default:
+		return kind != NONE;
+	}
+}
+
+/* whether a list has the category tabs: the Map screen's while hosting
+(split screen's has no campaign), and a Forge session's New Game (which
+lists the multiplayer maps too); and then only where the shown kind's
+format has maps of its other category to switch to: FORGE and DAILY have
+one, and a source whose maps are all campaign or all multiplayer has one
+too. Without them the list starts a row higher, as the campaign's does
+(user, 2026-12-18) */
+static boolean map_selection_categories(boolean solo)
+{
+	short kind = solo ? level_list.kind : map_list.kind;
+	short other;
+
+	if (!(solo ? g_forge_session_enabled : map_list.hosting))
+		return FALSE;
+	other = map_format_kinds[map_kind_format(kind)][map_kind_singleplayer(kind) ? 1 : 0];
+	return map_selection_kind_allowed(solo, other) && map_kind_has_maps(other);
+}
 
 /* port: a list whose rows are awaited (a scan or a read on its thread): its
 first row LOADING, the others hidden, and nothing beside it */
@@ -17102,7 +17161,8 @@ void pc_menu_map_selection_hit_bounds(struct widget_instance *widget, rectangle2
 	{
 		boolean solo = !strcmp(list->name, "solo_level_select_list");
 		/* (port: a Forge session's New Game has the category tabs too) */
-		boolean single_header = solo ? !map_selection_categories(TRUE) : strcmp(list->name, "mp_map_select_list_2") != 0;
+		boolean single_header = solo ? !map_selection_categories(TRUE) :
+			strcmp(list->name, "mp_map_select_list_2") != 0 || !map_selection_categories(FALSE);
 
 		menu_map_selection_bounds(single_header, !single_header && map_selection_difficulty(FALSE),
 			sibling_index(widget) - 1, bounds);
@@ -17130,6 +17190,11 @@ static boolean map_selection_change(struct widget_instance *screen, boolean cate
 	if (!list || map_selection_difficulty(solo) || (category && !map_selection_categories(solo)))
 		return FALSE;
 	previous = solo ? level_list.kind : map_list.kind;
+	if (!category && menu_map_selection_format_disabled(tab))
+	{
+		ui_play_audio_feedback_sound(SOUND_ERROR);
+		return TRUE;
+	}
 	kind = map_kind_tab(previous, solo, category, tab);
 	if (kind == previous)
 		return TRUE;
@@ -17456,8 +17521,8 @@ static void gametype_setup_type(wchar_t *text);
 
 /* ---- the gametype list: its spinner's bank (STANDARD: the Xbox's built-in
 ones, OPENCE: OpenCE's built-in ones, game_modes.c, CUSTOM: those saved,
-TAG INJECTION: this fork's built-in takes on OpenCE's, Floodfection and Tag
-Gun Game) in its first row, then the bank's gametypes */
+CONTENT EVOLVED (GAMETYPE_BANK_TAG_INJECTION): this fork's built-in takes on
+OpenCE's, Floodfection and Tag Gun Game) in its first row, then the bank's gametypes */
 
 enum
 {
@@ -18140,7 +18205,7 @@ static short gametype_selection_tabs(void)
 {
 	static wchar_t const *const names[NUMBER_OF_GAMETYPE_BANKS] =
 	{
-		L"STANDARD", L"OPENCE", L"CUSTOM", L"TAG INJECTION", L"FIREFIGHT", L"FORGE"
+		L"STANDARD", L"OPENCE", L"CUSTOM", L"CONTENT EVOLVED", L"FIREFIGHT", L"FORGE"
 	};
 	short banks[NUMBER_OF_GAMETYPE_BANKS];
 	wchar_t const *labels[NUMBER_OF_GAMETYPE_BANKS];
@@ -18152,7 +18217,7 @@ static short gametype_selection_tabs(void)
 		if (banks[index] == multiplayer.bank_shown)
 			tab = index;
 	}
-	menu_map_selection_formats(labels, count);
+	menu_map_selection_formats(labels, count, tab, 0);
 	return tab;
 }
 
@@ -18300,7 +18365,23 @@ static void gametype_list_update(struct widget_instance *list)
 		if (multiplayer.bank_shown != target_bank)
 			gametype_bank_read(target_bank);
 	}
-	else if (spinner && spinner->parameters.list.selected_index != multiplayer.bank_shown)
+	/* (the PC menus' list, drawn by menu_map_selection.c: its tabs choose the
+	bank (gametype_selection_change), so the hidden chooser's spinner is not
+	read back, and the stock description stays hidden under the drawn panel) */
+	if (gametype_selection_list(list))
+	{
+		short entry = map_kind_rows_update(list, &multiplayer.gametype_first, multiplayer.bank_count, gametype_name);
+
+		if (spinner)
+			spinner->parameters.list.selected_index = (short)PIN(multiplayer.bank_shown, 0, GAMETYPE_BANK_TAG_INJECTION);
+		if (entry != NONE)
+			multiplayer.gametype_chosen = entry;
+		visible_set(named(description, "gametype_right_item", 0), FALSE);
+		visible_set(named(description, "locked_gametype_icon", 0), FALSE);
+		profile_name_show(description);
+		return;
+	}
+	if (spinner && spinner->parameters.list.selected_index != multiplayer.bank_shown)
 	{
 		short wanted = (short)PIN(spinner->parameters.list.selected_index, 0, GAMETYPE_BANK_TAG_INJECTION);
 

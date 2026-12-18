@@ -16,11 +16,15 @@ short menu_map_selection_rows(void);
 void menu_map_selection_bounds(boolean single_header, boolean difficulty, short row, rectangle2d *bounds);
 void menu_map_selection_tab(boolean gametype, boolean category, short tab, rectangle2d *bounds);
 /* port: the map lists' format tabs (XBOX, CUSTOM EDITION, MCC, and our
-FORGE and DAILY where they are allowed), or the gametype list's banks (our
-TAG INJECTION, FIREFIGHT and FORGE too); drawing and hit testing lay the
-tabs out by them, the view's format_tab the one shown */
-#define MENU_MAP_SELECTION_FORMATS 6
-void menu_map_selection_formats(wchar_t const *const *labels, short count);
+YELO, FORGE and DAILY where they are allowed), or the gametype list's banks
+(our CONTENT EVOLVED, FIREFIGHT and FORGE too); drawing and hit testing lay
+the tabs out by them, the view's format_tab the one shown
+(more than fit scroll with the one `selected`, an arrow at the side with
+more; the bits of `disabled` are tabs shown greyed, which choose nothing:
+YELO, until its maps are supported) */
+#define MENU_MAP_SELECTION_FORMATS 8
+void menu_map_selection_formats(wchar_t const *const *labels, short count, short selected, unsigned long disabled);
+boolean menu_map_selection_format_disabled(short tab);
 short menu_map_selection_format_count(void);
 boolean pc_menu_map_selection_active(struct widget_instance *screen);
 boolean pc_menu_map_selection_button(struct widget_instance *screen, short button);
