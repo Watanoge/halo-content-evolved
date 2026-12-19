@@ -304,6 +304,12 @@ struct custom_edition_string_list *custom_edition_locale_strings(
 	char const *name);
 boolean custom_edition_cache_tags_loaded(
 	void);
+
+unsigned long custom_edition_cache_loaded_bytes(
+	void);
+
+unsigned long halo_custom_edition_tag_cache_capacity(
+	void);
 /* TRUE only when the currently loaded map is an SPV3 cache (d:\spv34_maps\);
 for generic OpenSauce (.yelo) capabilities use opensauce_cache_loaded(). */
 boolean custom_edition_cache_spv3_loaded(

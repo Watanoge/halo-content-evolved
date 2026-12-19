@@ -3,11 +3,12 @@ LAUNCHPAD_MODE.C
 
 Manages whether OpenCE is currently displaying the Launchpad root screen
 or running one of the three titles (Original Xbox, OpenCE, Halo SPV3).
-Strict C89 (gnu89) for compatibility across Windows, Linux, Android, and Web.
 */
 
 #include "cseries.h"
+#include "game/game.h"
 #include "main/main.h"
+#include "networking/network_game_globals.h"
 #include "cache_subengine.h"
 #include "launchpad_mode.h"
 #include "spv3_coop.h"
@@ -86,11 +87,12 @@ boolean launchpad_spv3_full_ui_active(void)
 
 int launchpad_is_spv3_theme_active(void)
 {
-	if (launchpad_spv3_full_ui_active())
-		return 1;
-	if (main_menu_is_active())
+	launchpad_mode_initialize();
+	if (lp_at_screen)
 		return 0;
-	return spv3_coop_is_spv3_map(NULL) ? 1 : 0;
+	if (main_menu_is_active() && lp_active != _launchpad_title_spv3)
+		return 0;
+	return cache_subengine_is_spv3() ? 1 : 0;
 }
 
 enum launchpad_title launchpad_active_title(void)
@@ -99,9 +101,20 @@ enum launchpad_title launchpad_active_title(void)
 	return lp_active;
 }
 
+static void launchpad_teardown_network(void)
+{
+	if (game_connection() != _game_connection_local)
+		game_connection_set(_game_connection_local);
+	if (global_network_game_client_get())
+		dispose_global_network_game_client();
+	if (global_network_game_server_get())
+		dispose_global_network_game_server();
+}
+
 void launchpad_select_title(enum launchpad_title title)
 {
 	launchpad_mode_initialize();
+	launchpad_teardown_network();
 	if (title != _launchpad_title_xbox &&
 		title != _launchpad_title_opence &&
 		title != _launchpad_title_spv3)
@@ -123,6 +136,7 @@ void launchpad_return_to_screen(void)
 		return;
 	if (lp_at_screen && main_menu_is_active())
 		return;
+	launchpad_teardown_network();
 	lp_at_screen = TRUE;
 	cache_subengine_on_mode_switch();
 	if (main_menu_is_active())

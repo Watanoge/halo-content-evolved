@@ -1203,6 +1203,7 @@ static enum cache_file_status resource_map_header_identify(
 		index_offset < names_offset ||
 		item_count < 0 ||
 		index_offset > identity->file_size ||
+		(uint32_t)item_count > (UINT32_MAX - 1U) / RESOURCE_MAP_ITEM_BYTES ||
 		(uint32_t)item_count > (identity->file_size - index_offset) / RESOURCE_MAP_ITEM_BYTES)
 	{
 		return _cache_file_status_bad_resource_map_header;
@@ -2907,7 +2908,7 @@ static enum cache_file_status structure_bsps_verify(
 		}
 		/* OpenSauce's CalculateChecksum takes the structure BSPs as packed
 		one after another from the end of the header */
-		if (!range_fits(checksum_offset, (uint32_t)size, state->map->size))
+		if (!range_fits64((uint64_t)checksum_offset, (uint64_t)(uint32_t)size, state->map->size))
 		{
 			return load_fail(state, _cache_file_status_bad_structure_bsp_range, checksum_offset);
 		}
@@ -3376,6 +3377,10 @@ enum cache_file_status custom_edition_cache_load_ex(
 	if (tag_cache_bytes < report->tag_cache_bytes)
 	{
 		return load_fail(&state, _cache_file_status_out_of_memory, tag_cache_bytes);
+	}
+	if (identity->tag_data_size > report->tag_cache_bytes)
+	{
+		return load_fail(&state, _cache_file_status_out_of_memory, identity->tag_data_size);
 	}
 	state.file_length = identity->file_length;
 

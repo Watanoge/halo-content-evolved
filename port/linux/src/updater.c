@@ -835,6 +835,19 @@ which the PS5's guest is not) */
 #if HALO_SERVER_BUILD
 /* ---------- a dedicated server's (server.auto_update: server_director.c) */
 
+enum
+{
+	_updater_install_none,
+	_updater_install_running,
+	_updater_install_installed,
+	_updater_install_failed,
+};
+
+/* the server's install on a thread of its own: its state, and why it
+failed (written before the state says so) */
+static SDL_AtomicInt updater_install_state;
+static char updater_install_error[512];
+
 /* looks for a new version on a thread of its own, unless a look is under
 way (update.auto and the tests' rules are not asked: the setting is the
 operator's): 0 if it cannot be looked for (a build without a number) */
@@ -853,7 +866,8 @@ int updater_server_check(void)
 		}
 		updater_clean_up();
 	}
-	if (SDL_GetAtomicInt(&updater_state) == _updater_checking)
+	if (SDL_GetAtomicInt(&updater_state) == _updater_checking ||
+		SDL_GetAtomicInt(&updater_install_state) == _updater_install_running)
 		return 1;
 	SDL_SetAtomicInt(&updater_state, _updater_checking);
 	{
@@ -893,19 +907,6 @@ int updater_server_install(char *error, int error_size)
 	SDL_SetAtomicInt(&updater_state, _updater_handled);
 	return updater_install(0, error, (size_t)error_size);
 }
-
-enum
-{
-	_updater_install_none,
-	_updater_install_running,
-	_updater_install_installed,
-	_updater_install_failed,
-};
-
-/* the server's install on a thread of its own: its state, and why it
-failed (written before the state says so) */
-static SDL_AtomicInt updater_install_state;
-static char updater_install_error[512];
 
 static void updater_install_failed(const char *why)
 {

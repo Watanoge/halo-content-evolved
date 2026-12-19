@@ -3,7 +3,6 @@ SPV3_VIEWMODELS.C
 
 SPV3-only DOOM Mode (centered viewmodels from doom.bin), Photo Mode
 (hidden viewmodel, HUD, and visor), and Cinematic Bars gating.
-Strict C89 (gnu89) for compatibility across Windows, Linux, Android, and Web.
 */
 
 #include "cseries.h"
@@ -79,7 +78,9 @@ static char const *spv3_vm_find_tag_ci(
 	size_t nlen = strlen(needle);
 	char const *p;
 
-	for (p = haystack; p + nlen <= end; p++)
+	if (!haystack || !end || haystack > end)
+		return NULL;
+	for (p = haystack; (size_t)(end - p) >= nlen; p++)
 	{
 		size_t i;
 
@@ -216,7 +217,7 @@ static int spv3_vm_write_cb(
 
 	if (!s)
 		return 0;
-	if (s->out_len + (size_t)len > SPV3_VM_XML_MAX_BYTES)
+	if ((size_t)len > SPV3_VM_XML_MAX_BYTES || s->out_len > SPV3_VM_XML_MAX_BYTES - (size_t)len)
 		return 0;
 	if (s->out_len + (size_t)len + 2 > s->out_cap)
 	{

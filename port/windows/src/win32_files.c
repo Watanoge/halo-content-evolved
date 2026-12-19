@@ -116,6 +116,16 @@ int posix_stat(const char *path, struct posix_file_information *information)
 	return 0;
 }
 
+int posix_is_link(const char *path)
+{
+	DWORD attr;
+
+	if (!path || !path[0])
+		return 0;
+	attr = GetFileAttributesA(path);
+	return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0) ? 1 : 0;
+}
+
 int posix_fstat(int descriptor, struct posix_file_information *information)
 {
 	HANDLE handle = (HANDLE)_get_osfhandle(descriptor);

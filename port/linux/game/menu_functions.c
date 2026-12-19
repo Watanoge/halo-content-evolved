@@ -133,6 +133,7 @@ their handlers open opens.
 #include "math/integer_math.h"
 #include "main/main.h"
 #include "networking/network_game_manager.h"
+#include "networking/network_server_manager.h"
 #include "saved games/player_profile.h"
 #include "saved games/playlist_profile.h" /* port: playlist_profile_changes */
 #include "saved games/saved_game_files.h" /* port: saved_game_files_index_generation */
@@ -3196,6 +3197,7 @@ static boolean level_list_initialize(struct widget_instance *list, short control
 	mcc_solo_list.first = mcc_solo_list.chosen = 0;
 	yelo_maps_rescan();
 	yelo_solo_list.first = yelo_solo_list.chosen = 0;
+	spv3_maps_scan();
 
 	if (!campaign_profile(controller, &profile))
 		return FALSE;
@@ -16520,22 +16522,17 @@ enum
 	MAP_STEP_DIFFICULTIES,
 	/* (the map sources, before any map: map_sources_open) */
 	MAP_STEP_SOURCES,
-	/* (SPV3 Firefight's, between its map and the difficulties: the
-	faction, the gamemode, the main variant, the sub variant, spv3_ff_*) */
-	MAP_STEP_SPV3_VARIANTS,
-	MAP_STEP_SPV3_GAMEMODES,
-	MAP_STEP_SPV3_FACTIONS,
-	MAP_STEP_SPV3_SUBVARIANTS,
+	MAP_STEP_VARIANTS,
 };
 
 static struct
 {
 	short kind, step;
 	short spv3_filter; /* 0=campaign only, 1=firefight only, 2=both */
-	/* SPV3 Firefight's rows chosen (spv3_ff_*): the map by name, its
-	faction, the main variant, the sub variant and the gamemode */
-	short spv3_map, spv3_faction;
-	short spv3_variant, spv3_subvariant, spv3_gamemode;
+	boolean lobby_reselect;
+	short spv3_camp_group;
+	short spv3_ff_arena;
+	short spv3_ff_arena_row;
 	/* hosting over the network, which co-op needs */
 	boolean hosting;
 	/* the multiplayer maps (ui_widget_port_multiplayer_maps): the Xbox's,
@@ -16571,23 +16568,19 @@ static boolean tag_profile_asked(void);
 static long firefight_tag_profile_of(unsigned long hash);
 static struct game_variant_options *edit_options(void);
 
-static boolean spv3_ff_steps(void);
-
 static short map_step_count(void)
 {
 	if (map_list.step == MAP_STEP_DIFFICULTIES)
 		return NUMBER_OF_GAME_DIFFICULTY_LEVELS;
-	if (map_list.step == MAP_STEP_SPV3_VARIANTS)
-		return SPV3_FF_VARIANT_COUNT;
-	if (map_list.step == MAP_STEP_SPV3_SUBVARIANTS)
-		return SPV3_FF_SUBVARIANT_COUNT;
-	if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
-		return SPV3_FF_GAMEMODE_COUNT;
-	if (map_list.step == MAP_STEP_SPV3_FACTIONS)
-		return spv3_ff_faction_count(map_list.spv3_map);
-	/* (SPV3 Firefight's maps by name: spv3_ff_map_count) */
-	if (spv3_mode_active() && spv3_ff_steps())
-		return spv3_ff_map_count();
+	if (spv3_mode_active())
+	{
+		if (map_list.step == MAP_STEP_VARIANTS && (map_list.kind & 1))
+			return spv3_maps_firefight_arena_variant_count(map_list.spv3_ff_arena);
+		if (map_list.kind & 1)
+			return spv3_maps_firefight_arena_count();
+		return spv3_maps_campaign_group_count(
+			(enum spv3_campaign_group)PIN(map_list.spv3_camp_group, 0, _spv3_camp_group_count - 1));
+	}
 	return map_kind_count(map_list.kind, map_list.map_count, map_list.category);
 }
 
@@ -16645,36 +16638,54 @@ static boolean map_folder_back(struct widget_instance *list)
 {
 	short entry;
 
-	/* (SPV3 Firefight's: the difficulties back to the sub variants, those
-	to the main variants, those to the gamemodes, those to the factions,
-	those to the maps) */
-	if (spv3_mode_active() && spv3_ff_steps())
+	/* (SPV3's: a Firefight arena's difficulties back to its variants,
+	those to the arenas; a campaign level's difficulties back to its part's
+	levels) */
+	if (spv3_mode_active())
 	{
+		if (map_list.step == MAP_STEP_DIFFICULTIES && (map_list.kind & 1))
+		{
+			short var_count = spv3_maps_firefight_arena_variant_count(map_list.spv3_ff_arena);
+			short restore = 0, i;
+
+			for (i = 0; i < var_count; i++)
+			{
+				if (spv3_maps_firefight_arena_variant_display_index(map_list.spv3_ff_arena, i) == map_list.level)
+				{
+					restore = i;
+					break;
+				}
+			}
+			map_step_open(list, MAP_STEP_VARIANTS, restore);
+			return TRUE;
+		}
 		if (map_list.step == MAP_STEP_DIFFICULTIES)
 		{
-			map_step_open(list, MAP_STEP_SPV3_SUBVARIANTS, map_list.spv3_subvariant);
+			enum spv3_campaign_group grp = (enum spv3_campaign_group)PIN(
+				map_list.spv3_camp_group, 0, _spv3_camp_group_count - 1);
+			short camp_count = spv3_maps_campaign_group_count(grp);
+			short restore = 0, i;
+			struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+
+			for (i = 0; i < camp_count; i++)
+			{
+				if (spv3_maps_campaign_group_display_index(grp, i) == map_list.level)
+				{
+					restore = i;
+					break;
+				}
+			}
+			if (kind_row)
+				kind_row->visible = (map_list.spv3_filter == 0 || map_list.spv3_filter == 2);
+			map_step_open(list, MAP_STEP_MAPS, restore);
 			return TRUE;
 		}
-		if (map_list.step == MAP_STEP_SPV3_SUBVARIANTS)
+		if (map_list.step == MAP_STEP_VARIANTS && (map_list.kind & 1))
 		{
-			map_step_open(list, MAP_STEP_SPV3_VARIANTS, map_list.spv3_variant);
+			map_step_open(list, MAP_STEP_MAPS, map_list.spv3_ff_arena_row);
 			return TRUE;
 		}
-		if (map_list.step == MAP_STEP_SPV3_VARIANTS)
-		{
-			map_step_open(list, MAP_STEP_SPV3_GAMEMODES, map_list.spv3_gamemode);
-			return TRUE;
-		}
-		if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
-		{
-			map_step_open(list, MAP_STEP_SPV3_FACTIONS, map_list.spv3_faction);
-			return TRUE;
-		}
-		if (map_list.step == MAP_STEP_SPV3_FACTIONS)
-		{
-			map_step_open(list, MAP_STEP_MAPS, map_list.spv3_map);
-			return TRUE;
-		}
+		return FALSE;
 	}
 	if (map_list.step == MAP_STEP_DIFFICULTIES)
 	{
@@ -16723,60 +16734,62 @@ static void spv3_difficulty_text(short row, wchar_t *text)
 	text[ROW_TEXT_LENGTH - 1] = 0;
 }
 
+static short spv3_mp_display_index(short entry)
+{
+	if (entry < 0)
+		return NONE;
+	if (map_list.kind & 1)
+	{
+		if (map_list.step == MAP_STEP_VARIANTS)
+			return spv3_maps_firefight_arena_variant_display_index(map_list.spv3_ff_arena, entry);
+		return spv3_maps_firefight_arena_display_index(entry);
+	}
+	return spv3_maps_campaign_group_display_index(
+		(enum spv3_campaign_group)PIN(map_list.spv3_camp_group, 0, _spv3_camp_group_count - 1), entry);
+}
+
+static void spv3_mp_row_text(short entry, wchar_t *text)
+{
+	wchar_t const *name = spv3_maps_name(spv3_mp_display_index(entry));
+
+	ustrncpy(text, name ? name : L"", ROW_TEXT_LENGTH - 1);
+	text[ROW_TEXT_LENGTH - 1] = 0;
+}
+
+wchar_t const *pc_menu_spv3_spinner_string(struct widget_instance *spinner, short index)
+{
+	if (!spv3_mode_active() || !spinner || strcmp(spinner->name, "list_item_0_map_kind_spinner") != 0 ||
+		map_list.step != MAP_STEP_MAPS)
+	{
+		return NULL;
+	}
+	if (map_list.spv3_filter == 0)
+	{
+		if (index >= 0 && index < _spv3_camp_group_count)
+			return spv3_maps_campaign_group_name((enum spv3_campaign_group)index);
+		return NULL;
+	}
+	if (map_list.spv3_filter == 2)
+		return index == 0 ? L"CAMPAIGN CO-OP" : index == 1 ? L"FIREFIGHT CO-OP" : NULL;
+	return NULL;
+}
+
+static void spv3_mp_finish_lobby_reselect(void)
+{
+	void *server;
+
+	if (!map_list.lobby_reselect)
+		return;
+	server = global_network_game_server_get();
+	if (server)
+		network_game_server_pause_countdown(server, FALSE);
+	map_list.lobby_reselect = FALSE;
+}
+
 static wchar_t const *spv3_engine_difficulty_label(short difficulty)
 {
 	static wchar_t const * const labels[4] = { L"Noble", L"Normal", L"Heroic", L"Legendary" };
 	return labels[PIN(difficulty, 0, 3)];
-}
-
-/* SPV3 Firefight's steps: the map by name (Engine, Rockslide, Covie Ship,
-Lobby, Swamp Tower), its faction (UNSC vs Covenant, UNSC vs Flood, Covenant
-vs Flood: the map's files), the gamemode (Survival, Squad Survival,
-Juggernaut), the main variant (Standard, Blitz, Tyrant, Endure), the sub
-variant (Regular, Pro, Fiesta), then the difficulty, as SPV3's own menu
-asks them (ui.yelo's set_* scripts). The map's set_modes script reads them from two engine globals at
-its start, rasterizer_effects_level and local_player_update_rate, which
-only the host's scripts read in network co-op (game.c). */
-static boolean spv3_ff_steps(void)
-{
-	return spv3_active_map_list_kind(map_list.kind) == _spv3_list_firefight;
-}
-
-static void spv3_ff_variant_text(short row, wchar_t *text)
-{
-	ustrncpy(text, spv3_maps_name((short)(SPV3_FF_VARIANT_DISPLAY_BASE + PIN(row, 0, SPV3_FF_VARIANT_COUNT - 1))),
-		ROW_TEXT_LENGTH - 1);
-	text[ROW_TEXT_LENGTH - 1] = 0;
-}
-
-static void spv3_ff_subvariant_text(short row, wchar_t *text)
-{
-	ustrncpy(text, spv3_maps_name((short)(SPV3_FF_SUBVARIANT_DISPLAY_BASE +
-		PIN(row, 0, SPV3_FF_SUBVARIANT_COUNT - 1))), ROW_TEXT_LENGTH - 1);
-	text[ROW_TEXT_LENGTH - 1] = 0;
-}
-
-static void spv3_ff_map_text(short row, wchar_t *text)
-{
-	wchar_t const *name = spv3_maps_name(spv3_ff_map_display_index(row));
-
-	ustrncpy(text, name ? name : L"", ROW_TEXT_LENGTH - 1);
-	text[ROW_TEXT_LENGTH - 1] = 0;
-}
-
-static void spv3_ff_faction_text(short row, wchar_t *text)
-{
-	wchar_t const *name = spv3_maps_name(spv3_ff_faction_display_index(map_list.spv3_map, row));
-
-	ustrncpy(text, name ? name : L"", ROW_TEXT_LENGTH - 1);
-	text[ROW_TEXT_LENGTH - 1] = 0;
-}
-
-static void spv3_ff_gamemode_text(short row, wchar_t *text)
-{
-	ustrncpy(text, spv3_maps_name((short)(SPV3_FF_GAMEMODE_DISPLAY_BASE + PIN(row, 0, SPV3_FF_GAMEMODE_COUNT - 1))),
-		ROW_TEXT_LENGTH - 1);
-	text[ROW_TEXT_LENGTH - 1] = 0;
 }
 
 static struct
@@ -16799,10 +16812,17 @@ static struct
 
 static struct yelo_map_browser yelo_host_browsers[2];
 
+/* TRUE when host opened server_settings_screen from the live Co-op lobby */
+static boolean server_settings_from_lobby;
+
 void spv3_menu_reset_for_mode_switch(void)
 {
 	csmemset(&map_list, 0, sizeof(map_list));
+	csmemset(&level_list, 0, sizeof(level_list));
+	csmemset(&mcc_solo_list, 0, sizeof(mcc_solo_list));
+	csmemset(mcc_solo_browsers, 0, sizeof(mcc_solo_browsers));
 	csmemset(&mcc_host_list, 0, sizeof(mcc_host_list));
+	csmemset(mcc_host_browsers, 0, sizeof(mcc_host_browsers));
 	csmemset(&yelo_solo_list, 0, sizeof(yelo_solo_list));
 	csmemset(yelo_solo_browsers, 0, sizeof(yelo_solo_browsers));
 	csmemset(&yelo_host_list, 0, sizeof(yelo_host_list));
@@ -16814,11 +16834,16 @@ void spv3_menu_reset_for_mode_switch(void)
 	multiplayer.lobby_first = 0;
 	multiplayer.cooperative_maximum_players_set = FALSE;
 	spv3_pending_mp_mode = 0;
+	server_settings_from_lobby = FALSE;
+	spv3_maps_invalidate();
+	opensauce_reset_spv3_session_globals();
 	if (!launchpad_spv3_full_ui_active())
 	{
 		struct game_variant stage_variant;
 		char stage_map[128];
 
+		if (spv3_coop_is_spv3_map(main_get_map_name()))
+			main_reset_solo_map_name("levels\\a10\\a10");
 		if (spv3_coop_is_spv3_map(main_get_multiplayer_map_name()))
 			main_set_multiplayer_map_name("levels\\test\\carousel\\carousel");
 		stage_map[0] = '\0';
@@ -17287,18 +17312,47 @@ static void map_list_open(struct widget_instance *list)
 	{
 		short pending = spv3_pending_mp_mode;
 		struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+		struct widget_instance *spinner = named(list, "list_item_0_map_kind_spinner", 0);
 
 		spv3_maps_scan();
-		map_list.spv3_filter = (pending >= 0 && pending <= 2) ? pending : 0;
+		if (map_list.lobby_reselect)
+			map_list.spv3_filter = (pending >= 0 && pending <= 1) ? pending : 0;
+		else if (!ui_widget_port_going_back())
+			map_list.spv3_filter = (pending >= 0 && pending <= 2) ? pending : 0;
+		else if (map_list.spv3_filter < 0 || map_list.spv3_filter > 2)
+			map_list.spv3_filter = 0;
 		map_list.kind = (map_list.spv3_filter == 1) ? 1 : 0;
 		map_list.step = MAP_STEP_MAPS;
-		map_kind_set(list, map_list.kind);
+		map_list.spv3_camp_group = (short)PIN(map_list.spv3_camp_group, 0, _spv3_camp_group_count - 1);
+		if (map_list.spv3_filter == 0)
+		{
+			if (spinner)
+			{
+				spinner->parameters.list.number_of_items = _spv3_camp_group_count;
+				spinner->parameters.list.selected_index = map_list.spv3_camp_group;
+			}
+			if (kind_row)
+				kind_row->visible = TRUE;
+		}
+		else if (map_list.spv3_filter == 2)
+		{
+			if (spinner)
+			{
+				spinner->parameters.list.number_of_items = 2;
+				spinner->parameters.list.selected_index = map_list.kind & 1;
+			}
+			if (kind_row)
+				kind_row->visible = TRUE;
+		}
+		else
+		{
+			if (kind_row)
+				kind_row->visible = FALSE;
+		}
 		map_step_open(list, MAP_STEP_MAPS, 0);
-		if (kind_row)
-			kind_row->visible = (map_list.spv3_filter == 2);
-		if (map_list.spv3_filter != 2 && focused_row(list) == 0)
+		/* (port: a hidden kind row is never the one focused) */
+		if (kind_row && !kind_row->visible && focused_row(list) == 0)
 			focus_row(list, 1);
-		spv3_pending_mp_mode = 0;
 		return;
 	}
 	mcc_maps_rescan();
@@ -17484,21 +17538,37 @@ static void map_list_update(struct widget_instance *list)
 		daily_overlays_hide(description);
 		struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
 		struct widget_instance *spinner = named(list, "list_item_0_map_kind_spinner", 0);
-		boolean locked = (map_list.spv3_filter != 2);
+		boolean show_tabs = (map_list.step == MAP_STEP_MAPS &&
+			(map_list.spv3_filter == 0 || map_list.spv3_filter == 2));
 
-		if (locked)
+		if (kind_row)
+			kind_row->visible = show_tabs;
+		if (!show_tabs && focused_row(list) == 0)
+			focus_row(list, 1);
+		if (show_tabs && spinner)
 		{
-			if (kind_row)
-				kind_row->visible = FALSE;
-			if (focused_row(list) == 0)
-				focus_row(list, 1);
-			kind = map_list.spv3_filter;
+			if (map_list.spv3_filter == 0)
+			{
+				short group;
+
+				spinner->parameters.list.number_of_items = _spv3_camp_group_count;
+				group = (short)PIN(spinner->parameters.list.selected_index, 0, _spv3_camp_group_count - 1);
+				if (group != map_list.spv3_camp_group)
+				{
+					map_list.spv3_camp_group = group;
+					map_list.first = map_list.chosen = 0;
+				}
+				kind = 0;
+			}
+			else
+			{
+				spinner->parameters.list.number_of_items = 2;
+				kind = (short)(spinner->parameters.list.selected_index & 1);
+			}
 		}
 		else
 		{
-			if (kind_row)
-				kind_row->visible = TRUE;
-			kind = spinner ? (short)(spinner->parameters.list.selected_index & 1) : (short)(map_list.kind & 1);
+			kind = (map_list.spv3_filter == 1) ? 1 : map_list.kind;
 		}
 		if (kind != map_list.kind)
 		{
@@ -17509,50 +17579,20 @@ static void map_list_update(struct widget_instance *list)
 		spv3_list_kind_current = kind;
 		count = map_step_count();
 		entry = map_kind_rows_update(list, &map_list.first, count,
-			map_list.step == MAP_STEP_DIFFICULTIES ? spv3_difficulty_text :
-			map_list.step == MAP_STEP_SPV3_VARIANTS ? spv3_ff_variant_text :
-			map_list.step == MAP_STEP_SPV3_SUBVARIANTS ? spv3_ff_subvariant_text :
-			map_list.step == MAP_STEP_SPV3_GAMEMODES ? spv3_ff_gamemode_text :
-			map_list.step == MAP_STEP_SPV3_FACTIONS ? spv3_ff_faction_text :
-			spv3_ff_steps() ? spv3_ff_map_text : spv3_current_map_text);
+			map_list.step == MAP_STEP_DIFFICULTIES ? spv3_difficulty_text : spv3_mp_row_text);
 		if (entry != NONE)
 			map_list.chosen = entry;
-		visible_set(named(description, "mp_map_right_item", 0), map_list.chosen < count);
-		shown = map_list.step == MAP_STEP_MAPS ? map_list.chosen : map_list.level;
+		visible_set(named(description, "mp_map_right_item", 0),
+			map_list.step == MAP_STEP_DIFFICULTIES || (map_list.chosen >= 0 && map_list.chosen < count));
 		if (map_list.step == MAP_STEP_DIFFICULTIES)
 		{
 			map_description_show(description, NONE,
 				(short)(SPV3_DIFFICULTY_DISPLAY_BASE + PIN(map_list.chosen, 0, 3)));
 		}
-		else if (map_list.step == MAP_STEP_SPV3_VARIANTS)
-		{
-			map_description_show(description, NONE,
-				(short)(SPV3_FF_VARIANT_DISPLAY_BASE + PIN(map_list.chosen, 0, SPV3_FF_VARIANT_COUNT - 1)));
-		}
-		else if (map_list.step == MAP_STEP_SPV3_SUBVARIANTS)
-		{
-			map_description_show(description, NONE,
-				(short)(SPV3_FF_SUBVARIANT_DISPLAY_BASE + PIN(map_list.chosen, 0, SPV3_FF_SUBVARIANT_COUNT - 1)));
-		}
-		else if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
-		{
-			map_description_show(description, NONE,
-				(short)(SPV3_FF_GAMEMODE_DISPLAY_BASE + PIN(map_list.chosen, 0, SPV3_FF_GAMEMODE_COUNT - 1)));
-		}
-		else if (map_list.step == MAP_STEP_SPV3_FACTIONS)
-		{
-			map_description_show(description, NONE,
-				spv3_ff_faction_display_index(map_list.spv3_map, map_list.chosen));
-		}
-		else if (spv3_ff_steps())
-		{
-			map_description_show(description, NONE,
-				map_list.chosen < count ? spv3_ff_map_display_index(map_list.chosen) : NONE);
-		}
 		else
 		{
 			map_description_show(description, NONE,
-				map_list.chosen < count ? map_kind_display_index(kind, shown) : NONE);
+				(map_list.chosen >= 0 && map_list.chosen < count) ? spv3_mp_display_index(map_list.chosen) : NONE);
 		}
 		profile_name_show(description);
 		return;
@@ -17790,76 +17830,57 @@ static boolean map_list_choose_step(struct widget_instance *list, boolean *widge
 
 	if (spv3_mode_active())
 	{
-		if (chosen >= map_step_count())
+		if (map_list.step == MAP_STEP_MAPS &&
+			(map_list.spv3_filter == 0 || map_list.spv3_filter == 2) &&
+			focused_row(list) == 0)
+		{
+			struct widget_instance *spinner = named(list, "list_item_0_map_kind_spinner", 0);
+			if (spinner && spinner->parameters.list.number_of_items > 0)
+			{
+				spinner->parameters.list.selected_index = (short)(
+					(spinner->parameters.list.selected_index + 1) % spinner->parameters.list.number_of_items);
+				ui_play_audio_feedback_sound(SOUND_CURSOR);
+			}
+			return FALSE;
+		}
+		if (chosen < 0 || chosen >= map_step_count())
 			return campaign_fail();
 		if (map_list.step == MAP_STEP_DIFFICULTIES)
 		{
-			char const *map_name = custom_map_level_name(map_list.kind, map_list.level);
+			char const *map_name = spv3_maps_level_name(map_list.level);
 			short difficulty = spv3_difficulty_row_to_engine(chosen);
 
-			/* (Firefight's variant and gamemode, read by the map's set_modes
-			script when it starts: spv3_ff_steps) */
-			if (spv3_ff_steps())
-			{
-				opensauce_rasterizer_effects_level = spv3_ff_variant_value(map_list.spv3_variant,
-					map_list.spv3_subvariant);
-				opensauce_local_player_update_rate = spv3_ff_gamemode_value(map_list.spv3_gamemode);
-				error(_error_silent, "spv3 firefight: %s variant %d gamemode %ld",
-					map_name ? map_name : "?", (int)opensauce_rasterizer_effects_level,
-					opensauce_local_player_update_rate);
-			}
 			if (!ui_widget_port_cooperative_level_choose(map_name, difficulty))
 				return campaign_fail();
+			if (map_list.lobby_reselect)
+			{
+				spv3_mp_finish_lobby_reselect();
+				ui_play_audio_feedback_sound(SOUND_FORWARD);
+				ui_widget_port_go_back(list);
+				*widget_deleted = TRUE;
+				return TRUE;
+			}
 			return ui_widget_port_open(list, SERVER_SETUP_NAME, widget_deleted);
 		}
-		ui_play_audio_feedback_sound(SOUND_FORWARD);
-		/* (Firefight's: faction, gamemode, main variant, sub variant, then
-		the difficulty) */
-		if (map_list.step == MAP_STEP_SPV3_FACTIONS)
+		if (map_list.step == MAP_STEP_MAPS && (map_list.kind & 1))
 		{
-			short entry = spv3_ff_faction_entry(map_list.spv3_map, chosen);
+			short arena_di = spv3_mp_display_index(chosen);
 
-			if (entry == NONE)
+			if (arena_di == NONE)
 				return campaign_fail();
-			map_list.spv3_faction = chosen;
-			map_list.level = entry;
-			map_step_open(list, MAP_STEP_SPV3_GAMEMODES, map_list.spv3_gamemode);
+			ui_play_audio_feedback_sound(SOUND_FORWARD);
+			map_list.spv3_ff_arena = arena_di;
+			map_list.spv3_ff_arena_row = chosen;
+			map_step_open(list, MAP_STEP_VARIANTS, 0);
 			return FALSE;
 		}
-		if (map_list.step == MAP_STEP_SPV3_GAMEMODES)
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		map_list.level = spv3_mp_display_index(chosen);
 		{
-			map_list.spv3_gamemode = chosen;
-			map_step_open(list, MAP_STEP_SPV3_VARIANTS, map_list.spv3_variant);
-			return FALSE;
+			struct widget_instance *kind_row = named(list, "list_item_0_map_kind", 0);
+			if (kind_row)
+				kind_row->visible = FALSE;
 		}
-		if (map_list.step == MAP_STEP_SPV3_VARIANTS)
-		{
-			map_list.spv3_variant = chosen;
-			map_step_open(list, MAP_STEP_SPV3_SUBVARIANTS, map_list.spv3_subvariant);
-			return FALSE;
-		}
-		if (map_list.step == MAP_STEP_SPV3_SUBVARIANTS)
-		{
-			map_list.spv3_subvariant = chosen;
-			map_step_open(list, MAP_STEP_DIFFICULTIES, spv3_difficulty_engine_to_row(main_get_difficulty()));
-			return FALSE;
-		}
-		/* (a Firefight map by name: its faction first, on the rows played last) */
-		if (spv3_ff_steps())
-		{
-			short last_map, last_faction;
-
-			map_list.spv3_map = chosen;
-			spv3_ff_options_map_set(spv3_ff_map_display_index(chosen));
-			spv3_ff_entry_rows(map_list.level, &last_map, &last_faction);
-			map_list.spv3_faction = last_map == chosen ? last_faction : 0;
-			spv3_ff_variant_rows(opensauce_rasterizer_effects_level, &map_list.spv3_variant,
-				&map_list.spv3_subvariant);
-			map_list.spv3_gamemode = spv3_ff_gamemode_row(opensauce_local_player_update_rate);
-			map_step_open(list, MAP_STEP_SPV3_FACTIONS, map_list.spv3_faction);
-			return FALSE;
-		}
-		map_list.level = chosen;
 		map_step_open(list, MAP_STEP_DIFFICULTIES, spv3_difficulty_engine_to_row(main_get_difficulty()));
 		return FALSE;
 	}
@@ -17937,6 +17958,8 @@ static boolean map_list_back(struct widget_instance *list, boolean *widget_delet
 		return TRUE;
 	ui_play_audio_feedback_sound(SOUND_BACK);
 	map_sources_resume = FALSE;
+	if (spv3_mode_active())
+		spv3_mp_finish_lobby_reselect();
 	ui_widget_port_go_back(list);
 	*widget_deleted = TRUE;
 	return TRUE;
@@ -18749,6 +18772,8 @@ static void gametype_list_show(struct widget_instance *list, short const *banks,
 	}
 	gametype_bank_read(initial_bank);
 	if (spv3_mode_active() && multiplayer.bank_count == 0)
+		gametype_bank_read(GAMETYPE_BANK_CUSTOM);
+	if (spv3_mode_active() && multiplayer.bank_count == 0)
 		gametype_bank_read(GAMETYPE_BANK_STANDARD);
 	for (index = 0; index < multiplayer.bank_count; index++)
 	{
@@ -19365,6 +19390,16 @@ static boolean hosting_campaign_level(void)
 	return game && game_cooperative(game) && campaign_level_of(game->map.name) != NONE;
 }
 
+/* whether the co-op game hosted is an SPV3 Firefight map */
+static boolean hosting_spv3_firefight(void)
+{
+	void *server = global_network_game_server_get();
+	struct network_game *game = server ? network_game_server_get_game(server) : NULL;
+
+	return spv3_mode_active() && game && game_cooperative(game) &&
+		game->map.name[0] && spv3_coop_is_firefight_map(game->map.name);
+}
+
 /* Server Setup's gametype rows, which co-op hides */
 static char const *const server_settings_gametype_rows[] =
 {
@@ -19375,7 +19410,7 @@ static char const *const server_settings_gametype_rows[] =
 /* the most players a co-op game hosted starts with (maximum_players') */
 #define COOPERATIVE_DEFAULT_PLAYERS 16
 /* Server Setup's help for co-op's options' rows (CO-OP OPTIONS, VOICE AND
-VOTING), PASSWORD's and MAP SHARING's (its help_strings,
+VOTING, FIREFIGHT OPTIONS), PASSWORD's and MAP SHARING's (its help_strings,
 tools/port_settings.py) */
 #define COOPERATIVE_OPTIONS_HELP 12
 #define COOPERATIVE_VOICE_OPTIONS_HELP 13
@@ -19461,10 +19496,355 @@ static void server_settings_vehicles_update(struct widget_instance *list);
 
 #define SERVER_SETTINGS_FIRST_ROW 73
 #define SERVER_SETTINGS_ROWS 8
+/* (SPV3's GAME SETTINGS rows: FIREFIGHT OPTIONS and SKULLS, their help the
+list's last) */
+#define COOPERATIVE_SPV3_SKULLS_HELP 44
+#define COOPERATIVE_FIREFIGHT_OPTIONS_HELP 45
+
+enum { SPV3_SKULL_UI_ROWS = 16 };
+
+struct spv3_skull_meta
+{
+	char const *title;
+	wchar_t const *desc;
+	short bit;
+	short slot;
+};
+
+static const struct spv3_skull_meta spv3_campaign_skulls[15] =
+{
+	{ "FOUR EYES", L"Your vision gets blurrier\r\nas your health takes damage.", 8, 0 },
+	{ "SPITE", L"Your shields take minor\r\ndamage as you fire.", 7, 1 },
+	{ "PIN-NOT-A", L"Enemies will throw and\r\ndrop less grenades.", 0, 2 },
+	{ "SPEED DEMON", L"The game speed is increased\r\nmaking all things sped up.", 1, 3 },
+	{ "KEYES", L"Vehicles cannot\r\nbe piloted.", 6, 4 },
+	{ "AWARENESS", L"Enemies will always hear\r\nand prioritize you.", 5, 5 },
+	{ "FOG", L"Motion tracker\r\ndisabled.", 4, 6 },
+	{ "MEAT BAG", L"More health; shields only\r\nheal via overshields.", 3, 7 },
+	{ "UNITY", L"The Covenant, Flood and\r\nSentinels unite against you.", 2, 8 },
+	{ "BLIND", L"HUD is\r\ndisabled.", 14, 9 },
+	{ "JEB", L"Energy weapons lose their\r\nenergy when held.", 11, 10 },
+	{ "F.O.R.D", L"Vehicles left for dead;\r\nhealth will not recharge.", 13, 11 },
+	{ "ENERGIZER", L"Shield strength reduced,\r\nbut recharges much faster.", 10, 12 },
+	{ "ODST", L"Movement speed slowed to\r\nmatch Halo 3: ODST.", 12, 13 },
+	{ "REAPER", L"Unlimited grenades; throw\r\nonly at full shield.", 9, 14 },
+};
+
+struct spv3_ff_skull_meta
+{
+	char const *key;
+	char const *title;
+	wchar_t const *desc;
+	short slot;
+};
+
+static const struct spv3_ff_skull_meta spv3_ff_skulls[4] =
+{
+	{ "off", "SKULL-LESS", L"No skulls active.\r\nClassic Halo Firefight.", 15 },
+	{ "normal", "NORMAL SKULLS", L"Skulls activate in order\r\neach wave set.", 16 },
+	{ "pro", "PRO SKULLS", L"Random skulls add\r\nescalating modifiers.", 17 },
+	{ "fiesta", "FIESTA SKULLS", L"Random skulls rotate\r\neach round for chaos.", 18 },
+};
+
+static struct
+{
+	short first, chosen;
+	boolean firefight;
+} spv3_skulls_ui;
+
+static boolean spv3_skulls_screen_is_firefight(void)
+{
+	void *server = global_network_game_server_get();
+	struct network_game *game = server ? network_game_server_get_game(server) : NULL;
+
+	if (game && game->map.name[0])
+		return spv3_coop_is_firefight_map(game->map.name);
+	return hosting_spv3_firefight();
+}
+
+static long spv3_skulls_active_count(long mask)
+{
+	long c = 0;
+	int i;
+
+	for (i = 0; i < 15; i++)
+	{
+		if (mask & (1L << i))
+			c++;
+	}
+	return c;
+}
+
+static void spv3_skulls_summary_text(boolean firefight, wchar_t *out, size_t max_chars)
+{
+	if (!out || max_chars == 0)
+		return;
+	if (firefight)
+	{
+		char const *val = config_string("spv3.firefight_skulls");
+		if (val && !_stricmp(val, "off"))
+			ustrncpy(out, L"SKULL-LESS", max_chars - 1);
+		else if (val && !_stricmp(val, "pro"))
+			ustrncpy(out, L"PRO", max_chars - 1);
+		else if (val && !_stricmp(val, "fiesta"))
+			ustrncpy(out, L"FIESTA", max_chars - 1);
+		else
+			ustrncpy(out, L"NORMAL", max_chars - 1);
+	}
+	else
+	{
+		long count = spv3_skulls_active_count(opensauce_spv3_get_skulls_mask());
+		if (count == 0)
+			ustrncpy(out, L"NONE", max_chars - 1);
+		else
+			usnprintf(out, max_chars - 1, L"%ld ACTIVE", count);
+	}
+	out[max_chars - 1] = 0;
+}
+
+static void spv3_skulls_row_text(short entry, wchar_t *text)
+{
+	if (spv3_skulls_ui.firefight)
+	{
+		if (entry < 0 || entry >= 4)
+		{
+			text[0] = 0;
+			return;
+		}
+		usnprintf(text, ROW_TEXT_LENGTH - 1, L"%S", spv3_ff_skulls[entry].title);
+		text[ROW_TEXT_LENGTH - 1] = 0;
+	}
+	else
+	{
+		if (entry >= 0 && entry < 15)
+			usnprintf(text, ROW_TEXT_LENGTH - 1, L"%S", spv3_campaign_skulls[entry].title);
+		else if (entry == 15)
+			ustrncpy(text, L"CLEAR ALL SKULLS", ROW_TEXT_LENGTH - 1);
+		else
+			text[0] = 0;
+		text[ROW_TEXT_LENGTH - 1] = 0;
+	}
+}
+
+static boolean spv3_skulls_open(void)
+{
+	spv3_skulls_ui.firefight = spv3_skulls_screen_is_firefight();
+	spv3_skulls_ui.first = 0;
+	spv3_skulls_ui.chosen = 0;
+	return TRUE;
+}
+
+static void spv3_skulls_update(struct widget_instance *list)
+{
+	struct widget_instance *description = list ? list->parameters.list.extended_description : NULL;
+	short count, row, index, shown;
+	struct widget_instance *item;
+
+	if (!list)
+		return;
+	spv3_skulls_ui.firefight = spv3_skulls_screen_is_firefight();
+	count = spv3_skulls_ui.firefight ? 4 : 16;
+	shown = (short)MIN(count, SPV3_SKULL_UI_ROWS);
+	row = focused_row(list);
+	if (row != NONE && row >= 0 && row == shown - 1 && spv3_skulls_ui.first + shown < count && list_scrolls_at_end())
+	{
+		spv3_skulls_ui.first++;
+		focus_row(list, --row);
+	}
+	else if (row == 0 && spv3_skulls_ui.first > 0 && list_scrolls_at_end())
+	{
+		spv3_skulls_ui.first--;
+		focus_row(list, ++row);
+	}
+	spv3_skulls_ui.first = (short)PIN(spv3_skulls_ui.first, 0, MAX(0, count - shown));
+	if (row != NONE && row >= 0 && row < shown)
+		spv3_skulls_ui.chosen = (short)PIN(spv3_skulls_ui.first + row, 0, count - 1);
+	for (item = list->child, index = 0; item && index < SPV3_SKULL_UI_ROWS; item = item->next, index++)
+	{
+		wchar_t label[ROW_TEXT_LENGTH];
+		struct widget_instance *txt;
+
+		if (strncmp(item->name, "list_item_", 10))
+			break;
+		item->visible = (index < count);
+		if (index < count)
+		{
+			spv3_skulls_row_text((short)(spv3_skulls_ui.first + index), label);
+			txt = named(item, "row_text", 0);
+			if (!txt)
+				txt = named(item, "list_item_text", 0);
+			text_set(txt, label);
+		}
+	}
+	if (description)
+	{
+		struct widget_instance *pic = named(description, "spv3_skulls_pic", 0);
+		struct widget_instance *name_w = named(description, "spv3_skulls_name", 0);
+		struct widget_instance *text_w = named(description, "spv3_skulls_text", 0);
+		struct widget_instance *bar_w = named(description, "spv3_skulls_bar", 0);
+		struct widget_instance *cnt_w = named(description, "spv3_skulls_count", 0);
+		short sel = (short)PIN(spv3_skulls_ui.chosen, 0, count - 1);
+		short skull_slot = 0;
+		long bar_frame = 0;
+		wchar_t title[64];
+		wchar_t body[256];
+		wchar_t status_line[64];
+
+		for (index = 0; index < SPV3_SKULL_UI_ROWS; index++)
+		{
+			char cname[32];
+			struct widget_instance *chk;
+			boolean is_row_active = FALSE;
+			short entry = (short)(spv3_skulls_ui.first + index);
+
+			snprintf(cname, sizeof(cname), "spv3_skull_chk_%d", (int)index);
+			chk = named(description, cname, 0);
+			if (!chk)
+				continue;
+			chk->visible = (index < count);
+			if (index >= count)
+				continue;
+			if (spv3_skulls_ui.firefight)
+			{
+				char const *cur = config_string("spv3.firefight_skulls");
+				if (!cur || !cur[0])
+					cur = "normal";
+				is_row_active = (_stricmp(cur, spv3_ff_skulls[entry].key) == 0);
+			}
+			else if (entry < 15)
+			{
+				long mask = opensauce_spv3_get_skulls_mask();
+				is_row_active = (mask & (1L << spv3_campaign_skulls[entry].bit)) != 0L;
+			}
+			else
+			{
+				is_row_active = (opensauce_spv3_get_skulls_mask() == 0L);
+			}
+			chk->animation.current_frame_index = (short)(((entry == sel) ? 2 : 0) | (is_row_active ? 1 : 0));
+		}
+
+		if (spv3_skulls_ui.firefight)
+		{
+			char const *cur = config_string("spv3.firefight_skulls");
+			if (!cur || !cur[0])
+				cur = "normal";
+			skull_slot = spv3_ff_skulls[sel].slot;
+			usnprintf(title, NUMBEROF(title) - 1, L"%S", spv3_ff_skulls[sel].title);
+			ustrncpy(body, spv3_ff_skulls[sel].desc, NUMBEROF(body) - 1);
+			if (!_stricmp(cur, "off"))
+			{
+				bar_frame = 0;
+				ustrncpy(status_line, L"ACTIVE MODE: SKULL-LESS", NUMBEROF(status_line) - 1);
+			}
+			else if (!_stricmp(cur, "pro"))
+			{
+				bar_frame = 10;
+				ustrncpy(status_line, L"ACTIVE MODE: PRO SKULLS", NUMBEROF(status_line) - 1);
+			}
+			else if (!_stricmp(cur, "fiesta"))
+			{
+				bar_frame = 15;
+				ustrncpy(status_line, L"ACTIVE MODE: FIESTA SKULLS", NUMBEROF(status_line) - 1);
+			}
+			else
+			{
+				bar_frame = 5;
+				ustrncpy(status_line, L"ACTIVE MODE: NORMAL SKULLS", NUMBEROF(status_line) - 1);
+			}
+		}
+		else if (sel < 15)
+		{
+			long mask = opensauce_spv3_get_skulls_mask();
+			long n_active = spv3_skulls_active_count(mask);
+			skull_slot = spv3_campaign_skulls[sel].slot;
+			bar_frame = n_active;
+			usnprintf(title, NUMBEROF(title) - 1, L"%S", spv3_campaign_skulls[sel].title);
+			ustrncpy(body, spv3_campaign_skulls[sel].desc, NUMBEROF(body) - 1);
+			usnprintf(status_line, NUMBEROF(status_line) - 1, L"ACTIVE SKULLS: %ld / 15", n_active);
+		}
+		else
+		{
+			long mask = opensauce_spv3_get_skulls_mask();
+			long n_active = spv3_skulls_active_count(mask);
+			skull_slot = 15;
+			bar_frame = n_active;
+			ustrncpy(title, L"CLEAR ALL", NUMBEROF(title) - 1);
+			ustrncpy(body, L"Disable all campaign\r\nskulls.", NUMBEROF(body) - 1);
+			usnprintf(status_line, NUMBEROF(status_line) - 1, L"ACTIVE SKULLS: %ld / 15", n_active);
+		}
+		title[NUMBEROF(title) - 1] = 0;
+		body[NUMBEROF(body) - 1] = 0;
+		status_line[NUMBEROF(status_line) - 1] = 0;
+		if (pic)
+			pic->animation.current_frame_index = skull_slot;
+		if (bar_w)
+			bar_w->animation.current_frame_index = (short)PIN(bar_frame, 0, 15);
+		text_set(name_w, title);
+		text_set(text_w, body);
+		text_set(cnt_w, status_line);
+		profile_name_show(description);
+	}
+}
+
+static boolean spv3_skulls_toggle(struct widget_instance *widget)
+{
+	struct widget_instance *scr = screen_of(widget);
+	struct widget_instance *list = scr ? named(scr, "spv3_skulls_list", 0) : NULL;
+	short count = spv3_skulls_ui.firefight ? 4 : 16;
+	short sel = (short)PIN(spv3_skulls_ui.chosen, 0, count - 1);
+
+	(void)list;
+	if (spv3_skulls_ui.firefight)
+	{
+		char const *key = spv3_ff_skulls[sel].key;
+		config_write("spv3.firefight_skulls", key);
+		opensauce_rasterizer_effects_level = spv3_coop_firefight_effects_level(
+			config_string("spv3.firefight_mode"), key);
+	}
+	else if (sel < 15)
+	{
+		long mask = opensauce_spv3_get_skulls_mask();
+		mask ^= (1L << spv3_campaign_skulls[sel].bit);
+		opensauce_spv3_set_skulls_mask(mask);
+	}
+	else
+	{
+		opensauce_spv3_set_skulls_mask(0L);
+	}
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	return TRUE;
+}
+
+static boolean lobby_open_server_settings(void)
+{
+	void *server = global_network_game_server_get();
+	struct network_game *game = server ? network_game_server_get_game(server) : NULL;
+
+	if (!game || !spv3_mode_active() || !spv3_coop_is_spv3_map(game->map.name))
+		return campaign_fail();
+	server_settings_from_lobby = TRUE;
+	network_game_server_pause_countdown(server, TRUE);
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	return TRUE;
+}
+
+static boolean lobby_change_map(void)
+{
+	void *server = global_network_game_server_get();
+	struct network_game *game = server ? network_game_server_get_game(server) : NULL;
+
+	if (!game || !spv3_mode_active() || !spv3_coop_is_spv3_map(game->map.name))
+		return campaign_fail();
+	map_list.lobby_reselect = TRUE;
+	spv3_pending_mp_mode = spv3_coop_is_firefight_map(game->map.name) ? 1 : 0;
+	network_game_server_pause_countdown(server, TRUE);
+	ui_play_audio_feedback_sound(SOUND_FORWARD);
+	return TRUE;
+}
 
 /* whether this machine has a publisher key (read as Server Setup opens) */
 static boolean server_settings_publisher;
-enum { SERVER_SETTINGS_VISIBLE_ROWS = 9 };
+enum { SERVER_SETTINGS_VISIBLE_ROWS = 10 };
 static short server_settings_first_row;
 
 /* co-op's EXTRA ENEMIES' choices (network.coop_enemies_mode's values, as
@@ -19857,6 +20237,7 @@ static void server_settings_update(struct widget_instance *list)
 	if (spinner)
 		*server_settings_maximum_players_index() = (short)PIN(spinner->parameters.list.selected_index, 0,
 			maximum_players_choices() - 1);
+	text_set(named(list, "button_ok", 0), server_settings_from_lobby ? L"APPLY" : L"START GAME");
 	/* (each screen's rows its own: the hub's, or a section's, which this
 	updates alike, the rows it has not passed over) */
 	if (row)
@@ -19892,6 +20273,7 @@ static void server_settings_update(struct widget_instance *list)
 		boolean firefight = !cooperative &&
 			((player_ui_game_variant_specified(&spec_variant) && spec_variant.game_engine_index == game_engine_firefight) ||
 			multiplayer.firefight_mode || multiplayer.gamemode == _gamemode_firefight);
+		boolean spv3_firefight = hosting_spv3_firefight();
 		short row;
 
 		for (row = 0; row < NUMBEROF(server_settings_gametype_rows); row++)
@@ -19930,6 +20312,14 @@ static void server_settings_update(struct widget_instance *list)
 
 			visible_set(named(list, "op_coop_options", 0), cooperative);
 			visible_set(named(list, "op_voice_options", 0), cooperative);
+			visible_set(named(list, "op_firefight_options", 0), spv3_firefight);
+			visible_set(named(list, "op_spv3_skulls", 0), cooperative && spv3_mode_active());
+			if (cooperative && spv3_mode_active())
+			{
+				wchar_t skulls_text[64];
+				spv3_skulls_summary_text(spv3_firefight, skulls_text, NUMBEROF(skulls_text));
+				text_set(named(list, "spv3_skulls_value", 0), skulls_text);
+			}
 			/* (the randomizer's and the skulls' screens, with them on in
 			Settings > Gameplay: a level of the campaign's, any campaign map;
 			in a daily challenge's lobby both shown, dimmed, its own settings
@@ -19955,6 +20345,10 @@ static void server_settings_update(struct widget_instance *list)
 				help->parameters.text_box.string_list_index = COOPERATIVE_OPTIONS_HELP;
 			else if (help && list->focused_child == named(list, "op_voice_options", 0))
 				help->parameters.text_box.string_list_index = COOPERATIVE_VOICE_OPTIONS_HELP;
+			else if (help && list->focused_child == named(list, "op_firefight_options", 0))
+				help->parameters.text_box.string_list_index = COOPERATIVE_FIREFIGHT_OPTIONS_HELP;
+			else if (help && list->focused_child == named(list, "op_spv3_skulls", 0))
+				help->parameters.text_box.string_list_index = COOPERATIVE_SPV3_SKULLS_HELP;
 			/* (MAP SHARING's, any game's: map_share.c) */
 			else if (help && list->focused_child == named(list, "op_map_share_options", 0))
 				help->parameters.text_box.string_list_index = MAP_SHARE_OPTIONS_HELP;
@@ -20564,8 +20958,10 @@ void ui_widget_port_cooperative_settings_apply(void)
 	network_game_server_port_set_cooperative_ally_friendly_fire(config_boolean("network.coop_ally_friendly_fire"));
 }
 
-static boolean server_start(void)
+static boolean server_start(struct widget_instance *widget, boolean *widget_deleted)
 {
+	void *server;
+
 	if (text_field_editing(NULL))
 		text_field_end(TRUE);
 	network_game_server_port_set_settings(multiplayer.game_name,
@@ -20580,12 +20976,18 @@ static boolean server_start(void)
 		gametype_setup_end();
 		ui_widget_port_cooperative_settings_apply();
 	}
-	else
+	else if (!gametype_setup_apply())
+		return campaign_fail();
+	server = global_network_game_server_get();
+	if (server && server_settings_from_lobby)
 	{
-		if (!gametype_setup_apply())
-			return campaign_fail();
+		server_settings_from_lobby = FALSE;
+		network_game_server_pause_countdown(server, FALSE);
+		ui_widget_port_go_back(widget);
+		*widget_deleted = TRUE;
+		return TRUE;
 	}
-	return global_network_game_server_get() != NULL;
+	return server != NULL;
 }
 
 /* ---- the browser (Join Game > Server Browser, LAN, Direct Link): the
@@ -20708,7 +21110,7 @@ what failed to load in yellow, the main menu's Social hint yellow while
 friend requests wait, and the Host screens' by where the focus is */
 boolean pc_menu_text_color(struct widget_instance *widget, real_argb_color *color)
 {
-	extern boolean pc_menu_widget_is_spv3_pill_button(long definition_index);
+	extern boolean pc_menu_widget_has_spv3_light_focus_bar(long definition_index);
 	short row = widget->parent ? browser_row_index(widget->parent) : NONE;
 	struct widget_instance *tag_row_widget = widget->parent && (!strcmp(widget->name, "tag_name") ||
 		!strcmp(widget->name, "tag_state")) ? tag_row(widget->parent) : NULL;
@@ -20716,13 +21118,45 @@ boolean pc_menu_text_color(struct widget_instance *widget, real_argb_color *colo
 	short campaign_row, level;
 	unsigned long rgba;
 
-	if (widget->animation.current_frame_index == 1 &&
-		pc_menu_widget_is_spv3_pill_button(widget->definition_tag_index))
+	if (launchpad_is_spv3_theme_active())
 	{
-		color->red = 0.19f;
-		color->green = 0.27f;
-		color->blue = 0.30f;
-		return TRUE;
+		boolean focused_row_text = (widget->animation.current_frame_index >= 1 &&
+			pc_menu_widget_has_spv3_light_focus_bar(widget->definition_tag_index));
+
+		if (!strcmp(widget->name, "header_are_you_sure") ||
+			(widget->parent && (!strcmp(widget->parent->name, "quit_screen") ||
+			 !strncmp(widget->parent->name, "error_", 6) ||
+			 !strncmp(widget->parent->name, "confirm_", 8) ||
+			 !strncmp(widget->parent->name, "warning_", 8)) &&
+			 !strncmp(widget->name, "header_", 7)))
+		{
+			color->red = 0.14f;
+			color->green = 0.19f;
+			color->blue = 0.25f;
+			return TRUE;
+		}
+		if (!focused_row_text && widget->parent &&
+			(!strncmp(widget->parent->name, "list_item_", 10) ||
+			 !strncmp(widget->parent->name, "op_", 3) ||
+			 !strncmp(widget->parent->name, "server_item_", 12) ||
+			 !strcmp(widget->parent->name, "list_item_0_map_kind")))
+		{
+			boolean is_skulls_list = widget->parent->parent &&
+				!strcmp(widget->parent->parent->name, "spv3_skulls_list");
+			if (widget->parent->animation.current_frame_index == 1 ||
+				(!is_skulls_list && widget->parent->parent &&
+				 widget->parent->parent->focused_child == widget->parent))
+			{
+				focused_row_text = TRUE;
+			}
+		}
+		if (focused_row_text)
+		{
+			color->red = 0.11f;
+			color->green = 0.15f;
+			color->blue = 0.19f;
+			return TRUE;
+		}
 	}
 
 	/* (a campaign level not yet unlocked: dimmed) */
@@ -20779,25 +21213,35 @@ boolean pc_menu_text_color(struct widget_instance *widget, real_argb_color *colo
 	}
 	if (host_text_color(widget, color))
 		return TRUE;
-	if (row < 0 || row >= BROWSER_ROWS || strncmp(widget->name, "server_item_", 12))
-		return FALSE;
-	ping = browser_row_pings[row];
-	if (!browser_row_greyed[row] && browser_row_chupathingy[row] && !strcmp(widget->name, "server_item_server_name"))
-		rgba = CHUPATHINGY_ROW_COLOR;
-	else if (strcmp(widget->name, "server_item_ping"))
-		rgba = ROW_COLOR_GREYED;
-	else if (browser_row_marked[row])
-		rgba = PING_COLOR_FAIR;
-	else if (ping >= 0)
-		rgba = ping < PING_GOOD ? PING_COLOR_GOOD : ping < PING_FAIR ? PING_COLOR_FAIR : PING_COLOR_POOR;
-	else
-		rgba = ROW_COLOR_GREYED;
-	if (rgba == ROW_COLOR_GREYED && !browser_row_greyed[row])
-		return FALSE;
-	color->red = (real)((rgba >> 24) & 0xFF) / 255.0f;
-	color->green = (real)((rgba >> 16) & 0xFF) / 255.0f;
-	color->blue = (real)((rgba >> 8) & 0xFF) / 255.0f;
-	return TRUE;
+	if (row >= 0 && row < BROWSER_ROWS && !strncmp(widget->name, "server_item_", 12))
+	{
+		ping = browser_row_pings[row];
+		if (!browser_row_greyed[row] && browser_row_chupathingy[row] && !strcmp(widget->name, "server_item_server_name"))
+			rgba = CHUPATHINGY_ROW_COLOR;
+		else if (strcmp(widget->name, "server_item_ping"))
+			rgba = ROW_COLOR_GREYED;
+		else if (browser_row_marked[row])
+			rgba = PING_COLOR_FAIR;
+		else if (ping >= 0)
+			rgba = ping < PING_GOOD ? PING_COLOR_GOOD : ping < PING_FAIR ? PING_COLOR_FAIR : PING_COLOR_POOR;
+		else
+			rgba = ROW_COLOR_GREYED;
+		if (rgba != ROW_COLOR_GREYED || browser_row_greyed[row])
+		{
+			color->red = (real)((rgba >> 24) & 0xFF) / 255.0f;
+			color->green = (real)((rgba >> 16) & 0xFF) / 255.0f;
+			color->blue = (real)((rgba >> 8) & 0xFF) / 255.0f;
+			return TRUE;
+		}
+	}
+	if (launchpad_is_spv3_theme_active() && color->blue > 0.70f && color->red < 0.35f)
+	{
+		color->red = 0.97f;
+		color->green = 0.99f;
+		color->blue = 1.00f;
+		return TRUE;
+	}
+	return FALSE;
 }
 
 /* a bar of buttons' focus, off one hidden: on its first one shown */
@@ -24164,6 +24608,7 @@ static boolean lobby_join_reset(void)
 	halo_virtual_gamepads_start();
 	lobby_join.adding = FALSE;
 	lobby_join.controller = NONE;
+	server_settings_from_lobby = FALSE;
 	return TRUE;
 }
 
@@ -24216,7 +24661,6 @@ lobby_add_player) */
 leaving it (TRUE: back from the lobby); a controller not playing cancels
 ADD PLAYER */
 long ui_widget_port_back_screen_tag(short local_player_index);
-void network_game_server_pause_countdown(void *server, boolean pause_countdown);
 
 /* whether the host's lobby goes back to Server Setup (the game being set up,
 not one played: after a game the lobby is the only screen) */
@@ -26069,9 +26513,16 @@ static void lobby_update(struct widget_instance *list)
 	}
 	lobby_join_help(list);
 	map_vote_lobby_check();
-	visible_set(named(list, "lobby_button_team", 0), game && game->variant.universal_variant.teams);
-	/* (the buttons' focus, off Switch Team when it is hidden) */
-	focus_off_hidden(named(list, "lobby_button_bar", 0));
+	{
+		boolean spv3_host_coop = (game != NULL && global_network_game_server_get() != NULL &&
+			spv3_mode_active() && spv3_coop_is_spv3_map(game->map.name));
+
+		visible_set(named(list, "lobby_button_change_map", 0), spv3_host_coop);
+		visible_set(named(list, "lobby_button_server_settings", 0), spv3_host_coop);
+		visible_set(named(list, "lobby_button_team", 0), game && game->variant.universal_variant.teams);
+		/* (the buttons' focus, off Switch Team when it is hidden) */
+		focus_off_hidden(named(list, "lobby_button_bar", 0));
+	}
 	visible_set(named(description, "lobby_right_item", 0), game != NULL && state >= _client_state_pregame);
 	if (!game || state < _client_state_pregame)
 	{
@@ -26131,6 +26582,15 @@ static void lobby_update(struct widget_instance *list)
 			size_t length = ustrlen(text);
 
 			usnprintf(text + length, NUMBEROF(text) - 1 - length, L" %d", seconds);
+		}
+		if (game->map.name[0] && spv3_mode_active() && spv3_coop_is_spv3_map(game->map.name))
+		{
+			wchar_t skulls_text[64];
+			size_t length = ustrlen(text);
+
+			spv3_skulls_summary_text(spv3_coop_is_firefight_map(game->map.name),
+				skulls_text, NUMBEROF(skulls_text));
+			usnprintf(text + length, NUMBEROF(text) - 1 - length, L"\r\nSkulls: %s", skulls_text);
 		}
 		if (global_network_game_server_get() && p2p_invite_link(link, sizeof(link)))
 		{
@@ -27212,6 +27672,15 @@ static struct gametype_option const gametype_options[] =
 	{ "coop_ally_friendly_fire_spinner", _option_setting, 0, 0, 2, { 0 }, "network.coop_ally_friendly_fire",
 		{ "true", "false" } },
 	{ "coop_vehicle_riding_spinner", _option_setting, 0, 0, 2, { 0 }, "network.vehicle_riding", { "true", "false" } },
+	/* SPV3 Firefight co-op options (tools/port_settings.py's COOP_SETUP_SCREENS; spv3_coop.c) */
+	{ "ff_gametype_spinner", _option_setting, 0, 0, 4, { 0 }, "spv3.firefight_gametype",
+		{ "survival", "defense", "squad", "juggernaut" } },
+	{ "ff_mode_spinner", _option_setting, 0, 0, 4, { 0 }, "spv3.firefight_mode",
+		{ "standard", "blitz", "tyrant", "endure" } },
+	{ "ff_skulls_spinner", _option_setting, 0, 0, 4, { 0 }, "spv3.firefight_skulls",
+		{ "normal", "pro", "fiesta", "skull_less" } },
+	{ "ff_lives_spinner", _option_setting, 0, 0, 8, { 0 }, "spv3.firefight_lives",
+		{ "0", "3", "5", "10", "15", "20", "30", "50" } },
 	/* map sharing's (Server Setup's MAP SHARING: tools/port_settings.py's
 	MAP_SHARE_SETUP; map_share.c) */
 	{ "map_share_spinner", _option_setting, 0, 0, 2, { 0 }, "network.map_share", { "true", "false" } },
@@ -32938,8 +33407,12 @@ static boolean lp_setup_delete_xbox(void)
 static boolean lp_setup_back(struct widget_instance *widget, boolean *widget_deleted)
 {
 	struct spv3_extract_progress p;
+	struct platform_xiso_progress xp;
 
 	lp_setup_ui.confirm_delete = 0;
+	platform_extract_xbox_iso_poll(&xp);
+	if (xp.state == 1)
+		return TRUE;
 	spv3_extract_poll(&p);
 	if (p.state == SPV3_EXTRACT_RUNNING)
 	{
@@ -33525,6 +33998,11 @@ boolean pc_menu_event_function_invoke(
 		{
 			return map_list_initialize(widget);
 		}
+		else if (!strcmp(name, "mp level list dispose"))
+		{
+			spv3_mp_finish_lobby_reselect();
+			return TRUE;
+		}
 		else if (!strcmp(name, "mp level select"))
 		{
 			return map_list_choose(widget, widget_deleted);
@@ -33711,7 +34189,7 @@ boolean pc_menu_event_function_invoke(
 		}
 		else if (!strcmp(name, "ss start game"))
 		{
-			return server_start();
+			return server_start(widget, widget_deleted);
 		}
 		else if (!strcmp(name, "ss randomizer") || !strcmp(name, "ss skulls"))
 		{
@@ -34034,6 +34512,22 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port lobby player menu"))
 		{
 			return lobby_player_menu(widget, controller);
+		}
+		else if (!strcmp(name, "port lobby change map"))
+		{
+			return lobby_change_map();
+		}
+		else if (!strcmp(name, "port lobby server settings"))
+		{
+			return lobby_open_server_settings();
+		}
+		else if (!strcmp(name, "port spv3 skulls open"))
+		{
+			return spv3_skulls_open();
+		}
+		else if (!strcmp(name, "port spv3 skulls toggle"))
+		{
+			return spv3_skulls_toggle(widget);
 		}
 		else if (!strcmp(name, "port map vote open"))
 		{
@@ -34411,6 +34905,17 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "gamespy back handler") || !strcmp(name, "gamespy dismiss error") ||
 			!strcmp(name, "gamespy dismiss filters"))
 		{
+			if (!strcmp(name, "gamespy back handler") && server_settings_from_lobby)
+			{
+				struct widget_instance *screen = screen_of(widget);
+				if (screen && !strcmp(screen->name, "server_settings_screen"))
+				{
+					void *server = global_network_game_server_get();
+					server_settings_from_lobby = FALSE;
+					if (server)
+						network_game_server_pause_countdown(server, FALSE);
+				}
+			}
 			ui_widget_port_go_back(widget);
 			*widget_deleted = TRUE;
 		}
@@ -34553,6 +35058,8 @@ void pc_menu_game_data_function_invoke(
 		preview_update(widget);
 	else if (!strcmp(name, "port lobby update"))
 		lobby_update(widget);
+	else if (!strcmp(name, "port spv3 skulls update"))
+		spv3_skulls_update(widget);
 	else if (!strcmp(name, "port map vote update"))
 		map_vote_update(widget);
 	else if (!strcmp(name, "port join4 update"))

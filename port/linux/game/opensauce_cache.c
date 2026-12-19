@@ -3,7 +3,6 @@ OPENSAUCE_CACHE.C
 
 Isolated OpenSauce (.yelo) and SPV3 cache classification, memory sizing,
 and Launchpad SPV3 scenario routing policy for OpenCE.
-Strict C89 (gnu89) across Windows, Linux, Android, and Web.
 */
 
 #include "cseries.h"
@@ -116,7 +115,7 @@ unsigned long opensauce_cache_commit_bytes(
 {
 	if ((identity && (identity->opensauce_flags & 1U)) || opensauce_path_is_yelo(path))
 		return capacity;
-	return STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES;
+	return capacity < STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES ? capacity : STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES;
 }
 
 boolean opensauce_tag_cache_has_markers(

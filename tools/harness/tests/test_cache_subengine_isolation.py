@@ -37,6 +37,7 @@ def _generated():
         _extract_regex(sub_c, r"static struct\s*\{.*?\}\s*g_cache_subengine;"),
         function(sub_c, "subengine_opensauce_on_tags_loaded"),
         function(sub_c, "subengine_opensauce_on_tags_unloaded"),
+        function(sub_c, "subengine_opensauce_on_map_dispose"),
         function(sub_c, "subengine_opensauce_on_post_hs_tick"),
         function(sub_c, "subengine_spv3_on_tags_unloaded"),
         function(sub_c, "subengine_spv3_on_map_initialize"),

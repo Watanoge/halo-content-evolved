@@ -236,13 +236,14 @@ struct parse_string_state{int dummy;};
 struct font_header {struct {byte *address;} pixels;};
 struct font_character {short character,bitmap_origin_x,bitmap_origin_y,character_width,bitmap_width,pixels_offset;};
 struct text_hires_glyph {float left,top,right,bottom,u0,v0,u1,v1,advance;};
-static real_rectangle2d measured_ink;static long measured_hires_font;static boolean measured_has_ink;
+static real_rectangle2d measured_ink;static long measured_hires_font;static real measured_hires_spv3_scale=1.0f;static boolean measured_has_ink;
 static void *hires_text_atlas=(void *)1;static real text_scale=1,text_offset_x=2,text_offset_y=3;
 static real text_scale_origin_x=17,text_scale_origin_y=23;
 static int scaled;
 static int covered=1;
 static long draw_string_get_font(void){return 1;}
-static long hires_text_font_get(long f,real s){assert(f==1&&s==1);return 9;}
+static long hires_text_font_get(long f,real s,real *spv3_scale){assert(f==1&&s==1);if(spv3_scale)*spv3_scale=1.0f;return 9;}
+static int text_hires_font_spv3_style(long f,int *force_caps,void *a,void *b){(void)f;(void)a;(void)b;if(force_caps)*force_caps=0;return 0;}
 static int text_hires_covers(long f,unsigned long c){assert(f==9);(void)c;return covered;}
 static int text_hires_glyph(long f,unsigned long c,struct text_hires_glyph *g){
  assert(f==9);(void)c;g->left=1.25f;g->right=7.75f;g->top=-8.5f;g->bottom=.5f;g->advance=8;return 1;}

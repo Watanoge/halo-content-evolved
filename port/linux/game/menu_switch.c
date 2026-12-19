@@ -352,11 +352,14 @@ boolean menu_switch_update(
 
 		if (chosen != before && chosen != menu_switch.pc_menus)
 		{
-			platform_log("menus: the main menu switches to the %s menus",
-				menu_switch.pc_menus ? "Xbox's" : "PC version's");
-			menu_switch.ui_loaded = FALSE;
-			launchpad_select_title(chosen ? _launchpad_title_opence : _launchpad_title_xbox);
-			return TRUE;
+			if (chosen != menu_switch.pc_menus)
+			{
+				platform_log("menus: the main menu switches to the %s menus",
+					menu_switch.pc_menus ? "Xbox's" : "PC version's");
+				menu_switch.ui_loaded = FALSE;
+				launchpad_select_title(chosen ? _launchpad_title_opence : _launchpad_title_xbox);
+				return TRUE;
+			}
 		}
 	}
 	return FALSE;

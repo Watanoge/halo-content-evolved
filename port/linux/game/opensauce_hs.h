@@ -92,6 +92,12 @@ void opensauce_map_on_load(
 void opensauce_map_dispose(
 	void);
 
+void opensauce_map_reset_for_restart(
+	void);
+
+void opensauce_reset_spv3_session_globals(
+	void);
+
 void opensauce_hs_tick(
 	void);
 
@@ -129,6 +135,21 @@ long opensauce_hs_visr_model_class(
 /* port: why no SPV3 post-processing is drawn, or NULL */
 char const *opensauce_hs_postprocess_off_reason(void);
 extern char const opensauce_hs_not_opensauce_reason[];
+long opensauce_spv3_skulls_pack(
+	void);
+
+void opensauce_spv3_skulls_unpack(
+	long mask);
+
+long opensauce_spv3_get_skulls_mask(
+	void);
+
+void opensauce_spv3_set_skulls_mask(
+	long mask);
+
+boolean opensauce_hs_visr_active(
+	void);
+
 void opensauce_hs_get_postprocess_config(
 	struct opensauce_spv3_postprocess_config *out);
 
@@ -154,6 +175,9 @@ long opensauce_hs_get_noise_bitmap_tag(
 void opensauce_hs_lua_set_postprocess(
 	short effect_kind,
 	real value);
+
+void opensauce_hs_lua_reset_postprocess(
+	void);
 
 boolean opensauce_open_scripted_ui_widget(
 	char const *widget_name);

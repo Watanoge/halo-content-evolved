@@ -422,6 +422,7 @@ extern int forge_level_is_session(void); /* port/forge/src/forge_hooks.c */
 #include "custom_edition_maps.h" /* port: main_script_map_name, a Custom Edition campaign's maps */
 #include "view_fov.h" /* port: display.fov, before the projection and culling */
 #include "launchpad_mode.h" /* port: port/linux/game/launchpad_mode.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.c */
 #include "draw_distance.h" /* port: port/linux/game/draw_distance.c */
 
 #if defined(HALO_WINDOWS) || defined(HALO_ANDROID) || defined(__linux__)
@@ -1252,6 +1253,8 @@ void main_goto_main_menu(
 {
 	main_globals.switch_to_structure_bsp_index = NONE;
 	main_globals.saving_map = FALSE;
+	/* port: drop any deferred solo map load when returning to the main menu */
+	main_globals.defer_map_change = FALSE;
 	main_globals.want_to_be_at_main_menu = TRUE;
 	return;
 }
@@ -2539,10 +2542,6 @@ static void main_lost_map_private(
 	{
 		main_globals.lost_map = FALSE;
 		main_globals.loss_timer = 0;
-		/* port: an SPV3 Firefight lost, everyone dead with no Team Lives
-		left, ends its round instead (spv3_coop.c): no revert or respawn */
-		if (spv3_coop_firefight_lost())
-			return;
 		/* port: the co-op host chooses whether a team wipe rewinds or only
 		respawns. Scripted failures still revert, or their cutscene would
 		never end. A missing save falls back to checkpoint positions. */
@@ -2563,9 +2562,14 @@ static void main_lost_map_private(
 			else
 				game_state_revert();
 		}
+		else if (spv3_coop_handle_lost_map())
+			; /* port: SPV3 Firefight ends at 0 lives or respawns from remaining lives */
 		else if ((players_are_all_dead() && !skull_active(_skull_iron) && !network_coop_wipe_reverts()) ||
 			!main_coop_host_revert())
+		{
+			spv3_coop_on_revert_or_wipe();
 			players_respawn_at_checkpoint();
+		}
 	}
 	return;
 }
@@ -2955,6 +2959,17 @@ void main_set_map_name(
 	main_globals.allow_persistent_storage = TRUE;
 	if ((game_in_editor() || game_in_progress()) && main_globals.connection == _game_connection_local)
 		main_globals.defer_map_change = TRUE;
+	return;
+}
+
+/* port: reset the remembered solo map name on mode switches without deferring a map change */
+void main_reset_solo_map_name(
+	char const *map_name)
+{
+	if (!map_name || !map_name[0])
+		return;
+	csstrncpy(main_globals.soloplayer_map_name, map_name, NUMBEROF(main_globals.soloplayer_map_name) - 1);
+	main_globals.soloplayer_map_name[NUMBEROF(main_globals.soloplayer_map_name) - 1] = 0;
 	return;
 }
 

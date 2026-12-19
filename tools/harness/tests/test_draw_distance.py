@@ -107,7 +107,7 @@ def test_custom_edition_row():
     source = read("port/linux/game/custom_edition_menu_settings.inl")
     members = re.search(r"enum\s*\{\s*(V_MODE,.*?)\};", source, re.S).group(1).replace("\n", " ").split(",")
     members = [member.strip() for member in members if member.strip()]
-    rows = re.findall(r'\{ "(display\.[a-z_]+)", L"([^"]*)",',
+    rows = re.findall(r'\{ "((?:display|spv3)\.[a-z_]+)", L"([^"]*)",',
                       re.search(r"video_rows\[VIDEO_CHOICES\] =\s*\{(.*?)\n\};", source, re.S).group(1))
     assert len(members) == len(rows) == int(re.search(r"#define VIDEO_CHOICES (\d+)", source).group(1))
     assert rows[members.index("V_DRAW")] == ("display.draw_distance", "DRAW DISTANCE:")

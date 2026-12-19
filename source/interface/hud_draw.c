@@ -110,6 +110,7 @@ symbols in this file:
 #include "units/units.h"
 #include "cache_file_formats.h" /* port: port/linux/game/cache_file_formats.c */
 #include "custom_edition_cache.h"
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.c */
 #include "view_fov.h" /* port: port/linux/game/view_fov.c */
 
 /* ---------- constants */
@@ -1082,6 +1083,19 @@ void hud_calculate_point(
 			(TEST_FLAG(corner, _hud_anchor_bottom_bit) ? -1 : 1) * scale +
 			render.camera.window_bounds.v[corner & FLAG(_hud_anchor_bottom_bit)] -
 			render.camera.viewport_bounds.y0;
+
+		/* port: align SPV3.4 top-left/top-right HUD into visor pockets without clipping */
+		{
+			real spv3_dx = 0.0f;
+			real spv3_dy = 0.0f;
+
+			if (spv3_hud_top_corner_adjust(corner, &render.camera.window_bounds,
+				&render.camera.viewport_bounds, scale, &spv3_dx, &spv3_dy))
+			{
+				point.x += spv3_dx;
+				point.y += spv3_dy;
+			}
+		}
 	}
 	else
 	{
@@ -1445,11 +1459,13 @@ void hud_zoomed_layout_begin(
 	*saved_window_bounds = render.camera.window_bounds;
 	render.camera.window_bounds.x0 += inset;
 	render.camera.window_bounds.x1 -= inset;
+	spv3_hud_zoomed_scope_begin(); /* port: keep zoomed sniper readouts in center safe frame */
 }
 
 void hud_zoomed_layout_end(
 	rectangle2d const *saved_window_bounds)
 {
+	spv3_hud_zoomed_scope_end(); /* port: restore zoomed HUD scope */
 	render.camera.window_bounds = *saved_window_bounds;
 }
 

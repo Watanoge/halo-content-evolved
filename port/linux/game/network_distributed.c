@@ -5572,6 +5572,7 @@ static boolean distributed_message_stale(
 	case _distributed_message_mcc_grenades:
 	case _distributed_message_mcc_campaign:
 	case _distributed_message_mcc_object_names:
+	case _distributed_message_spv3_coop:
 		break;
 	default:
 		return FALSE;
@@ -6808,8 +6809,10 @@ void network_distributed_handle_message(
 	if ((header.type == _distributed_message_client_ready ||
 			header.type == _distributed_message_client_identity ||
 			header.type == _distributed_message_client_build ||
-			header.type == _distributed_message_hit_reports) &&
-		!distributed_handling_stream_message)
+			header.type == _distributed_message_hit_reports ||
+			header.type == _distributed_message_spv3_coop_request) &&
+		(!distributed_handling_stream_message ||
+			(header.type == _distributed_message_spv3_coop_request && distributed_handling_batch)))
 	{
 		return;
 	}

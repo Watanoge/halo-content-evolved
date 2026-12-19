@@ -510,6 +510,45 @@ int main(int argc, char **argv)
 		ASSERT_TRUE(strstr(g_last_log, "suppressing repeated") != NULL);
 	}
 
+	/* 7. Phase 1 security & stability regressions */
+	{
+		static char const test_sec[] =
+			"assert(string.dump == nil)\n"
+			"assert(collectgarbage == nil)\n"
+			"local bf = load('\\27Lua\\0')\n"
+			"assert(bf == nil)\n"
+			"local ok_gc = pcall(function() setmetatable({}, { __gc = function() end }) end)\n"
+			"assert(not ok_gc)\n"
+			"local ok_date = pcall(function() return os.date('%Q') end)\n"
+			"assert(not ok_date)\n"
+			"local tid = nil\n"
+			"tid = opence.timers.after(1, function()\n"
+			"    opence.timers.cancel(tid)\n"
+			"    opence.timers.after(1, function() opence.console.hud('TIMER_REALLOC_OK') end)\n"
+			"end)\n"
+			"local p = get_player(0)\n"
+			"local uobj = get_object(read_u32(p + 0x34))\n"
+			"assert(uobj ~= nil)\n"
+			"write_u32(uobj + 0xB4, 1)\n"
+			"write_u32(uobj + 0x10C, 0x1234)\n"
+			"write_u32(uobj + 0x144, 0x5678)\n";
+		unsigned long denied_before;
+
+		ce_lua_on_map_unload();
+		ASSERT_TRUE(ce_lua_active_script_count() == 0);
+		ASSERT_TRUE(ce_lua_on_console_command("lua_reload") == TRUE);
+		ASSERT_TRUE(strstr(g_last_log, "No active map") != NULL || g_last_hud[0] != '\0' || ce_lua_active_script_count() == 0);
+
+		ce_lua_on_map_load("spv34\\spv3a10");
+		denied_before = ce_lua_vmem_get_denied_ops();
+		memset(g_last_hud, 0, sizeof(g_last_hud));
+		ASSERT_TRUE(ce_lua_load_buffer("test_sec", test_sec, sizeof(test_sec) - 1, "", "spv34\\spv3a10"));
+		ASSERT_TRUE(ce_lua_vmem_get_denied_ops() >= denied_before + 3UL);
+		ce_lua_on_tick();
+		ce_lua_on_tick();
+		ASSERT_TRUE(strcmp(g_last_hud, "TIMER_REALLOC_OK") == 0);
+	}
+
 	ce_lua_dispose();
 	ASSERT_TRUE(ce_lua_active_script_count() == 0);
 	printf("ce_lua_test: ALL TESTS PASSED (denied_ops=%lu)\n", ce_lua_vmem_get_denied_ops());

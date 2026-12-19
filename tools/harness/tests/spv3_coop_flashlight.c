@@ -113,6 +113,8 @@ static struct
 	byte armor_perm[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	byte flashlight_on[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
 	byte player_loadout[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
+	byte player_loadout_seq[HALO_PORT_MAXIMUM_NETWORK_PLAYERS];
+	byte loadout_ui_seq;
 	long last_sync_tick;
 	short flood_device_group;
 	boolean flood_checked;

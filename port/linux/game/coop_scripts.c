@@ -31,6 +31,7 @@ fires for whoever walks into it, and what it starts is sent to the clients
 #include "ai/ai.h"
 #include "game/game.h"
 #include "game/players.h"
+#include "hs/hs.h"
 #include "hs/object_lists.h"
 #include "math/real_math.h"
 #include "objects/objects.h"
@@ -143,6 +144,16 @@ static short players_following(
 		return 0;
 	if (spv3_coop_is_spv3_map(NULL))
 	{
+		long p0 = hs_runtime_port_scenario_global_get("player0_global");
+
+		if (p0 != NONE && p0 == players[0])
+		{
+			if (unit_index != players[0])
+				return 0;
+			for (position = 1; position < player_count && count < maximum_count; position++)
+				unit_indices[count++] = players[position];
+			return count;
+		}
 		if (player_count > 1 && players[0] == unit_index)
 		{
 			for (position = 1; position < player_count && count < maximum_count; position++)

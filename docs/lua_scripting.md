@@ -70,23 +70,26 @@ Because OpenCE compiles natively for 64-bit desktop, ARM64 Android, and 32-bit W
 
 ## 4. Script Discovery & Configuration
 
-When a map loads (`ce_lua_on_map_load`), OpenCE checks the following unique root directories in order (skipping duplicates), loading `scripts/global/*.lua` and `scripts/map/<map_name>.lua`:
+When a map loads (`ce_lua_on_map_load`), OpenCE checks these unique root directories in order, skipping duplicates, and loads `scripts/global/*.lua` followed by `scripts/map/<map_name>.lua`:
 
-1. `paths.lua_scripts` (`HALO_LUA_SCRIPTS_PATH`), if set
-2. `<paths.spv34>/lua` (or `<data_root>/spv34_maps/lua`) when loading from `spv34\`
+1. `paths.lua_scripts` (`HALO_LUA_SCRIPTS_PATH`), when set
+2. For active SPV3 sub-engine maps or scenarios starting with `spv34\` / `spv34/`:
+   - `<paths.spv34>/lua`, `<paths.spv34>/../lua`, and `<paths.spv34>/../chimera/lua` when `paths.spv34` (`HALO_SPV34_PATH`) is set
+   - `<data_root>/spv34_maps/lua` otherwise
 3. `<paths.custom_maps>/lua` (or `<data_root>/custom_maps/lua`) when loading from `custom_maps\`
 4. `<data_root>/lua`
 5. `<save_root>/lua`
 
 Relevant `config.toml` settings:
 
-- `game.lua_scripts = true` (`HALO_LUA_SCRIPTS`) — master toggle for script execution.
-- `paths.lua_scripts = ""` (`HALO_LUA_SCRIPTS_PATH`) — optional external script root.
+- `game.lua_scripts = true` (`HALO_LUA_SCRIPTS`): master toggle for script execution.
+- `paths.lua_scripts = ""` (`HALO_LUA_SCRIPTS_PATH`): optional external script root.
+- `paths.spv34 = ""` (`HALO_SPV34_PATH`): SPV3.4 map/asset folder used to locate SPV3 Lua roots; defaults to `<data_root>/spv34_maps`.
 
 Console commands:
 
-- `lua_status` — lists active/disabled script VMs and per-VM memory usage.
-- `lua_reload` — cleanly tears down and reloads Lua scripts for the current map.
+- `lua_status`: lists active and disabled script VMs with per-VM memory usage.
+- `lua_reload`: tears down and reloads Lua scripts for the current map.
 
 ---
 

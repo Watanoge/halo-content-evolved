@@ -5,7 +5,6 @@ Isolated OpenSauce (.yelo) and SPV3 cache classification, memory commitment
 sizing, capability queries, and scenario routing policy.
 Keeps OpenSauce/SPV3 format policy separate from Halo Custom Edition (609)
 and from the core engine loader.
-Strict C89 (gnu89) across Windows, Linux, Android, and Web.
 */
 
 #ifndef __OPENSAUCE_CACHE_H
@@ -20,7 +19,6 @@ extern "C" {
 
 struct cache_file_identity;
 
-/* Path / level-name classifiers. */
 boolean opensauce_path_is_yelo(char const *path);
 boolean opensauce_path_is_spv3(char const *path);
 boolean opensauce_level_is_yelo(char const *level_name);
@@ -37,14 +35,12 @@ boolean opensauce_tag_cache_has_markers(
 	byte const *tag_cache,
 	unsigned long loaded_bytes);
 
-/* Classifies a loaded CE-family cache into Custom Edition, OpenSauce, or SPV3 sub-engine. */
 enum cache_subengine_kind opensauce_cache_classify_loaded(
 	struct cache_file_identity const *identity,
 	char const *path,
 	byte const *tag_cache,
 	unsigned long loaded_bytes);
 
-/* Active OpenSauce / SPV3 cache capability queries. */
 boolean opensauce_cache_loaded(void);
 boolean opensauce_cache_spv3_loaded(void);
 

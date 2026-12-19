@@ -3,7 +3,6 @@ SPV3_RAGDOLLS.H
 
 Clean-room client-side articulated PBD ragdoll physics solver with per-faction
 body weight scaling for SPV3.4 (strictly isolated to SPV3 mode).
-Strict C89 (gnu89) across Windows, Linux, Android, and Web.
 */
 
 #ifndef __SPV3_RAGDOLLS_H
@@ -38,7 +37,7 @@ enum
 	SPV3_RAGDOLL_RIG_COUNT = 32,
 	SPV3_RAGDOLL_MAX_NODES = 64,
 	SPV3_RAGDOLL_MAX_BRACES = 24,
-	SPV3_LOOSE_PROP_MAX = 64,
+	SPV3_LOOSE_PROP_MAX = 128,
 	SPV3_PROP_MAX_NODES = 16,
 	SPV3_PLANT_MAX = 64
 };
@@ -98,12 +97,14 @@ struct spv3_ragdoll_body
 	real moving_sec;
 	short rig_index;
 	long last_blast_tick;
+	real init_pelvis_z;
 };
 
 struct spv3_loose_prop
 {
 	boolean active;
 	boolean awake;
+	boolean grounded;
 	boolean is_item;
 	long object_index;
 	long definition_index;
@@ -116,6 +117,8 @@ struct spv3_loose_prop
 	real_point3d pos;
 	real_vector3d vel;
 	real_point3d init_pos;
+	real_point3d local_center;
+	real_vector3d half_extents;
 	real_matrix3x3 rot;
 	real_vector3d ang_vel;
 	real_matrix3x3 init_rot;
@@ -153,8 +156,8 @@ struct spv3_swaying_plant
 };
 
 /* Callback used by the PBD solver for world/floor contact queries.
- * Return TRUE if segment from start -> start+delta hits a surface, writing
- * hit_point and unit hit_normal pointing outward. */
+   Return TRUE if segment from start -> start+delta hits a surface, writing
+   hit_point and unit hit_normal pointing outward. */
 typedef boolean (*spv3_ragdoll_collide_fn)(
 	void *ctx,
 	long ignore_object_index,
@@ -188,7 +191,6 @@ boolean spv3_scenery_is_loose(
 real spv3_scenery_mass_kg(char const *tag_name, real bounding_diameter);
 boolean spv3_scenery_is_plant(char const *tag_name);
 
-/* Pure PBD / rigid-prop / plant-spring solvers & matrix reconstruction. */
 void spv3_ragdoll_solve_body(
 	struct spv3_ragdoll_body *body,
 	real dt,
@@ -215,10 +217,29 @@ void spv3_prop_solve_step(
 	real gravity_wu_per_sec2,
 	spv3_ragdoll_collide_fn collide_fn,
 	void *collide_ctx);
+void spv3_prop_solve_step_ex(
+	struct spv3_loose_prop *prop,
+	real dt,
+	real gravity_wu_per_sec2,
+	spv3_ragdoll_collide_fn collide_fn,
+	void *collide_ctx,
+	spv3_ragdoll_collide_fn ground_fn);
+real spv3_prop_support_distance(
+	struct spv3_loose_prop const *prop,
+	real_vector3d const *normal);
+void spv3_prop_world_aabb(
+	struct spv3_loose_prop const *prop,
+	real_point3d *out_com,
+	real_vector3d *out_extents);
+boolean spv3_prop_is_stacked_above(
+	real_point3d const *cand_com,
+	real_vector3d const *cand_extents,
+	real_point3d const *moved_prev_com,
+	real_vector3d const *moved_prev_extents);
 
-/* Runtime SPV3 engine integration hooks. */
 boolean spv3_ragdolls_active(void);
 void spv3_ragdoll_reset(void);
+void spv3_ragdoll_scenery_tick(void);
 void spv3_ragdoll_object_deleted(long object_index);
 void spv3_ragdoll_note_damage(
 	long object_index,
@@ -240,6 +261,12 @@ boolean spv3_ragdoll_adjust_bounding_sphere(
 	long object_index,
 	real_point3d *center,
 	real *radius);
+short spv3_ragdoll_include_rendered_objects(
+	long *result_indices,
+	short current_count,
+	short maximum_count,
+	boolean (*unmarked)(long object_index),
+	boolean (*mark)(long object_index));
 
 #ifdef __cplusplus
 }

@@ -113,7 +113,7 @@ typedef struct {short x0,y0,x1,y1;} rectangle2d;
 #define FALSE 0
 #define csmemset memset
 struct bitmap_data {unsigned long *hardware_format;};
-struct icon_hud_element_definition {unsigned flags;pixel32 color;short frame_rate;};
+struct icon_hud_element_definition {unsigned flags;pixel32 color;short frame_rate;short sequence_index;};
 struct {struct {struct {int count;void *address;}button_icons;struct {long index;}messaging_icons;}messaging;} globals,*hud_globals=&globals;
 struct dynamic_screen_vertex {struct {float x,y;}position,texture_coordinates;pixel32 color;};
 struct rasterizer_dynamic_screen_geometry_parameters {

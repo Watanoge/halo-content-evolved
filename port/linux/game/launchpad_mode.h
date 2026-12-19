@@ -17,5 +17,6 @@ enum launchpad_title launchpad_active_title(void);
 void launchpad_select_title(enum launchpad_title title);
 void launchpad_return_to_screen(void);
 void spv3_menu_reset_for_mode_switch(void);
+void main_reset_solo_map_name(char const *map_name);
 
 #endif /* __LAUNCHPAD_MODE_H */

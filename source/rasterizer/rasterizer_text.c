@@ -1137,6 +1137,8 @@ static void rasterizer_draw_hires_glyph(
 				unsigned long glow_col = glow_a << 24;
 				rasterizer_draw_hires_glyph_quad(&glow_glyph, glow_col, pen_x, baseline, eff_char_w,
 					0.0f, clip_left, clip_top, clip_right, clip_bottom);
+				if (!text_hires_glyph(hires_text_font, ch, &glyph))
+					return;
 			}
 		}
 		rasterizer_draw_hires_glyph_quad(&glyph, color, pen_x, baseline, eff_char_w,

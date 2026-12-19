@@ -73,6 +73,7 @@ index and tag, since the map placed them at the same index everywhere.
 /* ---------- headers */
 
 #include "cseries.h"
+#include "spv3_coop.h"
 #include "mcc_object_names.h"
 #include "cseries/errors.h"
 #include "cache/cache_files.h"
@@ -1213,7 +1214,8 @@ static void host_send_object_looks(
 			continue;
 		if (host_sent_looks[absolute_index].object_index != iterator.index)
 		{
-			boolean initial_perm = (TEST_FLAG(_object_mask_biped, object->object.type) &&
+			boolean initial_perm = (spv3_coop_is_spv3_map(NULL) &&
+				TEST_FLAG(_object_mask_biped, object->object.type) &&
 				object->object.region_permutations[0] != 0 &&
 				object->object.region_permutations[0] != (byte)NONE);
 
@@ -1228,7 +1230,8 @@ static void host_send_object_looks(
 			if (!initial_perm)
 				continue;
 		}
-		changing = host_sent_looks[absolute_index].scale != object->object.scale ||
+		changing = host_sent_looks[absolute_index].changed ||
+			host_sent_looks[absolute_index].scale != object->object.scale ||
 			csmemcmp(host_sent_looks[absolute_index].region_permutations, object->object.region_permutations,
 				sizeof(object->object.region_permutations));
 		if (!changing && !(host_resend.refresh && host_sent_looks[absolute_index].changed))
@@ -2120,6 +2123,7 @@ static void client_apply_event(
 		break;
 	case _coop_event_reverted:
 		client_stop_script_sounds();
+		spv3_coop_on_revert_or_wipe();
 		break;
 	case _coop_event_surface_broken:
 		if (event->frame == global_structure_bsp_index)
@@ -2966,7 +2970,8 @@ void network_coop_note_title(
 
 	/* port: SPV3 BR firing mode HUD hints (br_1_shot / br_3_shot / sbr_*) are per-player
 	and must not be broadcast to remote co-op players */
-	if (scenario && VALID_INDEX(title_index, scenario->cutscene_chapter_titles.count))
+	if (spv3_coop_is_spv3_map(NULL) &&
+		scenario && VALID_INDEX(title_index, scenario->cutscene_chapter_titles.count))
 	{
 		byte const *title_bytes = (byte const *)tag_block_get_element_with_size(
 			&scenario->cutscene_chapter_titles, title_index, 0x60);
@@ -3560,6 +3565,7 @@ void network_coop_reverted(
 	/* (the dropships' riders kept are of the game state reverted from) */
 	coop_enemies_reset();
 	network_distributed_reverted();
+	spv3_coop_on_revert_or_wipe();
 	error(_error_silent, "co-op: reverted %ld ticks, clock kept at %ld", ticks, now);
 	event_new(_coop_event_reverted);
 }

@@ -101,6 +101,8 @@ struct lp_spv3_ui_cache
 	struct lp_rgba_image right_f0;
 	struct lp_rgba_image right_f1;
 	struct lp_rgba_image missions_f0;
+	struct lp_rgba_image checkmark;
+	struct lp_rgba_image bg_bokeh;
 };
 static struct lp_spv3_ui_cache lp_spv3_ui;
 
@@ -961,7 +963,7 @@ static unsigned char *lp_extract_cache_bitmap(const char *map_path, const char *
 			{
 				if (fseek(f, (long)po, SEEK_SET) == 0 && fread(raw, 1, ps, f) == ps)
 				{
-					result = lp_decode_bitmap(raw, ps, w, h, (int)fmt, 0);
+					result = lp_decode_bitmap(raw, ps, w, h, (int)fmt, (flags & 8) != 0);
 					if (result)
 					{
 						*out_w = w;
@@ -1143,6 +1145,8 @@ void launchpad_art_clear_cached_sources(void)
 	lp_free_rgba_image(&lp_spv3_ui.right_f0);
 	lp_free_rgba_image(&lp_spv3_ui.right_f1);
 	lp_free_rgba_image(&lp_spv3_ui.missions_f0);
+	lp_free_rgba_image(&lp_spv3_ui.checkmark);
+	lp_free_rgba_image(&lp_spv3_ui.bg_bokeh);
 	lp_spv3_ui.loaded = 0;
 	lp_spv3_ui.cached_root[0] = '\0';
 	free(lp_qtype.pixels);
@@ -2461,53 +2465,205 @@ static unsigned char *lp_render_spv3_video_bg_rgba(int page, const char *data_ro
 	return canvas;
 }
 
-static void lp_clean_quitdialog(struct lp_rgba_image *qd)
+static void lp_draw_spv3_focus_bar(unsigned char *canvas, int w, int h,
+	int bx0, int by0, int bx1, int by1)
 {
-	unsigned long x, y, qw, qh, cx, cy;
+	int bw = bx1 - bx0;
+	int bh = by1 - by0;
+	int left_w, gap_l, border, tick_w, tick_gap, right_ticks_w, mx0, mx1, mw;
+	int x, y;
 
-	if (!qd || !qd->pixels || qd->width < 720 || qd->height < 460)
+	if (!canvas || bw < 16 || bh < 8)
 		return;
-	qw = qd->width;
-	qh = qd->height;
-	/* Blank baked header English string (150..690, 94..186) to pure white */
-	for (y = 94; y <= 186 && y < qh; y++)
+	left_w = (bh * 16) / 100;
+	if (left_w < 4) left_w = 4;
+	gap_l = (bh * 11) / 100;
+	if (gap_l < 3) gap_l = 3;
+	border = (bh + 24) / 36;
+	if (border < 1) border = 1;
+	tick_w = (bh * 5) / 100;
+	if (tick_w < 2) tick_w = 2;
+	tick_gap = (bh * 6) / 100;
+	if (tick_gap < 2) tick_gap = 2;
+	right_ticks_w = (bw >= bh * 3) ? (tick_gap + tick_w + tick_gap + tick_w) : 0;
+	mx0 = bx0 + left_w + gap_l;
+	mx1 = bx1 - right_ticks_w;
+	if (mx1 <= mx0 + 16)
 	{
-		for (x = 150; x <= 690 && x < qw; x++)
+		mx0 = bx0 + left_w + 2;
+		mx1 = bx1;
+		right_ticks_w = 0;
+	}
+	mw = mx1 - mx0;
+
+	/* Left solid white vertical bar */
+	for (y = by0; y < by1 && y < h; y++)
+	{
+		if (y < 0) continue;
+		for (x = bx0; x < bx0 + left_w && x < bx1 && x < w; x++)
 		{
-			unsigned char *p = &qd->pixels[(y * qw + x) * 4];
-			p[0] = p[1] = p[2] = p[3] = 255;
+			if (x >= 0)
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 248, 252, 255, 255);
 		}
 	}
-	/* Reconstruct frosted slate horizontal scanlines across body (108..698, 200..448) */
-	for (y = 200; y <= 448 && y < qh; y++)
+
+	/* Main frosted silver-white pill with crisp proportional white outline */
+	for (y = by0; y < by1 && y < h; y++)
 	{
-		const unsigned char *s = &qd->pixels[(y * qw + 700) * 4];
-		for (x = 108; x <= 698 && x < qw; x++)
+		float vy, sheen;
+		int base_r, base_g, base_b;
+		if (y < 0) continue;
+		vy = (float)(y - by0) / (float)(bh > 1 ? bh - 1 : 1);
+		sheen = 1.0f - vy * 0.65f;
+		base_r = (int)(228.0f + 22.0f * sheen);
+		base_g = (int)(236.0f + 17.0f * sheen);
+		base_b = (int)(243.0f + 12.0f * sheen);
+		for (x = mx0; x < mx1 && x < w; x++)
 		{
-			unsigned char *p = &qd->pixels[(y * qw + x) * 4];
-			p[0] = s[0]; p[1] = s[1]; p[2] = s[2]; p[3] = s[3];
+			float tx;
+			int alpha, is_border;
+			if (x < 0) continue;
+			is_border = (y < by0 + border || y >= by1 - border ||
+				x < mx0 + border || x >= mx1 - border);
+			if (is_border)
+			{
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 255, 255, 255, 248);
+				continue;
+			}
+			tx = (float)(x - mx0) / (float)(mw > 1 ? mw - 1 : 1);
+			alpha = 232;
+			if (tx > 0.55f)
+				alpha = (int)(232.0f - 30.0f * ((tx - 0.55f) / 0.45f));
+			lp_blend_pixel(&canvas[(y * w + x) * 4], base_r, base_g, base_b, alpha);
 		}
 	}
-	/* Restore subtle SPV3 '!' warning triangle watermark in frosted body */
-	cx = qw / 2;
-	for (y = 224; y <= 412 && y < qh; y++)
+
+	/* Right dual vertical accent ticks (||) matching official SPV3.4 menus */
+	if (right_ticks_w > 0)
 	{
-		float t = (float)(y - 224) / 188.0f;
-		long half_w = (long)(96.0f * t);
-		long rx0 = (long)cx - half_w;
-		long rx1 = (long)cx + half_w;
-		if (rx0 < 110) rx0 = 110;
-		if (rx1 > (long)qw - 110) rx1 = (long)qw - 110;
-		for (x = (unsigned long)rx0; x <= (unsigned long)rx1; x++)
-			lp_blend_pixel(&qd->pixels[(y * qw + x) * 4], 255, 255, 255, 22);
+		int tx1 = mx1 + tick_gap;
+		int tx2 = tx1 + tick_w + tick_gap;
+		for (y = by0; y < by1 && y < h; y++)
+		{
+			if (y < 0) continue;
+			for (x = tx1; x < tx1 + tick_w && x < bx1 && x < w; x++)
+			{
+				if (x >= 0)
+					lp_blend_pixel(&canvas[(y * w + x) * 4], 232, 244, 252, 230);
+			}
+			for (x = tx2; x < tx2 + tick_w && x < bx1 && x < w; x++)
+			{
+				if (x >= 0)
+					lp_blend_pixel(&canvas[(y * w + x) * 4], 212, 230, 242, 185);
+			}
+		}
 	}
-	cy = cx;
-	for (y = 286; y <= 384 && y < qh; y++)
+}
+
+static void lp_draw_spv3_quit_dialog(unsigned char *canvas, int w, int h,
+	int bx0, int by0, int bx1, int by1)
+{
+	int raw_bh = by1 - by0;
+	int glow_pad = raw_bh / 36;
+	int x0, y0, x1, y1, bw, bh;
+	int chamfer, hdr_h, body_y0, body_h, div_h;
+	float border_px, glow_r;
+	int x, y;
+	float cx, tri_y0, tri_y1, stem_x0, stem_x1;
+
+	if (glow_pad < 4) glow_pad = 4;
+	if (glow_pad > 22) glow_pad = 22;
+	x0 = bx0 + glow_pad;
+	y0 = by0 + glow_pad;
+	x1 = bx1 - 1 - glow_pad;
+	y1 = by1 - 1 - glow_pad;
+	bw = x1 - x0;
+	bh = y1 - y0;
+	if (!canvas || bw < 48 || bh < 40)
+		return;
+	chamfer = bh / 9;
+	if (chamfer < 16) chamfer = 16;
+	if (chamfer > 88) chamfer = 88;
+	border_px = (float)bh * 0.0085f;
+	if (border_px < 2.0f) border_px = 2.0f;
+	glow_r = (float)glow_pad * 0.90f;
+	hdr_h = (bh * 18) / 100;
+	if (hdr_h < 22) hdr_h = 22;
+	div_h = (int)border_px;
+	if (div_h < 1) div_h = 1;
+	body_y0 = y0 + hdr_h;
+	body_h = y1 - body_y0;
+	if (body_h < 12) body_h = 12;
+
+	for (y = 0; y < h; y++)
 	{
-		if (y > 354 && y < 368)
-			continue;
-		for (x = cy - 8; x <= cy + 8 && x < qw; x++)
-			lp_blend_pixel(&qd->pixels[(y * qw + x) * 4], 108, 134, 148, 85);
+		for (x = 0; x < w; x++)
+		{
+			float d_cut, d_edge, d;
+			if (x < x0 - glow_pad || x > x1 + glow_pad || y < y0 - glow_pad || y > y1 + glow_pad)
+				continue;
+			/* Top-left chamfer only */
+			d_cut = ((float)(x - x0) + (float)(y - y0) - (float)chamfer) * 0.70710678f;
+			d_edge = (float)(x - x0);
+			if ((float)(x1 - x) < d_edge) d_edge = (float)(x1 - x);
+			if ((float)(y - y0) < d_edge) d_edge = (float)(y - y0);
+			if ((float)(y1 - y) < d_edge) d_edge = (float)(y1 - y);
+			d = d_cut < d_edge ? d_cut : d_edge;
+			if (d < 0.0f)
+			{
+				if (d > -glow_r)
+				{
+					int ga = clamp_u8((int)(42.0f * (1.0f + d / glow_r)));
+					lp_blend_pixel(&canvas[(y * w + x) * 4], 255, 255, 255, ga);
+				}
+				continue;
+			}
+			if (d < border_px)
+			{
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 255, 255, 255, 255);
+			}
+			else if (y < body_y0)
+			{
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 248, 251, 255, 250);
+			}
+			else if (y < body_y0 + div_h)
+			{
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 230, 242, 252, 255);
+			}
+			else
+			{
+				float t = (float)(y - body_y0) / (float)body_h;
+				int cr = (int)(116.0f - 14.0f * t);
+				int cg = (int)(138.0f - 12.0f * t);
+				int cb = (int)(152.0f - 10.0f * t);
+				int ca = (int)(224.0f + 8.0f * t);
+				lp_blend_pixel(&canvas[(y * w + x) * 4], cr, cg, cb, ca);
+			}
+		}
+	}
+
+	/* Subtle centered '!' triangle watermark inside the frosted steel-blue body */
+	cx = (float)(x0 + x1) * 0.5f;
+	tri_y0 = (float)body_y0 + (float)body_h * 0.14f;
+	tri_y1 = (float)y1 - (float)body_h * 0.14f;
+	stem_x0 = cx - (float)body_h * 0.030f;
+	stem_x1 = cx + (float)body_h * 0.030f;
+	for (y = (int)tri_y0; y <= (int)tri_y1 && y < y1 - div_h; y++)
+	{
+		float ty = ((float)y - tri_y0) / (tri_y1 > tri_y0 ? (tri_y1 - tri_y0) : 1.0f);
+		float half_w = ((float)body_h * 0.42f) * ty;
+		int rx0 = (int)(cx - half_w);
+		int rx1 = (int)(cx + half_w);
+		if (rx0 < x0 + div_h + 2) rx0 = x0 + div_h + 2;
+		if (rx1 > x1 - div_h - 2) rx1 = x1 - div_h - 2;
+		for (x = rx0; x <= rx1; x++)
+		{
+			if (ty > 0.34f && ty < 0.85f && !(ty > 0.69f && ty < 0.76f) &&
+				(float)x >= stem_x0 && (float)x <= stem_x1)
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 88, 112, 128, 30);
+			else
+				lp_blend_pixel(&canvas[(y * w + x) * 4], 255, 255, 255, 18);
+		}
 	}
 }
 
@@ -2536,14 +2692,15 @@ static void lp_ensure_spv3_ui_cache(const char *data_root)
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\uui_1_1\\back_button", 0, &lp_spv3_ui.back_f0);
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\uui_1_1\\back_button", 1, &lp_spv3_ui.back_f1);
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\uui_1_1\\listbmp", 1, &lp_spv3_ui.list_f1);
-	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\main_menu\\quitdialog", 0, &lp_spv3_ui.quit_f0);
-	if (lp_spv3_ui.quit_f0.pixels)
-		lp_clean_quitdialog(&lp_spv3_ui.quit_f0);
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\uui_1_1\\left", 0, &lp_spv3_ui.left_f0);
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\uui_1_1\\left", 1, &lp_spv3_ui.left_f1);
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\uui_1_1\\right", 0, &lp_spv3_ui.right_f0);
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\uui_1_1\\right", 1, &lp_spv3_ui.right_f1);
 	lp_load_spv3_bitmap_slot(map_path, "ui\\shell\\spv3_ui\\missions", 0, &lp_spv3_ui.missions_f0);
+	lp_load_spv3_bitmap_slot(map_path, "cmt\\postprocess\\gameplay\\skulls_ui\\textures\\checkmark", 0,
+		&lp_spv3_ui.checkmark);
+	lp_load_spv3_bitmap_slot(map_path, "cmt\\postprocess\\graphics\\ui_effects\\textures\\3_2_pp_based_background", 0,
+		&lp_spv3_ui.bg_bokeh);
 }
 
 static void lp_draw_spv3_chamfer_panel(unsigned char *canvas, int w, int h,
@@ -2603,8 +2760,8 @@ static unsigned char *lp_render_spv3_preview_card_rgba(
 	if (!canvas)
 		return NULL;
 	lp_ensure_fonts();
-	lp_ensure_title_sources(LP_CARD_SPV3, data_root);
 	lp_ensure_spv3_ui_cache(data_root);
+	lp_ensure_title_sources(LP_CARD_SPV3, data_root);
 	bg = (use_chamfer && lp_spv3_ui.missions_f0.pixels) ?
 		&lp_spv3_ui.missions_f0 : &lp_bg_cache[LP_CARD_SPV3];
 	logo = &lp_logo_cache[LP_CARD_SPV3];
@@ -2807,13 +2964,21 @@ static unsigned char *lp_render_spv3_mission_preview_rgba(int slot, const char *
 		tag_name = "ui\\shell\\spv3_ui\\missions_lum";
 		tag_frame = slot - 15;
 	}
-	else if (slot >= 18 && slot <= 22)
+	else if (slot >= 18 && slot <= 25)
 	{
-		tag_name = "ui\\shell\\spv3_ui\\campaign\\location_desc_image_5";
+		tag_name = "ui\\shell\\spv3_ui\\campaign\\location_desc_image_8";
 		tag_frame = slot - 18;
 	}
 	if (tag_name && lp_resolve_spv3_ui_path(data_root, map_path, sizeof(map_path)))
+	{
 		src = lp_extract_cache_bitmap(map_path, tag_name, tag_frame, &sw, &sh);
+		if ((!src || sw <= 4 || sh <= 4) && slot >= 18 && slot <= 22)
+		{
+			free(src);
+			src = lp_extract_cache_bitmap(map_path,
+				"ui\\shell\\spv3_ui\\campaign\\location_desc_image_5", slot - 18, &sw, &sh);
+		}
+	}
 	if (!src || sw <= 4 || sh <= 4)
 	{
 		free(src);
@@ -2887,9 +3052,18 @@ static unsigned char *lp_render_spv3_mission_preview_rgba(int slot, const char *
 			lp_sample_bicubic(src, sw, sh, bu, bv, rgba);
 			vig = 1.0f - 0.18f * (fabsf(nx - 0.5f) + fabsf(ny - 0.5f));
 			if (vig < 0.72f) vig = 0.72f;
-			canvas[(y * w + x) * 4 + 0] = clamp_u8((int)((float)rgba[0] * vig));
-			canvas[(y * w + x) * 4 + 1] = clamp_u8((int)((float)rgba[1] * vig));
-			canvas[(y * w + x) * 4 + 2] = clamp_u8((int)((float)rgba[2] * vig));
+			rgba[0] = (int)((float)rgba[0] * vig);
+			rgba[1] = (int)((float)rgba[1] * vig);
+			rgba[2] = (int)((float)rgba[2] * vig);
+			if (x <= ix0 + 1 || x >= ix1 - 1 || y <= iy0 + 1 || y >= iy1 - 1)
+			{
+				rgba[0] = (rgba[0] * 130 + 220 * 125) / 255;
+				rgba[1] = (rgba[1] * 130 + 236 * 125) / 255;
+				rgba[2] = (rgba[2] * 130 + 248 * 125) / 255;
+			}
+			canvas[(y * w + x) * 4 + 0] = clamp_u8(rgba[0]);
+			canvas[(y * w + x) * 4 + 1] = clamp_u8(rgba[1]);
+			canvas[(y * w + x) * 4 + 2] = clamp_u8(rgba[2]);
 			canvas[(y * w + x) * 4 + 3] = clamp_u8(alpha);
 		}
 	}
@@ -3040,6 +3214,194 @@ static unsigned char *lp_render_spv3_difficulty_preview_rgba(int diff_row, const
 		}
 	}
 	free(src);
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static void lp_draw_ss4_segment(unsigned char *buf, int w, int h,
+	float x0, float y0, float x1, float y1, float half_thick,
+	int r, int g, int b, int max_a);
+
+static unsigned char *lp_render_spv3_skull_preview_rgba(int skull_slot, const char *data_root,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 224, h = 208;
+	char map_path[512];
+	long tag_frame = 0;
+	unsigned char *src = NULL;
+	unsigned long sw = 0, sh = 0;
+	unsigned char *canvas;
+	int x, y;
+
+	lp_ensure_spv3_ui_cache(data_root);
+	canvas = calloc((size_t)(w * h * 4), 1);
+	if (!canvas)
+		return NULL;
+
+	if (skull_slot >= 0 && skull_slot < 15)
+		tag_frame = skull_slot;
+	else if (skull_slot == 15 || skull_slot == 16)
+		tag_frame = 0;
+	else if (skull_slot == 17)
+		tag_frame = 1;
+	else
+		tag_frame = 14;
+
+	if (lp_resolve_spv3_ui_path(data_root, map_path, sizeof(map_path)))
+		src = lp_extract_cache_bitmap(map_path, "ui\\shell\\spv3_ui\\skulls", tag_frame, &sw, &sh);
+
+	if (src && sw >= 256 && sh >= 320)
+	{
+		/* Crop pure-white floating SPV3 skull glyph (x=36..184, y=176..316), no box or border. */
+		float su0 = 36.0f / (float)sw;
+		float su1 = 184.0f / (float)sw;
+		float sv0 = 176.0f / (float)sh;
+		float sv1 = 316.0f / (float)sh;
+		int dst_w = 182, dst_h = 172;
+		int ox = (w - dst_w) / 2;
+		int oy = (h - dst_h) / 2;
+		float alpha_scale = (skull_slot == 15) ? 0.52f : 0.98f;
+
+		for (y = 0; y < dst_h; y++)
+		{
+			float bv = sv0 + ((float)y + 0.5f) / (float)dst_h * (sv1 - sv0);
+			int py = oy + y;
+			for (x = 0; x < dst_w; x++)
+			{
+				float bu = su0 + ((float)x + 0.5f) / (float)dst_w * (su1 - su0);
+				int px = ox + x;
+				int rgba[4];
+				int a;
+				lp_sample_bicubic(src, sw, sh, bu, bv, rgba);
+				a = (int)((float)rgba[3] * alpha_scale);
+				if (a > 4)
+				{
+					int sy_off = py + 3;
+					if (sy_off < h)
+						lp_blend_pixel(&canvas[(sy_off * w + px) * 4], 12, 22, 32, a / 3);
+					lp_blend_pixel(&canvas[(py * w + px) * 4], 248, 251, 255, a);
+				}
+			}
+		}
+	}
+	free(src);
+
+	if (skull_slot == 15)
+	{
+		float cx = (float)w * 0.5f, cy = (float)h * 0.5f;
+		float d = 70.0f;
+		lp_draw_ss4_segment(canvas, w, h, cx - d, cy - d, cx + d, cy + d, 7.5f, 12, 20, 28, 210);
+		lp_draw_ss4_segment(canvas, w, h, cx + d, cy - d, cx - d, cy + d, 7.5f, 12, 20, 28, 210);
+		lp_draw_ss4_segment(canvas, w, h, cx - d, cy - d, cx + d, cy + d, 4.2f, 246, 250, 255, 255);
+		lp_draw_ss4_segment(canvas, w, h, cx + d, cy - d, cx - d, cy + d, 4.2f, 246, 250, 255, 255);
+	}
+
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static unsigned char *lp_render_spv3_skull_row_rgba(int focused,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 516, h = 38;
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	int x, y;
+
+	if (!canvas)
+		return NULL;
+	if (focused)
+	{
+		lp_draw_spv3_focus_bar(canvas, w, h, 0, 0, w, h);
+	}
+	else
+	{
+		/* Subtle frosted row with thin translucent silver-white border matching SPV-SkullMenu.PNG */
+		lp_fill_round_rect(canvas, w, h, 0, 0, w - 1, h - 1, 2,
+			32, 48, 62, 54, 215, 228, 238, 118, 1);
+	}
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static unsigned char *lp_render_spv3_skull_chk_rgba(int state, const char *data_root,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 38, h = 38;
+	int checked = (state & 1) != 0;
+	int focused = (state & 2) != 0;
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	int x, y;
+
+	if (!canvas)
+		return NULL;
+	lp_ensure_spv3_ui_cache(data_root);
+	if (focused)
+	{
+		lp_fill_round_rect(canvas, w, h, 1, 1, w - 2, h - 2, 3,
+			230, 240, 246, 218, 255, 255, 255, 248, 2);
+	}
+	else
+	{
+		lp_fill_round_rect(canvas, w, h, 1, 1, w - 2, h - 2, 3,
+			38, 56, 72, 92, 220, 234, 244, 155, 2);
+	}
+	if (checked)
+	{
+		int r = focused ? 28 : 244;
+		int g = focused ? 40 : 250;
+		int b = focused ? 52 : 255;
+		if (lp_spv3_ui.checkmark.pixels && lp_spv3_ui.checkmark.width >= 32)
+		{
+			for (y = 5; y < h - 5; y++)
+			{
+				float bv = ((float)(y - 5) + 0.5f) / (float)(h - 10);
+				for (x = 5; x < w - 5; x++)
+				{
+					float bu = ((float)(x - 5) + 0.5f) / (float)(w - 10);
+					int rgba[4];
+					int lum;
+					lp_sample_bilinear(lp_spv3_ui.checkmark.pixels,
+						lp_spv3_ui.checkmark.width, lp_spv3_ui.checkmark.height, bu, bv, rgba);
+					lum = rgba[0] > rgba[1] ? (rgba[0] > rgba[2] ? rgba[0] : rgba[2])
+						: (rgba[1] > rgba[2] ? rgba[1] : rgba[2]);
+					if (lum > 18)
+						lp_blend_pixel(&canvas[(y * w + x) * 4], r, g, b, lum);
+				}
+			}
+		}
+		else
+		{
+			lp_draw_ss4_segment(canvas, w, h, 9.0f, 19.0f, 16.0f, 27.0f, 2.6f, r, g, b, 250);
+			lp_draw_ss4_segment(canvas, w, h, 16.0f, 27.0f, 29.0f, 11.0f, 2.6f, r, g, b, 250);
+		}
+	}
+	*out_w = (unsigned long)w;
+	*out_h = (unsigned long)h;
+	return canvas;
+}
+
+static unsigned char *lp_render_spv3_skull_bar_rgba(int filled,
+	unsigned long *out_w, unsigned long *out_h)
+{
+	const int w = 424, h = 28;
+	unsigned char *canvas = calloc((size_t)(w * h * 4), 1);
+	int fill_w;
+
+	if (!canvas)
+		return NULL;
+	lp_fill_round_rect(canvas, w, h, 2, 7, w - 3, h - 8, 6,
+		24, 38, 50, 145, 200, 220, 236, 90, 1);
+	if (filled > 15) filled = 15;
+	if (filled > 0)
+	{
+		fill_w = (w - 8) * filled / 15;
+		if (fill_w < 14) fill_w = 14;
+		lp_fill_round_rect(canvas, w, h, 4, 8, 4 + fill_w, h - 9, 5,
+			236, 246, 255, 242, 255, 255, 255, 255, 1);
+	}
 	*out_w = (unsigned long)w;
 	*out_h = (unsigned long)h;
 	return canvas;
@@ -4017,6 +4379,7 @@ static const char *lp_spv3_header_title(const char *leaf, const char **out_eyebr
 		{ "header_player_2", "< CO-OP LOBBY", "PLAYER 2 SETUP" },
 		{ "header_add_player", "< CO-OP LOBBY", "ADD PLAYER" },
 		{ "header_coop_options", "< SERVER SETTINGS", "CO-OP OPTIONS" },
+		{ "header_firefight_options", "< SERVER SETTINGS", "FIREFIGHT OPTIONS" },
 		{ "header_map_share_options", "< SERVER SETTINGS", "MAP SHARE OPTIONS" },
 		{ "header_voice_options", "< SERVER SETTINGS", "VOICE OPTIONS" },
 		{ "header_mods", "< MAIN MENU", "MODS" },
@@ -4027,7 +4390,8 @@ static const char *lp_spv3_header_title(const char *leaf, const char **out_eyebr
 		{ "header_select_profile", "< MAIN MENU", "SELECT PROFILE" },
 		{ "header_edit_profile_settings", "< SETTINGS", "EDIT PROFILE" },
 		{ "header_select_gametype_to_edit", "< SETTINGS", "EDIT GAMETYPES" },
-		{ "header_edit_multiplayer_gametype", "< EDIT GAMETYPES", "EDIT GAMETYPE" }
+		{ "header_edit_multiplayer_gametype", "< EDIT GAMETYPES", "EDIT GAMETYPE" },
+		{ "header_spv3_skulls", "< CO-OP SETUP", "SKULLS" }
 	};
 	unsigned int i;
 	const char *p;
@@ -4076,17 +4440,89 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 	const unsigned char *orig_rgba,
 	unsigned long w,
 	unsigned long h,
-	const char *data_root)
+	const char *data_root,
+	unsigned long *out_w,
+	unsigned long *out_h)
 {
 	const char *slash, *leaf;
 	unsigned long bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
 	unsigned char *canvas;
 	int visible;
 
+	if (out_w) *out_w = w;
+	if (out_h) *out_h = h;
 	if (!png_name || !orig_rgba || w == 0 || h == 0)
 		return NULL;
 	slash = strrchr(png_name, '/');
 	leaf = slash ? slash + 1 : png_name;
+
+	lp_ensure_spv3_ui_cache(data_root);
+
+	/* Full-screen frosted silver-blue studio bokeh (opaque across 4:3/16:9/21:9); draw_bitmap_in_rect samples V in [0..480/512]. */
+	if (!lp_stricmp(leaf, "gradient__0.png") ||
+		!lp_stricmp(leaf, "gradient_big__0.png"))
+	{
+		const unsigned long tw = 1024, th = 1024;
+		const float active_h = 960.0f;
+		unsigned long x, y;
+		int has_tex = (lp_spv3_ui.bg_bokeh.pixels && lp_spv3_ui.bg_bokeh.width >= 64 && lp_spv3_ui.bg_bokeh.height >= 64);
+
+		canvas = calloc((size_t)(tw * th * 4), 1);
+		if (canvas)
+		{
+			for (y = 0; y < th; y++)
+			{
+				float fv = ((float)y + 0.5f) / active_h;
+				float tone = 0.76f - 0.06f * (fv > 1.0f ? 1.0f : fv);
+				float mesh_v;
+
+				if (fv > 1.0f) fv = 1.0f;
+				mesh_v = fv > 0.72f ? (fv - 0.72f) / 0.28f : 0.0f;
+				for (x = 0; x < tw; x++)
+				{
+					float fu = ((float)x + 0.5f) / (float)tw;
+					int cr, cg, cb;
+					float corner_x, hex, fade_edge;
+
+					if (has_tex)
+					{
+						int rgba[4];
+						lp_sample_bilinear(lp_spv3_ui.bg_bokeh.pixels,
+							lp_spv3_ui.bg_bokeh.width, lp_spv3_ui.bg_bokeh.height, fu, fv, rgba);
+						cr = (int)((float)rgba[0] * tone * 0.95f);
+						cg = (int)((float)rgba[1] * tone * 0.99f);
+						cb = (int)((float)rgba[2] * tone * 1.03f);
+					}
+					else
+					{
+						float beam = expf(-powf((fu * 0.88f - fv * 0.52f - 0.26f) * 7.5f, 2.0f));
+						float grad = 1.0f - (fu * 0.35f + fv * 0.65f);
+						cr = (int)(62.0f + 86.0f * grad + 24.0f * beam);
+						cg = (int)(84.0f + 82.0f * grad + 24.0f * beam);
+						cb = (int)(98.0f + 74.0f * grad + 24.0f * beam);
+					}
+					corner_x = fabsf(fu - 0.5f) * 2.0f;
+					fade_edge = corner_x > 0.35f ? (corner_x - 0.35f) / 0.65f : 0.0f;
+					hex = sinf((fu * 78.0f + fv * 44.0f) * 3.14159f) * sinf((fu * 78.0f - fv * 44.0f) * 3.14159f);
+					if (mesh_v > 0.0f && fade_edge > 0.0f && hex > 0.72f)
+					{
+						float lift = mesh_v * fade_edge * 14.0f;
+						cr += (int)lift;
+						cg += (int)lift;
+						cb += (int)lift;
+					}
+					canvas[(y * tw + x) * 4 + 0] = clamp_u8(cr);
+					canvas[(y * tw + x) * 4 + 1] = clamp_u8(cg);
+					canvas[(y * tw + x) * 4 + 2] = clamp_u8(cb);
+					canvas[(y * tw + x) * 4 + 3] = 255;
+				}
+			}
+			if (out_w) *out_w = tw;
+			if (out_h) *out_h = th;
+		}
+		return canvas;
+	}
+
 	visible = lp_find_raw_bounds(orig_rgba, w, h, &bx0, &by0, &bx1, &by1);
 
 	/* Invisible/transparent unfocused states (list_item_bkd__0, sel_list_item_bkd__0) stay blank. */
@@ -4097,23 +4533,20 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 		return NULL;
 	}
 
-	lp_ensure_spv3_ui_cache(data_root);
-
-	/* 1. Stadium Action Pills (real 3-sliced back_button__f0 / __f1) */
 	if (!lp_stricmp(leaf, "text_button_background__0.png") ||
 		!lp_stricmp(leaf, "text_button_background__1.png"))
 	{
 		int focused = lp_ends_with_ci(leaf, "__1.png");
+		unsigned long pad_y = h / 20;
 		canvas = calloc((size_t)(w * h * 4), 1);
 		if (canvas)
 		{
-			lp_render_3slice_pill(canvas, w, h, bx0, by0, bx1, by1,
+			lp_render_3slice_pill(canvas, w, h, 0, pad_y, w, h - pad_y,
 				focused ? &lp_spv3_ui.back_f1 : &lp_spv3_ui.back_f0, focused);
 		}
 		return canvas;
 	}
 
-	/* 2. Focused List Selection Bars & Option Spinners (real 2-sliced listbmp__f1) */
 	if (strstr(leaf, "list_item_bkd__1") || strstr(leaf, "list_item_bkd_top__1") ||
 		strstr(leaf, "sel_list_item_bkd__1") || strstr(leaf, "sel_list_item_bkd__2") ||
 		strstr(leaf, "sel_list_item_bkd_top__1") || strstr(leaf, "sel_list_item_bkd_top__2") ||
@@ -4123,11 +4556,10 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 	{
 		canvas = calloc((size_t)(w * h * 4), 1);
 		if (canvas)
-			lp_render_2slice_listbar(canvas, w, h, bx0, by0, bx1, by1, &lp_spv3_ui.list_f1);
+			lp_draw_spv3_focus_bar(canvas, (int)w, (int)h, (int)bx0, (int)by0, (int)bx1, (int)by1);
 		return canvas;
 	}
 
-	/* 3. Unfocused Server / Option Rows (subtle dark frosted glass) */
 	if (strstr(leaf, "server_item_bkds__0") || strstr(leaf, "option_bkds__0") ||
 		strstr(leaf, "option_bkds_sm__0") || strstr(leaf, "option_bkds_sm2__0") ||
 		strstr(leaf, "spinner_list_3_wide_item_background__0"))
@@ -4137,61 +4569,19 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 		if (canvas)
 		{
 			lp_fill_round_rect(canvas, (int)w, (int)h, (int)bx0, (int)by0, (int)bx1 - 1, (int)by1 - 1,
-				bh > 24 ? 3 : 1, 14, 24, 36, 78, 195, 218, 236, 52, 1);
+				bh > 24 ? 3 : 1, 16, 28, 42, 122, 210, 226, 240, 88, 1);
 		}
 		return canvas;
 	}
 
-	/* 4. Quit / Return to Launchpad & Alert Modals (real cleaned quitdialog__f0) */
 	if (!lp_stricmp(leaf, "alert_bkd__0.png"))
 	{
 		canvas = calloc((size_t)(w * h * 4), 1);
 		if (canvas)
-		{
-			if (lp_spv3_ui.quit_f0.pixels && lp_spv3_ui.quit_f0.width > 64)
-			{
-				/* Crop distant outer drop glow so quitdialog white header & frosted body align to Halo's dialog box. */
-				unsigned long qw = lp_spv3_ui.quit_f0.width, qh = lp_spv3_ui.quit_f0.height;
-				unsigned long qx0 = qw, qy0 = qh, qx1 = 0, qy1 = 0, x, y;
-				for (y = 0; y < qh; y++)
-				{
-					for (x = 0; x < qw; x++)
-					{
-						if (lp_spv3_ui.quit_f0.pixels[(y * qw + x) * 4 + 3] >= 192)
-						{
-							if (x < qx0) qx0 = x;
-							if (y < qy0) qy0 = y;
-							if (x + 1 > qx1) qx1 = x + 1;
-							if (y + 1 > qy1) qy1 = y + 1;
-						}
-					}
-				}
-				if (qx1 <= qx0 || qy1 <= qy0)
-				{
-					qx0 = 0; qy0 = 0; qx1 = qw; qy1 = qh;
-				}
-				else
-				{
-					qx0 = qx0 > 4 ? qx0 - 4 : 0;
-					qy0 = qy0 > 4 ? qy0 - 4 : 0;
-					qx1 = (qx1 + 4 < qw) ? qx1 + 4 : qw;
-					qy1 = (qy1 + 4 < qh) ? qy1 + 4 : qh;
-				}
-				lp_blit_scaled_region(canvas, w, h, bx0, by0, bx1, by1,
-					lp_spv3_ui.quit_f0.pixels, qw, qh,
-					(float)qx0 / (float)qw, (float)qy0 / (float)qh,
-					(float)qx1 / (float)qw, (float)qy1 / (float)qh);
-			}
-			else
-			{
-				lp_draw_spv3_chamfer_panel(canvas, (int)w, (int)h, (int)bx0, (int)by0,
-					(int)bx1 - 1, (int)by1 - 1, 36, 78, 98, 114, 232, 220, 236, 248, 235, 3);
-			}
-		}
+			lp_draw_spv3_quit_dialog(canvas, (int)w, (int)h, (int)bx0, (int)by0, (int)bx1, (int)by1);
 		return canvas;
 	}
 
-	/* 5. Table & Panel Wireframes (45-deg top-right chamfered SPV3 frame) */
 	if (!lp_stricmp(leaf, "join_game_border__0.png") ||
 		!lp_stricmp(leaf, "sel_list_desc_bkd__0.png") ||
 		!lp_stricmp(leaf, "device_border__0.png") ||
@@ -4207,7 +4597,7 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 		{
 			int border = bw > 1000 ? 3 : 2;
 			lp_draw_spv3_chamfer_panel(canvas, (int)w, (int)h, (int)bx0, (int)by0,
-				(int)bx1 - 1, (int)by1 - 1, ch, 7, 14, 24, 178, 212, 228, 240, 210, border);
+				(int)bx1 - 1, (int)by1 - 1, ch, 16, 26, 38, 170, 234, 244, 252, 226, border);
 			if (!lp_stricmp(leaf, "join_game_border__0.png") && bh > 260)
 			{
 				unsigned long ry_top = by0 + (unsigned long)((float)bh * 0.072f);
@@ -4228,7 +4618,6 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 	if (!lp_stricmp(leaf, "list_field__0.png"))
 		return calloc((size_t)(w * h * 4), 1);
 
-	/* 6. Server Browser Column Header Buttons */
 	if (strncmp(leaf, "server_header_background_", 25) == 0)
 	{
 		int focused = lp_ends_with_ci(leaf, "__1.png");
@@ -4250,7 +4639,6 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 		return canvas;
 	}
 
-	/* 7. Real ui.yelo Chevrons (left, right, and 90-deg rotated up/down from 14x15 left chevron) */
 	if (strncmp(leaf, "arrow_sm_", 9) == 0)
 	{
 		const struct lp_rgba_image *src_arrow = NULL;
@@ -4308,10 +4696,8 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 		}
 	}
 
-	/* 8. Screen Backdrop Vignette & Divider Line */
-	if (!lp_stricmp(leaf, "gradient__0.png") ||
-		!lp_stricmp(leaf, "gradient_big__0.png") ||
-		!lp_stricmp(leaf, "semi_transparent_grey__0.png"))
+	/* modal/pause translucent dark dim (keep transparent unlike full-screen backdrop) */
+	if (!lp_stricmp(leaf, "semi_transparent_grey__0.png"))
 	{
 		unsigned long x, y;
 		canvas = calloc((size_t)(w * h * 4), 1);
@@ -4320,7 +4706,7 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 			for (y = by0; y < by1 && y < h; y++)
 			{
 				for (x = bx0; x < bx1 && x < w; x++)
-					lp_blend_pixel(&canvas[(y * w + x) * 4], 8, 16, 28, 118);
+					lp_blend_pixel(&canvas[(y * w + x) * 4], 24, 34, 46, 155);
 			}
 		}
 		return canvas;
@@ -4340,7 +4726,6 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 		return canvas;
 	}
 
-	/* 9. Custom Menu Screen Headers (tracked uppercase QTypePro + subtle glow) */
 	if (strncmp(leaf, "header_", 7) == 0 && w >= 1024)
 	{
 		const stbtt_fontinfo *qtype = lp_ensure_spv3_qtype_ttf(data_root);
@@ -4381,17 +4766,17 @@ unsigned char *launchpad_art_render_spv3_menu_art_rgba(
 						shifted_top ? (bh * 0.165f) : (bh * 0.19f), 1.0f,
 						(float)bx0 + 8.0f,
 						shifted_top ? ((float)by0 + bh * 0.20f) : ((float)by0 + 2.0f), 1.8f,
-						188, 208, 224, 225, 0, 8, 18, 95, 2, eyebrow);
+						52, 64, 74, 240, 242, 248, 255, 65, 2, eyebrow);
 					lp_draw_qtype_glow_text(canvas, (int)w, (int)h, qtype, px_h, 1.02f,
 						(float)bx0 + 4.0f,
 						shifted_top ? ((float)by0 + bh * 0.41f) : ((float)by0 + bh * 0.25f), track,
-						244, 250, 255, 255, 0, 8, 18, 125, 4, title);
+						248, 252, 255, 255, 16, 26, 36, 155, 4, title);
 				}
 				else
 				{
 					lp_draw_qtype_glow_text(canvas, (int)w, (int)h, qtype, px_h, 1.02f,
 						(float)bx0 + 4.0f, (float)by0 + (bh - px_h) * 0.45f, track,
-						244, 250, 255, 255, 0, 8, 18, 125, 4, title);
+						248, 252, 255, 255, 16, 26, 36, 155, 4, title);
 				}
 			}
 			return canvas;
@@ -4424,8 +4809,26 @@ unsigned char *launchpad_art_render_rgba(const char *spec, const char *data_root
 	{
 		char *endp = NULL;
 		long slot = strtol(spec + 13, &endp, 10);
-		if (endp && *endp == '\0' && slot >= 0 && slot < 23)
+		if (endp && *endp == '\0' && slot >= 0 && slot < 26)
 			return lp_render_spv3_mission_preview_rgba((int)slot, data_root, out_w, out_h);
+	}
+	if (!strcmp(spec, "spv3_skull_row_0") || !strcmp(spec, "spv3_skull_row_1"))
+		return lp_render_spv3_skull_row_rgba(spec[15] == '1', out_w, out_h);
+	if (!strncmp(spec, "spv3_skull_chk_", 15) && spec[15] >= '0' && spec[15] <= '3' && spec[16] == '\0')
+		return lp_render_spv3_skull_chk_rgba((int)(spec[15] - '0'), data_root, out_w, out_h);
+	if (!strncmp(spec, "spv3_skull_bar_", 15))
+	{
+		char *endp = NULL;
+		long filled = strtol(spec + 15, &endp, 10);
+		if (endp && *endp == '\0' && filled >= 0 && filled <= 15)
+			return lp_render_spv3_skull_bar_rgba((int)filled, out_w, out_h);
+	}
+	if (!strncmp(spec, "spv3_skull_", 11))
+	{
+		char *endp = NULL;
+		long slot = strtol(spec + 11, &endp, 10);
+		if (endp && *endp == '\0' && slot >= 0 && slot < 19)
+			return lp_render_spv3_skull_preview_rgba((int)slot, data_root, out_w, out_h);
 	}
 	if (!strcmp(spec, "spv3_map_camp"))
 		return lp_render_spv3_map_preview_rgba(0, data_root, out_w, out_h);

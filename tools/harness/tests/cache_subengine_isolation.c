@@ -3,6 +3,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+#include <strings.h>
+#define _stricmp strcasecmp
+#define _strnicmp strncasecmp
+#endif
 
 #define STOCK_CUSTOM_EDITION_TAG_CACHE_BYTES 0x01700000UL
 #define CUSTOM_EDITION_TAG_CACHE_ADDRESS 0x40440000UL
@@ -34,6 +39,7 @@ static char test_spv3_present_map[64] = "";
 
 static int test_os_on_load_calls = 0;
 static int test_os_dispose_calls = 0;
+static int test_os_restart_reset_calls = 0;
 static int test_os_tick_calls = 0;
 static int test_spv3_coop_init_calls = 0;
 static int test_spv3_coop_dispose_calls = 0;
@@ -54,6 +60,7 @@ static void reset_counters(void)
 {
 	test_os_on_load_calls = 0;
 	test_os_dispose_calls = 0;
+	test_os_restart_reset_calls = 0;
 	test_os_tick_calls = 0;
 	test_spv3_coop_init_calls = 0;
 	test_spv3_coop_dispose_calls = 0;
@@ -93,10 +100,12 @@ static void opensauce_map_on_load(byte const *tag_cache, unsigned long loaded_by
 	test_os_on_load_calls++;
 }
 static void opensauce_map_dispose(void) { test_os_dispose_calls++; }
+static void opensauce_map_reset_for_restart(void) { test_os_restart_reset_calls++; }
 static void opensauce_hs_tick(void) { test_os_tick_calls++; }
 static void spv3_coop_initialize_for_new_map(void) { test_spv3_coop_init_calls++; }
 static void spv3_coop_dispose_from_old_map(void) { test_spv3_coop_dispose_calls++; }
 static void spv3_coop_post_hs_tick(void) { test_spv3_coop_tick_calls++; }
+static void spv3_ragdoll_scenery_tick(void) {}
 static void spv3_ragdoll_reset(void) { test_spv3_ragdoll_reset_calls++; }
 static void xgpu_spv3_texture_reset(void) { test_xgpu_spv3_reset_calls++; }
 static void ce_lua_initialize(void) {}
@@ -152,6 +161,8 @@ int main(int argc, char **argv)
 		id.opensauce_flags = 1;
 		CHECK(opensauce_cache_commit_bytes(&id, "d:\\yelo_maps\\old_lords.yelo", 0x04000000UL) ==
 			0x04000000UL, ".yelo gets 64 MiB tag cache");
+		CHECK(opensauce_cache_commit_bytes(&id, "d:\\custom_maps\\small_cap.map", 0x00800000UL) ==
+			0x00800000UL, "small capacity clamps plain CE commit bytes");
 		CHECK(opensauce_cache_classify_loaded(&id, "d:\\yelo_maps\\old_lords.yelo", tag_cache, sizeof(tag_cache)) ==
 			_cache_subengine_opensauce, "generic .yelo classifies as _cache_subengine_opensauce (NOT spv3)");
 
@@ -194,8 +205,9 @@ int main(int argc, char **argv)
 		CHECK(test_spv3_coop_init_calls == 0 && test_spv3_coop_tick_calls == 0 &&
 			test_spv3_ragdoll_reset_calls == 0, "no SPV3 hooks ran for generic .yelo");
 		cache_subengine_on_map_dispose();
-		CHECK(test_lua_unload_calls == 1 && test_spv3_coop_dispose_calls == 0,
-			"generic .yelo map dispose unloads Lua only");
+		CHECK(test_lua_unload_calls == 1 && test_spv3_coop_dispose_calls == 0 &&
+			test_os_restart_reset_calls == 1,
+			"generic .yelo map dispose unloads Lua and resets OpenSauce per-run state");
 
 		/* Activating SPV3 cleanly tears down previous OpenSauce tier first */
 		reset_counters();
@@ -208,7 +220,8 @@ int main(int argc, char **argv)
 			test_spv3_ragdoll_reset_calls == 1, "SPV3 hooks ran on SPV3 tier");
 		cache_subengine_on_map_dispose();
 		CHECK(test_lua_unload_calls == 1 && test_spv3_coop_dispose_calls == 1 &&
-			test_spv3_ragdoll_reset_calls == 2, "SPV3 map dispose tears down Lua + co-op + ragdolls");
+			test_spv3_ragdoll_reset_calls == 2 && test_os_restart_reset_calls == 1,
+			"SPV3 map dispose tears down Lua + co-op + ragdolls + OS runtime");
 
 		/* Switching back to Xbox tears down SPV3 cleanly and never fires OS/SPV3 again */
 		reset_counters();
@@ -222,9 +235,10 @@ int main(int argc, char **argv)
 
 		reset_counters();
 		cache_subengine_on_mode_switch();
-		CHECK(test_text_invalidate_calls == 1 && test_art_invalidate_calls == 1 &&
-			test_menu_reset_calls == 1 && test_spv3_ragdoll_reset_calls == 1,
-			"mode switch invalidates caches and resets SPV3 transient state");
+		CHECK(test_lua_unload_calls == 1 && test_text_invalidate_calls == 1 &&
+			test_art_invalidate_calls == 1 && test_menu_reset_calls == 1 &&
+			test_spv3_ragdoll_reset_calls == 1,
+			"mode switch unloads Lua, invalidates caches, and resets SPV3 transient state");
 	}
 
 	CASE("spv3-scenario-routing")

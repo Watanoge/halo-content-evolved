@@ -64,6 +64,7 @@ static void object_list_delete(long list)
 	data_delete_all(object_list_data);
 }
 static boolean spv3_coop_is_spv3_map(char const *name) { (void)name; return FALSE; }
+static long hs_runtime_port_scenario_global_get(char const *name) { (void)name; return NONE; }
 #include "followers.inc"
 #include "players.inc"
 static long player_index_from_unit_index(long unit)

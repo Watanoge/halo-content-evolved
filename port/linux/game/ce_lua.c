@@ -6,7 +6,6 @@ Dual sandboxed Lua 5.4.9 (LUA_COMPAT_5_3) scripting engine for OpenCE:
 - Chimera 2.042/2.056 compatibility routed strictly through ce_lua_vmem
 - Portable opence.* API (map, events, timers, console, hs, players,
   objects, tags, opensauce, sandbox)
-Strict -std=gnu89 compliant.
 */
 
 #include "ce_lua.h"
@@ -51,9 +50,12 @@ LLONG_MAX and selects 64-bit long long for lua_Integer; match that ABI. */
 #include "main/console.h"
 #include "main/main.h"
 #include "memory/data.h"
+#include "networking/network_game_globals.h"
 #include "objects/objects.h"
+#include "objects/object_types.h"
 #include "tag_files/tag_groups.h"
 #include "units/units.h"
+#include "cache_subengine.h"
 #include "opensauce_hs.h"
 
 #include "../src/port_config.h"
@@ -155,7 +157,7 @@ struct ce_lua_manager_state
 
 static struct ce_lua_manager_state g_lua_mgr;
 
-/* ---------- Host bridge shims for standalone tests ---------- */
+/* ---------- host bridge shims for standalone tests */
 
 #ifdef CE_LUA_STANDALONE_TEST
 struct ce_lua_test_hooks
@@ -230,7 +232,7 @@ static void lua_host_hud_print(char const *msg)
 #endif
 }
 
-/* ---------- String & path sandbox helpers ---------- */
+/* ---------- string & path sandbox helpers */
 
 static int lua_stricmp(char const *a, char const *b)
 {
@@ -486,7 +488,7 @@ static void free_entire_text_file(char *buf)
 #endif
 }
 
-/* ---------- VM allocator, watchdog & error guard ---------- */
+/* ---------- vm allocator, watchdog & error guard */
 
 static struct ce_lua_script_vm *vm_from_state(lua_State *L)
 {
@@ -551,8 +553,16 @@ static int ce_lua_pcall_guarded(struct ce_lua_script_vm *vm, int nargs, int nres
 	int rc;
 	boolean outer;
 
-	if (!vm || !vm->L || vm->disabled)
+	if (!vm || !vm->L)
 		return LUA_ERRRUN;
+	if (vm->disabled)
+	{
+		int top = lua_gettop(vm->L);
+		int drop = nargs + 1;
+		if (drop > 0 && top > 0)
+			lua_pop(vm->L, drop <= top ? drop : top);
+		return LUA_ERRRUN;
+	}
 
 	outer = (vm->call_depth == 0);
 	if (outer)
@@ -640,7 +650,7 @@ static void ce_lua_sync_globals(struct ce_lua_script_vm *vm)
 #endif
 }
 
-/* ---------- Pure C bit32 library (Lua 5.2/5.3 back-compat) ---------- */
+/* ---------- pure c bit32 library (lua 5.2/5.3 back-compat) */
 
 static unsigned long bit32_arg(lua_State *L, int idx)
 {
@@ -763,7 +773,7 @@ static void register_bit32_lib(lua_State *L)
 	lua_setglobal(L, "bit32");
 }
 
-/* ---------- Sandboxed os, io, require, loadfile, dofile ---------- */
+/* ---------- sandboxed os, io, require, loadfile, dofile */
 
 static int l_os_clock(lua_State *L)
 {
@@ -800,6 +810,20 @@ static int l_os_date(lua_State *L)
 	else
 	{
 		tm_ptr = localtime(&t);
+	}
+	{
+		static char const allowed[] = "aAbBcdHIjmMpSUwWxXyYZ%";
+		char const *p = fmt;
+		while (*p)
+		{
+			if (*p == '%')
+			{
+				p++;
+				if (!*p || strchr(allowed, (unsigned char)*p) == NULL)
+					return luaL_argerror(L, 1, "invalid conversion specifier");
+			}
+			p++;
+		}
 	}
 	if (!tm_ptr || !fmt[0] || strftime(buf, sizeof(buf), fmt, tm_ptr) == 0)
 		snprintf(buf, sizeof(buf), "%ld", (long)t);
@@ -845,22 +869,26 @@ static int l_io_handle_read(lua_State *L)
 	size_t len;
 	lua_Integer pos;
 	char const *mode;
+	int data_idx;
 
 	lua_getfield(L, 1, "_data");
-	data = lua_tolstring(L, -1, &len);
+	data_idx = lua_gettop(L);
+	data = lua_tolstring(L, data_idx, &len);
 	lua_getfield(L, 1, "_pos");
 	pos = lua_tointeger(L, -1);
-	lua_pop(L, 2);
+	lua_pop(L, 1);
 
-	if (!data || pos < 0 || (size_t)pos >= len)
+	if (!data || pos < 0 || (lua_Unsigned)pos >= (lua_Unsigned)len)
 	{
+		lua_pop(L, 1);
 		lua_pushnil(L);
 		return 1;
 	}
 	mode = luaL_optstring(L, 2, "*l");
 	if (strcmp(mode, "*a") == 0 || strcmp(mode, "a") == 0)
 	{
-		lua_pushlstring(L, data + pos, len - (size_t)pos);
+		lua_pushlstring(L, data + (size_t)pos, len - (size_t)pos);
+		lua_remove(L, data_idx);
 		lua_pushinteger(L, (lua_Integer)len);
 		lua_setfield(L, 1, "_pos");
 		return 1;
@@ -871,6 +899,7 @@ static int l_io_handle_read(lua_State *L)
 		while (end < len && data[end] != '\n' && data[end] != '\r')
 			end++;
 		lua_pushlstring(L, data + start, end - start);
+		lua_remove(L, data_idx);
 		if (end < len && data[end] == '\r')
 			end++;
 		if (end < len && data[end] == '\n')
@@ -922,6 +951,12 @@ static int l_io_open(lua_State *L)
 		char *text = read_entire_text_file(resolved, &flen);
 		if (!text)
 			return l_sandbox_denied_nil(L);
+		if (flen > (size_t)CE_LUA_MEM_LIMIT ||
+			vm->mem_used + flen + 4096UL > (size_t)CE_LUA_MEM_LIMIT)
+		{
+			free_entire_text_file(text);
+			return l_sandbox_denied_nil(L);
+		}
 		lua_newtable(L);
 		lua_pushlstring(L, text, flen);
 		lua_setfield(L, -2, "_data");
@@ -956,7 +991,7 @@ static int l_sandbox_loadfile(lua_State *L)
 	text = read_entire_text_file(resolved, &len);
 	if (!text)
 		return l_sandbox_denied_nil(L);
-	rc = luaL_loadbuffer(L, text, len, path);
+	rc = luaL_loadbufferx(L, text, len, path, "t");
 	free_entire_text_file(text);
 	if (rc != LUA_OK)
 	{
@@ -964,6 +999,92 @@ static int l_sandbox_loadfile(lua_State *L)
 		lua_insert(L, -2);
 		return 2;
 	}
+	return 1;
+}
+
+static char const *sandbox_load_reader(lua_State *L, void *ud, size_t *size)
+{
+	(void)ud;
+	if (!lua_checkstack(L, 2))
+	{
+		*size = 0;
+		return NULL;
+	}
+	lua_pushvalue(L, 1);
+	lua_call(L, 0, 1);
+	if (lua_isnil(L, -1))
+	{
+		lua_pop(L, 1);
+		*size = 0;
+		return NULL;
+	}
+	if (!lua_isstring(L, -1))
+		luaL_error(L, "reader function must return a string");
+	lua_replace(L, 5);
+	return lua_tolstring(L, 5, size);
+}
+
+static int l_sandbox_load(lua_State *L)
+{
+	size_t len = 0;
+	char const *s = lua_tolstring(L, 1, &len);
+	char const *mode = luaL_optstring(L, 3, "t");
+	int has_env = !lua_isnone(L, 4);
+	int rc;
+
+	if (strchr(mode, 'b') != NULL)
+	{
+		lua_pushnil(L);
+		lua_pushstring(L, "binary bytecode is blocked in OpenCE Lua sandbox");
+		return 2;
+	}
+	if (s != NULL)
+	{
+		char const *chunkname = luaL_optstring(L, 2, s);
+		rc = luaL_loadbufferx(L, s, len, chunkname, "t");
+	}
+	else
+	{
+		char const *chunkname = luaL_optstring(L, 2, "=(load)");
+		luaL_checktype(L, 1, LUA_TFUNCTION);
+		lua_settop(L, 5);
+		rc = lua_load(L, sandbox_load_reader, NULL, chunkname, "t");
+	}
+	if (rc != LUA_OK)
+	{
+		lua_pushnil(L);
+		lua_insert(L, -2);
+		return 2;
+	}
+	if (has_env)
+	{
+		lua_pushvalue(L, 4);
+		if (!lua_setupvalue(L, -2, 1))
+			lua_pop(L, 1);
+	}
+	return 1;
+}
+
+static int l_sandbox_setmetatable(lua_State *L)
+{
+	int mt_type;
+
+	luaL_checktype(L, 1, LUA_TTABLE);
+	mt_type = lua_type(L, 2);
+	if (mt_type != LUA_TNIL)
+		luaL_checktype(L, 2, LUA_TTABLE);
+	if (luaL_getmetafield(L, 1, "__metatable") != LUA_TNIL)
+		return luaL_error(L, "cannot change a protected metatable");
+	if (mt_type == LUA_TTABLE)
+	{
+		lua_pushliteral(L, "__gc");
+		lua_rawget(L, 2);
+		if (!lua_isnil(L, -1))
+			return luaL_error(L, "__gc metamethod is blocked in OpenCE Lua sandbox");
+		lua_pop(L, 1);
+	}
+	lua_settop(L, 2);
+	lua_setmetatable(L, 1);
 	return 1;
 }
 
@@ -987,13 +1108,22 @@ static int l_sandbox_require(lua_State *L)
 	char *text;
 	size_t len = 0;
 	size_t i;
+	int loaded_idx;
+	int loading_idx;
 
-	lua_getglobal(L, "package");
-	lua_getfield(L, -1, "loaded");
-	lua_getfield(L, -1, mod);
+	luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+	loaded_idx = lua_gettop(L);
+	lua_getfield(L, loaded_idx, mod);
 	if (!lua_isnil(L, -1))
 		return 1;
-	lua_pop(L, 1); /* nil */
+	lua_pop(L, 1);
+
+	luaL_getsubtable(L, LUA_REGISTRYINDEX, "_OPENCE_LOADING");
+	loading_idx = lua_gettop(L);
+	lua_getfield(L, loading_idx, mod);
+	if (!lua_isnil(L, -1))
+		return luaL_error(L, "circular require detected for module '%s'", mod);
+	lua_pop(L, 1);
 
 	if (!vm || !vm->root_dir[0])
 		return luaL_error(L, "module '%s' not found (no script root)", mod);
@@ -1019,22 +1149,30 @@ static int l_sandbox_require(lua_State *L)
 	text = read_entire_text_file(resolved, &len);
 	if (!text)
 		return luaL_error(L, "failed to read module '%s'", mod);
-	if (luaL_loadbuffer(L, text, len, mod) != LUA_OK)
+	if (luaL_loadbufferx(L, text, len, mod, "t") != LUA_OK)
 	{
 		free_entire_text_file(text);
 		return lua_error(L);
 	}
 	free_entire_text_file(text);
+	lua_pushboolean(L, 1);
+	lua_setfield(L, loading_idx, mod);
 	lua_pushstring(L, mod);
-	lua_call(L, 1, 1);
+	if (lua_pcall(L, 1, 1, 0) != LUA_OK)
+	{
+		lua_pushnil(L);
+		lua_setfield(L, loading_idx, mod);
+		return lua_error(L);
+	}
 	if (lua_isnil(L, -1))
 	{
 		lua_pop(L, 1);
 		lua_pushboolean(L, 1);
 	}
-	/* package.loaded is at index -2 */
+	lua_pushnil(L);
+	lua_setfield(L, loading_idx, mod);
 	lua_pushvalue(L, -1);
-	lua_setfield(L, -3, mod);
+	lua_setfield(L, loaded_idx, mod);
 	return 1;
 }
 
@@ -1052,20 +1190,28 @@ static void register_sandbox_stdlibs(lua_State *L)
 	lua_pop(L, 1);
 	register_bit32_lib(L);
 
-	/* Ensure removed/unsafe globals stay nil */
+	/* Ensure removed/unsafe globals stay nil and block bytecode / __gc */
 	lua_pushnil(L); lua_setglobal(L, "coroutine");
 	lua_pushnil(L); lua_setglobal(L, "debug");
+	lua_pushnil(L); lua_setglobal(L, "collectgarbage");
+	lua_getglobal(L, "string");
+	if (lua_istable(L, -1))
+	{
+		lua_pushnil(L);
+		lua_setfield(L, -2, "dump");
+	}
+	lua_pop(L, 1);
+	lua_pushcfunction(L, l_sandbox_load); lua_setglobal(L, "load");
+	lua_pushcfunction(L, l_sandbox_setmetatable); lua_setglobal(L, "setmetatable");
 
-	/* Sandboxed package/require */
 	lua_newtable(L);
-	lua_newtable(L);
+	luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
 	lua_setfield(L, -2, "loaded");
 	lua_setglobal(L, "package");
 	lua_pushcfunction(L, l_sandbox_require); lua_setglobal(L, "require");
 	lua_pushcfunction(L, l_sandbox_loadfile); lua_setglobal(L, "loadfile");
 	lua_pushcfunction(L, l_sandbox_dofile); lua_setglobal(L, "dofile");
 
-	/* Sandboxed os table */
 	lua_newtable(L);
 	lua_pushcfunction(L, l_os_clock); lua_setfield(L, -2, "clock");
 	lua_pushcfunction(L, l_os_time); lua_setfield(L, -2, "time");
@@ -1080,7 +1226,6 @@ static void register_sandbox_stdlibs(lua_State *L)
 	lua_pushcfunction(L, l_sandbox_denied_nil); lua_setfield(L, -2, "setlocale");
 	lua_setglobal(L, "os");
 
-	/* Sandboxed io table */
 	lua_newtable(L);
 	lua_pushcfunction(L, l_io_open); lua_setfield(L, -2, "open");
 	lua_pushcfunction(L, l_sandbox_denied_nil); lua_setfield(L, -2, "popen");
@@ -1088,12 +1233,12 @@ static void register_sandbox_stdlibs(lua_State *L)
 	lua_setglobal(L, "io");
 }
 
-/* ---------- Chimera virtual memory & entity bindings ---------- */
+/* ---------- chimera virtual memory & entity bindings */
 
 static unsigned long vaddr_arg(lua_State *L, int idx)
 {
 	lua_Integer v = luaL_checkinteger(L, idx);
-	if (v < 0)
+	if (v < 0 || v > (lua_Integer)0xFFFFFFFFUL)
 		return 0UL;
 	return (unsigned long)v;
 }
@@ -1281,9 +1426,16 @@ static int l_write_vector3d(lua_State *L)
 	float x = (float)luaL_checknumber(L, 2);
 	float y = (float)luaL_checknumber(L, 3);
 	float z = (float)luaL_checknumber(L, 4);
-	int ok = ce_lua_vmem_write_f32(addr + 0x00UL, x) &&
-		ce_lua_vmem_write_f32(addr + 0x04UL, y) &&
-		ce_lua_vmem_write_f32(addr + 0x08UL, z);
+	int ok = 0;
+
+	if ((x == x && (x - x) == 0.0f && fabs((double)x) <= 5000.0) &&
+		(y == y && (y - y) == 0.0f && fabs((double)y) <= 5000.0) &&
+		(z == z && (z - z) == 0.0f && fabs((double)z) <= 5000.0))
+	{
+		ok = ce_lua_vmem_write_f32(addr + 0x00UL, x) &&
+			ce_lua_vmem_write_f32(addr + 0x04UL, y) &&
+			ce_lua_vmem_write_f32(addr + 0x08UL, z);
+	}
 	lua_pushboolean(L, ok);
 	return 1;
 }
@@ -1529,8 +1681,6 @@ static int try_handle_legacy_throttle_script(char const *expr)
 			ov = ce_lua_vmem_get_object_vaddr((long)uid);
 			if (ov)
 			{
-				/* PC unit offsets relative to object: current_weapon_index = 0x2A2 (xbox 0x252), current_zoom_level = 0x320 (xbox 0x2D0)?
-				   Read cleanly from ce_lua_vmem if alive */
 #ifndef CE_LUA_STANDALONE_TEST
 				struct unit_datum const *unit = (struct unit_datum const *)object_try_and_get_and_verify_type((long)uid, _object_mask_unit);
 				if (unit)
@@ -1560,21 +1710,82 @@ static int try_handle_legacy_throttle_script(char const *expr)
 	return 0;
 }
 
+#ifndef CE_LUA_STANDALONE_TEST
+static boolean hs_command_blocked_in_lua(char const *expr)
+{
+	static char const *const blocked_cmds[] = {
+		"profile_reset_campaign",
+		"quit",
+		"ban",
+		"kick",
+		"votekick",
+		"core_save",
+		"core_load",
+		"mods_enable",
+		"mods_disable",
+		"xbox_set_machine_name",
+		"player0_look_invert_pitch"
+	};
+	char const *p = expr;
+	boolean in_quotes = FALSE;
+
+	if (!expr)
+		return TRUE;
+	while (*p)
+	{
+		if (*p == '"')
+		{
+			in_quotes = !in_quotes;
+			p++;
+			continue;
+		}
+		if (in_quotes || *p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '(' || *p == ')')
+		{
+			p++;
+			continue;
+		}
+		{
+			char const *start = p;
+			size_t tok_len = 0;
+			size_t i;
+
+			while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && *p != '(' && *p != ')' && *p != '"')
+				p++;
+			tok_len = (size_t)(p - start);
+			if (tok_len >= 3 && lua_strnicmp(start, "sv_", 3) == 0)
+				return TRUE;
+			for (i = 0; i < sizeof(blocked_cmds) / sizeof(blocked_cmds[0]); i++)
+			{
+				size_t blen = strlen(blocked_cmds[i]);
+				if (tok_len == blen && lua_strnicmp(start, blocked_cmds[i], blen) == 0)
+					return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+#endif
+
 static int l_execute_script(lua_State *L)
 {
 	char const *expr = luaL_checkstring(L, 1);
 
-	if (try_handle_legacy_throttle_script(expr))
-	{
-		lua_pushboolean(L, 1);
-		return 1;
-	}
 	if (g_lua_mgr.is_downloaded)
 	{
 		lua_pushboolean(L, 0);
 		return 1;
 	}
+	if (try_handle_legacy_throttle_script(expr))
+	{
+		lua_pushboolean(L, 1);
+		return 1;
+	}
 #ifndef CE_LUA_STANDALONE_TEST
+	if (network_game_distributed_client() || hs_command_blocked_in_lua(expr))
+	{
+		lua_pushboolean(L, 0);
+		return 1;
+	}
 	lua_pushboolean(L, hs_compile_and_evaluate(expr) ? 1 : 0);
 #else
 	lua_pushboolean(L, g_test_hooks.on_hs_eval ? g_test_hooks.on_hs_eval(expr) : 0);
@@ -1684,12 +1895,14 @@ static int l_spawn_object_common(lua_State *L)
 	char const *path;
 	float x, y, z, yaw;
 
+	if (g_lua_mgr.is_downloaded)
+		return 0;
 	if (lua_isstring(L, 1))
 		group_tag = parse_fourcc(lua_tostring(L, 1));
 	else if (lua_isinteger(L, 1))
 	{
 		static unsigned long const type_to_group[10] = {
-			'bipd', 'vehi', 'weap', 'eqip', 'garb', 'proj', 'scen', 'mach', 'ctrl', 'ligh'
+			'bipd', 'vehi', 'weap', 'eqip', 'garb', 'proj', 'scen', 'mach', 'ctrl', 'lifi'
 		};
 		lua_Integer ot = lua_tointeger(L, 1);
 		if (ot >= 0 && ot < 10)
@@ -1701,7 +1914,11 @@ static int l_spawn_object_common(lua_State *L)
 	z = (float)luaL_checknumber(L, 5);
 	yaw = (float)luaL_optnumber(L, 6, 0.0);
 
-	if (x != x || y != y || z != z || yaw != yaw ||
+	if (group_tag == 0UL ||
+		x != x || (x - x) != 0.0f ||
+		y != y || (y - y) != 0.0f ||
+		z != z || (z - z) != 0.0f ||
+		yaw != yaw || (yaw - yaw) != 0.0f ||
 		fabs((double)x) > 5000.0 || fabs((double)y) > 5000.0 || fabs((double)z) > 5000.0)
 	{
 		return 0;
@@ -1710,12 +1927,14 @@ static int l_spawn_object_common(lua_State *L)
 		return 0;
 
 #ifndef CE_LUA_STANDALONE_TEST
+	if (network_game_distributed_client() || !object_header_data || !object_header_data->valid)
+		return 0;
 	{
 		long tag_idx = find_tag_index_by_class_and_name(group_tag, path);
 		struct object_placement_data data;
 		long obj;
 
-		if (tag_idx == NONE)
+		if (tag_idx == NONE || object_definition_index_to_object_type(tag_idx) == NONE)
 			return 0;
 		object_placement_data_new(&data, tag_idx, NONE);
 		data.position.x = x;
@@ -1773,13 +1992,15 @@ static boolean ce_lua_object_contains_player(long obj_id)
 static int l_delete_object_common(lua_State *L)
 {
 	long obj_id = (long)luaL_checkinteger(L, 1);
-	if (obj_id == -1L)
+	if (g_lua_mgr.is_downloaded || obj_id == -1L)
 	{
 		lua_pushboolean(L, 0);
 		return 1;
 	}
 #ifndef CE_LUA_STANDALONE_TEST
-	if (!object_try_and_get(obj_id) || ce_lua_object_contains_player(obj_id))
+	if (network_game_distributed_client() ||
+		!object_header_data || !object_header_data->valid ||
+		!object_try_and_get(obj_id) || ce_lua_object_contains_player(obj_id))
 	{
 		lua_pushboolean(L, 0);
 		return 1;
@@ -1793,7 +2014,7 @@ static int l_delete_object_common(lua_State *L)
 #endif
 }
 
-/* ---------- Callback & Timer registration ---------- */
+/* ---------- callback & timer registration */
 
 static int parse_event_name(char const *name)
 {
@@ -1891,6 +2112,27 @@ static int l_set_callback(lua_State *L)
 	return 1;
 }
 
+static void release_timer_slot(lua_State *L, struct ce_lua_timer_slot *tm)
+{
+	int j;
+
+	if (!tm)
+		return;
+	if (L && tm->fn_ref != LUA_NOREF)
+		luaL_unref(L, LUA_REGISTRYINDEX, tm->fn_ref);
+	for (j = 0; j < 4; j++)
+	{
+		if (L && tm->arg_refs[j] != LUA_NOREF)
+			luaL_unref(L, LUA_REGISTRYINDEX, tm->arg_refs[j]);
+		tm->arg_refs[j] = LUA_NOREF;
+	}
+	tm->fn_ref = LUA_NOREF;
+	tm->id = 0;
+	tm->arg_count = 0;
+	tm->global_name[0] = '\0';
+	tm->used = FALSE;
+}
+
 static long register_timer_common(lua_State *L, long interval_ticks, boolean repeating, int fn_arg, int first_extra)
 {
 	struct ce_lua_script_vm *vm = vm_from_state(L);
@@ -1898,7 +2140,9 @@ static long register_timer_common(lua_State *L, long interval_ticks, boolean rep
 	int i;
 	int nargs;
 
-	if (!vm || interval_ticks < 1)
+	if (!vm)
+		return 0;
+	if (interval_ticks < 1)
 		interval_ticks = 1;
 	for (i = 0; i < CE_LUA_MAX_TIMERS; i++)
 	{
@@ -1951,8 +2195,23 @@ static long register_timer_common(lua_State *L, long interval_ticks, boolean rep
 static int l_set_timer(lua_State *L)
 {
 	lua_Number ms = luaL_checknumber(L, 1);
-	long ticks = (long)(ms / (1000.0 / 30.0) + 0.5);
-	long id = register_timer_common(L, ticks, TRUE, 2, 3);
+	double raw_ticks;
+	long ticks;
+	long id;
+
+	if (!(ms == ms) || (ms - ms) != 0.0 || ms < 0.0)
+	{
+		lua_pushinteger(L, 0);
+		return 1;
+	}
+	raw_ticks = ms / (1000.0 / 30.0) + 0.5;
+	if (raw_ticks < 1.0)
+		ticks = 1;
+	else if (raw_ticks > 2147483647.0)
+		ticks = 2147483647L;
+	else
+		ticks = (long)raw_ticks;
+	id = register_timer_common(L, ticks, TRUE, 2, 3);
 	lua_pushinteger(L, (lua_Integer)id);
 	return 1;
 }
@@ -1969,22 +2228,14 @@ static int l_stop_timer(lua_State *L)
 	{
 		if (vm->timers[i].used && vm->timers[i].id == id)
 		{
-			int j;
-			if (vm->timers[i].fn_ref != LUA_NOREF)
-				luaL_unref(L, LUA_REGISTRYINDEX, vm->timers[i].fn_ref);
-			for (j = 0; j < 4; j++)
-			{
-				if (vm->timers[i].arg_refs[j] != LUA_NOREF)
-					luaL_unref(L, LUA_REGISTRYINDEX, vm->timers[i].arg_refs[j]);
-			}
-			vm->timers[i].used = FALSE;
+			release_timer_slot(L, &vm->timers[i]);
 			break;
 		}
 	}
 	return 0;
 }
 
-/* ---------- Modern opence.* Lua API ---------- */
+/* ---------- modern opence.* lua api */
 
 static int l_opence_map_name(lua_State *L) { lua_pushstring(L, g_lua_mgr.map_leaf); return 1; }
 static int l_opence_map_full_name(lua_State *L) { lua_pushstring(L, g_lua_mgr.map_full); return 1; }
@@ -2191,7 +2442,10 @@ static int l_opence_objects_set_position(lua_State *L)
 	float y = (float)luaL_checknumber(L, 3);
 	float z = (float)luaL_checknumber(L, 4);
 	int ok = 0;
-	if (ov)
+	if (ov &&
+		(x == x && (x - x) == 0.0f && fabs((double)x) <= 5000.0) &&
+		(y == y && (y - y) == 0.0f && fabs((double)y) <= 5000.0) &&
+		(z == z && (z - z) == 0.0f && fabs((double)z) <= 5000.0))
 	{
 		ok = ce_lua_vmem_write_f32(ov + 0x5CUL, x) &&
 			ce_lua_vmem_write_f32(ov + 0x60UL, y) &&
@@ -2209,7 +2463,10 @@ static int l_opence_objects_set_velocity(lua_State *L)
 	float vy = (float)luaL_checknumber(L, 3);
 	float vz = (float)luaL_checknumber(L, 4);
 	int ok = 0;
-	if (ov)
+	if (ov &&
+		(vx == vx && (vx - vx) == 0.0f && fabs((double)vx) <= 5000.0) &&
+		(vy == vy && (vy - vy) == 0.0f && fabs((double)vy) <= 5000.0) &&
+		(vz == vz && (vz - vz) == 0.0f && fabs((double)vz) <= 5000.0))
 	{
 		ok = ce_lua_vmem_write_f32(ov + 0x68UL, vx) &&
 			ce_lua_vmem_write_f32(ov + 0x6CUL, vy) &&
@@ -2331,7 +2588,17 @@ static int l_opence_tags_list(lua_State *L)
 static int set_opensauce_pp_kind(lua_State *L, short kind)
 {
 	float v = (float)luaL_optnumber(L, 1, 1.0);
+	if (v != v)
+	{
+		lua_pushboolean(L, 0);
+		return 1;
+	}
 #ifndef CE_LUA_STANDALONE_TEST
+	if (g_lua_mgr.is_downloaded || network_game_distributed_client())
+	{
+		lua_pushboolean(L, 0);
+		return 1;
+	}
 	opensauce_hs_lua_set_postprocess(kind, v);
 #else
 	if (g_test_hooks.on_os_pp)
@@ -2360,7 +2627,7 @@ static int l_opence_sandbox_stats(lua_State *L)
 
 static void register_dual_apis(lua_State *L)
 {
-	/* 1. Chimera 2.042/2.056 compatibility globals */
+	/* Chimera 2.042/2.056 compatibility globals */
 	lua_pushnumber(L, 2.056); lua_setglobal(L, "clua_version");
 	lua_pushcfunction(L, l_read_u8); lua_setglobal(L, "read_u8");
 	lua_pushcfunction(L, l_read_u8); lua_setglobal(L, "read_byte");
@@ -2420,7 +2687,7 @@ static void register_dual_apis(lua_State *L)
 	lua_pushcfunction(L, l_set_timer); lua_setglobal(L, "set_timer");
 	lua_pushcfunction(L, l_stop_timer); lua_setglobal(L, "stop_timer");
 
-	/* 2. Modern portable opence.* API */
+	/* opence.* API table */
 	lua_newtable(L);
 	lua_pushinteger(L, 1); lua_setfield(L, -2, "api_version");
 	lua_pushstring(L, "5.4.9"); lua_setfield(L, -2, "lua_version");
@@ -2498,14 +2765,16 @@ static void register_dual_apis(lua_State *L)
 	lua_setglobal(L, "opence");
 }
 
-/* ---------- VM lifecycle & event dispatch ---------- */
+/* ---------- vm lifecycle & event dispatch */
 
 static void destroy_script_vm(struct ce_lua_script_vm *vm)
 {
 	if (!vm)
 		return;
+	vm->disabled = TRUE;
 	if (vm->L)
 	{
+		lua_sethook(vm->L, ce_lua_watchdog, LUA_MASKCOUNT, 1);
 		lua_close(vm->L);
 		vm->L = NULL;
 	}
@@ -2517,14 +2786,60 @@ static int push_callback_callable(lua_State *L, struct ce_lua_callback_slot cons
 	if (cb->fn_ref != LUA_NOREF)
 	{
 		lua_rawgeti(L, LUA_REGISTRYINDEX, cb->fn_ref);
-		return lua_isfunction(L, -1);
+		if (lua_isfunction(L, -1))
+			return 1;
+		lua_pop(L, 1);
+		return 0;
 	}
 	if (cb->global_name[0])
 	{
 		lua_getglobal(L, cb->global_name);
-		return lua_isfunction(L, -1);
+		if (lua_isfunction(L, -1))
+			return 1;
+		lua_pop(L, 1);
+		return 0;
 	}
 	return 0;
+}
+
+struct ce_lua_cb_snap
+{
+	int slot;
+	long handle;
+	int priority;
+};
+
+static int collect_sorted_callbacks(
+	struct ce_lua_script_vm const *vm,
+	int evt,
+	struct ce_lua_cb_snap *out_snap)
+{
+	int count = 0;
+	int c;
+	int i;
+
+	for (c = 0; c < CE_LUA_MAX_CALLBACKS; c++)
+	{
+		if (vm->callbacks[c].used && vm->callbacks[c].event == evt)
+		{
+			out_snap[count].slot = c;
+			out_snap[count].handle = vm->callbacks[c].handle;
+			out_snap[count].priority = vm->callbacks[c].priority;
+			count++;
+		}
+	}
+	for (i = 1; i < count; i++)
+	{
+		struct ce_lua_cb_snap key = out_snap[i];
+		int j = i - 1;
+		while (j >= 0 && out_snap[j].priority > key.priority)
+		{
+			out_snap[j + 1] = out_snap[j];
+			j--;
+		}
+		out_snap[j + 1] = key;
+	}
+	return count;
 }
 
 static void dispatch_event(int evt, int has_num_arg, lua_Number num_arg)
@@ -2534,21 +2849,25 @@ static void dispatch_event(int evt, int has_num_arg, lua_Number num_arg)
 	for (s = 0; s < CE_LUA_MAX_SCRIPTS; s++)
 	{
 		struct ce_lua_script_vm *vm = &g_lua_mgr.scripts[s];
-		int c;
+		struct ce_lua_cb_snap snap[CE_LUA_MAX_CALLBACKS];
+		int count;
+		int i;
 
 		if (!vm->active || !vm->L || vm->disabled)
 			continue;
 		ce_lua_sync_globals(vm);
-		for (c = 0; c < CE_LUA_MAX_CALLBACKS; c++)
+		count = collect_sorted_callbacks(vm, evt, snap);
+		for (i = 0; i < count; i++)
 		{
-			struct ce_lua_callback_slot *cb = &vm->callbacks[c];
-			if (!cb->used || cb->event != evt)
+			struct ce_lua_callback_slot *cb = &vm->callbacks[snap[i].slot];
+			if (vm->disabled)
+				break;
+			if (!cb->used || cb->handle != snap[i].handle || cb->event != evt)
 				continue;
+			if (!lua_checkstack(vm->L, 4))
+				break;
 			if (!push_callback_callable(vm->L, cb))
-			{
-				lua_pop(vm->L, 1);
 				continue;
-			}
 			if (has_num_arg)
 				lua_pushnumber(vm->L, num_arg);
 			ce_lua_pcall_guarded(vm, has_num_arg ? 1 : 0, 0, "callback");
@@ -2565,21 +2884,32 @@ static void tick_all_timers(void)
 	for (s = 0; s < CE_LUA_MAX_SCRIPTS; s++)
 	{
 		struct ce_lua_script_vm *vm = &g_lua_mgr.scripts[s];
+		long max_id;
 		int t;
 
 		if (!vm->active || !vm->L || vm->disabled)
 			continue;
+		max_id = vm->next_timer_id;
 		for (t = 0; t < CE_LUA_MAX_TIMERS; t++)
 		{
 			struct ce_lua_timer_slot *tm = &vm->timers[t];
+			long expected_id;
 			int argc;
 			int j;
 			boolean keep;
 
-			if (!tm->used)
+			if (vm->disabled)
+				break;
+			if (!tm->used || tm->id > max_id)
 				continue;
 			if (--tm->remaining_ticks > 0)
 				continue;
+
+			argc = tm->arg_count;
+			if (argc < 0) argc = 0;
+			if (argc > 4) argc = 4;
+			if (!lua_checkstack(vm->L, argc + 3))
+				break;
 
 			if (tm->fn_ref != LUA_NOREF)
 				lua_rawgeti(vm->L, LUA_REGISTRYINDEX, tm->fn_ref);
@@ -2589,10 +2919,10 @@ static void tick_all_timers(void)
 			if (!lua_isfunction(vm->L, -1))
 			{
 				lua_pop(vm->L, 1);
-				tm->used = FALSE;
+				release_timer_slot(vm->L, tm);
 				continue;
 			}
-			argc = tm->arg_count;
+			expected_id = tm->id;
 			for (j = 0; j < argc; j++)
 				lua_rawgeti(vm->L, LUA_REGISTRYINDEX, tm->arg_refs[j]);
 			keep = tm->repeating;
@@ -2602,20 +2932,12 @@ static void tick_all_timers(void)
 					keep = FALSE;
 				lua_pop(vm->L, 1);
 			}
-			if (keep && !vm->disabled)
+			if (tm->used && tm->id == expected_id)
 			{
-				tm->remaining_ticks = tm->interval_ticks;
-			}
-			else
-			{
-				if (tm->fn_ref != LUA_NOREF)
-					luaL_unref(vm->L, LUA_REGISTRYINDEX, tm->fn_ref);
-				for (j = 0; j < 4; j++)
-				{
-					if (tm->arg_refs[j] != LUA_NOREF)
-						luaL_unref(vm->L, LUA_REGISTRYINDEX, tm->arg_refs[j]);
-				}
-				tm->used = FALSE;
+				if (keep && !vm->disabled)
+					tm->remaining_ticks = tm->interval_ticks;
+				else
+					release_timer_slot(vm->L, tm);
 			}
 		}
 	}
@@ -2656,7 +2978,12 @@ boolean ce_lua_load_buffer(
 	for (i = 0; i < CE_LUA_MAX_CALLBACKS; i++)
 		vm->callbacks[i].fn_ref = LUA_NOREF;
 	for (i = 0; i < CE_LUA_MAX_TIMERS; i++)
+	{
+		int j;
 		vm->timers[i].fn_ref = LUA_NOREF;
+		for (j = 0; j < 4; j++)
+			vm->timers[i].arg_refs[j] = LUA_NOREF;
+	}
 	snprintf(vm->name, sizeof(vm->name), "%s", name ? name : "script");
 	if (script_root && script_root[0])
 		snprintf(vm->root_dir, sizeof(vm->root_dir), "%s", script_root);
@@ -2673,7 +3000,7 @@ boolean ce_lua_load_buffer(
 	register_dual_apis(vm->L);
 	ce_lua_sync_globals(vm);
 
-	if (luaL_loadbuffer(vm->L, lua_source, length, vm->name) != LUA_OK)
+	if (luaL_loadbufferx(vm->L, lua_source, length, vm->name, "t") != LUA_OK)
 	{
 		lua_host_log("[ce_lua:%s] compile error: %s", vm->name, lua_tostring(vm->L, -1));
 		destroy_script_vm(vm);
@@ -2685,19 +3012,22 @@ boolean ce_lua_load_buffer(
 		return FALSE;
 	}
 
-	/* Fire map_load for callbacks registered on this newly loaded script (unless top-level init already ran cleanly?
-	   Only fire map_load callbacks explicitly here when event is CE_LUA_EVT_MAP_LOAD so scripts relying on callback run too). */
+	/* fire map_load callbacks registered during top-level script init */
 	{
-		int c;
-		for (c = 0; c < CE_LUA_MAX_CALLBACKS; c++)
+		struct ce_lua_cb_snap snap[CE_LUA_MAX_CALLBACKS];
+		int count = collect_sorted_callbacks(vm, CE_LUA_EVT_MAP_LOAD, snap);
+		int k;
+		for (k = 0; k < count; k++)
 		{
-			if (vm->callbacks[c].used && vm->callbacks[c].event == CE_LUA_EVT_MAP_LOAD)
-			{
-				if (push_callback_callable(vm->L, &vm->callbacks[c]))
-					ce_lua_pcall_guarded(vm, 0, 0, "map_load");
-				else
-					lua_pop(vm->L, 1);
-			}
+			struct ce_lua_callback_slot *cb = &vm->callbacks[snap[k].slot];
+			if (vm->disabled)
+				break;
+			if (!cb->used || cb->handle != snap[k].handle || cb->event != CE_LUA_EVT_MAP_LOAD)
+				continue;
+			if (!lua_checkstack(vm->L, 4))
+				break;
+			if (push_callback_callable(vm->L, cb))
+				ce_lua_pcall_guarded(vm, 0, 0, "map_load");
 		}
 	}
 	lua_host_log("[ce_lua] loaded '%s'", vm->name);
@@ -2748,7 +3078,6 @@ static void load_scripts_from_root(char const *lua_root)
 	if (!lua_root || !lua_root[0])
 		return;
 
-	/* Load global Lua scripts from scripts/global */
 	if (resolve_ci_under_root(lua_root, "scripts/global", global_dir, sizeof(global_dir)))
 	{
 		memset(&flist, 0, sizeof(flist));
@@ -2761,7 +3090,6 @@ static void load_scripts_from_root(char const *lua_root)
 		}
 	}
 
-	/* Load <lua_root>/scripts/map/<map_leaf>.lua */
 	if (g_lua_mgr.map_leaf[0] &&
 		resolve_ci_under_root(lua_root, "scripts/map", map_dir, sizeof(map_dir)))
 	{
@@ -2773,7 +3101,7 @@ static void load_scripts_from_root(char const *lua_root)
 }
 #endif
 
-/* ---------- Public C API ---------- */
+/* ---------- public c api */
 
 void ce_lua_initialize(void)
 {
@@ -2818,7 +3146,9 @@ void ce_lua_on_map_load(char const *scenario_name)
 		roots[root_count] = root_bufs[root_count];
 		root_count++;
 	}
-	if (scenario_name && lua_strnicmp(scenario_name, "spv34\\", 6) == 0)
+	if (cache_subengine_is_spv3() ||
+		(scenario_name && (lua_strnicmp(scenario_name, "spv34\\", 6) == 0 ||
+			lua_strnicmp(scenario_name, "spv34/", 6) == 0)))
 	{
 		char const *spv34 = config_string("paths.spv34");
 		if (spv34 && spv34[0])
@@ -2891,6 +3221,14 @@ void ce_lua_on_map_unload(void)
 	for (i = 0; i < CE_LUA_MAX_SCRIPTS; i++)
 		destroy_script_vm(&g_lua_mgr.scripts[i]);
 	g_lua_mgr.spawns_this_tick = 0;
+	g_lua_mgr.map_full[0] = '\0';
+	g_lua_mgr.map_leaf[0] = '\0';
+	g_lua_mgr.is_opensauce = FALSE;
+	g_lua_mgr.is_downloaded = FALSE;
+	ce_lua_vmem_reset_for_map(1);
+#ifndef CE_LUA_STANDALONE_TEST
+	opensauce_hs_lua_reset_postprocess();
+#endif
 }
 
 void ce_lua_on_pre_tick(void)
@@ -2941,6 +3279,11 @@ boolean ce_lua_on_console_command(char const *command)
 	if (lua_stricmp(command, "lua_reload") == 0)
 	{
 		char saved_map[256];
+		if (!g_lua_mgr.map_full[0])
+		{
+			lua_host_console_print("No active map for lua_reload.", 1.0f, 0.7f, 0.4f);
+			return TRUE;
+		}
 		snprintf(saved_map, sizeof(saved_map), "%s", g_lua_mgr.map_full);
 		ce_lua_on_map_load(saved_map);
 		lua_host_console_print("Reloaded Lua scripts for current map.", 0.4f, 1.0f, 0.6f);
@@ -2950,20 +3293,24 @@ boolean ce_lua_on_console_command(char const *command)
 	for (s = 0; s < CE_LUA_MAX_SCRIPTS; s++)
 	{
 		struct ce_lua_script_vm *vm = &g_lua_mgr.scripts[s];
-		int c;
+		struct ce_lua_cb_snap snap[CE_LUA_MAX_CALLBACKS];
+		int count;
+		int i;
 
 		if (!vm->active || !vm->L || vm->disabled)
 			continue;
-		for (c = 0; c < CE_LUA_MAX_CALLBACKS; c++)
+		count = collect_sorted_callbacks(vm, CE_LUA_EVT_COMMAND, snap);
+		for (i = 0; i < count; i++)
 		{
-			struct ce_lua_callback_slot *cb = &vm->callbacks[c];
-			if (!cb->used || cb->event != CE_LUA_EVT_COMMAND)
+			struct ce_lua_callback_slot *cb = &vm->callbacks[snap[i].slot];
+			if (vm->disabled)
+				break;
+			if (!cb->used || cb->handle != snap[i].handle || cb->event != CE_LUA_EVT_COMMAND)
 				continue;
+			if (!lua_checkstack(vm->L, 4))
+				break;
 			if (!push_callback_callable(vm->L, cb))
-			{
-				lua_pop(vm->L, 1);
 				continue;
-			}
 			lua_pushstring(vm->L, command);
 			if (ce_lua_pcall_guarded(vm, 1, 1, "command") == LUA_OK)
 			{

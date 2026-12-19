@@ -1520,6 +1520,16 @@ short pc_menu_video_function(struct widget_instance *widget, word function, bool
 	{
 		video_spv3_preset_aniso = -1;
 		video_values_read(TRUE);
+		if (!video_spv3_visible())
+		{
+			short choice;
+
+			for (choice = 0; choice < VIDEO_CHOICES; choice++)
+			{
+				if (video_rows[choice].page >= 4)
+					video_choices[choice].value = video_choices[choice].loaded;
+			}
+		}
 		video_apply(list);
 		video_spv3_preset_last = video_choices[V_SPV3_PRESET].value;
 	}

@@ -499,10 +499,11 @@ static void motion_sensor_update(
 											blip_dist_sq[scan_player_index][worst])
 										worst = k;
 								}
-								if (worst != NONE && candidate.type != _blip_type_self)
+								if (worst != NONE)
 								{
 									boolean w_enemy = blip_is_enemy[scan_player_index][worst];
-									if ((candidate_enemy && !w_enemy) ||
+									if (candidate.type == _blip_type_self ||
+										(candidate_enemy && !w_enemy) ||
 										(candidate_enemy == w_enemy &&
 											dist_sq < blip_dist_sq[scan_player_index][worst]))
 									{

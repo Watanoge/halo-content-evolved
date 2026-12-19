@@ -9587,6 +9587,8 @@ void halo_screen_spv3_postprocess(short x0, short y0, short x1, short y1,
 	if (!device.gl_ready || !params)
 		return;
 	local = *params;
+	if (hdr.active)
+		local.adaptive_hdr = 0.0f;
 	local.time_sec = (float)((double)(SDL_GetTicks() % 3600000UL) * 0.001);
 	local.reversed_depth = xgpu_reversed_depth ? 1 : 0;
 	active = (local.visr > 0.001f || local.visr_flare > 0.001f ||

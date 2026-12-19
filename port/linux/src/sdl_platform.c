@@ -512,37 +512,115 @@ int platform_has_spv3_maps(const char *data_root, char *resolved_dir, int cap)
 
 static int lp_paths_equal_ci(const char *a, const char *b)
 {
+	size_t la, lb;
+
 	if (!a || !b)
 		return 0;
-	for (;;)
+	la = strlen(a);
+	lb = strlen(b);
+	while (la > 1 && (a[la - 1] == '/' || a[la - 1] == '\\') && !(la == 3 && a[1] == ':'))
+		la--;
+	while (lb > 1 && (b[lb - 1] == '/' || b[lb - 1] == '\\') && !(lb == 3 && b[1] == ':'))
+		lb--;
 	{
-		char ca = *a++;
-		char cb = *b++;
-		if (ca == '\\') ca = '/';
-		if (cb == '\\') cb = '/';
-		while (ca == '/' && *a && (*a == '/' || *a == '\\')) a++;
-		while (cb == '/' && *b && (*b == '/' || *b == '\\')) b++;
-		if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
-		if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
-		if (ca != cb)
-			return 0;
-		if (!ca)
-			return 1;
+		size_t ia = 0, ib = 0;
+
+		for (;;)
+		{
+			char ca = ia < la ? a[ia++] : '\0';
+			char cb = ib < lb ? b[ib++] : '\0';
+			if (ca == '\\') ca = '/';
+			if (cb == '\\') cb = '/';
+			while (ca == '/' && ia < la && (a[ia] == '/' || a[ia] == '\\')) ia++;
+			while (cb == '/' && ib < lb && (b[ib] == '/' || b[ib] == '\\')) ib++;
+			if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
+			if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
+			if (ca != cb)
+				return 0;
+			if (!ca)
+				return 1;
+		}
 	}
 }
+
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
+static int lp_path_is_trivial_root(const char *path)
+{
+	if (!path || !path[0])
+		return 1;
+	if ((path[0] == '/' || path[0] == '\\') && !path[1])
+		return 1;
+	if (((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) &&
+		path[1] == ':' && (!path[2] || ((path[2] == '/' || path[2] == '\\') && !path[3])))
+		return 1;
+	return 0;
+}
+
+static int lp_remove_tree_depth(const char *path, int depth)
+{
+	struct posix_file_information info;
+
+	if (depth > 32 || lp_path_is_trivial_root(path))
+		return 0;
+	if (posix_is_link(path))
+		return SDL_RemovePath(path) ? 1 : 0;
+	if (posix_stat(path, &info) == 0 && (info.flags & _posix_file_is_directory))
+	{
+		void *dir = posix_directory_open(path);
+		char name[512];
+
+		if (!dir)
+			return 0;
+		while (posix_directory_next(dir, name, sizeof(name)))
+		{
+			char child[512];
+			int sn;
+
+			if (!name[0] || !strcmp(name, ".") || !strcmp(name, "..") ||
+				strchr(name, '/') || strchr(name, '\\'))
+			{
+				posix_directory_close(dir);
+				return 0;
+			}
+			sn = snprintf(child, sizeof(child), "%s/%s", path, name);
+			if (sn < 0 || (size_t)sn >= sizeof(child) || !lp_remove_tree_depth(child, depth + 1))
+			{
+				posix_directory_close(dir);
+				return 0;
+			}
+		}
+		posix_directory_close(dir);
+	}
+	return SDL_RemovePath(path) ? 1 : 0;
+}
+
+static int lp_remove_tree(const char *path)
+{
+	return lp_remove_tree_depth(path, 0);
+}
+#endif
 
 int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_cap)
 {
 	const char *cfg = config_string("paths.spv34");
 	char local_spv3[512];
+	char local_spv3_maps[512];
 #if !defined(HALO_ANDROID) && !defined(HALO_WEB)
 	char found_entry[512];
 #endif
+	int sn;
 
 	if (note_out && note_cap > 0)
 		note_out[0] = '\0';
-	snprintf(local_spv3, sizeof(local_spv3), "%s/spv34_maps", data_root ? data_root : "");
-	if (cfg && cfg[0] && !lp_paths_equal_ci(cfg, local_spv3))
+	sn = snprintf(local_spv3, sizeof(local_spv3), "%s/spv34_maps", data_root ? data_root : "");
+	if (sn < 0 || (size_t)sn >= sizeof(local_spv3))
+		local_spv3[0] = '\0';
+	sn = snprintf(local_spv3_maps, sizeof(local_spv3_maps), "%s/spv34_maps/maps", data_root ? data_root : "");
+	if (sn < 0 || (size_t)sn >= sizeof(local_spv3_maps))
+		local_spv3_maps[0] = '\0';
+	if (cfg && cfg[0] &&
+		(!local_spv3[0] || !lp_paths_equal_ci(cfg, local_spv3)) &&
+		(!local_spv3_maps[0] || !lp_paths_equal_ci(cfg, local_spv3_maps)))
 	{
 		config_write("paths.spv34", "");
 		if (note_out && note_cap > 0)
@@ -553,8 +631,11 @@ int platform_delete_spv3_maps(const char *data_root, char *note_out, int note_ca
 	if (data_root && data_root[0] &&
 		posix_find_entry_case_insensitive(data_root, "spv34_maps", found_entry, sizeof(found_entry)))
 	{
-		snprintf(local_spv3, sizeof(local_spv3), "%s/%s", data_root, found_entry);
-		if (content_remove_tree(local_spv3, 0))
+		if (!found_entry[0] || !strcmp(found_entry, ".") || !strcmp(found_entry, "..") ||
+			strchr(found_entry, '/') || strchr(found_entry, '\\'))
+			return 0;
+		sn = snprintf(local_spv3, sizeof(local_spv3), "%s/%s", data_root, found_entry);
+		if (sn < 0 || (size_t)sn >= sizeof(local_spv3) || content_remove_tree(local_spv3, 0))
 		{
 			if (note_out && note_cap > 0)
 				snprintf(note_out, (size_t)note_cap, "Could not delete spv34_maps/ (close active SPV3.4 maps first).");

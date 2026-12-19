@@ -25,8 +25,10 @@ static int progress_bar_present_standalone(float value)
 
 static int prepare_pending, allow=1, bsp=1;
 static int *cached_bsp;
+static short cached_bsp_index = NONE;
 static int game_engine_allow_dynamic_lighting(void) { return allow; }
 static int *global_structure_bsp_get(void) { return &bsp; }
+static short global_structure_bsp_index_get(void) { return 0; }
 static int lighting_fixture_shadows_enabled(void) { return 0; }
 static int config_integer(const char *name) { return 0; }
 static const char *config_string(const char *name) { return ""; }
@@ -85,5 +87,6 @@ int main(void)
     CHECK(!map_loading_begin(0,1), "null renderer");
     headless=0; server=1;
     CHECK(!map_loading_begin(0,1), "dedicated server");
+    (void)cached_bsp_index;
     return 0;
 }

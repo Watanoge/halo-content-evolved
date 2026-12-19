@@ -15,6 +15,7 @@ def _generated():
         function(lp_c, "launchpad_is_spv3_theme_active"),
         function(ce_c, "maps_folder"),
         "#define NUMBER_OF_MAPS_FOLDERS 4",
+        function(ce_c, "maps_folder_has_exact"),
         function(ce_c, "maps_folder_has"),
         function(ce_c, "custom_edition_parent_dir"),
         function(ce_c, "map_path_is_spv3_dir"),

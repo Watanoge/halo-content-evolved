@@ -1326,12 +1326,13 @@ unsigned int menu_art_texture(unsigned long data, unsigned long *levels)
 
 				if (rgba)
 				{
+					unsigned long spv3_w = w, spv3_h = h;
 					unsigned char *spv3_rgba = launchpad_art_render_spv3_menu_art_rgba(
-						art[index].png, rgba, w, h, platform_data_root());
+						art[index].png, rgba, w, h, platform_data_root(), &spv3_w, &spv3_h);
 					if (spv3_rgba)
 					{
 						free(rgba);
-						art[index].texture = hud_hires_rgba_texture(spv3_rgba, w, h, &art[index].levels);
+						art[index].texture = hud_hires_rgba_texture(spv3_rgba, spv3_w, spv3_h, &art[index].levels);
 					}
 					else
 					{

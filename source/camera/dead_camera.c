@@ -147,6 +147,9 @@ void dead_camera_new(
 	return;
 }
 
+/* port: port/linux/game/spv3_ragdolls.c */
+boolean spv3_ragdoll_adjust_bounding_sphere(long object_index, real_point3d *center, real *radius);
+
 void dead_camera_update(
 	struct dead_camera *camera,
 	struct camera_control const *controls,
@@ -157,10 +160,24 @@ void dead_camera_update(
 	unit = camera->unit_index == NONE
 		? NULL
 		: object_try_and_get(camera->unit_index);
-	if (unit && dead_camera_point_valid(&unit->object.bounding_sphere_center))
+	if (unit)
 	{
-		result->position = unit->object.bounding_sphere_center;
-		camera->position = result->position;
+		real_point3d target = unit->object.bounding_sphere_center;
+		real target_radius = 0.5f;
+
+		/* port: follow active SPV3 ragdoll body pose when explosions separate it from the engine corpse */
+		spv3_ragdoll_adjust_bounding_sphere(camera->unit_index, &target, &target_radius);
+		if (dead_camera_point_valid(&target))
+		{
+			result->position = target;
+			camera->position = result->position;
+		}
+		else
+		{
+			if (!dead_camera_point_valid(&camera->position))
+				dead_camera_sanitize_point(&camera->position);
+			result->position = camera->position;
+		}
 	}
 	else
 	{

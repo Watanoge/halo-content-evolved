@@ -176,6 +176,7 @@ static void yelo_maps_scan(void)
 {
 	if (yelo_menu_catalog.scanned)
 		return;
+	memset(&yelo_menu_catalog.maps, 0, sizeof(yelo_menu_catalog.maps));
 	yelo_menu_catalog.scanned = TRUE;
 	yelo_menu_catalog.count = 0;
 	yelo_scan_directory(NULL);
@@ -231,14 +232,19 @@ short yelo_maps_type_count(boolean campaign)
 
 short yelo_maps_find(char const *level_name)
 {
+	char normalized[CUSTOM_EDITION_MAXIMUM_LEVEL_NAME_LENGTH + 1];
+	size_t i;
 	short index;
 
 	yelo_maps_scan();
 	if (!level_name)
 		return NONE;
+	for (i = 0; level_name[i] && i + 1 < sizeof(normalized); i++)
+		normalized[i] = (level_name[i] == '/') ? '\\' : level_name[i];
+	normalized[i] = '\0';
 	for (index = 0; index < yelo_menu_catalog.count; index++)
 	{
-		if (!csstrcasecmp(yelo_menu_catalog.maps[index].level_name, level_name))
+		if (!csstrcasecmp(yelo_menu_catalog.maps[index].level_name, normalized))
 			return index;
 	}
 	return NONE;
@@ -279,6 +285,11 @@ static void yelo_browser_key(struct yelo_map_browser const *browser, short row, 
 {
 	short index = browser->entries[row];
 
+	if (index < 0 || index >= yelo_menu_catalog.count)
+	{
+		key[0] = '\0';
+		return;
+	}
 	if (browser->folders[row])
 		snprintf(key, 64, "%s", yelo_menu_catalog.maps[index].package);
 	else
@@ -384,10 +395,15 @@ void yelo_map_browser_select(struct yelo_map_browser *browser, short row)
 
 boolean yelo_map_browser_enter(struct yelo_map_browser *browser, short row)
 {
+	short index;
+
 	if (row < 0 || row >= browser->count || !browser->folders[row])
 		return FALSE;
+	index = browser->entries[row];
+	if (index < 0 || index >= yelo_menu_catalog.count)
+		return FALSE;
 	snprintf(browser->folder, sizeof(browser->folder), "%s",
-		yelo_menu_catalog.maps[browser->entries[row]].package);
+		yelo_menu_catalog.maps[index].package);
 	browser->selected[0] = 0;
 	yelo_map_browser_open(browser, browser->campaign);
 	return TRUE;
@@ -419,6 +435,8 @@ void yelo_map_browser_text(struct yelo_map_browser const *browser, short row, wc
 	if (row < 0 || row >= browser->count)
 		return;
 	index = browser->entries[row];
+	if (index < 0 || index >= yelo_menu_catalog.count)
+		return;
 	if (browser->folders[row])
 	{
 		char const *pkg = yelo_menu_catalog.maps[index].package;

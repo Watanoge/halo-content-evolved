@@ -5,7 +5,7 @@ Sandboxed virtual-address & struct translation table for Chimera Lua.
 Maps Halo PC virtual addresses (tag space 0x40440000, object table 0x401194,
 objects 0x50000000, players 0x52000000, known PC globals) cleanly onto
 OpenCE's real Xbox-2342 structs without ever casting a Lua integer to a
-raw host pointer. Strict -std=gnu89 compliant.
+raw host pointer.
 */
 
 #include "ce_lua_vmem.h"
@@ -97,7 +97,7 @@ static int ce_lua_vmem_finite_f32(float v)
 	return (v == v) && (v - v == 0.0f);
 }
 
-/* ---------- Default live OpenCE host backend ---------- */
+/* ---------- default live OpenCE host backend */
 
 #ifndef CE_LUA_STANDALONE_TEST
 static int engine_get_tag_space(
@@ -311,6 +311,12 @@ static long engine_get_ticks(void)
 
 static float engine_get_device_group_position(short group_index)
 {
+	if (!device_groups_data || !device_groups_data->valid ||
+		group_index < 0 || group_index >= device_groups_data->count ||
+		!datum_try_and_get(device_groups_data, group_index))
+	{
+		return 0.0f;
+	}
 	return device_group_get_value(group_index);
 }
 
@@ -318,6 +324,12 @@ static int engine_set_device_group_position(short group_index, float value)
 {
 	if (!ce_lua_vmem_finite_f32(value))
 		return 0;
+	if (!device_groups_data || !device_groups_data->valid ||
+		group_index < 0 || group_index >= device_groups_data->count ||
+		!datum_try_and_get(device_groups_data, group_index))
+	{
+		return 0;
+	}
 	return device_group_set_desired_value(group_index, value) ? 1 : 0;
 }
 
@@ -349,7 +361,7 @@ static struct ce_lua_vmem_host const *vmem_host(void)
 #endif
 }
 
-/* ---------- Little-endian serialization helpers ---------- */
+/* ---------- little-endian serialization helpers */
 
 static void write_le16(unsigned char *dst, unsigned short v)
 {
@@ -388,7 +400,7 @@ static float read_f32_le(unsigned char const *src)
 	return f;
 }
 
-/* ---------- Public lifecycle & lookups ---------- */
+/* ---------- public lifecycle & lookups */
 
 void ce_lua_vmem_set_host(struct ce_lua_vmem_host const *host)
 {
@@ -513,7 +525,7 @@ unsigned long ce_lua_vmem_get_player_vaddr(long player_slot_or_handle)
 	return CE_LUA_VADDR_PLAYER_BASE + (unsigned long)slot * CE_LUA_VADDR_PLAYER_STRIDE;
 }
 
-/* ---------- Virtual region read helpers ---------- */
+/* ---------- virtual region read helpers */
 
 static int vmem_read_tag_space(unsigned long offset, size_t size, unsigned char *out_buf)
 {
@@ -627,10 +639,12 @@ static int vmem_read_tag_name_table(unsigned long vaddr, size_t size, unsigned c
 	if (!h->get_tag_entry(slot, &tv) || !tv.name)
 		return 0;
 	nlen = strlen(tv.name);
+	if (nlen >= CE_LUA_VADDR_TAG_NAME_STRIDE)
+		nlen = CE_LUA_VADDR_TAG_NAME_STRIDE - 1;
 	for (i = 0; i < size; i++)
 	{
 		size_t idx = ch_off + i;
-		out_buf[i] = (idx < nlen) ? (unsigned char)tv.name[idx] : 0;
+		out_buf[i] = (idx < nlen && idx < CE_LUA_VADDR_TAG_NAME_STRIDE - 1) ? (unsigned char)tv.name[idx] : 0;
 	}
 	return 1;
 }
@@ -918,14 +932,14 @@ static int vmem_read_raw(unsigned long vaddr, size_t size, unsigned char *out_bu
 	return vmem_read_named_global(vaddr, size, out_buf);
 }
 
-/* ---------- Virtual region write helpers & safety firewall ---------- */
+/* ---------- virtual region write helpers & safety firewall */
 
 static int vmem_ranges_overlap(unsigned long a0, unsigned long asz, unsigned long b0, unsigned long bsz)
 {
 	return (a0 < b0 + bsz) && (b0 < a0 + asz);
 }
 
-static int vmem_write_object(unsigned long vaddr, size_t size, unsigned char const *in_buf)
+static int vmem_write_object(unsigned long vaddr, size_t size, unsigned char const *in_buf, int dry_run)
 {
 	struct ce_lua_vmem_host const *h = vmem_host();
 	struct ce_lua_vmem_object_view ov;
@@ -939,13 +953,16 @@ static int vmem_write_object(unsigned long vaddr, size_t size, unsigned char con
 		return 0;
 	if (!h->get_object_slot(slot, &ov) || ov.salt == 0 || !ov.datum_bytes)
 		return 0;
+	if (pc_off + size > CE_LUA_VADDR_OBJ_STRIDE)
+		return 0;
 
 	if (pc_off < 0x5CUL)
 	{
 		/* Only object.flags (0x10..0x13) is writable in the synthesized PC prefix */
-		if (pc_off == 0x10UL && size == 4 && ov.data_size >= 0x08U)
+		if (pc_off >= 0x10UL && pc_off + size <= 0x14UL && ov.data_size >= 0x08U)
 		{
-			memcpy(ov.datum_bytes + 0x04, in_buf, 4);
+			if (!dry_run)
+				memcpy(ov.datum_bytes + 0x04 + (pc_off - 0x10UL), in_buf, size);
 			return 1;
 		}
 		return 0;
@@ -956,12 +973,20 @@ static int vmem_write_object(unsigned long vaddr, size_t size, unsigned char con
 		if (xoff + size > (unsigned long)ov.data_size)
 			return 0;
 
-		/* Write firewall: block engine structural, link-list, attachment, and node-matrix fields */
+		/* Write firewall: block engine structural, type, link-list, attachment, and node-matrix fields */
 #ifndef CE_LUA_STANDALONE_TEST
 		if (vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.magic_number), 4UL) ||
 			vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.location), sizeof(struct location)) ||
+			vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.type),
+				sizeof(((struct object_datum *)0)->object.type)) ||
+			vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.animation),
+				sizeof(struct object_animation_state)) ||
 			vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.first_cluster_reference_index),
-				(unsigned long)(offsetof(struct object_datum, object.parent_node_index) - offsetof(struct object_datum, object.first_cluster_reference_index))) ||
+				(unsigned long)(offsetof(struct object_datum, object.parent_node_index) +
+					sizeof(((struct object_datum *)0)->object.parent_node_index) -
+					offsetof(struct object_datum, object.first_cluster_reference_index))) ||
+			vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.attachment_types),
+				sizeof(((struct object_datum *)0)->object.attachment_types)) ||
 			vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.attachment_indices),
 				sizeof(((struct object_datum *)0)->object.attachment_indices)) ||
 			vmem_ranges_overlap(xoff, size, (unsigned long)offsetof(struct object_datum, object.first_widget_index), 8UL) ||
@@ -970,27 +995,33 @@ static int vmem_write_object(unsigned long vaddr, size_t size, unsigned char con
 #else
 		if (vmem_ranges_overlap(xoff, size, 0x08UL, 0x04UL) ||
 			vmem_ranges_overlap(xoff, size, 0x48UL, 0x08UL) ||
-			vmem_ranges_overlap(xoff, size, 0xBCUL, 0x14UL) ||
-			vmem_ranges_overlap(xoff, size, 0xFCUL, 0x28UL) ||
+			vmem_ranges_overlap(xoff, size, 0x64UL, 0x02UL) ||
+			vmem_ranges_overlap(xoff, size, 0x7CUL, 0x0CUL) ||
+			vmem_ranges_overlap(xoff, size, 0xBCUL, 0x15UL) ||
+			vmem_ranges_overlap(xoff, size, 0xF4UL, 0x30UL) ||
 			vmem_ranges_overlap(xoff, size, 0x198UL, 0x0CUL))
 #endif
 		{
 			return 0;
 		}
 
-		/* Validate finite bounds for vector3d spatial writes (pos, vel, forward, up, ang_vel) */
-		if (xoff >= 0x0CUL && xoff < 0x44UL && size == 4)
+		/* Require aligned 32-bit finite bounds for vector3d spatial writes (pos, vel, forward, up, ang_vel) */
+		if (vmem_ranges_overlap(xoff, size, 0x0CUL, 0x3CUL))
 		{
-			float f = read_f32_le(in_buf);
+			float f;
+			if (size != 4 || (xoff & 3UL) != 0)
+				return 0;
+			f = read_f32_le(in_buf);
 			if (!ce_lua_vmem_finite_f32(f) || fabs((double)f) > 5000.0)
 				return 0;
 		}
-		memcpy(ov.datum_bytes + xoff, in_buf, size);
+		if (!dry_run)
+			memcpy(ov.datum_bytes + xoff, in_buf, size);
 		return 1;
 	}
 }
 
-static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const *in_buf)
+static int vmem_write_raw_ex(unsigned long vaddr, size_t size, unsigned char const *in_buf, int dry_run)
 {
 	struct ce_lua_vmem_host const *h = vmem_host();
 	unsigned char *tag_base = NULL;
@@ -998,7 +1029,7 @@ static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const 
 	long tag_count = 0;
 	long header_tag_count = 0;
 
-	if (size == 0 || size > 4 || !in_buf)
+	if (size == 0 || size > 4 || !in_buf || g_vmem.tag_writes_disabled)
 		return 0;
 
 	/* Tag data region: never write to header/instance table or on downloaded maps */
@@ -1009,21 +1040,26 @@ static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const 
 		unsigned long off = vaddr - CE_LUA_VADDR_TAG_BASE;
 		unsigned long table_end;
 
-		if (g_vmem.tag_writes_disabled || !tag_base)
+		if (!tag_base)
 			return 0;
+		if (tag_count < 0)
+			tag_count = 0;
 		if (header_tag_count <= 0)
 			header_tag_count = tag_count;
+		if (header_tag_count > tag_count)
+			header_tag_count = tag_count;
 		table_end = CE_LUA_VMEM_OBJ_HEADER_SIZE + (unsigned long)header_tag_count * CE_LUA_VMEM_TAG_ENTRY_SIZE;
-		if (off < table_end || off + size > tag_size)
+		if (off < table_end || off > tag_size || size > tag_size - off)
 			return 0;
-		memcpy(tag_base + off, in_buf, size);
+		if (!dry_run)
+			memcpy(tag_base + off, in_buf, size);
 		return 1;
 	}
 
 	if (vaddr >= CE_LUA_VADDR_OBJ_BASE &&
 		vaddr < CE_LUA_VADDR_OBJ_BASE + (unsigned long)CE_LUA_MAX_VOBJ_SLOTS * CE_LUA_VADDR_OBJ_STRIDE)
 	{
-		return vmem_write_object(vaddr, size, in_buf);
+		return vmem_write_object(vaddr, size, in_buf, dry_run);
 	}
 
 	if (vaddr >= CE_LUA_VADDR_PLAYER_BASE &&
@@ -1036,13 +1072,14 @@ static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const 
 		if (!h || !h->get_player_capacity || slot < 0 || slot >= h->get_player_capacity())
 			return 0;
 		if (off == 0x6CUL && size == 4 && h->set_player_speed)
-			return h->set_player_speed(slot, read_f32_le(in_buf));
+			return dry_run ? 1 : h->set_player_speed(slot, read_f32_le(in_buf));
 		if ((off == 0x140UL || off == 0x144UL) && size == 4)
 		{
 			float f = read_f32_le(in_buf);
 			if (!ce_lua_vmem_finite_f32(f) || fabs((double)f) > 10.0)
 				return 0;
-			g_vmem.player_throttle[slot][(off == 0x140UL) ? 0 : 1] = f;
+			if (!dry_run)
+				g_vmem.player_throttle[slot][(off == 0x140UL) ? 0 : 1] = f;
 			return 1;
 		}
 		return 0;
@@ -1055,7 +1092,8 @@ static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const 
 			float f = read_f32_le(in_buf);
 			if (!ce_lua_vmem_finite_f32(f) || fabs((double)f) > 100.0)
 				return 0;
-			g_vmem.player_controls[p][cslot] = f;
+			if (!dry_run)
+				g_vmem.player_controls[p][cslot] = f;
 			return 1;
 		}
 	}
@@ -1068,7 +1106,8 @@ static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const 
 		float f = read_f32_le(in_buf);
 		if (!ce_lua_vmem_finite_f32(f))
 			return 0;
-		g_vmem.script_floats[idx] = f;
+		if (!dry_run)
+			g_vmem.script_floats[idx] = f;
 		return 1;
 	}
 
@@ -1078,13 +1117,18 @@ static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const 
 	{
 		short grp = (short)((vaddr - CE_LUA_VMEM_DEVGRP_BASE) / CE_LUA_VMEM_DEVGRP_STRIDE);
 		if (h && h->set_device_group_position)
-			return h->set_device_group_position(grp, read_f32_le(in_buf));
+			return dry_run ? ce_lua_vmem_finite_f32(read_f32_le(in_buf)) : h->set_device_group_position(grp, read_f32_le(in_buf));
 	}
 
 	return 0;
 }
 
-/* ---------- Public typed accessors ---------- */
+static int vmem_write_raw(unsigned long vaddr, size_t size, unsigned char const *in_buf)
+{
+	return vmem_write_raw_ex(vaddr, size, in_buf, 0);
+}
+
+/* ---------- public typed accessors */
 
 int ce_lua_vmem_read_u8(unsigned long vaddr, unsigned char *out_val)
 {
@@ -1166,9 +1210,16 @@ int ce_lua_vmem_read_f32(unsigned long vaddr, float *out_val)
 
 int ce_lua_vmem_read_bit(unsigned long vaddr, unsigned int bit, int *out_val)
 {
-	unsigned long byte_addr = vaddr + (bit >> 3);
+	unsigned long byte_off = (unsigned long)(bit >> 3);
+	unsigned long byte_addr;
 	unsigned char b = 0;
-	if (bit >= 32U || !vmem_read_raw(byte_addr, 1, &b))
+	if (bit >= 32U || byte_off > 0xFFFFFFFFUL - vaddr)
+	{
+		ce_lua_vmem_log_denied(vaddr, "read_bit", "unmapped or invalid bit");
+		return 0;
+	}
+	byte_addr = vaddr + byte_off;
+	if (!vmem_read_raw(byte_addr, 1, &b))
 	{
 		ce_lua_vmem_log_denied(vaddr, "read_bit", "unmapped or invalid bit");
 		return 0;
@@ -1183,10 +1234,22 @@ int ce_lua_vmem_read_string8(unsigned long vaddr, char *buf, size_t buf_size)
 
 	if (!buf || buf_size == 0)
 		return 0;
+	if (buf_size == 1)
+	{
+		unsigned char c = 0;
+		if (!vmem_read_raw(vaddr, 1, &c))
+		{
+			ce_lua_vmem_log_denied(vaddr, "read_string8", "unmapped address");
+			buf[0] = '\0';
+			return 0;
+		}
+		buf[0] = '\0';
+		return 1;
+	}
 	for (i = 0; i + 1 < buf_size; i++)
 	{
 		unsigned char c = 0;
-		if (!vmem_read_raw(vaddr + (unsigned long)i, 1, &c))
+		if ((unsigned long)i > 0xFFFFFFFFUL - vaddr || !vmem_read_raw(vaddr + (unsigned long)i, 1, &c))
 		{
 			if (i == 0)
 			{
@@ -1272,11 +1335,18 @@ int ce_lua_vmem_write_f32(unsigned long vaddr, float val)
 
 int ce_lua_vmem_write_bit(unsigned long vaddr, unsigned int bit, int val)
 {
-	unsigned long byte_addr = vaddr + (bit >> 3);
+	unsigned long byte_off = (unsigned long)(bit >> 3);
+	unsigned long byte_addr;
 	unsigned char b = 0;
 	unsigned char mask;
 
-	if (bit >= 32U || !vmem_read_raw(byte_addr, 1, &b))
+	if (bit >= 32U || byte_off > 0xFFFFFFFFUL - vaddr)
+	{
+		ce_lua_vmem_log_denied(vaddr, "write_bit", "unmapped or invalid bit");
+		return 0;
+	}
+	byte_addr = vaddr + byte_off;
+	if (!vmem_read_raw(byte_addr, 1, &b))
 	{
 		ce_lua_vmem_log_denied(vaddr, "write_bit", "unmapped or invalid bit");
 		return 0;
@@ -1302,10 +1372,24 @@ int ce_lua_vmem_write_string8(unsigned long vaddr, char const *str)
 	if (!str)
 		return 0;
 	len = strlen(str);
+	if (len > 511 || (unsigned long)len > 0xFFFFFFFFUL - vaddr)
+	{
+		ce_lua_vmem_log_denied(vaddr, "write_string8", "string too long or address overflow");
+		return 0;
+	}
 	for (i = 0; i <= len; i++)
 	{
 		unsigned char c = (unsigned char)str[i];
-		if (!vmem_write_raw(vaddr + (unsigned long)i, 1, &c))
+		if (!vmem_write_raw_ex(vaddr + (unsigned long)i, 1, &c, 1))
+		{
+			ce_lua_vmem_log_denied(vaddr + (unsigned long)i, "write_string8", "read-only or unmapped");
+			return 0;
+		}
+	}
+	for (i = 0; i <= len; i++)
+	{
+		unsigned char c = (unsigned char)str[i];
+		if (!vmem_write_raw_ex(vaddr + (unsigned long)i, 1, &c, 0))
 		{
 			ce_lua_vmem_log_denied(vaddr + (unsigned long)i, "write_string8", "read-only or unmapped");
 			return 0;

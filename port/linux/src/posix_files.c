@@ -56,6 +56,15 @@ int posix_stat(const char *path, struct posix_file_information *information)
 	return 0;
 }
 
+int posix_is_link(const char *path)
+{
+	struct stat st;
+
+	if (!path || !path[0])
+		return 0;
+	return lstat(path, &st) == 0 && S_ISLNK(st.st_mode) ? 1 : 0;
+}
+
 int posix_fstat(int descriptor, struct posix_file_information *information)
 {
 	struct stat st;

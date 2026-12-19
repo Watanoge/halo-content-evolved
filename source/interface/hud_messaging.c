@@ -602,7 +602,7 @@ static void render_state_bitmap(
 			{
 				bitmap_scale = scale * ce_scale;
 				if (is_interface_bitmap && !clip && bitmap->width >= 128 &&
-					custom_edition_cache_tags_loaded() && ce_scale == 1.0f)
+					launchpad_is_spv3_theme_active() && ce_scale == 1.0f)
 				{
 					bitmap_scale *= 0.5f;
 					halved_interface = TRUE;

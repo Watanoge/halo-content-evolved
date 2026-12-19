@@ -195,21 +195,26 @@ struct font_character
 	long pixels_offset;
 };
 
+extern int launchpad_is_spv3_theme_active(void);
+
+static struct
+{
+	unsigned long gen;
+	long font_index;
+	struct font_header const *font;
+	int spv3_theme;
+	real scale;
+	boolean force_caps;
+} draw_string_spv3_cache[16];
+static int draw_string_spv3_cache_next = 0;
+
 static real draw_string_spv3_metric_scale(
 	long font_index,
 	struct font_header const *font,
 	boolean *out_force_caps)
 {
-	static struct
-	{
-		unsigned long gen;
-		long font_index;
-		struct font_header const *font;
-		real scale;
-		boolean force_caps;
-	} cache[16];
-	static int next_slot = 0;
 	unsigned long gen;
+	int spv3_theme;
 	struct font_character *capital;
 	short top = NONE, bottom = NONE, row;
 	float native_cap;
@@ -221,13 +226,17 @@ static real draw_string_spv3_metric_scale(
 	if (!font || font_index == NONE || !text_hires_enabled())
 		return 1.0f;
 	gen = text_hires_generation();
+	spv3_theme = launchpad_is_spv3_theme_active() ? 1 : 0;
 	for (i = 0; i < 16; i++)
 	{
-		if (cache[i].gen == gen && cache[i].font_index == font_index && cache[i].font == font)
+		if (draw_string_spv3_cache[i].gen == gen &&
+			draw_string_spv3_cache[i].font_index == font_index &&
+			draw_string_spv3_cache[i].font == font &&
+			draw_string_spv3_cache[i].spv3_theme == spv3_theme)
 		{
 			if (out_force_caps)
-				*out_force_caps = cache[i].force_caps;
-			return cache[i].scale;
+				*out_force_caps = draw_string_spv3_cache[i].force_caps;
+			return draw_string_spv3_cache[i].scale;
 		}
 	}
 	capital = font_get_character_by_ascii_code((struct font_header *)font, 'H');
@@ -252,12 +261,13 @@ static real draw_string_spv3_metric_scale(
 	native_cap = (top != NONE) ? (float)(bottom - top + 1) : (float)font->ascending_height;
 	{
 		real scale = text_hires_spv3_tag_scale(tag_get_name(font_index), native_cap, &fc);
-		cache[next_slot].gen = gen;
-		cache[next_slot].font_index = font_index;
-		cache[next_slot].font = font;
-		cache[next_slot].scale = scale;
-		cache[next_slot].force_caps = fc ? TRUE : FALSE;
-		next_slot = (next_slot + 1) & 15;
+		draw_string_spv3_cache[draw_string_spv3_cache_next].gen = gen;
+		draw_string_spv3_cache[draw_string_spv3_cache_next].font_index = font_index;
+		draw_string_spv3_cache[draw_string_spv3_cache_next].font = font;
+		draw_string_spv3_cache[draw_string_spv3_cache_next].spv3_theme = spv3_theme;
+		draw_string_spv3_cache[draw_string_spv3_cache_next].scale = scale;
+		draw_string_spv3_cache[draw_string_spv3_cache_next].force_caps = fc ? TRUE : FALSE;
+		draw_string_spv3_cache_next = (draw_string_spv3_cache_next + 1) & 15;
 		if (out_force_caps)
 			*out_force_caps = fc ? TRUE : FALSE;
 		return scale;
@@ -473,6 +483,8 @@ void draw_string_dispose_from_old_map(
 	void)
 {
 	font_drawing_globals.string_list_index = NONE;
+	memset(draw_string_spv3_cache, 0, sizeof(draw_string_spv3_cache));
+	draw_string_spv3_cache_next = 0;
 	return;
 }
 

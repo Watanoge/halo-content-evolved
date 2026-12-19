@@ -3101,6 +3101,8 @@ static boolean players_respawn_network_coop(
 	data_iterator_new(&iterator, player_data);
 	while ((player = data_iterator_next(&iterator)) != NULL)
 	{
+		boolean was_respawn;
+
 		/* a first spawn is someone who has not died yet, past the opening.
 		a death is everyone else, and not someone still held for that opening */
 		if (player->unit_index != NONE || player->quit_out_of_game)
@@ -3120,15 +3122,22 @@ static boolean players_respawn_network_coop(
 		{
 			continue;
 		}
+		was_respawn = !first_spawn || player->dead_unit_index != NONE;
 		players_coop_spawn_beside_index = safe_unit_index;
 		player_spawn(iterator.datum_index);
 		players_coop_spawn_beside_index = NONE;
 		if (player->unit_index == NONE)
 			result = FALSE;
-		/* (beside that teammate, else somewhere in their group; with no
-		room, left behind them, where player_spawn put them) */
-		else if (!players_coop_respawn_beside(iterator.datum_index, safe_unit_index))
-			result = FALSE;
+		else
+		{
+			/* port: deduct one shared SPV3 Firefight life per respawn */
+			if (was_respawn)
+				spv3_coop_note_player_respawned(iterator.datum_index);
+			/* (beside that teammate, else somewhere in their group; with no
+			room, left behind them, where player_spawn put them) */
+			if (!players_coop_respawn_beside(iterator.datum_index, safe_unit_index))
+				result = FALSE;
+		}
 	}
 	if (result)
 		players_coop_state.respawn_wait_since = 0;
@@ -3533,13 +3542,18 @@ void players_respawn_at_checkpoint(
 	while ((player = data_iterator_next(&iterator)) != NULL)
 	{
 		real_point3d const *position;
+		boolean was_respawn;
 
 		if (player->unit_index != NONE || player->quit_out_of_game)
 			continue;
 		/* port: do not respawn players in SPV3 Firefight once Team Lives reach 0 */
 		if (!spv3_coop_player_may_respawn(iterator.datum_index))
 			continue;
+		was_respawn = player->statistics.deaths > 0 || player->dead_unit_index != NONE;
 		player_spawn(iterator.datum_index);
+		/* port: deduct one shared SPV3 Firefight life per respawn */
+		if (was_respawn && player->unit_index != NONE)
+			spv3_coop_note_player_respawned(iterator.datum_index);
 		position = players_checkpoint_position(iterator.datum_index);
 		unplaced[DATUM_INDEX_TO_ABSOLUTE_INDEX(iterator.datum_index)] = player->unit_index != NONE &&
 			!(position && player_teleport(iterator.datum_index, NONE, position));
@@ -5283,7 +5297,12 @@ void players_update_before_game(
 							player_spawn(iterator.datum_index);
 						else if (players_coop_may_spawn() && spv3_coop_player_may_respawn(iterator.datum_index))
 						{
+							boolean was_respawn = player->dead_unit_index != NONE;
+
 							player_spawn(iterator.datum_index);
+							/* port: deduct one shared SPV3 Firefight life after a no-stats death */
+							if (was_respawn && player->unit_index != NONE)
+								spv3_coop_note_player_respawned(iterator.datum_index);
 							player_place_beside_teammate(iterator.datum_index);
 						}
 						else if (players_coop_use_majority() && !cinematic_in_progress() &&

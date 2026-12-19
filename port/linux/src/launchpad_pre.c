@@ -237,6 +237,7 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 	SDL_Texture *banner_tex = NULL;
 	char banner_cached[256] = "";
 	struct spv3_extract_plan spv3_plan;
+	int last_spv3_state = SPV3_EXTRACT_IDLE;
 
 	lp_pre_initial_title = _launchpad_title_none;
 	if (chosen_title_out)
@@ -365,6 +366,8 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 						setup_focus = platform_has_xbox_maps(destination) ? 3 : 6;
 						confirm_delete = 0;
 						memset(&spv3_plan, 0, sizeof(spv3_plan));
+						spv3_extract_reset();
+						last_spv3_state = SPV3_EXTRACT_IDLE;
 						status_banner[0] = '\0';
 					}
 					else if (focus == LP_PRE_SPV3)
@@ -389,10 +392,12 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 							setup_focus = 1;
 							confirm_delete = 0;
 							memset(&spv3_plan, 0, sizeof(spv3_plan));
+							spv3_extract_reset();
+							last_spv3_state = SPV3_EXTRACT_IDLE;
 							status_banner[0] = '\0';
 						}
 					}
-					else /* LP_PRE_XBOX or LP_PRE_OPENCE */
+					else
 					{
 						pending_title = (focus == LP_PRE_XBOX) ?
 							_launchpad_title_xbox : _launchpad_title_opence;
@@ -640,6 +645,8 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 								if (platform_delete_spv3_maps(destination, status_banner, (int)sizeof(status_banner)))
 								{
 									memset(&spv3_plan, 0, sizeof(spv3_plan));
+									spv3_extract_reset();
+									last_spv3_state = SPV3_EXTRACT_IDLE;
 									launchpad_art_clear_cached_sources();
 									lp_pre_build_tex_set(renderer, destination, &tex);
 								}
@@ -662,7 +669,6 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 		if (done)
 			break;
 
-		/* Background job completion checks */
 		if (screen == LP_SCREEN_XISO_PROGRESS)
 		{
 			struct platform_xiso_progress xp;
@@ -692,7 +698,6 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 		}
 		else if (screen == LP_SCREEN_SETUP)
 		{
-			static int last_spv3_state = SPV3_EXTRACT_IDLE;
 			struct spv3_extract_progress sp;
 			spv3_extract_poll(&sp);
 			if (sp.state == SPV3_EXTRACT_DONE && last_spv3_state != SPV3_EXTRACT_DONE)
@@ -702,10 +707,19 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 				snprintf(status_banner, sizeof(status_banner),
 					spv3_plan.source_is_existing ? "Linked existing SPV3.4 installation!" : "SPV3.4 extracted cleanly!");
 			}
+			else if (sp.state == SPV3_EXTRACT_ERROR && last_spv3_state != SPV3_EXTRACT_ERROR)
+			{
+				snprintf(status_banner, sizeof(status_banner), "%s",
+					sp.error_message[0] ? sp.error_message : "SPV3.4 extraction failed.");
+			}
+			else if (sp.state == SPV3_EXTRACT_CANCELLED && last_spv3_state != SPV3_EXTRACT_CANCELLED)
+			{
+				snprintf(status_banner, sizeof(status_banner), "%s",
+					sp.current_status[0] ? sp.current_status : "SPV3.4 extraction cancelled.");
+			}
 			last_spv3_state = sp.state;
 		}
 
-		/* Render current frame */
 		lp_draw_background(renderer);
 
 		if (screen == LP_SCREEN_MAIN)
@@ -955,6 +969,24 @@ int launchpad_pre_run(const char *destination, int *chosen_title_out)
 
 		SDL_RenderPresent(renderer);
 		SDL_Delay(16);
+	}
+
+	{
+		struct spv3_extract_progress sp;
+		int wait_ms;
+
+		spv3_extract_poll(&sp);
+		if (sp.state == SPV3_EXTRACT_RUNNING)
+		{
+			spv3_extract_cancel();
+			for (wait_ms = 0; wait_ms < 5000; wait_ms += 10)
+			{
+				spv3_extract_poll(&sp);
+				if (sp.state != SPV3_EXTRACT_RUNNING)
+					break;
+				SDL_Delay(10);
+			}
+		}
 	}
 
 	if (banner_tex) SDL_DestroyTexture(banner_tex);

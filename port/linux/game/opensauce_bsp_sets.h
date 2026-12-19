@@ -22,6 +22,9 @@ void opensauce_bsp_sets_on_load(
 void opensauce_bsp_sets_dispose(
 	void);
 
+void opensauce_bsp_sets_reset_runtime(
+	void);
+
 boolean opensauce_bsp_sets_set_lightmap_set(
 	short bsp_index,
 	char const *set_name);

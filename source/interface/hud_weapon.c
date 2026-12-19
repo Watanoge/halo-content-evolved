@@ -84,6 +84,7 @@ symbols in this file:
 #include "hud_hires_crosshairs.h" /* port: port/linux/game/hud_hires_tags.c */
 #include "universal_hud.h" /* port: port/linux/game/universal_hud.c */
 #include "custom_edition_hud_scale.h" /* port: port/linux/game/custom_edition_hud_scale.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.c */
 
 #include <math.h>
 #include <string.h>
@@ -575,10 +576,13 @@ static void render_grenade_hud(
 	struct grenade_hud_interface_definition *definition;
 	short draw_flags;
 
-	/* port: MCC's expanded grenade types have their own HUD (mcc_grenades.c) */
+	/* port: MCC's expanded grenade types have their own HUD (mcc_grenades.c);
+	   apply SPV3.4 top-corner visor alignment around both 4-grenade and 2-grenade HUDs */
 	if (mcc_grenades_active())
 	{
+		spv3_hud_top_corner_scope_begin();
 		mcc_grenades_hud(local_player_index, unit_index);
+		spv3_hud_top_corner_scope_end();
 		return;
 	}
 	csmemset(
@@ -639,6 +643,8 @@ static void render_grenade_hud(
 		hud_state->last_grenade_flash_time = NONE;
 	}
 
+	/* port: apply SPV3.4 top-corner visor alignment to grenade HUD */
+	spv3_hud_top_corner_scope_begin();
 	if (definition->background.interface_bitmap.index != NONE)
 	{
 		hud_draw_static_element(
@@ -702,6 +708,7 @@ static void render_grenade_hud(
 			draw_flags,
 			local_player_count() > 1);
 	}
+	spv3_hud_top_corner_scope_end();
 
 finished:
 	match_assert_stack_frame("c:\\halo\\SOURCE\\interface\\hud_weapon.c", 0x3A2);
@@ -2259,6 +2266,7 @@ void hud_render_weapon_interface(
 			{
 				/* port: keep MCC child and inherited HUD components in one safe frame. */
 				mcc_hud_weapon_frame_begin(hud_index);
+				spv3_hud_top_corner_scope_begin(); /* port: align SPV3.4 top-corner weapon/vehicle HUD */
 				render_weapon_hud(
 					hud_index,
 					player->local_player_index,
@@ -2267,6 +2275,7 @@ void hud_render_weapon_interface(
 					NULL,
 					NULL,
 					NULL);
+				spv3_hud_top_corner_scope_end();
 				mcc_hud_weapon_frame_end(); /* port: do not affect later HUD draws. */
 			}
 			play_weapon_hud_sounds(

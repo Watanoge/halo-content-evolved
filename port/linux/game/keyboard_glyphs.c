@@ -139,7 +139,6 @@ int keyboard_hud_prompt(short local_player, short icon, rectangle2d *cursor, pix
     return TRUE;
 }
 
-/* Internal shared implementation of HUD keyboard prompts. */
 static int keyboard_hud_prompt_impl(short local_player, short icon, rectangle2d *cursor, pixel32 color, int spv3_mode)
 {
     extern int config_boolean(char const *name);

@@ -4,7 +4,6 @@ CACHE_SUBENGINE.H
 Unified cache sub-engine lifecycle interface separating Xbox, MCC, Halo
 Custom Edition (609), generic OpenSauce (.yelo), and SPV3 (d:\spv34_maps\)
 runtime behavior behind a single dispatch table.
-Strict C89 (gnu89) across Windows, Linux, Android, and Web.
 */
 
 #ifndef __CACHE_SUBENGINE_H
@@ -43,7 +42,6 @@ struct cache_subengine_ops
 	void (*on_post_frame)(real dt);
 };
 
-/* Active sub-engine queries. */
 enum cache_subengine_kind cache_subengine_active(void);
 char const *cache_subengine_name(enum cache_subengine_kind kind);
 char const *cache_subengine_loaded_path(void);
@@ -51,7 +49,6 @@ boolean cache_subengine_is_custom_edition_family(void);
 boolean cache_subengine_is_opensauce(void);
 boolean cache_subengine_is_spv3(void);
 
-/* Session / cache lifecycle hooks called by core game & cache modules. */
 void cache_subengine_initialize(void);
 void cache_subengine_dispose(void);
 void cache_subengine_activate(

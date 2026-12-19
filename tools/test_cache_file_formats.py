@@ -1479,6 +1479,8 @@ MALFORMED_RESOURCE_MAPS = {
                           "resource_map.bitmaps", "a resource map header is not valid"),
     "count beyond file": (resource_map_case("loc", lambda d: struct.pack_into("<i", d, 12, 0x10000000)),
                           "resource_map.loc", "a resource map header is not valid"),
+    "count 32bit wrap": (resource_map_case("loc", lambda d: struct.pack_into("<i", d, 12, 0x15555556)),
+                         "resource_map.loc", "a resource map header is not valid"),
     "item data beyond names": (resource_map_case("sounds", lambda d: struct.pack_into("<i", d, index_entry(d, 1) + 4, 0x100000)),
                                "resource_map.sounds", "a resource map entry lies outside the file or its name is not terminated"),
     "item name beyond names": (resource_map_case("loc", lambda d: struct.pack_into("<i", d, index_entry(d, 0), 0x100000)),
@@ -1531,6 +1533,17 @@ def test_resource_tags_must_fit_below_the_structure_bsp(report_tool, tmp_path):
     # the BSP starts right where the tag data ends: no room for resource tags
     _, report = report_one(report_tool, Map(bsp_gap=tag_data_bytes).write(tmp_path))
     assert report["load"] == "the tag data and the tags held by resource maps do not fit below the structure BSP"
+
+
+def test_tag_data_size_exceeding_tag_cache_is_rejected(report_tool, tmp_path):
+    for label, flags, limit in (("stock", None, 0x02000000), ("opensauce", 1, 0x04000001)):
+        path = Map(opensauce_flags=flags).write(tmp_path / label)
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<I", data, 0x14, limit)
+        path.write_bytes(data)
+        returncode, report = report_one(report_tool, path)
+        assert returncode == 1
+        assert report["identify"] == "the tag data range in the header does not fit the file or the tag cache"
 
 
 def test_missing_sound_entry_is_named(report_tool, tmp_path):

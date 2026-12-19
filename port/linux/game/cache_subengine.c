@@ -5,7 +5,6 @@ Central lifecycle dispatch for Xbox, MCC, Halo Custom Edition, generic
 OpenSauce (.yelo), and SPV3 sub-engines. Guarantees that OpenSauce and
 SPV3 systems initialize only when their corresponding cache tier is active
 and tear down cleanly on unload or mode transitions.
-Strict C89 (gnu89) across Windows, Linux, Android, and Web.
 */
 
 #include "cseries.h"
@@ -48,6 +47,12 @@ static void subengine_opensauce_on_tags_unloaded(void)
 	opensauce_map_dispose();
 }
 
+static void subengine_opensauce_on_map_dispose(void)
+{
+	ce_lua_on_map_unload();
+	opensauce_map_reset_for_restart();
+}
+
 static void subengine_opensauce_on_post_hs_tick(void)
 {
 	opensauce_hs_tick();
@@ -72,12 +77,14 @@ static void subengine_spv3_on_map_dispose(void)
 	ce_lua_on_map_unload();
 	spv3_coop_dispose_from_old_map();
 	spv3_ragdoll_reset();
+	opensauce_map_reset_for_restart();
 }
 
 static void subengine_spv3_on_post_hs_tick(void)
 {
 	opensauce_hs_tick();
 	spv3_coop_post_hs_tick();
+	spv3_ragdoll_scenery_tick();
 	ce_lua_on_tick();
 }
 
@@ -144,7 +151,7 @@ static struct cache_subengine_ops const cache_subengine_table[NUMBER_OF_CACHE_SU
 		subengine_opensauce_on_tags_unloaded,
 		NULL,
 		ce_lua_on_map_load,
-		ce_lua_on_map_unload,
+		subengine_opensauce_on_map_dispose,
 		ce_lua_on_pre_tick,
 		subengine_opensauce_on_post_hs_tick,
 		ce_lua_on_pre_frame,
@@ -323,6 +330,7 @@ void cache_subengine_on_post_frame(real dt)
 
 void cache_subengine_on_mode_switch(void)
 {
+	ce_lua_on_map_unload();
 	text_hires_invalidate_fonts();
 	halo_menus_art_invalidate_themed();
 	spv3_menu_reset_for_mode_switch();

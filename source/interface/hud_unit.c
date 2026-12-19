@@ -89,6 +89,7 @@ symbols in this file:
 #include "units/unit_definitions.h"
 #include "units/units.h"
 #include "network_chat.h" /* port: port/linux/game/network_chat.c */
+#include "spv3_coop.h" /* port: port/linux/game/spv3_coop.c */
 
 /* ---------- constants */
 
@@ -905,6 +906,8 @@ void hud_render_unit_interface(
 			TEST_FLAG(unit->unit.control_flags, _unit_control_integrated_light_bit);
 		auxilary_values[0] = unit->unit.integrated_light_battery;
 
+		/* port: apply SPV3.4 top-corner visor alignment to vehicle/passenger unit HUDs */
+		spv3_hud_top_corner_scope_begin();
 		while (unit_count)
 		{
 			struct unit_datum *hud_unit;
@@ -1406,6 +1409,7 @@ void hud_render_unit_interface(
 				hud_state->auxilary_active_type_flags = (word)auxilary_flags;
 			}
 		}
+		spv3_hud_top_corner_scope_end();
 	}
 
 	match_assert_stack_frame("c:\\halo\\SOURCE\\interface\\hud_unit.c", 0x3C9);

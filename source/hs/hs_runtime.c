@@ -1319,7 +1319,7 @@ boolean hs_runtime_port_global_get(
 {
 	short designator;
 
-	if (!name || !name[0] || !hs_global_data)
+	if (!hs_runtime_globals.initialized || !hs_global_data || !hs_global_data->valid || !name || !name[0])
 		return FALSE;
 	designator = hs_find_global_by_name(name);
 	if (designator == NONE)
@@ -1340,8 +1340,9 @@ boolean hs_runtime_port_global_set(
 	short designator;
 	short actual_type;
 	long global_index;
+	struct hs_global_datum *global_datum;
 
-	if (!name || !name[0] || !hs_global_data)
+	if (!hs_runtime_globals.initialized || !hs_global_data || !hs_global_data->valid || !name || !name[0])
 		return FALSE;
 	designator = hs_find_global_by_name(name);
 	if (designator == NONE)
@@ -1361,7 +1362,10 @@ boolean hs_runtime_port_global_set(
 	}
 	if (actual_type == _hs_type_object_list)
 		return FALSE;
-	((struct hs_global_datum *)datum_get(hs_global_data, global_index))->value = value;
+	global_datum = (struct hs_global_datum *)datum_try_and_get(hs_global_data, global_index);
+	if (!global_datum)
+		return FALSE;
+	global_datum->value = value;
 	hs_global_reconcile_write(designator);
 	return TRUE;
 }

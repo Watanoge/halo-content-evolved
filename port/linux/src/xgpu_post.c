@@ -1044,6 +1044,7 @@ static void textures_fit(BOOL smaa, GLenum format, unsigned long width, unsigned
 		glDeleteFramebuffers(3, framebuffers);
 		glDeleteTextures(3, textures);
 		post.color = post.edges = post.weights = 0;
+		post.color_framebuffer = post.edges_framebuffer = post.weights_framebuffer = 0;
 		post.width = width;
 		post.height = height;
 		post.color_format = format;
@@ -1733,6 +1734,8 @@ BOOL xgpu_post_spv3(GLuint source, GLuint source_texture, GLuint destination, GL
 
 	if (!params || !programs_prepare(_post_set_spv3, _post_program_spv3_bright, _post_program_spv3_ctn))
 		return FALSE;
+	if (width == 0UL || height == 0UL || corners[2] <= corners[0] || corners[3] <= corners[1])
+		return TRUE;
 	win = (params->window_index >= 0 && params->window_index < 4) ? params->window_index : 0;
 	textures_fit(FALSE, format, width, height);
 	has_depth = (params->gbuffer_enabled && depth_texture != 0);

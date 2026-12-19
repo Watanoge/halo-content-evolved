@@ -51,13 +51,14 @@ static void menu_art_apply_spv3_theme(unsigned char *rgba, unsigned long w, unsi
 }
 static char const *platform_data_root(void) { return ""; }
 static unsigned char *launchpad_art_render_spv3_menu_art_rgba(
-	char const *png_name, unsigned char const *orig_rgba, unsigned long w, unsigned long h, char const *data_root)
+	char const *png_name, unsigned char const *orig_rgba, unsigned long w, unsigned long h, char const *data_root,
+	unsigned long *out_w, unsigned long *out_h)
 {
 	(void)png_name;
 	(void)orig_rgba;
-	(void)w;
-	(void)h;
 	(void)data_root;
+	if (out_w) *out_w = w;
+	if (out_h) *out_h = h;
 	return NULL;
 }
 #define render_thread_running() 0

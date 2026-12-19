@@ -1484,6 +1484,15 @@ static const struct config_setting config_settings[] =
 		"looks in spv34_maps next to the data root." },
 	{ "spv3.firefight_lives", _config_integer, "10", "HALO_SPV3_FIREFIGHT_LIVES", _environment_value, _platform_all,
 		"Shared team lives pool in SPV3 Firefight co-op (0 = unlimited)." },
+	{ "spv3.firefight_gametype", _config_string, "\"survival\"", "HALO_SPV3_FIREFIGHT_GAMETYPE", _environment_value, _platform_all,
+		"SPV3 Firefight co-op game type: \"survival\", \"defense\",\n"
+		"\"squad\" (Squad Survival), or \"juggernaut\"." },
+	{ "spv3.firefight_mode", _config_string, "\"standard\"", "HALO_SPV3_FIREFIGHT_MODE", _environment_value, _platform_all,
+		"SPV3 Firefight co-op mode: \"standard\", \"blitz\", \"tyrant\",\n"
+		"or \"endure\"." },
+	{ "spv3.firefight_skulls", _config_string, "\"normal\"", "HALO_SPV3_FIREFIGHT_SKULLS", _environment_value, _platform_all,
+		"SPV3 Firefight co-op skull variant: \"normal\", \"pro\",\n"
+		"\"fiesta\", or \"skull_less\"." },
 	{ "paths.lua_scripts", _config_string, "\"\"", "HALO_LUA_SCRIPTS_PATH", _environment_value, _platform_desktop,
 		"Optional folder holding Lua scripts (scripts/global, scripts/map)." },
 	{ "game.mcc_campaigns", _config_boolean, "true", "HALO_MCC_CAMPAIGNS", _environment_value, _platform_all,

@@ -42,6 +42,7 @@ enum
 	OS_AVTC_ENTRY_TRANSFORMS_OFFSET = 0x10,
 
 	OS_AVTC_TRANSFORM_STRIDE = 0x74,
+	OS_AVTC_TRANSFORM_NAME_OFFSET = 0x04,
 	OS_AVTC_TRANSFORM_AVTO_OFFSET = 0x34,
 	OS_AVTC_TRANSFORM_AVTI_OFFSET = 0x48,
 
@@ -169,7 +170,7 @@ static unsigned long os_tr_detect_avti_stride(
 			unsigned long group = 0;
 
 			memcpy(&group, elem + OS_AVTI_TARGET_ACTV_OFFSET, 4);
-			if (group != 0 && group != OS_TAG_GROUP_ACTV)
+			if (group != OS_TAG_GROUP_ACTV)
 			{
 				match = FALSE;
 				break;
@@ -238,6 +239,7 @@ static void os_tr_execute_swap(
 	struct unit_datum *old_unit = unit_try_and_get(slot->unit_index);
 	struct actor_datum *old_actor = actor_try_and_get(slot->actor_index);
 	struct actor_variant_definition const *target_actv;
+	struct actor_definition const *target_actor_def;
 	struct object_placement_data placement;
 	long encounter_index;
 	short squad_index;
@@ -259,7 +261,17 @@ static void os_tr_execute_swap(
 		return;
 	target_actv = (struct actor_variant_definition const *)tag_get(
 		OS_TAG_GROUP_ACTV, slot->target_actv_index);
-	if (!target_actv || target_actv->unit_reference.index == NONE)
+	if (!target_actv ||
+		target_actv->unit_reference.index == NONE ||
+		!tag_index_is_group(target_actv->unit_reference.index, 'bipd') ||
+		target_actv->actor_reference.index == NONE ||
+		!tag_index_is_group(target_actv->actor_reference.index, ACTOR_DEFINITION_TAG))
+	{
+		return;
+	}
+	target_actor_def = (struct actor_definition const *)tag_get(
+		ACTOR_DEFINITION_TAG, target_actv->actor_reference.index);
+	if (!target_actor_def || TEST_FLAG(target_actor_def->flags, _actor_definition_swarm_actor_bit))
 		return;
 
 	encounter_index = old_actor->meta.encounter_index;
@@ -271,10 +283,18 @@ static void os_tr_execute_swap(
 	noncombat_sequence_id = old_actor->state.noncombat_sequence_id;
 
 	object_placement_data_new(&placement, target_actv->unit_reference.index, NONE);
-	placement.position = old_unit->object.position;
-	placement.forward = old_unit->object.forward;
-	placement.up = old_unit->object.up;
-	placement.translational_velocity = old_unit->object.translational_velocity;
+	object_get_origin(slot->unit_index, &placement.position);
+	object_get_orientation(slot->unit_index, &placement.forward, &placement.up);
+	if (old_unit->object.parent_object_index != NONE)
+	{
+		placement.translational_velocity.i = 0.0f;
+		placement.translational_velocity.j = 0.0f;
+		placement.translational_velocity.k = 0.0f;
+	}
+	else
+	{
+		placement.translational_velocity = old_unit->object.translational_velocity;
+	}
 	placement.owner_team_index = team_index;
 
 	new_unit = object_new(&placement);
@@ -300,6 +320,8 @@ static void os_tr_execute_swap(
 		(short)noncombat_sequence_id);
 	if (new_actor != NONE)
 		actor_set_team(new_actor, team_index);
+	else
+		object_delete_immediately(new_unit);
 }
 
 /* ---------- public code */
@@ -457,12 +479,12 @@ void opensauce_transforms_on_load(
 
 					memcpy(&t_group, tgt + OS_AVTI_TARGET_ACTV_OFFSET, 4);
 					memcpy(&t_actv, tgt + OS_AVTI_TARGET_ACTV_OFFSET + 0x0C, 4);
-					if (t_actv == NONE || (t_group != 0 && t_group != OS_TAG_GROUP_ACTV))
+					if (t_actv == NONE || t_actv == 0 || t_group != OS_TAG_GROUP_ACTV)
 						continue;
 
 					rule = &os_transform_rules[os_transform_rule_count++];
 					rule->source_actv_index = src_actv;
-					memcpy(rule->transform_name, tr, 31);
+					memcpy(rule->transform_name, tr + OS_AVTC_TRANSFORM_NAME_OFFSET, 31);
 					rule->transform_name[31] = '\0';
 					memcpy(rule->target_name, tgt, 31);
 					rule->target_name[31] = '\0';

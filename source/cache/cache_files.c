@@ -447,7 +447,7 @@ boolean cache_file_tag_cache_contains(
 	if (custom_edition_cache_tags_loaded())
 	{
 		tag_cache = halo_custom_edition_tag_cache();
-		tag_cache_size = CUSTOM_EDITION_TAG_CACHE_BYTES;
+		tag_cache_size = halo_custom_edition_tag_cache_capacity();
 	}
 
 	return tag_cache && size > 0 && cache_file_region_contains(tag_cache, tag_cache_size, address, 1, size);
@@ -2185,8 +2185,13 @@ boolean cache_files_port_tag_space(
 	if (tag_cache_base)
 		*tag_cache_base = (void *)cache_file_globals.tag_header;
 	if (tag_cache_size)
-		*tag_cache_size = (unsigned long)(cache_file_globals.header.tag_data_size > 0 ?
-			cache_file_globals.header.tag_data_size : 0);
+	{
+		if (custom_edition_cache_tags_loaded())
+			*tag_cache_size = custom_edition_cache_loaded_bytes();
+		else
+			*tag_cache_size = (unsigned long)(cache_file_globals.header.tag_data_size > 0 ?
+				cache_file_globals.header.tag_data_size : 0);
+	}
 	if (scenario_tag_index)
 		*scenario_tag_index = (unsigned long)cache_file_globals.tag_header->scenario_tag_index;
 	if (checksum)

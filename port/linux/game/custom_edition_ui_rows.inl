@@ -36,10 +36,15 @@ short ui_widget_port_row_description(struct widget_instance *row)
 	return NONE;
 }
 
+extern wchar_t const *pc_menu_spv3_spinner_string(struct widget_instance *spinner, short index);
+
 wchar_t const *ui_widget_port_spinner_string(struct widget_instance *spinner, short index)
 {
 	short slot;
+	wchar_t const *spv3_string = pc_menu_spv3_spinner_string(spinner, index);
 
+	if (spv3_string)
+		return spv3_string;
 	for (slot = 0; slot < PORT_MAXIMUM_ROWS; slot++)
 	{
 		if (ui_widget_port_rows[slot].row && ui_widget_port_rows[slot].spinner == spinner &&

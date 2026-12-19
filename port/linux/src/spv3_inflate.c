@@ -155,7 +155,11 @@ int spv3_inflate_reader_read(
 		if (rc != Z_OK && rc != Z_BUF_ERROR)
 			return 0;
 		if (r->eof && r->strm.avail_in == 0 && rc == Z_BUF_ERROR)
+		{
+			if (r->strm.avail_out > 0)
+				return 0;
 			break;
+		}
 	}
 
 	*out_got = (unsigned long)(cap - r->strm.avail_out);

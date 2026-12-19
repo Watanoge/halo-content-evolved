@@ -46,6 +46,7 @@ static const char *config_string(const char *s) {
  return !strcmp(s,"display.soft_shadow_filter") ? soft_filter : mode;
 }
 static struct structure_bsp *global_structure_bsp_get(void) { return map; }
+static short global_structure_bsp_index_get(void) { return map == &map_b ? 1 : (map ? 0 : NONE); }
 static float distance_squared3d(const real_point3d *a,const real_point3d *b) {
  float x=a->x-b->x,y=a->y-b->y,z=a->z-b->z; return x*x+y*y+z*z;
 }

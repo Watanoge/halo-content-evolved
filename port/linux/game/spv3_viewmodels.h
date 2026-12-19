@@ -3,7 +3,6 @@ SPV3_VIEWMODELS.H
 
 SPV3-only DOOM Mode (centered viewmodels from doom.bin), Photo Mode
 (hidden viewmodel, HUD, and visor), and Cinematic Bars gating.
-Strict C89 (gnu89) for compatibility across Windows, Linux, Android, and Web.
 */
 
 #ifndef __SPV3_VIEWMODELS_H
