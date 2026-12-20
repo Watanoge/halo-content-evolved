@@ -770,10 +770,22 @@ static int cm_handshake(struct steam_cm *cm)
 	return 1;
 }
 
+int steam_result_transient(int result)
+{
+	return result == STEAM_RESULT_FAIL || result == STEAM_RESULT_NO_CONNECTION || result == STEAM_RESULT_BUSY ||
+		result == STEAM_RESULT_TIMEOUT || result == STEAM_RESULT_SERVICE_UNAVAILABLE ||
+		result == STEAM_RESULT_TRY_ANOTHER_CM;
+}
+
 struct steam_cm *steam_cm_open(char *error, int error_size)
 {
+	return steam_cm_open_past(0, error, error_size);
+}
+
+struct steam_cm *steam_cm_open_past(int skip, char *error, int error_size)
+{
 	char servers[MAXIMUM_SERVERS][64];
-	int count, index;
+	int count, index, tried;
 	struct steam_cm *cm;
 
 	if (!steam_net_available())
@@ -792,10 +804,12 @@ struct steam_cm *steam_cm_open(char *error, int error_size)
 	}
 	cm->socket = -1;
 	cm->next_job = 1;
-	for (index = 0; index < count; index++)
+	for (tried = 0; tried < count; tried++)
 	{
 		struct steam_pb hello;
 
+		/* (from the skip'th on, round to the first ones last) */
+		index = (tried + (skip > 0 ? skip : 0)) % count;
 		if (!cm_connect_to(cm, servers[index]))
 			continue;
 		if (!cm_handshake(cm))
@@ -1176,7 +1190,10 @@ static int cm_logon(struct steam_cm *cm, struct steam_pb const *body)
 		char text[32];
 
 		snprintf(text, sizeof(text), "%d", (int)result);
-		cm_fail(cm, "Steam refused the sign-in (result %s)", text);
+		if (steam_result_transient(result))
+			cm_fail(cm, "Steam's servers are busy or down for now (result %s): try again in a few minutes", text);
+		else
+			cm_fail(cm, "Steam refused the sign-in (result %s)", text);
 	}
 	return result;
 }

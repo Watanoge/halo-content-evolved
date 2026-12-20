@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Dedicated SPV3 menus (tools/spv3_menus.py), isolated from OpenCE ce/ and Xbox menus -->
+<menus>
+	<widget name="main_menu/spv3/lobby/lobby_screen" width="640" height="480" flags="pass_unhandled_to_focused_child main_menu_if_no_history" bitmap="bitmaps/gradient">
+		<on event="created" run="port lobby open"/>
+		<on event="created" run="net server accept conx"/>
+		<on event="created" run="net server allow start"/>
+		<on event="b" run="port lobby leave" back="true"/>
+		<on event="back" run="port lobby leave" back="true"/>
+		<on event="start" run="port lobby join"/>
+		<on event="y" run="port lobby add player" open="main_menu/multiplayer_type_select/lobby/join4_screen"/>
+		<on event="x" run="port map vote open" open="main_menu/multiplayer_type_select/lobby/map_vote/map_vote_screen" branch="true"/>
+		<child widget="main_menu/new_select/sel_list_desc_bkd"/>
+		<child widget="main_menu/spv3/lobby/lobby_list"/>
+		<child widget="main_menu/spv3/lobby/header_lobby"/>
+		<child widget="main_menu/spv3/lobby/lobby_join_help"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/header_lobby" controller="1" left="35" top="11" width="363" height="59" bitmap="main_menu/multiplayer_type_select/lobby/header_lobby">
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_join_help" type="text" controller="1" left="355" top="446" width="275" height="24" font="ui\small_ui" color="#FF2896FF" align="right" text_y="5" text_flags="no_focus_test">
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_list" type="column_list" width="640" height="480" flags="pass_unhandled_to_focused_child up_down_tabs_children" description="main_menu/spv3/lobby/lobby_desc">
+		<data input="net splitscreen prejoin players"/>
+		<data input="port spv3 lobby update"/>
+		<child widget="main_menu/spv3/lobby/list_item_0" x="20" y="73"/>
+		<child widget="main_menu/spv3/lobby/list_item_1" x="20" y="103"/>
+		<child widget="main_menu/spv3/lobby/list_item_2" x="20" y="133"/>
+		<child widget="main_menu/spv3/lobby/list_item_3" x="20" y="163"/>
+		<child widget="main_menu/spv3/lobby/list_item_4" x="20" y="193"/>
+		<child widget="main_menu/spv3/lobby/list_item_5" x="20" y="223"/>
+		<child widget="main_menu/spv3/lobby/list_item_6" x="20" y="253"/>
+		<child widget="main_menu/spv3/lobby/list_item_7" x="20" y="283"/>
+		<child widget="main_menu/spv3/lobby/list_item_8" x="20" y="313"/>
+		<child widget="main_menu/spv3/lobby/list_item_9" x="20" y="343"/>
+		<child widget="main_menu/spv3/lobby/list_item_10" x="20" y="373"/>
+		<child widget="main_menu/spv3/lobby/lobby_button_bar" y="414"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_0" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd_top" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_1" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_2" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_3" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_4" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_5" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_6" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_7" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_8" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_9" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/list_item_10" width="390" height="28" bitmap="bitmaps/sel_list_item_bkd" font="ui\large_ui" color="#FF2896FF" align="center" text_y="3">
+		<on event="left right" run="swap player team"/>
+		<child widget="main_menu/new_select/list_item_text" x="25"/>
+		<child widget="main_menu/new_select/list_item_arrows"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_desc" width="640" height="480">
+		<child widget="main_menu/current_profile_name"/>
+		<child widget="main_menu/spv3/lobby/lobby_right_item" x="22" y="2"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_right_item" controller="1" left="406" top="75" width="162" height="326">
+		<child widget="main_menu/spv3/lobby/lobby_map_pic"/>
+		<child widget="main_menu/spv3/lobby/lobby_map_name"/>
+		<child widget="main_menu/solo_level_select/replay_level_right_pic"/>
+		<child widget="main_menu/solo_level_select/replay_level_right_name"/>
+		<child widget="main_menu/spv3/lobby/lobby_game_data"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_map_pic" controller="1" left="419" top="87" width="140" height="114" bitmap="ui\shell\bitmaps\mp_map_grafix">
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_map_name" type="text" controller="1" left="417" top="204" width="146" height="43" string_list="main_menu/mp_map_list" font="ui\large_ui" color="#FF2896FF">
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_game_data" type="text" controller="1" left="417" top="250" width="146" height="144" font="ui\small_ui" color="#FF2896FF">
+	</widget>
+	<strings name="main_menu/spv3/lobby/lobby_words">
+		<string text="dedicated"/>
+	</strings>
+	<widget name="main_menu/spv3/lobby/lobby_button_bar" type="column_list" width="640" height="28" flags="pass_unhandled_to_focused_child left_right_tabs_items">
+		<child widget="main_menu/spv3/lobby/lobby_button_change_map" x="8" y="1"/>
+		<child widget="main_menu/spv3/lobby/lobby_button_server_settings" x="132" y="1"/>
+		<child widget="main_menu/spv3/lobby/lobby_button_team" x="152" y="1"/>
+		<child widget="main_menu/spv3/lobby/lobby_button_start" x="290" y="1"/>
+		<child widget="main_menu/spv3/lobby/lobby_button_add" x="412" y="1"/>
+		<child widget="main_menu/spv3/lobby/lobby_button_leave" x="538" y="1"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_button_change_map" type="text" width="114" height="24" bitmap="bitmaps/text_button_background" text="CHANGE MAP" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port lobby change map" open="main_menu/spv3/mp_map_select/mp_map_select_screen"/>
+		<on event="start" run="port lobby change map" open="main_menu/spv3/mp_map_select/mp_map_select_screen"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_button_server_settings" type="text" width="148" height="24" bitmap="bitmaps/text_button_background" text="SERVER SETTINGS" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port lobby server settings" open="main_menu/spv3/server_settings/server_settings_screen"/>
+		<on event="start" run="port lobby server settings" open="main_menu/spv3/server_settings/server_settings_screen"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_button_add" type="text" width="116" height="24" bitmap="bitmaps/text_button_background" text="ADD PLAYER" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port lobby add player" open="main_menu/multiplayer_type_select/lobby/join4_screen"/>
+		<on event="start" run="port lobby add player" open="main_menu/multiplayer_type_select/lobby/join4_screen"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_button_team" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="SWITCH TEAM" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="swap player team"/>
+		<on event="start" run="swap player team"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_button_start" type="text" width="112" height="24" bitmap="bitmaps/text_button_background" text="START NOW" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="net game speed start"/>
+		<on event="start" run="net game speed start"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/spv3/lobby/lobby_button_leave" type="text" width="94" height="24" bitmap="bitmaps/text_button_background" text="LEAVE" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="mouse emit back event"/>
+		<on event="start" run="mouse emit back event"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+</menus>

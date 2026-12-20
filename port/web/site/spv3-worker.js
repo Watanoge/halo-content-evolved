@@ -17,7 +17,8 @@ What it takes, as the game's own extractor does
   photo.bin and the few files of controls/ it knows where they are named.
   (The root's .bik videos are left out: no build plays them.)
 - That folder, unpacked, or its maps folder.
-- A spv34_maps folder from another device.
+- A spv34_maps folder from another device, or a zip of one (its maps at its
+  top), its maps plain or packed: packed ones are kept as they are.
 
 An older SPV3 is refused, as the game refuses it.
 
@@ -39,9 +40,11 @@ release replaces only what differs; spv34_installed.txt is written last.
 
 Messages from the page:
 
-- { type: 'zip', file }, { type: 'folder', files } (a chosen folder's File
-  objects, with webkitRelativePath): into this browser. With fit: true, what
-  fits when room is short.
+- { type: 'zip', file }, { type: 'folder', files, paths } (a chosen folder's
+  File objects, and their webkitRelativePath, which a File sent to a worker
+  may not keep): into this browser. With fit: true, what
+  fits when room is short. partial: true takes what there is, not all of
+  SPV3.4 (a base zip, its update to follow).
 - { type: 'console', handle, file or files }: onto a card or into a folder
   the player chose (showDirectoryPicker), for a Switch or a PS5. The files
   this browser has are copied; the others are packed from the zip or folder,
@@ -658,21 +661,61 @@ async function packedFrames(file) {
 async function hashStored(file, count) {
   if (!await isPacked(file)) return (await hashStream(file.stream(), file.size, count)).sha256;
   const frames = await packedFrames(file);
-  return withPacker((module) => hashFrames(module, file, frames, count));
+  return (await withPacker((module) => hashFrames(module, file, frames, count))).sha256;
 }
 
+// One frame of a packed file unpacked into the packer's input: its size.
+async function unpackFrame(module, file, frame) {
+  if (frame.packed > module._packer_unpack_input_size()) throw new Error('A packed map is damaged (a frame too large).');
+  module.HEAPU8.set(await readBytes(file, frame.offset, frame.offset + frame.packed), module._packer_unpack_input());
+  const size = module._packer_unpack(frame.packed);
+  if (size !== frame.size) throw new Error('A packed map is damaged (a frame does not unpack).');
+  return size;
+}
+
+// A packed file's map as the game reads it: { sha256, crc, size }.
 async function hashFrames(module, file, frames, count) {
-  const room = module._packer_unpack_input_size();
   module._packer_sha_start();
+  let crc = 0;
+  let total = 0;
   for (const frame of frames) {
-    if (frame.packed > room) throw new Error('A packed map is damaged (a frame too large).');
-    module.HEAPU8.set(await readBytes(file, frame.offset, frame.offset + frame.packed), module._packer_unpack_input());
-    const size = module._packer_unpack(frame.packed);
-    if (size !== frame.size) throw new Error('A packed map is damaged (a frame does not unpack).');
+    const size = await unpackFrame(module, file, frame);
     module._packer_sha_input(size);
+    crc = module._packer_crc(crc, size) >>> 0;
+    total += size;
     if (count) count(size);
   }
-  return shaOf(module);
+  return { sha256: shaOf(module), crc, size: total };
+}
+
+// A packed file's map as a stream (a zip's file for a build that reads no
+// packed maps); done(crc) once it has all gone by.
+function unpackedStream(file, done) {
+  let frames = null;
+  let index = 0;
+  let crc = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      if (!frames) frames = await packedFrames(file);
+      if (index >= frames.length) {
+        if (done) done(crc);
+        controller.close();
+        return;
+      }
+      const frame = frames[index++];
+      controller.enqueue(await withPacker(async (module) => {
+        const size = await unpackFrame(module, file, frame);
+        crc = module._packer_crc(crc, size) >>> 0;
+        const at = module._packer_input();
+        return module.HEAPU8.slice(at, at + size);
+      }));
+    },
+  });
+}
+
+// The size of a packed file's map.
+async function unpackedSize(file) {
+  return (await packedFrames(file)).reduce((sum, frame) => sum + frame.size, 0);
 }
 
 // Writes a job's file into root, packed if it is a map (and not yet), its
@@ -689,10 +732,13 @@ async function writeJob(root, job, progress) {
   job.file = remoteFile(job.file);
   const source = job.entry ? await entrySource(job.file, job.entry) : null;
   const stream = source ? sourceStream(source) : job.file.stream();
-  const pack = isMap(job.dest) && !job.stored && (source || job.plain || !await isPacked(job.file));
+  // (a spv34_maps of another device's, packed: copied as it is, its map
+  // hashed from it after)
+  const packed = !job.stored && !source && !job.plain && (job.packed || (isMap(job.dest) && await isPacked(job.file)));
+  const pack = isMap(job.dest) && !job.stored && !packed;
   // (a stored file's bytes are packed: its record's SHA-256 goes on)
-  const hashing = !job.stored;
-  const length = job.stored ? job.stored.stored : job.size;
+  const hashing = !job.stored && !packed;
+  const length = job.stored ? job.stored.stored : packed ? job.file.size : job.size;
   const output = await openOutput(root, job.dest);
   const leaf = job.dest.split('/').pop();
   let crc = 0;
@@ -714,9 +760,15 @@ async function writeJob(root, job, progress) {
         await output.write(module.HEAPU8.subarray(at, at + count));
         stored += count;
       }
-      progress(job.stored ? count * (job.size / Math.max(1, length)) : count);
+      progress(job.stored || packed ? count * (job.size / Math.max(1, length)) : count);
     });
     let storedCrc = crc;
+    let unpacked = null;
+    if (packed) {
+      unpacked = await hashFrames(module, job.file, await packedFrames(job.file));
+      if (unpacked.size !== job.size) throw new Error(`${leaf} is damaged (its size).`);
+      crc = unpacked.crc;
+    }
     if (pack && total) {
       const table = module._packer_finish();
       const at = module._packer_output();
@@ -732,7 +784,7 @@ async function writeJob(root, job, progress) {
     } else if (known && crc !== job.crc) {
       throw new Error(`${leaf} is damaged (CRC): download the zip again.`);
     }
-    const sha256 = hashing ? shaOf(module) : job.stored.sha256;
+    const sha256 = unpacked ? unpacked.sha256 : hashing ? shaOf(module) : job.stored.sha256;
     if (job.sha256 && sha256 !== job.sha256) {
       throw new Error(`${leaf} is not the file SPV3.4's update list names (its SHA-256 differs).`);
     }
@@ -913,16 +965,39 @@ async function copyJobs(root, jobs, options) {
 
 // ---------- what there is to copy
 
-// The zip's or the folder's files as jobs (writeJob).
-async function zipJobs(file) {
+// A packed map (a spv34_maps of another device's) as a job: its size the
+// map's, its CRC not known until it is read.
+async function packedJob(dest, file) {
+  return { dest, size: await unpackedSize(file), crc: null, room: file.size, file, entry: null, packed: true };
+}
+
+// The zip's files the game reads as jobs (writeJob), whether SPV3.4's or
+// not: the release zip (in a folder or at its top), or a zip of a
+// spv34_maps (its maps at its top, plain or packed).
+async function zipFiles(file) {
+  const entries = await zipEntries(file);
+  const flat = !entries.some((entry) => /^maps\//i.test(withoutRoot(entry.name)));
   const jobs = [];
-  for (const entry of await zipEntries(file)) {
-    const dest = entry.size ? classifyPath(withoutRoot(entry.name)) : null;
+  for (const entry of entries) {
+    if (!entry.size) continue;
+    const relative = withoutRoot(entry.name);
+    const dest = classifyPath(relative) || (flat && !relative.includes('/') ? classify('maps', relative) : null);
     if (!dest) continue;
+    if (isMap(dest) && entry.method === METHOD_STORED) {
+      const source = await entrySource(file, entry);
+      const data = file.slice(source.offset, source.offset + source.size);
+      if (await isPacked(data)) { jobs.push(await packedJob(dest, data)); continue; }
+    }
     const room = !isMap(dest) ? entry.size :
       entry.method === METHOD_DEFLATE ? entry.compressedSize * PACKED_TO_DEFLATED : entry.size * PACKED_TO_PLAIN;
     jobs.push({ dest, size: entry.size, crc: entry.crc, room, file, entry });
   }
+  return jobs;
+}
+
+// The zip's or the folder's files as jobs (writeJob).
+async function zipJobs(file) {
+  const jobs = await zipFiles(file);
   checkSpv34(jobs.map((job) => job.dest), 'This zip');
   return jobs;
 }
@@ -930,8 +1005,9 @@ async function zipJobs(file) {
 // A chosen folder: the release zip unpacked (maps/ui.yelo in it, or its maps
 // folder alone), or a spv34_maps (ui.yelo in it, its files where the game
 // has them), packed or not.
-async function folderJobs(chosen) {
-  const files = [...chosen].map((file) => ({ path: (file.webkitRelativePath || file.name).replace(/\\/g, '/'), file }));
+async function folderFiles(chosen, paths) {
+  const files = [...chosen].map((file, index) => ({
+    path: ((paths && paths[index]) || file.webkitRelativePath || file.name).replace(/\\/g, '/'), file }));
   const ui = files.map(({ path }) => path).filter((path) => /(^|\/)ui\.yelo$/i.test(path))
     .sort((a, b) => a.length - b.length)[0];
   if (!ui) throw new Error('Choose the SPV3.4 folder, unpacked from its zip, or a spv34_maps folder (with ui.yelo in it).');
@@ -945,10 +1021,15 @@ async function folderJobs(chosen) {
     // (in a spv34_maps the maps are at its top: as the release's maps/)
     const dest = classifyPath(relative) || (!release && !relative.includes('/') ? classify('maps', relative) : null);
     if (!dest) continue;
-    const room = !isMap(dest) || await isPacked(file) ? file.size :
-      file.size * (lower(dest) === 'sounds.map' ? 1 : PACKED_TO_PLAIN);
+    if (isMap(dest) && await isPacked(file)) { jobs.push(await packedJob(dest, file)); continue; }
+    const room = !isMap(dest) ? file.size : file.size * (lower(dest) === 'sounds.map' ? 1 : PACKED_TO_PLAIN);
     jobs.push({ dest, size: file.size, crc: null, room, file, entry: null });
   }
+  return jobs;
+}
+
+async function folderJobs(chosen, paths) {
+  const jobs = await folderFiles(chosen, paths);
   checkSpv34(jobs.map((job) => job.dest), 'This folder');
   return jobs;
 }
@@ -1087,14 +1168,17 @@ function workerCount(most) {
 }
 
 async function sourceJobs(message) {
-  return message.file ? zipJobs(message.file) : message.files ? folderJobs(message.files) : null;
+  return message.file ? zipJobs(message.file) : message.files ? folderJobs(message.files, message.paths) : null;
 }
 
 async function answer(message) {
   const progress = (data) => postMessage(data);
   if (message.type === 'remove') return remove();
   if (message.type === 'zip' || message.type === 'folder') {
-    const jobs = await sourceJobs(message);
+    // (partial: what there is of SPV3.4, its update to bring the rest: the
+    // SPV3.4 page's, from a base zip)
+    const jobs = !message.partial ? await sourceJobs(message) :
+      message.file ? await zipFiles(message.file) : await folderFiles(message.files, message.paths);
     // (the zip an older page built here goes: its room is the maps')
     await (await navigator.storage.getDirectory()).removeEntry('spv3_export', { recursive: true }).catch(() => {});
     return copyJobs(await storageFolder(true), jobs,
@@ -1157,7 +1241,7 @@ if (typeof WorkerGlobalScope !== 'undefined') {
 
 // (for the tests: port/web/tests)
 if (typeof module !== 'undefined') {
-  module.exports = { zipJobs, folderJobs, storedJobs, copyJobs, consoleFolder, zipParts, planRoom, zipEntries,
+  module.exports = { zipJobs, folderJobs, zipFiles, folderFiles, checkSpv34, unpackedStream, isPacked, storedJobs, copyJobs, consoleFolder, zipParts, planRoom, zipEntries,
     entrySource, classify, classifyPath, withoutRoot, crc32, RemoteFile, remoteFile, resolveLink, hashStream,
     hashStored, packedFrames, readRecord, writeRecord, storageFolder, fileAt, roomLeft, workerCount, isMap,
     isLevel, inflated, packer, eachFrame, shaOf, view, readBytes, dosStamp, lower, safeRelative, messageOf };

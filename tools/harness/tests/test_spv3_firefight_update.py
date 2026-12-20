@@ -75,10 +75,10 @@ def test_spv3_firefight_update_scan_recursion_negative_control():
 
 
 def test_firefight_options_menus_and_assets():
-    server_xml = ET.fromstring(read("port/assets/menus/ce/main_menu.multiplayer_type_select.server_settings.xml"))
+    server_xml = ET.fromstring(read("port/assets/menus/spv3/server_settings.xml"))
     widgets = {w.get("name"): w for w in server_xml.findall("widget")}
 
-    base = "main_menu/multiplayer_type_select/server_settings/"
+    base = "main_menu/spv3/server_settings/"
     options_menu = widgets[base + "options_menu"]
     row_widgets = [c.get("widget") for c in options_menu.findall("child")]
     assert base + "op_firefight_options" in row_widgets

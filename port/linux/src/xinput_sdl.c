@@ -88,6 +88,7 @@ extern unsigned char network_vote_pad_open(void);
 /* port/linux/game/menu_functions.c: two or more players on this machine
 (co-op, or split screen in a network game) */
 extern unsigned char pc_menu_split_players(void);
+extern unsigned char ui_widget_map_selection_active(void);
 /* port/linux/game/network_test.c: the game's time in seconds while one runs,
 else -1 */
 extern double network_test_game_seconds(void);
@@ -988,7 +989,17 @@ static void keyboard_gamepad(const struct platform_input_state *input, XINPUT_GA
 	/* the system back key (gesture or button) backs out of menus */
 	pad->bAnalogButtons[XINPUT_GAMEPAD_B] |= analog(k[SDL_SCANCODE_AC_BACK]);
 #endif
-	pad->bAnalogButtons[XINPUT_GAMEPAD_X] |= analog(k[SDL_SCANCODE_DELETE] || k[SDL_SCANCODE_E]);
+	pad->bAnalogButtons[XINPUT_GAMEPAD_X] |= analog(k[SDL_SCANCODE_DELETE]);
+	if ((k[SDL_SCANCODE_Q] || k[SDL_SCANCODE_E] || k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_C]) &&
+		ui_widget_map_selection_active())
+	{
+		pad->bAnalogButtons[XINPUT_GAMEPAD_WHITE] |= analog(k[SDL_SCANCODE_Q]);
+		pad->bAnalogButtons[XINPUT_GAMEPAD_BLACK] |= analog(k[SDL_SCANCODE_E]);
+		pad->bAnalogButtons[XINPUT_GAMEPAD_LEFT_TRIGGER] |= analog(k[SDL_SCANCODE_Z]);
+		pad->bAnalogButtons[XINPUT_GAMEPAD_RIGHT_TRIGGER] |= analog(k[SDL_SCANCODE_C]);
+	}
+	else
+		pad->bAnalogButtons[XINPUT_GAMEPAD_X] |= analog(k[SDL_SCANCODE_E]);
 	pad->bAnalogButtons[XINPUT_GAMEPAD_Y] |= analog(k[SDL_SCANCODE_TAB]);
 	/* (the server browser's FAVORITE, as a controller's left trigger) */
 	pad->bAnalogButtons[XINPUT_GAMEPAD_LEFT_TRIGGER] |= analog(k[SDL_SCANCODE_F]);
@@ -1081,6 +1092,9 @@ which the game does not see from it but through them (in the menus they
 are the controller's again) */
 static BOOL gamepad_bound_to_talk[INPUT_GAMEPAD_END - INPUT_GAMEPAD];
 static BOOL gamepad_bound_in_game[INPUT_GAMEPAD_END - INPUT_GAMEPAD];
+/* (the menus) the text chat's keys held, which the menus do not read
+(halo_keyboard_menu_chat_actions) */
+static unsigned long keyboard_menu_chat_held;
 
 /* (the C library's case: SDL's string functions are not the Android
 guest's) */
@@ -1433,6 +1447,16 @@ void halo_binding_shown_name(const char *setting, char *shown, size_t size)
 	halo_input_shown_name(name, shown, size);
 }
 
+unsigned long halo_keyboard_menu_chat_actions(void)
+{
+	return keyboard_menu_chat_held;
+}
+
+int halo_menu_text_typing(void)
+{
+	return text_typing != FALSE;
+}
+
 int halo_push_to_talk_held(void)
 {
 	struct platform_input_state input;
@@ -1548,6 +1572,10 @@ static void test_input_menu_gamepad(XINPUT_GAMEPAD *pad)
 		{ "right", -1, XINPUT_GAMEPAD_DPAD_RIGHT },
 		{ "start", -1, XINPUT_GAMEPAD_START },
 		{ "back", -1, XINPUT_GAMEPAD_BACK },
+		{ "lb", XINPUT_GAMEPAD_WHITE, 0 },
+		{ "rb", XINPUT_GAMEPAD_BLACK, 0 },
+		{ "lt", XINPUT_GAMEPAD_LEFT_TRIGGER, 0 },
+		{ "rt", XINPUT_GAMEPAD_RIGHT_TRIGGER, 0 },
 	};
 	Uint64 elapsed = SDL_GetTicks() - test_input_menu_since;
 	Uint64 step = elapsed / 1000;
@@ -2621,6 +2649,10 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 			pthread_mutex_unlock(&mouse_lock);
 		}
 		keyboard_screenshot(held);
+		/* (the text chat's keys in the menus: a network game's lobby and its
+		carnage report, network_chat.c; not while a text field types) */
+		keyboard_menu_chat_held = input.menus && !text_typing ?
+			held & ((1UL << HALO_KEYBOARD_CHAT) | (1UL << HALO_KEYBOARD_TEAM_CHAT)) : 0;
 		if (!console_active)
 		{
 			if (input.menus)

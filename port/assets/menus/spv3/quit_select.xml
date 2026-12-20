@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Dedicated SPV3 menus (tools/spv3_menus.py), isolated from OpenCE ce/ and Xbox menus -->
+<menus>
+	<widget name="main_menu/spv3/quit_select/quit_button_bar" type="column_list" width="420" height="24" flags="pass_unhandled_to_focused_child up_down_tabs_items left_right_tabs_items">
+		<child widget="main_menu/spv3/quit_select/quit_button_ok" x="0"/>
+		<child widget="main_menu/spv3/quit_select/quit_button_launchpad" x="146"/>
+		<child widget="common_button_back" x="292"/>
+	</widget>
+	<widget name="main_menu/spv3/quit_select/quit_button_ok" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="QUIT" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="main menu quit game"/>
+		<on event="start" run="main menu quit game"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/spv3/quit_select/quit_button_launchpad" type="text" width="128" height="24" bitmap="bitmaps/text_button_background" text="LAUNCHPAD" font="ui\small_ui" color="#FFFFFFFF" align="center" text_y="2">
+		<on event="a" run="port return to launchpad"/>
+		<on event="start" run="port return to launchpad"/>
+		<on event="left_mouse" run="mouse emit accept event"/>
+	</widget>
+	<widget name="main_menu/spv3/quit_select/quit_screen" type="text" controller="1" left="78" top="146" width="518" height="304" flags="pass_unhandled_to_focused_child" bitmap="bitmaps/alert_bkd" string_list="main_menu/quit_select/header_quit_game_prompt" font="ui\large_ui" color="#FF2896FF" align="center" text_x="-17" text_y="64">
+		<on event="b" back="true"/>
+		<on event="back" back="true"/>
+		<child widget="main_menu/spv3/quit_select/quit_button_bar" x="110" y="305"/>
+		<child widget="error/header_are_you_sure" x="246" y="155"/>
+	</widget>
+</menus>

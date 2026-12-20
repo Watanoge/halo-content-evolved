@@ -873,6 +873,81 @@ body.android-device .android-download-link { display: inline-flex; width: min(10
 
 [hidden] { display: none !important; }
 
-/* the SPV3.4 page's list of what an update brings (spv34.js) */
+/* the SPV3.4 page (spv34.js): its steps, and the list of what an update brings */
 #spv34-news { white-space: pre-line; }
-#spv34-changes li, #spv34-files-changes li { text-transform: none; letter-spacing: 0; }
+#spv34-changes li { flex: none; text-transform: none; letter-spacing: 0; }
+/* (five rows, the rest scrolled: the buttons stay in view) */
+#spv34-changes { max-height: calc(5 * 44px + 4 * 8px); overflow-y: auto; padding-right: 4px; }
+.spv34-files { padding-bottom: 24px; }
+.spv34-files .row-value { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+.spv34-files .row-value .button, .spv34-files .row-value button { min-height: 36px; padding: 0 16px; font-size: 13px; }
+.pick-kind .button-bar { margin: 16px 0 0; padding: 0; background: none; border: 0; }
+/* the Game data page's tabs (app.js): a screen of another tab is not shown */
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 28px; }
+.tabs button { flex: 1 1 0; min-width: 130px; }
+.tabs button[aria-selected="true"] { border-color: var(--edge-bright); background: #0d1d11; color: var(--text); }
+.screen.tab-off { display: none !important; }
+/* a row that opens something (the shared and required files' dialogs) */
+button.row.row-button { width: 100%; font: inherit; text-align: left; cursor: pointer; }
+button.row.row-button .row-value::after { content: " ›"; }
+button.row.row-button:hover { border-color: var(--edge); }
+.files-dialog { width: min(560px, 92vw); }
+.files-dialog .mods { margin-top: 14px; }
+.files-dialog .mods li.good .detail::before { content: "✓ "; color: var(--edge-bright); }
+.files-dialog .mods li.bad .detail { color: var(--bad); }
+.files-dialog .button-bar { margin: 14px 0 0; padding: 0; background: none; border: 0; }
+.files-dialog .note { margin: 10px 0 0; }
+/* Game maps' sections, folded by their title (app.js) */
+.screen.collapsible > h2 { cursor: pointer; user-select: none; display: flex; justify-content: space-between; align-items: center; }
+.screen.collapsible > h2::after { content: "▾"; font-size: 20px; color: var(--soft); transition: transform 0.15s; }
+.screen.collapsible.collapsed > h2::after { transform: rotate(-90deg); }
+.screen.collapsible.collapsed > :not(h2) { display: none !important; }
+.screen.collapsible.collapsed { padding-bottom: 0; }
+#data-tabs-panel .rows:has(#import-progress:not([hidden])) { margin-top: 12px; }
+#mcc-package-name { min-height: 44px; padding: 0 12px; background: var(--navy-deep); color: var(--text);
+  border: 1px solid var(--edge-dim); border-radius: 3px; font: inherit; min-width: 220px; }
+@media (max-width: 760px) { .tabs { padding: 0 16px; } .tabs button { min-width: 0; } }
+.stepper li.reachable { cursor: pointer; }
+.stepper {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0 28px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  counter-reset: none;
+}
+.stepper li {
+  flex: 1 1 0;
+  min-width: 150px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--edge-dim);
+  border-radius: 3px;
+  color: var(--soft);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 14px;
+}
+.stepper li span {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--edge-dim);
+  font-weight: 900;
+}
+.stepper li.done { color: var(--label); }
+.stepper li.done span { border-color: var(--edge-bright); color: var(--edge-bright); }
+.stepper li.current { border-color: var(--edge-bright); background: #0d1d11; color: var(--text); }
+.stepper li.current span { border-color: var(--edge-bright); background: var(--edge-bright); color: #071009; }
+#spv34-progress-rows { margin-bottom: 8px; }
+#spv34-step-updates .rows + .rows, #spv34-step-updates .help + .rows { margin-top: 16px; }
+@media (max-width: 760px) {
+  .stepper { padding: 0 16px; }
+  .stepper li { min-width: 0; }
+}

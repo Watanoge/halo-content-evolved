@@ -458,6 +458,14 @@
       if (busy || event.data.type !== 'import') return;
       busy = true; cancelled = false;
       try {
+        // (files chosen one by one, given the place they stand for: a File
+        // sent here keeps no path of its own)
+        const paths = event.data.options && event.data.options.paths;
+        if (Array.isArray(paths)) {
+          event.data.files.forEach((file, index) => {
+            if (typeof paths[index] === 'string') Object.defineProperty(file, 'webkitRelativePath', { value: paths[index] });
+          });
+        }
         const plan = await planner(event.data.files, event.data.options);
         const total = plan.entries.reduce((sum, e) => sum + e.size, 0);
         let done = 0, last = 0;

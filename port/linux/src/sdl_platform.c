@@ -17,6 +17,7 @@ and the debug keyboard that the game's console reads.
 #include "port_config.h"
 #include "posix.h"
 #include "spv3_extractor.h"
+#include "driver_threading.h"
 #include "p2p.h"
 #include "port_mods.h"
 #include "server_mode.h"
@@ -296,6 +297,17 @@ BOOL platform_sdl_initialize(void)
 	one already running, and goes */
 	if (p2p_hand_off_invite())
 		exit(EXIT_SUCCESS);
+#if !defined(HALO_ANDROID) && !defined(HALO_WEB)
+	if (!driver_threading_start())
+	{
+		const char *message = "Another copy of the game is still setting up its graphics driver. Try again shortly.";
+
+		platform_log("%s", message);
+		if (!config_boolean("debug.hidden_window"))
+			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Halo", message, NULL);
+		exit(EXIT_FAILURE);
+	}
+#endif
 	SDL_SetHint(SDL_HINT_APP_NAME, "Halo");
 #ifdef HALO_WINDOWS
 	/* the chat draws the composition; Windows still draws the candidates */
@@ -352,6 +364,7 @@ BOOL platform_sdl_initialize(void)
 			snprintf(last_failure, sizeof(last_failure), "%s", error);
 			platform_log("SDL_Init failed: %s", error);
 		}
+		driver_threading_context(NULL);
 		return FALSE;
 	}
 	platform_sdl_started = TRUE;
@@ -1400,11 +1413,15 @@ BOOL platform_offer_game_data(const char *destination)
 	int chosen = 0;
 
 	/* not for runs nobody is watching */
-	if (config_boolean("debug.hidden_window") || config_real("debug.exit_after") > 0.0 ||
-		!SDL_Init(SDL_INIT_VIDEO))
-	{
+	if (config_boolean("debug.hidden_window") || config_real("debug.exit_after") > 0.0)
 		return FALSE;
-	}
+#ifndef _WIN32
+	/* On Linux even the file picker can load EGL. Windows' file
+	picker needs no OpenGL profile while the player imports data. */
+	driver_threading_start();
+#endif
+	if (!SDL_Init(SDL_INIT_VIDEO))
+		return FALSE;
 	if (!launchpad_pre_run(destination, &chosen))
 	{
 		platform_log("launchpad closed before game data setup: quitting");
@@ -2274,6 +2291,7 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 			return platform_video_initialize(width, height);
 #endif
 		platform_log("SDL_CreateWindow failed: %s", SDL_GetError());
+		driver_threading_context(NULL);
 		return FALSE;
 	}
 #ifdef HALO_SWITCH
@@ -2330,13 +2348,28 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 	if (!platform_gl_context)
 	{
 		platform_log("cannot create an OpenGL context: %s", SDL_GetError());
+		driver_threading_context(NULL);
 		return FALSE;
 	}
 	SDL_GL_MakeCurrent(platform_window, platform_gl_context);
 	if (!gl_functions_load())
+	{
+		driver_threading_context(NULL);
 		return FALSE;
+	}
+	driver_threading_context((const char *)glGetString(GL_VENDOR));
 	platform_swap_interval(config_boolean("display.vsync") ? 1 : 0);
 	platform_event_thread = SDL_GetCurrentThreadID();
+#ifdef HALO_WINDOWS
+	/* SDL caches the modes on first use. Asking Windows for them while
+	building the pause menu can stop a direct map load for half a second. */
+	if (!SDL_strcasecmp(config_string("display.menus"), "pc"))
+	{
+		SDL_DisplayID display = SDL_GetDisplayForWindow(platform_window);
+		if (display)
+			SDL_free(SDL_GetFullscreenDisplayModes(display, NULL));
+	}
+#endif
 	platform_log("OpenGL %s on %s", (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER));
 #if defined(__linux__) && !defined(HALO_ANDROID)
 	{
@@ -2356,8 +2389,9 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 		platform_log("display: HDR %s (SDR white %.2f, headroom %.2f), %s window", hdr ? "on" : "off", sdr_white,
 			headroom, platform_float_window ? "floating-point" : "8-bit");
 	}
-	platform_mouse_capture(TRUE);
 #endif
+	/* (init.txt can start a map without ever opening a menu) */
+	platform_mouse_capture(TRUE);
 	return TRUE;
 }
 
@@ -3211,8 +3245,9 @@ int platform_ask(const char *title, const char *text, const char *const *labels,
 
 static void platform_show_pending_message(void)
 {
-	char title[sizeof(platform_message_title)];
-	char text[sizeof(platform_message_text)];
+	/* (static: the web page reads them after this returns) */
+	static char title[sizeof(platform_message_title)];
+	static char text[sizeof(platform_message_text)];
 	BOOL pending;
 
 	pthread_mutex_lock(&platform_message_lock);
@@ -3223,7 +3258,12 @@ static void platform_show_pending_message(void)
 	pthread_mutex_unlock(&platform_message_lock);
 	if (!pending)
 		return;
-#ifdef HALO_ANDROID
+#if defined(HALO_WEB)
+	/* (the page's dialog, as platform_ask's: SDL's box cannot show from a
+	page's worker, and aborted the game. Nobody waits for its OK.) */
+	__atomic_store_n(&web_shared[_web_answer], -1, __ATOMIC_SEQ_CST);
+	web_js_ask(title, text, "OK");
+#elif defined(HALO_ANDROID)
 	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, title, text, NULL);
 #else
 	{
@@ -3259,7 +3299,9 @@ void platform_request_quit(void)
 
 #ifndef HALO_ANDROID
 /* (under input_lock, on the event thread) the scoreboard's pointer on: the
-mouse freed, at the window's middle, and nothing held for the triggers */
+mouse freed, at the middle of the window's bottom edge (below the players'
+names, where a click picks no one), and nothing held for the triggers */
+#define SCOREBOARD_POINTER_START_HEIGHT 0.97f
 static void scoreboard_pointer_start(void)
 {
 	int width, height;
@@ -3271,9 +3313,9 @@ static void scoreboard_pointer_start(void)
 	input_state.mouse_dx = input_state.mouse_dy = 0.0f;
 	platform_mouse_capture(FALSE);
 	SDL_GetWindowSize(platform_window, &width, &height);
-	SDL_WarpMouseInWindow(platform_window, width * 0.5f, height * 0.5f);
+	SDL_WarpMouseInWindow(platform_window, width * 0.5f, height * SCOREBOARD_POINTER_START_HEIGHT);
 	scoreboard_pointer.x = width * 0.5f;
-	scoreboard_pointer.y = height * 0.5f;
+	scoreboard_pointer.y = height * SCOREBOARD_POINTER_START_HEIGHT;
 }
 
 /* ... off: the mouse the aim's again (unless freed: F12, or the menus) */
@@ -4145,16 +4187,22 @@ static void text_layout_update(void)
 /* ---------- the menus' pointer (the touchscreen)
 
 While a menu is up, taps and drags go to the menus (touch_input.c,
-halo_ui_pointer_update in d3d8_gl.c). */
+halo_ui_pointer_update in d3d8_gl.c). SDL restores relative mouse mode
+on focus. A release by F12 must survive a trip through the menus. */
 void platform_ui_pointer_set_active(BOOL active)
 {
+	BOOL changed;
+
 	pthread_mutex_lock(&input_lock);
-	if ((active != FALSE) != (input_state.ui_pointer != FALSE))
+	changed = (active != FALSE) != (input_state.ui_pointer != FALSE);
+	if (changed)
 	{
 		input_state.ui_pointer = active;
 		touch_input_menu_set_active(active != FALSE);
 	}
 	pthread_mutex_unlock(&input_lock);
+	if (changed)
+		platform_mouse_capture(!active && !input_state.mouse_released);
 }
 
 BOOL platform_ui_pointer_read(struct platform_ui_pointer *pointer)

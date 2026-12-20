@@ -193,6 +193,18 @@ static int custom_edition_file_read(
 	return custom_edition_stream_read64((FILE *)context, offset, size, buffer);
 }
 
+/* Only the initial checksum reads run on the thread drawing the screen.
+The file's usual reader is also used by asynchronous resource requests. */
+static int custom_edition_loading_read(
+	void *context,
+	uint64_t offset,
+	uint32_t size,
+	void *buffer)
+{
+	map_loading_pulse();
+	return custom_edition_file_read(context, offset, size, buffer);
+}
+
 static boolean custom_edition_file_open(
 	struct custom_edition_file *file,
 	char const *path)
@@ -1283,6 +1295,11 @@ static boolean custom_edition_cache_tags_convert(
 			"custom edition: %ld HUD elements drawn from Halo PC's double resolution bitmaps were given half their scale",
 			(long)conversion.hud_placements_rescaled);
 	}
+	if (conversion.effects_made_deterministic)
+	{
+		error(_error_silent, "custom edition: %ld effects Halo PC marks deterministic were marked so for this build",
+			(long)conversion.effects_made_deterministic);
+	}
 	if (conversion.score_hint_converted)
 	{
 		error(_error_silent, "custom edition: the multiplayer score hint names the BACK button where Halo PC names a key");
@@ -2253,6 +2270,7 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 	struct custom_edition_cache_globals *globals = &custom_edition_cache_globals;
 	uint8_t *tag_cache = halo_custom_edition_tag_cache();
 	struct custom_edition_load_report report;
+	struct cache_file_source source;
 	struct cache_file_identity identity;
 	char path[MAP_PATH_SIZE];
 	enum cache_file_status status;
@@ -2320,8 +2338,10 @@ struct cache_file_tag_header *custom_edition_cache_tags_load(
 
 	custom_edition_cache_resource_maps_open(path, identity.mod_name);
 
+	source = globals->map.source;
+	source.read = custom_edition_loading_read;
 	status = custom_edition_cache_load_ex(
-		&globals->map.source,
+		&source,
 		globals->resource_maps,
 		NULL,
 		tag_cache,

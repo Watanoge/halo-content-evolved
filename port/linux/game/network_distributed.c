@@ -101,6 +101,7 @@ machine (their datum identifiers need not be).
 #include "network_map_vote.h"
 #include "opensauce_hs.h"
 #include "spv3_coop.h"
+#include "network_lobby.h"
 #include "latency_meter.h"
 #include "profile_sections.h"
 #include "server_director.h"
@@ -1863,6 +1864,15 @@ static void distributed_refresh_pings(
 				distributed_own_round_trip, problem ? ", connection problem" : "");
 		}
 	}
+}
+
+/* before joining, the client has no simulation player indices */
+long distributed_machine_measured_ping(long machine_index)
+{
+	if (machine_index < 0 || machine_index >= HALO_PORT_MAXIMUM_NETWORK_MACHINES ||
+		!distributed_round_trips[machine_index].milliseconds_valid)
+		return NONE;
+	return (long)(distributed_round_trips[machine_index].milliseconds + 0.5f);
 }
 
 long distributed_player_measured_ping(
@@ -5382,6 +5392,7 @@ void network_distributed_new_game(
 	network_afk_new_game();
 	network_map_vote_reset();
 	network_tag_table_reset();
+	network_lobby_reset();
 }
 
 /* after each tick (game_time.c) */
@@ -6662,11 +6673,26 @@ void network_distributed_handle_message(
 			distributed_handling_stream_message : !network_connection_last_read_was_unreliable());
 		return;
 	}
+	if (network_lobby_handles_message(message, size))
+	{
+		if (!distributed_handling_batch && (machine_index != NONE ?
+			distributed_handling_stream_message : !network_connection_last_read_was_unreliable()))
+			network_lobby_handle_message(machine_index, message, size);
+		return;
+	}
 	/* (a dedicated server's map vote's, in the lobby too, over the host's
 	connection alone: network_map_vote.c) */
 	if (network_map_vote_handles_message(message, size))
 	{
 		network_map_vote_handle_message(machine_index, message, size, machine_index != NONE ?
+			distributed_handling_stream_message : !network_connection_last_read_was_unreliable());
+		return;
+	}
+	/* (the text chat's in the lobby, over the host's connection alone:
+	network_chat.c) */
+	if (network_chat_handles_lobby_message(message, size))
+	{
+		network_chat_handle_lobby_message(machine_index, message, size, machine_index != NONE ?
 			distributed_handling_stream_message : !network_connection_last_read_was_unreliable());
 		return;
 	}
@@ -6676,7 +6702,7 @@ void network_distributed_handle_message(
 	csmemcpy(&header, message, sizeof(header));
 	/* MCC messages never execute in an ordinary OpenCE session, except:
 	   - _distributed_message_mcc_grenades (97) when OpenSauce 4-grenade SPV3 maps are loaded
-	   - _distributed_message_spv3_coop (108) / _request (109) strictly on SPV3 maps */
+	   - _distributed_message_spv3_coop (113) / _request (114) strictly on SPV3 maps */
 	if (header.type == _distributed_message_spv3_coop ||
 		header.type == _distributed_message_spv3_coop_request)
 	{

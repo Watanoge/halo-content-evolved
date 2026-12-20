@@ -209,8 +209,13 @@ test("another device's zip: the base zip's own files kept, the rest downloaded a
   assert.deepStrictEqual(result.manual.map((file) => file.dest), ['spv3_beach.yelo']);
   const made = await unzip(result.blob);
   assert.deepStrictEqual(Object.keys(made).sort(), ['bitmaps.map', 'doom.bin', 'loc.map', 'lua/scripts/global/init.lua',
-    'photo.bin', 'sounds.map', 'spv34_installed.txt', 'spv3_lobby_flood.yelo', 'spv3a10.yelo', 'spv3a30.yelo', 'ui.yelo']
-    .map((name) => `spv34_maps/${name}`).sort());
+    'photo.bin', 'sounds.map', 'spv34_files.json', 'spv34_installed.txt', 'spv3_lobby_flood.yelo', 'spv3a10.yelo', 'spv3a30.yelo',
+    'ui.yelo'].map((name) => `spv34_maps/${name}`).sort());
+  // (the record the game's own check reads: each file known to be the list's)
+  const record = JSON.parse(made['spv34_maps/spv34_files.json'].toString()).files;
+  assert.strictEqual(record['ui.yelo'].sha256, sha(NEW['maps/ui.yelo']));
+  assert.strictEqual(record['doom.bin'].sha256, sha(OLD['doom.bin']));
+  assert.strictEqual(record['spv3a30.yelo'].size, NEW['maps/spv3a30.yelo'].length);
   assert.deepStrictEqual(made['spv34_maps/ui.yelo'], NEW['maps/ui.yelo']);
   assert.deepStrictEqual(made['spv34_maps/lua/scripts/global/init.lua'], NEW['chimera/lua/global/init.lua']);
   assert.deepStrictEqual(made['spv34_maps/doom.bin'], OLD['doom.bin']);
@@ -305,4 +310,148 @@ test("this browser's copy: the files that changed downloaded and packed, the rec
   } finally {
     delete globalThis.navigator.storage;
   }
+});
+
+// ---------- the other sources: a spv34_maps made before, a folder, this browser
+
+// a file the player chose to save to, written at positions as
+// FileSystemWritableFileStream's write({ type: 'write', position, data })
+function savedFile() {
+  const file = { bytes: Buffer.alloc(0) };
+  file.handle = {
+    createWritable: async () => {
+      let bytes = Buffer.alloc(0);
+      return {
+        write: async ({ position, data }) => {
+          const chunk = Buffer.from(data);
+          if (bytes.length < position + chunk.length) bytes = Buffer.concat([bytes, Buffer.alloc(position + chunk.length - bytes.length)]);
+          chunk.copy(bytes, position);
+        },
+        truncate: async (size) => { bytes = bytes.subarray(0, size); },
+        close: async () => { file.bytes = bytes; },
+        abort: async () => {},
+      };
+    },
+  };
+  return file;
+}
+
+// this browser's copy of OLD (its maps packed), in a fresh storage
+async function browserOfOld() {
+  const storage = new MemoryFolder('');
+  Object.defineProperty(globalThis.navigator, 'storage', {
+    configurable: true,
+    value: { getDirectory: async () => storage, estimate: async () => ({ quota: 1e12, usage: 0 }) },
+  });
+  const root = await storage.getDirectoryHandle('spv34_maps', { create: true });
+  await spv3.copyJobs(root, await spv3.zipJobs(new Blob([zipOf(pick(OLD, Object.keys(OLD)))])), {});
+  return root;
+}
+
+const OLD_DESTS = ['controls/spv3.4_extras.dll', 'doom.bin', 'photo.bin', 'lua/scripts/global/init.lua', 'ui.yelo',
+  'spv3a10.yelo', 'spv3_lobby_flood.yelo', 'bitmaps.map', 'sounds.map', 'loc.map'];
+const OLD_NAME = { 'lua/scripts/global/init.lua': 'chimera/lua/global/init.lua', 'doom.bin': 'doom.bin', 'photo.bin': 'photo.bin' };
+const oldBytes = (dest) => OLD[OLD_NAME[dest] || `maps/${dest}`];
+
+test("a spv34_maps zip made before, its maps packed: checked, and unpacked into the zip", needsPacker, async () => {
+  world();
+  try {
+    const root = await browserOfOld();
+    // (a console's zip of this browser's files: stored as they are, packed)
+    const files = [];
+    for (const [dest, entry] of Object.entries(await spv3.readRecord(root))) {
+      const file = await spv3.fileAt(root, dest);
+      const data = Buffer.from(await file.arrayBuffer());
+      files.push({ name: `spv34_maps/${dest}`, method: 0, crc: spv3.crc32(0, data), compressedSize: data.length, size: data.length, data: file });
+      if (spv3.isMap(dest)) assert.strictEqual(data.readUInt32LE(0), 0xFD2FB528, dest);
+      assert.ok(entry);
+    }
+    // (a .ini of the release's settings, as a spv34_maps keeps it)
+    const ini = Buffer.from('[extras]');
+    files.push({ name: 'spv34_maps/controls/spv3.4_extras.ini', method: 0, crc: spv3.crc32(0, ini), compressedSize: ini.length, size: ini.length, data: new Blob([ini]) });
+    const made = update.zipBlob(files);
+    delete globalThis.navigator.storage;
+
+    const plan = await update.answer({ type: 'check', source: { kind: 'zip', file: made }, api: API }, () => {});
+    assert.deepStrictEqual(plan.changes.map((change) => `${change.state} ${change.dest}`).sort(), [
+      'changed lua/scripts/global/init.lua', 'changed spv3a10.yelo', 'changed ui.yelo', 'new spv3a30.yelo']);
+
+    // (as it is: the packed maps unpacked, nothing downloaded)
+    const kept = await update.build({ source: { kind: 'zip', file: made }, update: false, api: API }, () => {});
+    assert.strictEqual(kept.name, 'spv34_maps.zip');
+    const keptFiles = await unzip(kept.blob);
+    assert.deepStrictEqual(keptFiles['spv34_maps/spv3a10.yelo'], OLD['maps/spv3a10.yelo']);
+    assert.deepStrictEqual(keptFiles['spv34_maps/bitmaps.map'], OLD['maps/bitmaps.map']);
+    assert.match(keptFiles['spv34_maps/spv34_installed.txt'].toString(), /\(web copy\)/);
+
+    // (updated, written to a file as it goes)
+    const saved = savedFile();
+    const result = await update.build({ source: { kind: 'zip', file: made }, handle: saved.handle, api: API }, () => {});
+    assert.ok(result.saved);
+    const zip = new Blob([saved.bytes]);
+    const out = await unzip(zip);
+    assert.deepStrictEqual(out['spv34_maps/spv3a10.yelo'], NEW['maps/spv3a10.yelo']);
+    assert.deepStrictEqual(out['spv34_maps/spv3a30.yelo'], NEW['maps/spv3a30.yelo']);
+    assert.deepStrictEqual(out['spv34_maps/sounds.map'], OLD['maps/sounds.map']);
+    const where = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'spv34-')), 'b.zip');
+    fs.writeFileSync(where, saved.bytes);
+    assert.match(execFileSync('python3', ['-I', '-c', 'import sys,zipfile;print(zipfile.ZipFile(sys.argv[1]).testzip())', where]).toString(), /^None\n/);
+  } finally {
+    delete globalThis.navigator.storage;
+  }
+});
+
+test('a spv34_maps folder (plain): the CRCs worked out as it is written', needsPacker, async () => {
+  world();
+  const files = OLD_DESTS.filter((dest) => dest !== 'controls/spv3.4_extras.dll').map((dest) => {
+    const file = new Blob([oldBytes(dest)]);
+    file.webkitRelativePath = `spv34_maps/${dest}`;
+    return file;
+  });
+  const ini = new Blob(['[extras]']);
+  ini.webkitRelativePath = 'spv34_maps/controls/spv3.4_extras.ini';
+  files.push(ini);
+  const saved = savedFile();
+  await update.build({ source: { kind: 'folder', files }, update: false, handle: saved.handle, api: API }, () => {});
+  const out = await unzip(new Blob([saved.bytes]));
+  assert.deepStrictEqual(out['spv34_maps/ui.yelo'], OLD['maps/ui.yelo']);
+  assert.deepStrictEqual(out['spv34_maps/lua/scripts/global/init.lua'], OLD['chimera/lua/global/init.lua']);
+  await assert.rejects(update.answer({ type: 'check', source: { kind: 'folder', files: files.slice(0, 1) }, api: API }, () => {}),
+    /SPV3\.4/);
+  // (a folder of maps that are not 3.4's, its settings not there)
+  const older = files.filter((file) => !/lobby_flood|extras/.test(file.webkitRelativePath));
+  await assert.rejects(update.answer({ type: 'check', source: { kind: 'folder', files: older }, api: API }, () => {}),
+    /not SPV3\.4's/);
+});
+
+test("this browser's copy as the source: a zip of it, its maps unpacked", needsPacker, async () => {
+  world();
+  try {
+    await browserOfOld();
+    const result = await update.build({ source: { kind: 'browser' }, api: API }, () => {});
+    const out = await unzip(result.blob);
+    assert.deepStrictEqual(out['spv34_maps/spv3a10.yelo'], NEW['maps/spv3a10.yelo']);
+    assert.deepStrictEqual(out['spv34_maps/spv3_lobby_flood.yelo'], OLD['maps/spv3_lobby_flood.yelo']);
+    assert.strictEqual(result.name, 'spv34_maps_2026-12-15.zip');
+  } finally {
+    delete globalThis.navigator.storage;
+  }
+});
+
+test('a zip written to a file past 4 GB: zip64, as one in memory', needsPacker, async () => {
+  const files = ['a.bin', 'b.bin', 'c.bin'].map((name, index) => {
+    const data = bytesOf(name, 30 + index);
+    return { name: `spv34_maps/${name}`, method: 0, crc: index === 1 ? null : spv3.crc32(0, data), compressedSize: data.length, size: data.length, data: new Blob([data]) };
+  });
+  const saved = savedFile();
+  const writable = await saved.handle.createWritable();
+  await update.writeZip(writable, files, () => {}, 100);
+  await writable.close();
+  const entries = await spv3.zipEntries(new Blob([saved.bytes]));
+  assert.ok(entries.length === 3 && entries[2].localOffset > 100, 'the last past the limit: zip64');
+  const out = await unzip(new Blob([saved.bytes]));
+  assert.deepStrictEqual(out['spv34_maps/b.bin'], bytesOf('b.bin', 31));
+  const where = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'spv34-')), 'c.zip');
+  fs.writeFileSync(where, saved.bytes);
+  assert.match(execFileSync('python3', ['-I', '-c', 'import sys,zipfile;print(zipfile.ZipFile(sys.argv[1]).testzip())', where]).toString(), /^None\n/);
 });

@@ -23,7 +23,8 @@ if (typeof importScripts === 'function') importScripts('map-import-files.js', 'm
     return 'singleplayer';
   }
 
-  async function plan(list) {
+  // options.single: a file chosen alone, the rest of its set already here
+  async function plan(list, options) {
     // (only the resource maps: MCC's halo1 folder has thousands of other files)
     const wanted = (Array.isArray(list) ? list : []).filter(f => /(^|[\\/])(bitmaps|sounds)\.map$/i.test(f.webkitRelativePath || f.name));
     if (!wanted.length) {
@@ -43,7 +44,7 @@ if (typeof importScripts === 'function') importScripts('map-import-files.js', 'm
       throw new Error("No MCC shared files found: choose MCC's halo1 folder (or its maps or maps/custom_edition folder).");
     }
     const multiplayer = ['bitmaps.map', 'sounds.map'].filter(n => found.has('multiplayer/' + n));
-    if (multiplayer.length === 1) {
+    if (multiplayer.length === 1 && !(options && options.single)) {
       throw new Error(`The multiplayer set needs both bitmaps.map and sounds.map; only ${multiplayer[0]} was found.`);
     }
     const kinds = [...new Set([...found.values()].map(e => e.kind))];

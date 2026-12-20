@@ -72,7 +72,7 @@ boolean spv3_coop_scores_active(void);
 void spv3_coop_scores_get_player(long player_index, long *kills, long *assists, long *deaths);
 void spv3_coop_scores_format_title(wchar_t *out, long max_chars);
 
-/* Host/client distributed sync (_distributed_message_spv3_coop = 108, request = 109) */
+/* Host/client distributed sync (_distributed_message_spv3_coop = 113, request = 114) */
 void spv3_coop_host_tick(void);
 word spv3_coop_entry_size(void);
 void spv3_coop_handle_message(void const *entries, short count);

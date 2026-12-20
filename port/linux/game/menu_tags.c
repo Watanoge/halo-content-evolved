@@ -42,6 +42,7 @@ menu gets FRIENDLY FIRE too.
 #include "rasterizer/xbox/rasterizer_xbox_hardware_bitmaps.h"
 
 #include "halo_menus.h"
+#include "map_loading.h"
 #include "mcc_ui.h"
 #include "mcc_cache.h"
 #include "mcc_menu_preview.h"
@@ -405,12 +406,12 @@ static char const *const port_function_names[] =
 	"port archive init", "port archive close", "port archive choose", "port archive back",
 	"port pause end game", "port coop friendly fire",
 	"port coop begin", "port coop player 2 list initialize", "port coop player 2",
-	"port lobby open", "port lobby add player", "port lobby join", "port lobby leave", "port lobby player menu",
+	"port browser page", "port browser favourite", "port lobby open", "port lobby page", "port lobby setup", "port lobby add player", "port lobby join", "port lobby leave", "port lobby player menu",
 	"port join4 open", "port join4 back", "port join4 done", "port join4 playing", "port join4 opener",
 	"port join4 select", "port join4 join", "port join4 choosing", "port join4 leave", "port join4 ready",
 	"port join4 unready",
 	"port ingame join open", "port ingame join previous", "port ingame join next", "port ingame join select",
-	"port lobby player list initialize", "port lobby player choose",
+	"port lobby player list initialize", "port lobby player choose", "port lobby column",
 	"port lobby preview add", "port lobby preview leave",
 	/* (the gametype editor's: the Xbox's walk their rows by place, which the
 	PC version's screens changed) */
@@ -454,6 +455,7 @@ static char const *const port_function_names[] =
 	"randomizer profile save", "randomizer profile load", "randomizer start", "randomizer profile delete",
 	"randomizer custom left", "randomizer custom right", "randomizer tag profile choose",
 	"randomizer loadout left", "randomizer loadout right", "randomizer page ok",
+	"randomizer vehicle left", "randomizer vehicle right",
 	"randomizer profiles init", "randomizer profiles delete mode",
 	/* (the skulls screen, after a campaign level's difficulty) */
 	"skull toggle", "skulls toggle all", "skulls start", "skulls up", "skulls down", "skulls left", "skulls right",
@@ -523,7 +525,7 @@ static char const *const port_function_names[] =
 	"port browser sort increasing", "port browser favorite",
 	"port controller init", "port controller close", "port controller defaults", "port controller save", "port controller bind", "port controller left", "port controller right",
 	/* (a dedicated server's map vote: menu_functions.c) */
-	"port map vote open", "port map vote choose",
+	"port map vote open", "port map vote choose", "port map vote move",
 	"port controller clear", "port controller cancel",
 	/* (Multiplayer's Host Server, its playlists, their builder and its
 	settings: menu_functions.c) */
@@ -573,7 +575,7 @@ static char const *const port_game_data_input_names[] =
 	"port renderer textbox", "port build textbox",
 	/* (the campaign randomizer's saved profiles, and its screen's rows) */
 	"randomizer profiles update", "randomizer screen update", "randomizer tag profiles update",
-	"randomizer loadout update", "randomizer hub update",
+	"randomizer loadout update", "randomizer hub update", "randomizer vehicles update",
 	/* (the game's TAG PROFILE screen's rows) */
 	"mp tag profiles update",
 	/* (MAP CONTENT's CUSTOM list's rows) */
@@ -632,6 +634,7 @@ static char const *const port_game_data_input_names[] =
 	"port shadow rows",
 	"port launchpad update", "port setup update", "port setup text",
 	"port spv3 skulls update",
+	"port spv3 lobby update",
 };
 
 static struct
@@ -1529,6 +1532,7 @@ static void *widget_build(long widget_index)
 	}
 	else if (launchpad_is_spv3_theme_active() &&
 		(!strcmp(source->name, "main_menu/quit_select/quit_screen") ||
+		 !strcmp(source->name, "main_menu/spv3/quit_select/quit_screen") ||
 		 !strcmp(source->name, "main_menu/launchpad/quit_screen")))
 	{
 		definition->text_color.alpha = 1.0f;
@@ -1743,7 +1747,7 @@ static void *widget_build(long widget_index)
 		struct ui_widget_event_handler_reference *handlers =
 			(struct ui_widget_event_handler_reference *)definition->event_handlers.address;
 		long map_wrap = tag_named(UI_WIDGET_DEFINITION_TAG,
-			"main_menu/multiplayer_type_select/connected/connected_map_select_wrapper", source->file, source->line);
+			"main_menu/spv3/mp_map_select/connected_map_select_wrapper", source->file, source->line);
 		long fn_coop_mp = function_index("port spv3 coop mp", source->file, source->line);
 		long h;
 
@@ -1758,6 +1762,23 @@ static void *widget_build(long widget_index)
 				SET_FLAG(handlers[h].flags, _event_handler_try_to_branch_on_failure_bit, FALSE);
 				reference_set(&handlers[h].widget_tag, UI_WIDGET_DEFINITION_TAG, map_wrap);
 			}
+		}
+	}
+	else if (launchpad_is_spv3_theme_active() &&
+		(!strcmp(source->name, "main_menu/multiplayer_type_select/multiplayer_type_create_internet_item") ||
+		 !strcmp(source->name, "main_menu/multiplayer_type_select/multiplayer_type_create_lan_item")) &&
+		definition->event_handlers.address)
+	{
+		struct ui_widget_event_handler_reference *handlers =
+			(struct ui_widget_event_handler_reference *)definition->event_handlers.address;
+		long map_wrap = tag_named(UI_WIDGET_DEFINITION_TAG,
+			"main_menu/spv3/mp_map_select/connected_map_select_wrapper", source->file, source->line);
+		long h;
+
+		for (h = 0; h < definition->event_handlers.count; h++)
+		{
+			if (TEST_FLAG(handlers[h].flags, _event_handler_open_widget_bit))
+				reference_set(&handlers[h].widget_tag, UI_WIDGET_DEFINITION_TAG, map_wrap);
 		}
 	}
 	return definition;
@@ -4131,19 +4152,19 @@ static void spv3_ensure_right_data_top(
 static void spv3_patch_map_name_widgets(
 	struct cache_file_tag_instance *instances)
 {
-	spv3_patch_right_map_name_bounds("main_menu/multiplayer_type_select/mp_map_select/mp_map_right_name", instances);
+	spv3_patch_right_map_name_bounds("main_menu/spv3/mp_map_select/mp_map_right_name", instances);
 	spv3_patch_right_map_name_bounds("main_menu/solo_level_select/replay_level_right_name", instances);
-	spv3_patch_right_map_name_bounds("main_menu/multiplayer_type_select/lobby/lobby_map_name", instances);
-	spv3_ensure_right_data_top("main_menu/multiplayer_type_select/mp_map_select/mp_map_right_data", 258, instances);
+	spv3_patch_right_map_name_bounds("main_menu/spv3/lobby/lobby_map_name", instances);
+	spv3_ensure_right_data_top("main_menu/spv3/mp_map_select/mp_map_right_data", 258, instances);
 	spv3_ensure_right_data_top("main_menu/solo_level_select/replay_level_right_data", 258, instances);
-	spv3_ensure_right_data_top("main_menu/multiplayer_type_select/lobby/lobby_game_data", 258, instances);
+	spv3_ensure_right_data_top("main_menu/spv3/lobby/lobby_game_data", 258, instances);
 }
 
 static void patch_spv3_map_preview(
 	struct cache_file_tag_instance *instances)
 {
-	long pic_idx = widget_named("main_menu/multiplayer_type_select/mp_map_select/mp_map_right_pic");
-	long lobby_pic_idx = widget_named("main_menu/multiplayer_type_select/lobby/lobby_map_pic");
+	long pic_idx = widget_named("main_menu/spv3/mp_map_select/mp_map_right_pic");
+	long lobby_pic_idx = widget_named("main_menu/spv3/lobby/lobby_map_pic");
 	struct ui_widget_definition *pic_def = NULL;
 	struct ui_widget_definition *lobby_pic_def = NULL;
 	struct bitmap_group *bmp_group;
@@ -4319,17 +4340,17 @@ static void patch_spv3_skulls_preview(
 	long i;
 
 	spv3_bind_widget_bitmap(instances,
-		"main_menu/multiplayer_type_select/server_settings/spv3_skulls/spv3_skulls_pic", pic_tag);
+		"main_menu/spv3/server_settings/spv3_skulls/spv3_skulls_pic", pic_tag);
 	spv3_bind_widget_bitmap(instances,
-		"main_menu/multiplayer_type_select/server_settings/spv3_skulls/spv3_skulls_bar", bar_tag);
+		"main_menu/spv3/server_settings/spv3_skulls/spv3_skulls_bar", bar_tag);
 	for (i = 0; i < 16; i++)
 	{
 		char wname[128];
 		snprintf(wname, sizeof(wname),
-			"main_menu/multiplayer_type_select/server_settings/spv3_skulls/list_item_%ld", i);
+			"main_menu/spv3/server_settings/spv3_skulls/list_item_%ld", i);
 		spv3_bind_widget_bitmap(instances, wname, row_tag);
 		snprintf(wname, sizeof(wname),
-			"main_menu/multiplayer_type_select/server_settings/spv3_skulls/spv3_skull_chk_%ld", i);
+			"main_menu/spv3/server_settings/spv3_skulls/spv3_skull_chk_%ld", i);
 		spv3_bind_widget_bitmap(instances, wname, chk_tag);
 	}
 }
@@ -4460,7 +4481,7 @@ static void spv3_ui_settings_patch(
 	long settings_create_idx = widget_named("main_menu/profile_manager/settings_creating_profile");
 	long profile_mgr_idx = widget_named("main_menu/profile_manager/player_profile_manager");
 	long profile_create_idx = widget_named("main_menu/profile_manager/pm_entry_creating_profile");
-	long quit_screen_idx = widget_named("main_menu/quit_select/quit_screen");
+	long quit_screen_idx = widget_named("main_menu/spv3/quit_select/quit_screen");
 	long fn_edit_begin = function_index("profile set edit begin", "spv3_ui", 0);
 
 	if (native_settings_tag == NONE)
@@ -4650,7 +4671,9 @@ void menu_tags_loaded(
 		return;
 	}
 mcc_settings:
+	map_loading_pulse();
 	menus = halo_menus_load();
+	map_loading_pulse();
 	if (!menus)
 		return;
 	memset(&build, 0, sizeof(build));
@@ -4706,6 +4729,7 @@ mcc_settings:
 	}
 	/* (the PC version's strings in the language of the Custom Edition the
 	maps come from, its loc.map's, unless English is chosen) */
+	map_loading_pulse();
 	locale = menus_language_maps() && custom_edition_locale_open();
 	for (index = 0; index < menus->string_list_count && !build.failed; index++)
 	{
@@ -4861,7 +4885,10 @@ char const *pc_menus_root_name(
 		if (tag_loaded(UI_WIDGET_DEFINITION_TAG, name) != NONE)
 		{
 			extern boolean pc_menu_profile_edit_begin(void);
+			extern boolean ui_widget_port_wait_for_profiles(void);
 
+			if (!ui_widget_port_wait_for_profiles())
+				return menu_tags_main_menu_name();
 			pc_menu_profile_edit_begin();
 			return name;
 		}
@@ -4965,6 +4992,12 @@ short pc_menu_string_index(
 	return definition ? definition->string_list_index : NONE;
 }
 
+boolean menu_tags_xbox_quit_only(
+	void)
+{
+	return menu_tags.xbox_quit_only;
+}
+
 /* the screen the engine opens by name after a network game (the Xbox's),
 or ours where the PC version's menus are up: the host's map select, the
 lobby */
@@ -4986,6 +5019,13 @@ char const *pc_menus_screen(
 
 	if (!menu_tags.loaded || menu_tags.xbox_quit_only)
 		return name;
+	if (launchpad_is_spv3_theme_active())
+	{
+		if (!strcmp(name, "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\connected_map_select_postgame_wrapper"))
+			return "pc\\main_menu\\spv3\\mp_map_select\\connected_map_select_wrapper";
+		if (!strcmp(name, "ui\\shell\\main_menu\\multiplayer_type_select\\connected\\pregame\\connected_pregame_screen"))
+			return "pc\\main_menu\\spv3\\lobby\\lobby_screen";
+	}
 	for (index = 0; index < NUMBEROF(screens); index++)
 	{
 		if (!strcmp(name, screens[index].game_name))
@@ -5060,4 +5100,17 @@ boolean pc_menu_widget_has_spv3_light_focus_bar(
 		strstr(bmp_name, "option_bkds") != NULL ||
 		strstr(bmp_name, "server_item_bkds") != NULL ||
 		strstr(bmp_name, "spinner_list_3_wide_item_background") != NULL;
+}
+
+/* each choice owns its definition so the hit area can follow the
+card when the next ballot has a different number of choices */
+void pc_menu_widget_set_size(long tag, short width, short height)
+{
+	struct ui_widget_definition *definition;
+
+	if (!pc_menu_tag(tag))
+		return;
+	definition = tag_get(UI_WIDGET_DEFINITION_TAG, tag);
+	definition->bounds.x1 = definition->bounds.x0 + width;
+	definition->bounds.y1 = definition->bounds.y0 + height;
 }

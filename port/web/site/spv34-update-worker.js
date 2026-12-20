@@ -20,28 +20,38 @@ read in a few small ranges and kept in spv34_packages.json), else by its
 own SHA-256, worked out here. Each file downloaded is checked against the
 list's SHA-256 before it is used.
 
-Two kinds of copy:
+The SPV3.4 a check or a build starts from (source):
 
-- this browser's (/data/spv34_maps, the Game data page's SPV3): the files
-  that changed are downloaded into it, packed as the rest (spv3-worker.js's
-  copyJobs, a worker a file), and the hashes learned go in its record. The
-  levels its stamp names as left out for room stay out.
-- a zip the player chose (SPV3.4's base zip, or its full one), with a disc
-  image of the game beside it that the page checks (xiso-worker.js): nothing
-  of either is copied into the browser. Out comes a zip of spv34_maps, its
-  files as the game reads them (unpacked), to unzip into any build's game
-  folder: the zip's own files where they are still the list's, taken from it
-  as they are, and the others downloaded.
+- { kind: 'browser' }: this browser's (/data/spv34_maps, the Game data
+  page's SPV3), its maps packed. An update downloads the files that changed
+  into it, packed as the rest (spv3-worker.js's copyJobs, a worker a file),
+  and the hashes learned go in its record. The levels its stamp names as
+  left out for room stay out.
+- { kind: 'zip', file }: a zip the player chose: SPV3.4's base zip, its full
+  one, or a zip of a spv34_maps made before (plain or packed).
+- { kind: 'folder', files, paths }: a folder the player chose (its files,
+  and their places in it): the release unpacked, or a spv34_maps.
+
+Nothing of a chosen zip or folder is copied into the browser. A build makes
+a zip of spv34_maps, its files as the game reads them (unpacked: the desktop
+builds read no packed maps), to unzip into any build's game folder: the
+source's files where they are still the list's, taken from it as they are
+(a packed map unpacked), and the others downloaded; or, with update: false,
+the source's files alone, as they are.
 
 Messages from the page (api: the community server's address):
 
-- { type: 'check', mode: 'browser', quick } : what an update of this
-  browser's copy would bring; quick: no download (the start of the page),
-  files of the same size without a known hash taken as the same.
-- { type: 'check', mode: 'zip', zip }
+- { type: 'check', source, quick }: what an update would bring; quick: no
+  download (the start of the page), files of the same size without a known
+  hash taken as the same. (mode: 'browser', or mode: 'zip' with zip: as
+  source { kind: 'browser' } or { kind: 'zip', file: zip })
+- { type: 'inspect', source }: whether a zip or folder is SPV3.4's, and
+  how many files and maps the game would read of it ({ type: 'inspected',
+  files, maps }).
 - { type: 'update' }: this browser's copy brought up to date.
-- { type: 'build', zip, handle }: the zip of spv34_maps, written to the file
-  the player chose (handle, showSaveFilePicker's), or else handed back.
+- { type: 'build', source (or zip), update, handle }: the zip of spv34_maps,
+  written to the file the player chose (handle, showSaveFilePicker's), or
+  else handed back.
 
 To the page: { type: 'status', text }, { type: 'progress', file, done, total,
 verb }, then { type: 'plan', ... } (a check), { type: 'done', ... } (an
@@ -56,7 +66,7 @@ needed } or { type: 'error', message }.
   const S = typeof importScripts === 'function' ? (importScripts('spv3-worker.js'), {
     zipEntries, entrySource, classifyPath, withoutRoot, RemoteFile, resolveLink, hashStream, hashStored, readRecord,
     writeRecord, storageFolder, fileAt, roomLeft, workerCount, isMap, inflated, copyJobs, lower, safeRelative,
-    messageOf, dosStamp, view, crc32,
+    messageOf, dosStamp, view, crc32, zipFiles, folderFiles, checkSpv34, unpackedStream, isPacked,
   }) : require('./spv3-worker.js');
 
   const NEWS_URL = 'https://raw.githubusercontent.com/Masterz1337/SPV3.4/main/news.json';
@@ -258,6 +268,9 @@ needed } or { type: 'error', message }.
     const changes = [];
     const manual = [];
     const learned = new Map();
+    // (the files found to be the list's, by their place: their SHA-256, for
+    // the record a build's zip carries)
+    const verified = new Map();
     let unsure = 0;
     for (const [key, item] of wanted) {
       const mine = have.get(key);
@@ -284,6 +297,7 @@ needed } or { type: 'error', message }.
       }
       if (state === 'same') {
         if (!mine.sha256 && !options.quick) learned.set(key, item.sha256);
+        if (!options.quick) verified.set(key, item.sha256);
         continue;
       }
       if (item.from.kind === 'manual') { manual.push({ dest: item.dest, state, name: item.from.name, page: item.from.page }); continue; }
@@ -299,7 +313,7 @@ needed } or { type: 'error', message }.
       change.entry = entry;
       download += entry.compressedSize;
     }
-    return { news, changes, manual, learned, unsure, download, quick: !!options.quick };
+    return { news, changes, manual, learned, verified, unsure, download, quick: !!options.quick };
   }
 
   // What the page shows of a plan.
@@ -338,6 +352,13 @@ needed } or { type: 'error', message }.
       have.set(S.lower(dest), {
         dest, size: entry.size, crc: entry.crc, sha256: entry.sha256 || null,
         hash: async () => S.hashStored(await S.fileAt(root, dest)),
+        output: async () => {
+          const file = await S.fileAt(root, dest);
+          if (!file) throw new Error(`${dest} is gone from this browser: add SPV3.4 again.`);
+          const packed = S.isMap(dest) && await S.isPacked(file);
+          return { method: 0, compressedSize: entry.size, size: entry.size, crc: entry.crc,
+            ...(packed ? { unpack: file } : { data: file }) };
+        },
       });
     }
     return { root, record, have, leftOut, leftOutLine: leftOutLine ? leftOutLine[0] : '' };
@@ -406,24 +427,92 @@ needed } or { type: 'error', message }.
     return source.method === 8 ? S.inflated(stream) : stream;
   }
 
-  // The zip's files the game reads, as makePlan's `have`; refused when it is
-  // not SPV3.4's (its own program, controls/spv3.4_extras, is in its base).
-  async function zipCopy(zip) {
-    const entries = await S.zipEntries(zip);
-    const have = new Map();
-    let spv34 = false;
-    for (const entry of entries) {
-      const path = S.withoutRoot(entry.name);
-      if (/^controls\/spv3\.4_extras\./i.test(path)) spv34 = true;
-      const dest = entry.size ? S.classifyPath(path) : null;
-      if (!dest) continue;
-      have.set(S.lower(dest), {
-        dest, size: entry.size, crc: entry.crc, entry,
-        hash: async () => (await S.hashStream(await entryStream(zip, entry), entry.size)).sha256,
-      });
+  // One of spv3-worker.js's jobs (zipFiles', folderFiles') as an item of
+  // makePlan's `have`: output() its file for the zip a build makes ({ method,
+  // compressedSize, size, crc (null: not known), data (its bytes as they go
+  // in) or unpack (a packed map, unpacked as it goes in) }).
+  function jobItem(job) {
+    const item = { dest: job.dest, size: job.size, crc: typeof job.crc === 'number' ? job.crc : null, sha256: null };
+    if (job.entry) {
+      item.hash = async () => (await S.hashStream(await entryStream(job.file, job.entry), job.size)).sha256;
+      item.output = async () => {
+        const source = await S.entrySource(job.file, job.entry);
+        return { method: source.method, compressedSize: source.size, size: job.size, crc: job.entry.crc,
+          data: job.file.slice(source.offset, source.offset + source.size) };
+      };
+    } else if (job.packed) {
+      item.hash = () => S.hashStored(job.file);
+      item.output = async () => ({ method: 0, compressedSize: job.size, size: job.size, crc: null, unpack: job.file });
+    } else {
+      item.hash = async () => (await S.hashStream(job.file.stream(), job.size)).sha256;
+      item.output = async () => ({ method: 0, compressedSize: job.size, size: job.size, crc: null, data: job.file });
     }
-    if (!spv34) throw new Error("This zip is not SPV3.4's (it has no controls/spv3.4_extras): choose SPV3.4's base zip or its full one.");
-    return have;
+    return item;
+  }
+
+  // Whether these jobs are SPV3.4's: its own program's settings
+  // (controls/spv3.4_extras, in its base zip and kept in a spv34_maps), or
+  // its menus, resource maps and a map only it has.
+  function isSpv34(jobs) {
+    if (jobs.some((job) => /^controls\/spv3\.4_extras\./i.test(job.dest))) return true;
+    try {
+      S.checkSpv34(jobs.map((job) => job.dest), 'These files');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // The source's files the game reads, as makePlan's `have`: { have,
+  // leftOut, browser (this browser's copy) }. A zip or folder that is not
+  // SPV3.4's is refused.
+  async function sourceCopy(source) {
+    if (!source || source.kind === 'browser') {
+      const copy = await browserCopy();
+      return { have: copy.have, leftOut: copy.leftOut, browser: copy };
+    }
+    let jobs;
+    if (source.kind === 'zip') {
+      jobs = await S.zipFiles(source.file);
+      // (a release zip names its settings file .dll and .ini: the .ini alone is kept)
+      if (!jobs.some((job) => /^controls\/spv3\.4_extras\./i.test(job.dest))) {
+        const entries = await S.zipEntries(source.file);
+        if (entries.some((entry) => /^controls\/spv3\.4_extras\./i.test(S.withoutRoot(entry.name)))) {
+          jobs.push({ dest: 'controls/spv3.4_extras.', marker: true });
+        }
+      }
+    } else if (source.kind === 'folder') {
+      jobs = await S.folderFiles(source.files, source.paths);
+      const paths = source.paths || [...source.files].map((file) => file.webkitRelativePath || file.name);
+      if (paths.some((path) => /(^|\/)controls\/spv3\.4_extras\./i.test(path))) {
+        jobs.push({ dest: 'controls/spv3.4_extras.', marker: true });
+      }
+    } else {
+      throw new Error(`Unknown source ${source.kind}.`);
+    }
+    if (!isSpv34(jobs)) {
+      throw new Error(`This ${source.kind} is not SPV3.4's: choose SPV3.4's base zip or its full one, or a spv34_maps made before.`);
+    }
+    const have = new Map();
+    for (const job of jobs) if (!job.marker) have.set(S.lower(job.dest), jobItem(job));
+    return { have, leftOut: null, browser: null };
+  }
+
+  // A message's source (the older form's mode and zip too).
+  function sourceOf(message) {
+    if (message.source) return message.source;
+    if (message.zip) return { kind: 'zip', file: message.zip };
+    return { kind: 'browser' };
+  }
+
+  // The hashes a check learned of this browser's files, kept in its record.
+  async function keepLearned(copy, plan) {
+    if (!copy || !plan.learned.size) return;
+    for (const [dest, entry] of Object.entries(copy.record)) {
+      const sha256 = plan.learned.get(S.lower(dest));
+      if (sha256) entry.sha256 = sha256;
+    }
+    await S.writeRecord(copy.root, copy.record).catch(() => {});
   }
 
   // A download as a Blob (kept in parts the browser may put on disk).
@@ -470,60 +559,61 @@ needed } or { type: 'error', message }.
     return { name, method: 0, crc, compressedSize: item.size, size: item.size, data };
   }
 
-  // A zip of these files (their data as they go in it: stored or deflated),
-  // as a Blob of its headers around them: zip64 where its offsets pass 4 GB
-  // (`limit`: a test's lower one).
-  function zipBlob(files, limit = 0xFFFFFFFF) {
-    const stamp = S.dosStamp(new Date());
-    const encoder = new TextEncoder();
-    const parts = [];
-    const directory = [];
-    let offset = 0;
-    for (const file of files) {
-      if (file.size >= 0xFFFFFFFF || file.compressedSize >= 0xFFFFFFFF) throw new Error(`${file.name} is too large for this zip.`);
-      const nameBytes = encoder.encode(file.name);
-      const local = new Uint8Array(30 + nameBytes.length);
-      const localView = S.view(local);
-      localView.setUint32(0, 0x04034B50, true);
-      localView.setUint16(4, 20, true);
-      localView.setUint16(6, 0x0800, true);
-      localView.setUint16(8, file.method, true);
-      localView.setUint16(10, stamp.time, true);
-      localView.setUint16(12, stamp.date, true);
-      localView.setUint32(14, file.crc, true);
-      localView.setUint32(18, file.compressedSize, true);
-      localView.setUint32(22, file.size, true);
-      localView.setUint16(26, nameBytes.length, true);
-      local.set(nameBytes, 30);
-      const far = offset >= limit;
-      const central = new Uint8Array(46 + nameBytes.length + (far ? 12 : 0));
-      const centralView = S.view(central);
-      centralView.setUint32(0, 0x02014B50, true);
-      centralView.setUint16(4, 45, true);
-      centralView.setUint16(6, far ? 45 : 20, true);
-      centralView.setUint16(8, 0x0800, true);
-      centralView.setUint16(10, file.method, true);
-      centralView.setUint16(12, stamp.time, true);
-      centralView.setUint16(14, stamp.date, true);
-      centralView.setUint32(16, file.crc, true);
-      centralView.setUint32(20, file.compressedSize, true);
-      centralView.setUint32(24, file.size, true);
-      centralView.setUint16(28, nameBytes.length, true);
-      centralView.setUint16(30, far ? 12 : 0, true);
-      centralView.setUint32(42, far ? 0xFFFFFFFF : offset, true);
-      central.set(nameBytes, 46);
-      if (far) {
-        centralView.setUint16(46 + nameBytes.length, 0x0001, true);
-        centralView.setUint16(48 + nameBytes.length, 8, true);
-        centralView.setBigUint64(50 + nameBytes.length, BigInt(offset), true);
-      }
-      parts.push(local, file.data);
-      directory.push(central);
-      offset += local.length + file.compressedSize;
+  // A zip's records for one file (its name, method, crc, compressedSize,
+  // size): the local header (a CRC of null written as 0, to be filled in),
+  // and its central one at `offset`, zip64 where offsets pass `limit`.
+  const encoder = new TextEncoder();
+
+  function localHeader(file, stamp) {
+    if (file.size >= 0xFFFFFFFF || file.compressedSize >= 0xFFFFFFFF) throw new Error(`${file.name} is too large for this zip.`);
+    const nameBytes = encoder.encode(file.name);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const localView = S.view(local);
+    localView.setUint32(0, 0x04034B50, true);
+    localView.setUint16(4, 20, true);
+    localView.setUint16(6, 0x0800, true);
+    localView.setUint16(8, file.method, true);
+    localView.setUint16(10, stamp.time, true);
+    localView.setUint16(12, stamp.date, true);
+    localView.setUint32(14, file.crc || 0, true);
+    localView.setUint32(18, file.compressedSize, true);
+    localView.setUint32(22, file.size, true);
+    localView.setUint16(26, nameBytes.length, true);
+    local.set(nameBytes, 30);
+    return local;
+  }
+
+  function centralHeader(file, stamp, offset, limit) {
+    const nameBytes = encoder.encode(file.name);
+    const far = offset >= limit;
+    const central = new Uint8Array(46 + nameBytes.length + (far ? 12 : 0));
+    const centralView = S.view(central);
+    centralView.setUint32(0, 0x02014B50, true);
+    centralView.setUint16(4, 45, true);
+    centralView.setUint16(6, far ? 45 : 20, true);
+    centralView.setUint16(8, 0x0800, true);
+    centralView.setUint16(10, file.method, true);
+    centralView.setUint16(12, stamp.time, true);
+    centralView.setUint16(14, stamp.date, true);
+    centralView.setUint32(16, file.crc, true);
+    centralView.setUint32(20, file.compressedSize, true);
+    centralView.setUint32(24, file.size, true);
+    centralView.setUint16(28, nameBytes.length, true);
+    centralView.setUint16(30, far ? 12 : 0, true);
+    centralView.setUint32(42, far ? 0xFFFFFFFF : offset, true);
+    central.set(nameBytes, 46);
+    if (far) {
+      centralView.setUint16(46 + nameBytes.length, 0x0001, true);
+      centralView.setUint16(48 + nameBytes.length, 8, true);
+      centralView.setBigUint64(50 + nameBytes.length, BigInt(offset), true);
     }
-    const directorySize = directory.reduce((sum, record) => sum + record.length, 0);
+    return central;
+  }
+
+  // The zip's end: its directory's records, then zip64's where needed.
+  function zipEnd(count, directorySize, offset, limit) {
     const ends = [];
-    const zip64 = offset >= limit || directorySize >= limit || files.length >= 0xFFFF;
+    const zip64 = offset >= limit || directorySize >= limit || count >= 0xFFFF;
     if (zip64) {
       const record = new Uint8Array(56);
       const recordView = S.view(record);
@@ -531,8 +621,8 @@ needed } or { type: 'error', message }.
       recordView.setBigUint64(4, 44n, true);
       recordView.setUint16(12, 45, true);
       recordView.setUint16(14, 45, true);
-      recordView.setBigUint64(24, BigInt(files.length), true);
-      recordView.setBigUint64(32, BigInt(files.length), true);
+      recordView.setBigUint64(24, BigInt(count), true);
+      recordView.setBigUint64(32, BigInt(count), true);
       recordView.setBigUint64(40, BigInt(directorySize), true);
       recordView.setBigUint64(48, BigInt(offset), true);
       const locator = new Uint8Array(20);
@@ -545,11 +635,121 @@ needed } or { type: 'error', message }.
     const end = new Uint8Array(22);
     const endView = S.view(end);
     endView.setUint32(0, 0x06054B50, true);
-    endView.setUint16(8, Math.min(files.length, 0xFFFF), true);
-    endView.setUint16(10, Math.min(files.length, 0xFFFF), true);
+    endView.setUint16(8, Math.min(count, 0xFFFF), true);
+    endView.setUint16(10, Math.min(count, 0xFFFF), true);
     endView.setUint32(12, zip64 ? 0xFFFFFFFF : directorySize, true);
     endView.setUint32(16, zip64 ? 0xFFFFFFFF : offset, true);
-    return new Blob([...parts, ...directory, ...ends, end], { type: 'application/zip' });
+    ends.push(end);
+    return ends;
+  }
+
+  // A zip of these files (their data as they go in it: stored or deflated,
+  // their CRCs known), as a Blob of its headers around them: zip64 where its
+  // offsets pass 4 GB (`limit`: a test's lower one).
+  function zipBlob(files, limit = 0xFFFFFFFF) {
+    const stamp = S.dosStamp(new Date());
+    const parts = [];
+    const directory = [];
+    let offset = 0;
+    for (const file of files) {
+      const local = localHeader(file, stamp);
+      parts.push(local, file.data);
+      directory.push(centralHeader(file, stamp, offset, limit));
+      offset += local.length + file.compressedSize;
+    }
+    const directorySize = directory.reduce((sum, record) => sum + record.length, 0);
+    return new Blob([...parts, ...directory, ...zipEnd(files.length, directorySize, offset, limit)], { type: 'application/zip' });
+  }
+
+  // A file's bytes as they go in the zip, and its CRC once they have gone by:
+  // { stream, crc() }.
+  function fileBytes(file) {
+    if (file.unpack) {
+      let crc = null;
+      return { stream: S.unpackedStream(file.unpack, (value) => { crc = value; }), crc: () => crc };
+    }
+    if (file.crc !== null) return { stream: file.data.stream(), crc: () => file.crc };
+    let crc = 0;
+    const counted = file.data.stream().pipeThrough(new TransformStream({
+      transform(chunk, controller) { crc = S.crc32(crc, chunk); controller.enqueue(chunk); },
+    }));
+    return { stream: counted, crc: () => crc };
+  }
+
+  // A file's CRC as it went by, checked against the one it was known by.
+  function finalCrc(file, bytes) {
+    const crc = bytes.crc();
+    if (crc === null) throw new Error(`${file.name} came out short.`);
+    if (file.crc !== null && crc !== file.crc) throw new Error(`${file.name} is damaged (its CRC differs).`);
+    return crc;
+  }
+
+  // The files as zipBlob takes them: a packed map unpacked into a Blob (in
+  // parts the browser may keep on disk), the CRCs not known worked out.
+  async function blobReady(file, progress) {
+    if (!file.unpack && file.crc !== null) return file;
+    const bytes = fileBytes(file);
+    const reader = bytes.stream.getReader();
+    const parts = [];
+    let pending = [];
+    let pendingSize = 0;
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      progress(file.name, value.length);
+      if (!file.unpack) continue;
+      pending.push(value);
+      pendingSize += value.length;
+      if (pendingSize >= BLOB_PART) { parts.push(new Blob(pending)); pending = []; pendingSize = 0; }
+    }
+    if (size !== file.compressedSize) throw new Error(`${file.name} came out ${size} bytes, not ${file.compressedSize}.`);
+    if (pending.length) parts.push(new Blob(pending));
+    return { ...file, crc: finalCrc(file, bytes), data: file.unpack ? new Blob(parts) : file.data, unpack: null };
+  }
+
+  // The zip written to a file the player chose (a FileSystemWritableFileStream),
+  // each file read as it goes in: a CRC not known is written once it is.
+  async function writeZip(writable, files, progress, limit = 0xFFFFFFFF) {
+    const stamp = S.dosStamp(new Date());
+    const directory = [];
+    let offset = 0;
+    const at = async (position, data) => writable.write({ type: 'write', position, data });
+    for (const file of files) {
+      const local = localHeader(file, stamp);
+      const start = offset;
+      await at(start, local);
+      let position = start + local.length;
+      const bytes = fileBytes(file);
+      const reader = bytes.stream.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await at(position, value);
+        position += value.length;
+        progress(file.name, value.length);
+      }
+      if (position - start - local.length !== file.compressedSize) {
+        throw new Error(`${file.name} came out ${position - start - local.length} bytes, not ${file.compressedSize}.`);
+      }
+      const crc = finalCrc(file, bytes);
+      if (file.crc === null) {
+        const value = new Uint8Array(4);
+        S.view(value).setUint32(0, crc, true);
+        await at(start + 14, value);
+      }
+      directory.push(centralHeader({ ...file, crc }, stamp, start, limit));
+      offset = position;
+    }
+    const directorySize = directory.reduce((sum, record) => sum + record.length, 0);
+    let position = offset;
+    for (const record of [...directory, ...zipEnd(files.length, directorySize, offset, limit)]) {
+      await at(position, record);
+      position += record.length;
+    }
+    // (a file written over: nothing of before past the zip's end)
+    if (typeof writable.truncate === 'function') await writable.truncate(position);
   }
 
   // The jobs, `most` at a time, in order of size (the largest first).
@@ -573,62 +773,82 @@ needed } or { type: 'error', message }.
   async function build(message, post) {
     const api = message.api || DEFAULT_API;
     const status = (text) => post({ type: 'status', text });
-    const { zip } = message;
-    status('Reading the zip…');
-    const have = await zipCopy(zip);
-    status("Reading SPV3.4's update list…");
-    const plan = await makePlan(have, { api, status });
-    const changed = new Set(plan.changes.map((change) => change.key));
+    const source = sourceOf(message);
+    status(source.kind === 'browser' ? "Reading this browser's SPV3.4…" : `Reading the ${source.kind}…`);
+    const copy = await sourceCopy(source);
+    // (update: false, the source's files as they are: no list, no downloads)
+    let plan = null;
+    if (message.update !== false) {
+      status("Reading SPV3.4's update list…");
+      plan = await makePlan(copy.have, { api, status, leftOut: copy.leftOut });
+      await keepLearned(copy.browser, plan);
+    }
+    const changes = plan ? plan.changes : [];
+    const changed = new Set(changes.map((change) => change.key));
     const files = [];
-    for (const [key, mine] of have) {
-      if (changed.has(key)) continue;
-      const source = await S.entrySource(zip, mine.entry);
-      files.push({ name: `${OUT_FOLDER}/${mine.dest}`, method: source.method, crc: mine.entry.crc,
-        compressedSize: source.size, size: mine.size, data: zip.slice(source.offset, source.offset + source.size) });
+    for (const [key, mine] of copy.have) {
+      if (!changed.has(key)) files.push({ name: `${OUT_FOLDER}/${mine.dest}`, ...await mine.output() });
     }
     let done = 0;
     let lastReport = 0;
+    const download = plan ? plan.download : 0;
     const report = (file, count) => {
       done += count;
       const now = Date.now();
       if (now - lastReport < 150) return;
       lastReport = now;
-      post({ type: 'progress', file, done: Math.min(done, plan.download), total: plan.download, verb: 'Downloading' });
+      post({ type: 'progress', file, done: Math.min(done, download), total: download, verb: 'Downloading' });
     };
-    files.push(...await eachAtOnce(plan.changes, DOWNLOADS_AT_ONCE,
+    files.push(...await eachAtOnce(changes, DOWNLOADS_AT_ONCE,
       (change) => downloaded(change, api, (count) => report(change.dest, count))));
+    // (the record of the files known to be the list's: the game's own check,
+    // port/linux/game/spv3_update.c, reads it rather than reading each map)
+    const record = {};
+    for (const [key, mine] of copy.have) {
+      const sha256 = changed.has(key) ? null : (plan && plan.verified.get(key)) || mine.sha256;
+      if (sha256) record[mine.dest] = { size: mine.size, stored: mine.size, sha256 };
+    }
+    for (const change of changes) record[change.dest] = { size: change.item.size, stored: change.item.size, sha256: change.item.sha256 };
     const maps = files.filter((file) => /\.yelo$/i.test(file.name) && !/\/ui\.yelo$/i.test(file.name)).length;
-    const stampBytes = new TextEncoder().encode(`SPV3.4 extracted=${files.length} maps=${maps} (web update ${newsDate(plan.news)})\n`);
+    const date = plan ? newsDate(plan.news) : '';
+    const stampBytes = encoder.encode(`SPV3.4 extracted=${files.length} maps=${maps} (web ${date ? `update ${date}` : 'copy'})\n`);
     const stampCrc = S.crc32(0, stampBytes);
     files.push({ name: `${OUT_FOLDER}/${INSTALLED}`, method: 0, crc: stampCrc, compressedSize: stampBytes.length,
       size: stampBytes.length, data: new Blob([stampBytes]) });
+    if (Object.keys(record).length) {
+      const recordBytes = encoder.encode(JSON.stringify({ format: 1, files: record }, null, 1) + '\n');
+      files.push({ name: `${OUT_FOLDER}/spv34_files.json`, method: 0, crc: S.crc32(0, recordBytes),
+        compressedSize: recordBytes.length, size: recordBytes.length, data: new Blob([recordBytes]) });
+    }
     files.sort((a, b) => a.name.localeCompare(b.name));
-    const blob = zipBlob(files);
-    const name = `${OUT_FOLDER}_${newsDate(plan.news)}.zip`;
-    const result = { ...summary(plan), updated: plan.changes.length, files: files.length, bytes: blob.size, name };
-    if (!message.handle) return { ...result, blob };
-    // (written to the file the player chose as it is read)
-    const writable = await message.handle.createWritable();
-    const reader = blob.stream().getReader();
+    const name = date ? `${OUT_FOLDER}_${date}.zip` : `${OUT_FOLDER}.zip`;
+    const result = { ...(plan ? summary(plan) : {}), updated: changes.length, files: files.length, name };
+    // (what is written: the bytes of each file as it goes in)
+    const total = files.reduce((sum, file) => sum + file.compressedSize, 0);
     let written = 0;
+    const saving = (file, count) => {
+      written += count;
+      const now = Date.now();
+      if (now - lastReport < 150) return;
+      lastReport = now;
+      post({ type: 'progress', file: file.replace(`${OUT_FOLDER}/`, ''), done: Math.min(written, total), total,
+        verb: message.handle ? 'Saving' : 'Reading' });
+    };
+    if (!message.handle) {
+      const ready = [];
+      for (const file of files) ready.push(await blobReady(file, saving));
+      const blob = zipBlob(ready);
+      return { ...result, bytes: blob.size, blob };
+    }
+    const writable = await message.handle.createWritable();
     try {
-      for (;;) {
-        const { done: finished, value } = await reader.read();
-        if (finished) break;
-        await writable.write(value);
-        written += value.length;
-        const now = Date.now();
-        if (now - lastReport > 150) {
-          lastReport = now;
-          post({ type: 'progress', file: name, done: written, total: blob.size, verb: 'Saving' });
-        }
-      }
+      await writeZip(writable, files, saving);
       await writable.close();
     } catch (error) {
       await writable.abort().catch(() => {});
       throw error;
     }
-    return { ...result, saved: true };
+    return { ...result, bytes: total, saved: true };
   }
 
   // ---------- the messages
@@ -637,23 +857,20 @@ needed } or { type: 'error', message }.
     const api = message.api || DEFAULT_API;
     const status = (text) => post({ type: 'status', text });
     if (message.type === 'check') {
-      if (message.mode === 'zip') {
-        status('Reading the zip…');
-        const have = await zipCopy(message.zip);
-        status("Reading SPV3.4's update list…");
-        return { type: 'plan', ...summary(await makePlan(have, { api, status })) };
-      }
-      const copy = await browserCopy();
+      const source = message.mode === 'zip' ? { kind: 'zip', file: message.zip } : sourceOf(message);
+      status(source.kind === 'browser' ? "Reading this browser's SPV3.4…" : `Reading the ${source.kind}…`);
+      const copy = await sourceCopy(source);
       status("Reading SPV3.4's update list…");
       const plan = await makePlan(copy.have, { api, leftOut: copy.leftOut, quick: !!message.quick, status });
-      if (plan.learned.size) {
-        for (const [dest, entry] of Object.entries(copy.record)) {
-          const sha256 = plan.learned.get(S.lower(dest));
-          if (sha256) entry.sha256 = sha256;
-        }
-        await S.writeRecord(copy.root, copy.record).catch(() => {});
-      }
+      await keepLearned(copy.browser, plan);
       return { type: 'plan', ...summary(plan) };
+    }
+    if (message.type === 'inspect') {
+      // (a zip or folder the player chose, read for what it holds: nothing downloaded)
+      const { have } = await sourceCopy(sourceOf(message));
+      const dests = [...have.values()].map((item) => item.dest);
+      return { type: 'inspected', files: dests.length,
+        maps: dests.filter((dest) => /\.yelo$/i.test(dest) && S.lower(dest) !== 'ui.yelo').length };
     }
     if (message.type === 'update') return { type: 'done', ...await updateBrowser(message, post) };
     if (message.type === 'build') return { type: 'done', ...await build(message, post) };
@@ -673,7 +890,7 @@ needed } or { type: 'error', message }.
 
   // (for the tests: port/web/tests)
   if (typeof module !== 'undefined') {
-    module.exports = { checkedNews, wantedFiles, makePlan, zipBlob, zipCopy, newsDate, entryFor, summary, build, updateBrowser,
+    module.exports = { checkedNews, wantedFiles, makePlan, zipBlob, writeZip, sourceCopy, newsDate, entryFor, summary, build, updateBrowser,
       answer, NEWS_URL };
   }
 })();

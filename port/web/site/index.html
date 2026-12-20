@@ -90,13 +90,13 @@
               <span class="row-value" id="summary-browser-value">Looking…</span></div>
             <a class="row" id="summary-data" href="#data-panel"><span class="row-label">Game data</span>
               <span class="row-value" id="summary-data-value">Looking…</span></a>
-            <a class="row" id="summary-mods" href="#data-panel"><span class="row-label">Mods</span>
+            <a class="row" id="summary-mods" href="#mods-panel"><span class="row-label">Mods</span>
               <span class="row-value" id="summary-mods-value">None yet</span></a>
             <a class="row" id="summary-custom" href="#data-panel"><span class="row-label">Custom maps</span>
               <span class="row-value" id="summary-custom-value">None yet</span></a>
             <a class="row" id="summary-mcc" href="#mcc-panel"><span class="row-label">MCC</span>
               <span class="row-value" id="summary-mcc-value">None yet</span></a>
-            <a class="row" id="summary-profiles" href="#data-panel"><span class="row-label">Tag profiles</span>
+            <a class="row" id="summary-profiles" href="#profiles-panel"><span class="row-label">Tag profiles</span>
               <span class="row-value" id="summary-profiles-value">None yet</span></a>
           </div>
             <p class="help">The game starts in this tab. Saved games and settings stay in this browser.</p>
@@ -169,44 +169,35 @@
           <div id="feature-list" class="feature-showcase"></div>
         </section>
 
-        <section class="screen" id="data-panel" data-page-view="game-data" aria-labelledby="data-title">
+        <section class="screen no-bar" id="data-tabs-panel" data-page-view="game-data" aria-labelledby="data-title">
           <h2 id="data-title">Game data</h2>
+          <div class="tabs" role="tablist" id="data-tabs">
+            <button role="tab" data-tab="maps" aria-selected="true">Game maps</button>
+            <button role="tab" data-tab="mods" aria-selected="false">Mods</button>
+            <button role="tab" data-tab="profiles" aria-selected="false">Tag profiles</button>
+            <button role="tab" data-tab="browser" aria-selected="false">Browser data</button>
+          </div>
           <div class="rows">
-            <div class="row selected"><span class="row-label">Maps</span>
-              <span class="row-value" id="data-status">Looking…</span></div>
             <div id="import-progress" class="row progress" hidden>
               <div class="progress-bar"><div id="import-bar"></div></div>
               <p id="import-text" class="note"></p>
             </div>
           </div>
-          <p class="help">The maps are copied out of your own disc image (an .iso of Halo: Combat Evolved for the
-            Xbox) into this browser's storage for this site. Nothing is uploaded, and the site serves no game data.</p>
-          <div class="button-bar">
-            <label class="button" id="image-label">Choose a disc image…
-              <input type="file" id="image-input" accept=".iso,.xiso,application/octet-stream" hidden>
-            </label>
-            <label class="button" id="folder-label">Choose a maps folder…
-              <input type="file" id="folder-input" webkitdirectory multiple hidden>
-            </label>
+        </section>
+
+        <section class="screen no-bar" id="data-panel" data-page-view="game-data" data-tab="maps" aria-labelledby="xbox-title">
+          <h2 id="xbox-title">Xbox maps</h2>
+          <div class="rows spv34-files">
+            <div class="row" id="data-row"><span class="row-label">Maps</span>
+              <span class="row-value"><span id="data-status">Looking…</span>
+                <button id="data-pick">Select file…</button>
+                <button id="data-delete" class="danger" hidden>Delete</button></span></div>
           </div>
-          <div class="rows">
-            <div class="row"><span class="row-label">Custom Edition maps</span>
-              <span class="row-value" id="custom-status">Looking…</span></div>
-          </div>
-          <p class="help">A custom_maps folder: Halo Custom Edition maps, in it or in its subfolders (each a category
-            in the game's map lists), with Custom Edition's bitmaps.map, sounds.map and loc.map in the folder itself.
-            Or maps chosen alone, or a zip of them or of a custom_maps folder (as Export makes). They are added to
-            those already here, the maps downloaded from hosts among them.</p>
-          <div class="button-bar">
-            <label class="button" id="custom-label">Add a custom_maps folder…
-              <input type="file" id="custom-input" webkitdirectory multiple hidden>
-            </label>
-            <label class="button" id="custom-files-label">Add maps or a zip…
-              <input type="file" id="custom-files-input" accept=".map,.zip,.bmp,.txt" multiple hidden>
-            </label>
-            <button id="custom-export" disabled>Export the Custom Edition maps</button>
-            <button id="custom-remove" class="danger" disabled>Remove the Custom Edition maps</button>
-          </div>
+          <label class="button" id="image-label" hidden>
+            <input type="file" id="image-input" accept=".iso,.xiso,application/octet-stream" hidden></label>
+          <label class="button" id="folder-label" hidden>
+            <input type="file" id="folder-input" webkitdirectory multiple hidden></label>
+          <div hidden>
           <div class="rows">
             <div class="row"><span class="row-label">SPV3</span>
               <span class="row-value" id="spv3-status">Looking…</span></div>
@@ -236,113 +227,124 @@
             </label>
           </div>
           <div class="button-bar" id="spv3-parts" hidden></div>
+          </div>
+        </section>
+
+        <section class="screen" id="custom-panel" data-page-view="game-data" data-tab="maps" aria-labelledby="custom-title">
+          <h2 id="custom-title">Custom Edition maps</h2>
+          <div class="rows">
+            <button class="row row-button" id="custom-required-row"><span class="row-label">Required files</span>
+              <span class="row-value" id="custom-required-status">Looking…</span></button>
+            <div class="row" id="custom-row"><span class="row-label">Maps</span>
+              <span class="row-value" id="custom-status">Looking…</span></div>
+          </div>
+          <p class="help note">A custom_maps folder, maps, or zips.</p>
+          <div class="button-bar">
+            <label class="button" id="custom-label">Add folder…
+              <input type="file" id="custom-input" webkitdirectory multiple hidden>
+            </label>
+            <label class="button" id="custom-files-label">Add maps or zips…
+              <input type="file" id="custom-files-input" accept=".map,.zip,.bmp,.txt" multiple hidden>
+            </label>
+            <button id="custom-export" disabled>Export</button>
+            <button id="custom-remove" class="danger" disabled>Remove all</button>
+          </div>
         </section>
 
         <section class="screen" id="spv34-panel" data-page-view="spv3" aria-labelledby="spv34-title">
           <h2 id="spv34-title">SPV3.4</h2>
-          <p class="help">SPV3.4 keeps its own update list, the one its launcher reads. This page reads it, compares
-            it with your SPV3.4, and downloads only the files that changed, straight from SPV3.4's own hosts
-            (MediaFire and GitHub) to this browser, checking each one against the list. This site hosts none of
-            SPV3.4: the community server only looks up MediaFire's download address, as a browser cannot.</p>
-          <div class="rows">
-            <div class="row"><span class="row-label">News</span>
-              <span class="row-value" id="spv34-news-state">Looking…</span></div>
-          </div>
-          <p class="help note" id="spv34-news"></p>
-          <div class="rows">
-            <div class="row"><span class="row-label">In this browser</span>
-              <span class="row-value" id="spv34-browser-status">Looking…</span></div>
-            <div id="spv34-progress" class="row progress" hidden>
+          <ol class="stepper" id="spv34-steps">
+            <li data-step="own"><span>1</span>Your files</li>
+            <li data-step="updates"><span>2</span>Updates</li>
+            <li data-step="use"><span>3</span>Play or download</li>
+          </ol>
+          <div class="rows" id="spv34-progress-rows" hidden>
+            <div id="spv34-progress" class="row progress">
               <div class="progress-bar"><div id="spv34-bar"></div></div>
-              <p id="spv34-text" class="note"></p>
+              <p id="spv34-text" class="note" role="status"></p>
             </div>
           </div>
-          <p class="help" id="spv34-browser-help">The copy the game plays here: with your disc image and SPV3.4 added
-            on the Game data page, an update downloads the files that changed and packs them as the rest. Levels
-            left out for room stay out.</p>
-          <div class="button-bar" id="spv34-browser-bar">
-            <button id="spv34-browser-check" disabled>Check for updates</button>
-            <button id="spv34-browser-update" class="primary" disabled>Update the SPV3.4 install</button>
+
+          <div class="spv34-step" id="spv34-step-own">
+            <p class="help">Choose your Halo Xbox disc image and SPV3.4's zip or folder.</p>
+            <div class="rows spv34-files">
+              <div class="row" id="spv34-iso-row"><span class="row-label">Disc image</span>
+                <span class="row-value"><span id="spv34-iso-status"></span>
+                  <label class="button" id="spv34-iso-label">Select file…
+                    <input type="file" id="spv34-iso-input" accept=".iso,.xiso,application/octet-stream" hidden>
+                  </label></span></div>
+              <div class="row" id="spv34-source-row"><span class="row-label">SPV3.4 files</span>
+                <span class="row-value"><span id="spv34-source-status"></span>
+                  <button id="spv34-source-pick">Select file…</button></span></div>
+            </div>
+            <input type="file" id="spv34-zip-input" accept=".zip,application/zip" hidden>
+            <input type="file" id="spv34-folder-input" webkitdirectory multiple hidden>
           </div>
-          <ul id="spv34-changes" class="mods"></ul>
+
+          <div class="spv34-step" id="spv34-step-updates" hidden>
+            <div class="rows">
+              <div class="row"><span class="row-label">SPV3.4 update</span>
+                <span class="row-value" id="spv34-news-state">Looking…</span></div>
+            </div>
+            <p class="help note" id="spv34-news"></p>
+            <p class="help" id="spv34-plan"></p>
+            <div class="rows"><ul id="spv34-changes" class="mods"></ul></div>
+            <div class="button-bar">
+              <button id="spv34-take" class="primary" disabled>Update</button>
+              <button id="spv34-keep" disabled>Use current files</button>
+            </div>
+          </div>
+
+          <div class="spv34-step" id="spv34-step-use" hidden>
+            <div class="rows">
+              <div class="row" id="spv34-version-row"><span class="row-label">Version</span>
+                <span class="row-value" id="spv34-version"></span></div>
+              <div class="row" id="spv34-web-row"><span class="row-label">In this browser</span>
+                <span class="row-value" id="spv34-web-status"></span></div>
+            </div>
+            <p class="help note" id="spv34-use-help"></p>
+            <div class="button-bar">
+              <button id="spv34-web" class="primary" hidden>Install on web</button>
+              <button id="spv34-download">Download zip…</button>
+            </div>
+            <div class="button-bar" id="spv34-save" hidden></div>
+          </div>
+
         </section>
 
-        <section class="screen" id="spv34-files-panel" data-page-view="spv3" aria-labelledby="spv34-files-title">
-          <h2 id="spv34-files-title">SPV3.4 for another device</h2>
-          <p class="help">For a PC, Mac, Linux, Android, Switch or PS5 game folder: choose your disc image of Halo:
-            Combat Evolved for the Xbox and SPV3.4's base zip (or its full zip). Neither is copied into this
-            browser: they are read where they are. The zip's files that are still current are taken from it as
-            they are, the others downloaded, and out comes one zip of <code>spv34_maps</code>: unzip it into the
-            game's folder, so that <code>spv34_maps</code> sits beside <code>maps</code>.</p>
+        <section class="screen" id="mcc-panel" data-page-view="game-data" data-tab="maps" aria-labelledby="mcc-title">
+          <h2 id="mcc-title">MCC maps</h2>
           <div class="rows">
-            <div class="row"><span class="row-label">Disc image</span>
-              <span class="row-value" id="spv34-iso-status">None chosen.</span></div>
-            <div class="row"><span class="row-label">SPV3.4 zip</span>
-              <span class="row-value" id="spv34-zip-status">None chosen.</span></div>
-          </div>
-          <div class="button-bar">
-            <label class="button" id="spv34-iso-label">Choose the disc image…
-              <input type="file" id="spv34-iso-input" accept=".iso,.xiso,application/octet-stream" hidden>
-            </label>
-            <label class="button" id="spv34-zip-label">Choose the SPV3.4 zip…
-              <input type="file" id="spv34-zip-input" accept=".zip,application/zip" hidden>
-            </label>
-            <button id="spv34-files-check" disabled>Check for updates</button>
-            <button id="spv34-build" class="primary" disabled>Make spv34_maps.zip…</button>
-          </div>
-          <div class="button-bar" id="spv34-save" hidden></div>
-          <ul id="spv34-files-changes" class="mods"></ul>
-        </section>
-
-        <section class="screen" id="mcc-panel" data-page-view="game-data" aria-labelledby="mcc-title">
-          <h2 id="mcc-title">MCC</h2>
-          <div class="rows">
-            <div class="row"><span class="row-label">Shared files (campaign)</span>
-              <span class="row-value" id="mcc-shared-singleplayer">Looking…</span></div>
-            <div class="row"><span class="row-label">Shared files (multiplayer)</span>
-              <span class="row-value" id="mcc-shared-multiplayer">Looking…</span></div>
-            <div class="row"><span class="row-label">MCC maps</span>
+            <button class="row row-button" id="mcc-shared-row"><span class="row-label">Shared files</span>
+              <span class="row-value" id="mcc-shared-status">Looking…</span></button>
+            <div class="row"><span class="row-label">Packages</span>
               <span class="row-value" id="mcc-maps-list">Looking…</span></div>
           </div>
-          <p class="help">Halo 1 maps made for the Master Chief Collection take their textures and sounds from MCC's own
-            resource maps: its <code>halo1/maps/bitmaps.map</code> for campaign maps, and
-            <code>halo1/maps/custom_edition</code>'s <code>bitmaps.map</code> and <code>sounds.map</code> for multiplayer
-            maps. Choose MCC's <code>halo1</code> folder (or its <code>maps</code> or <code>custom_edition</code>
-            folder, or a <code>_shared</code> folder) and only those files are copied, replacing any already here.</p>
+          <p class="help note">A package folder, or maps.</p>
           <div class="button-bar">
-            <label class="button" id="mcc-shared-label">Add MCC's shared files…
+            <label class="button" id="mcc-shared-label" hidden>
               <input type="file" id="mcc-shared-input" webkitdirectory multiple hidden>
             </label>
-          </div>
-          <p class="help">Then add MCC maps: a package folder (a Workshop item's, with its ModInfo.json), or a folder of
-            maps, or maps chosen alone. Each goes in a folder of its own, kept apart from your Xbox maps and your
-            Custom Edition maps.</p>
-          <label class="help" for="mcc-package-name">Folder name (optional; defaults to the Workshop ID, the folder's
-            name or the first map's)</label>
-          <input id="mcc-package-name" type="text" maxlength="40" autocomplete="off">
-          <div class="button-bar">
-            <label class="button" id="mcc-folder-label">Add an MCC package folder…
+            <label class="button" id="mcc-folder-label">Add package folder…
               <input type="file" id="mcc-folder-input" webkitdirectory multiple hidden>
             </label>
-            <label class="button" id="mcc-files-label">Add MCC maps…
+            <label class="button" id="mcc-files-label">Add maps…
               <input type="file" id="mcc-files-input" accept=".map" multiple hidden>
             </label>
+            <input id="mcc-package-name" type="text" maxlength="40" autocomplete="off" placeholder="Folder name (optional)"
+              aria-label="Folder name for the next package (optional)">
             <button id="map-import-cancel" hidden>Cancel import</button>
           </div>
-          <p id="map-import-status" class="help" role="status">Existing packages are never replaced. Quit games in other tabs before importing.</p>
-          <p class="help note">Find imported maps in the game's MCC SINGLEPLAYER and MCC MULTIPLAYER lists. Campaign
-            progression uses the MCC Campaigns setting. A finished import is checked again by the game before loading.</p>
+          <p id="map-import-status" class="help note" role="status"></p>
         </section>
 
-        <section class="screen" id="mods-panel" data-page-view="game-data" aria-labelledby="mods-title">
+        <section class="screen" id="mods-panel" data-page-view="game-data" data-tab="mods" aria-labelledby="mods-title">
           <h2 id="mods-title">Mods</h2>
           <div class="rows">
             <p id="mods-status" class="row status">No mods yet.</p>
             <ul id="mods-list" class="mods"></ul>
           </div>
-          <p class="help">A mod is a folder with a mod.toml and a tags folder of Halo PC tag files: sounds, textures
-            and text that play over the maps' for you alone. Each is played once added: the game's main menu's Mods
-            turns them off and sets the order they load in.</p>
+          <p class="help note">A folder with a mod.toml and a tags folder. The game's Mods menu turns them on and off.</p>
           <div class="button-bar">
             <label class="button" id="mod-label">Add a mod folder…
               <input type="file" id="mod-input" webkitdirectory multiple hidden>
@@ -350,16 +352,13 @@
           </div>
         </section>
 
-        <section class="screen" id="profiles-panel" data-page-view="game-data" aria-labelledby="profiles-title">
+        <section class="screen" id="profiles-panel" data-page-view="game-data" data-tab="profiles" aria-labelledby="profiles-title">
           <h2 id="profiles-title">Tag profiles</h2>
           <div class="rows">
             <p id="profiles-status" class="row status">No tag profiles yet.</p>
             <ul id="profiles-list" class="mods"></ul>
           </div>
-          <p class="help">The Tag Injector's profiles (the game's Settings, Gameplay, Tag Injector), with their tags,
-            so that they play without the maps their tags came from. A profile's export has the multiplayer and
-            campaign profiles that play it; Export all has every one. Import takes such a zip, or a profile's folder
-            or the tag_injector folder of another build's data, and replaces a profile of the same name.</p>
+          <p class="help note">Import a zip or folder (a profile of the same name is replaced). Export one, or all.</p>
           <div class="button-bar">
             <label class="button" id="profiles-zip-label">Import a zip…
               <input type="file" id="profiles-zip-input" accept=".zip,application/zip" multiple hidden>
@@ -401,7 +400,7 @@
           </div>
         </section>
 
-        <section class="screen no-bar" id="checks-panel" data-page-view="game-data" aria-labelledby="checks-title">
+        <section class="screen no-bar" id="checks-panel" data-page-view="game-data" data-tab="browser" aria-labelledby="checks-title">
           <h2 id="checks-title">This browser</h2>
           <div class="rows">
             <ul id="checks" class="checks"></ul>
@@ -498,6 +497,28 @@
     </div>
   </div>
 </div>
+
+<dialog id="pick-kind" class="download-modal pick-kind" aria-labelledby="pick-kind-title">
+  <div class="download-modal-heading">
+    <h2 id="pick-kind-title"></h2>
+    <button id="pick-kind-close" class="icon-close" type="button" aria-label="Close">×</button>
+  </div>
+  <p class="download-intro" id="pick-kind-text"></p>
+  <div class="button-bar">
+    <button id="pick-kind-first" class="primary"></button>
+    <button id="pick-kind-second"></button>
+  </div>
+</dialog>
+
+<dialog id="files-dialog" class="download-modal files-dialog" aria-labelledby="files-dialog-title">
+  <div class="download-modal-heading">
+    <h2 id="files-dialog-title"></h2>
+    <button id="files-dialog-close" class="icon-close" type="button" aria-label="Close">×</button>
+  </div>
+  <ul id="files-dialog-list" class="mods"></ul>
+  <p id="files-dialog-status" class="note" role="status"></p>
+  <div class="button-bar" id="files-dialog-bar"></div>
+</dialog>
 
 <dialog id="download-modal" class="download-modal" aria-labelledby="download-modal-title">
   <div class="download-modal-heading">

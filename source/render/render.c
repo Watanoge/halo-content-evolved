@@ -101,6 +101,7 @@ symbols in this file:
 #include "models/models.h"
 #include "structure_culling.h" /* port: port/linux/game/structure_culling.c */
 #include "infection.h" /* port: port/linux/game/infection.c */
+#include "network_chat.h" /* port: port/linux/game/network_chat.c */
 #include "opensauce_hs.h" /* port: port/linux/game/opensauce_hs.h */
 #include "spv3_viewmodels.h" /* port: port/linux/game/spv3_viewmodels.h */
 #include "spv3_ragdolls.h" /* port: port/linux/game/spv3_ragdolls.h */
@@ -372,6 +373,8 @@ static void render_nonplayer_frame(
 	case 1:
 		halo_screen_ui_offset(TRUE);
 		game_engine_nonplayer_post_rasterize();
+		/* port: a network game's text chat over its carnage report */
+		network_chat_draw_screen();
 		halo_screen_ui_offset(FALSE);
 		break;
 
@@ -413,6 +416,8 @@ void render_frame_pregame(
 
 	halo_screen_ui_offset(TRUE);
 	render_ui_widgets(0, &window->rasterizer_camera.viewport_bounds);
+	/* port: a network game's text chat over its lobby's menus */
+	network_chat_draw_screen();
 	halo_screen_ui_offset(FALSE);
 	/* port: hosting from the menus, the host's screen here too, between
 	maps (port/linux/game/host_dashboard.c) */
@@ -1033,6 +1038,8 @@ static void render_window(
 		halo_screen_ui_offset_view(rasterizer_camera->viewport_bounds.x1 - rasterizer_camera->viewport_bounds.x0);
 		halo_render_marker("ui widgets");
 		render_ui_widgets(local_player_index, &rasterizer_camera->viewport_bounds);
+		/* port: a network game's text chat over its lobby's menus */
+		network_chat_draw_screen();
 		halo_screen_ui_offset(FALSE);
 	}
 

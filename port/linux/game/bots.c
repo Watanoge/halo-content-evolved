@@ -244,6 +244,7 @@ extern int g_forge_session_enabled;
 #include "bots_nav.h"
 #include "game_modes.h"
 #include "infection.h"
+#include "headhunter.h"
 #include "game/player_queues_new.h"
 #include "death_volumes.h"
 #include "cseries/errors.h"
@@ -256,6 +257,9 @@ static void bots_ctf_update(void);
 static boolean bots_ctf_carrying(struct bots_bot *bot);
 static boolean bots_king_active(void);
 static boolean bots_king_on_hill(long unit_index);
+static boolean bots_king_holding(long unit_index);
+static boolean bots_king_point_on_hill(real_point3d const *point);
+static real bots_headhunter_hill_distance(real_point3d const *point);
 static boolean bots_zombie(struct player_datum *player);
 static boolean bots_king_guard(struct bots_bot *bot, struct player_datum *player);
 
@@ -867,6 +871,23 @@ struct bots_bot
 	real_point3d hill_point;
 	long hill_until_tick;
 	long hill_id;
+	/* port: Headhunter (bots_headhunter_choose_goal): on its way to a hill
+	with the skulls it carries, until they are delivered; the skull on the
+	ground it goes for, and since when */
+	boolean headhunter_delivering;
+	long skull_index;
+	long skull_since_tick;
+};
+
+/* king of the hill: a hill in play as the bots see it (game_engine_king_hill_at) */
+#define BOTS_KING_MAXIMUM_HILLS 5
+struct bots_king_hill
+{
+	real_point3d points[12];
+	long point_count;
+	real bottom, top;
+	real_point3d center;
+	long hill_id;
 };
 
 /* ---------- globals */
@@ -1053,16 +1074,14 @@ attackers walked on fighting (bots_squad_*) */
 		long pushes;
 		long attacked_calls;
 	} squads[2];
-	/* king of the hill: the hill as the tick began (bots_king_update) */
+	/* king of the hill: the hills in play as the tick began (Multi-Hill's
+	several, Headhunter's: bots_king_update) */
 	struct
 	{
 		long tick;
 		boolean present;
-		real_point3d points[12];
-		long point_count;
-		real bottom, top;
-		real_point3d center;
-		long hill_id;
+		long hill_count;
+		struct bots_king_hill hills[BOTS_KING_MAXIMUM_HILLS];
 	} king;
 } bots_globals;
 
@@ -3557,6 +3576,7 @@ void bots_initialize_for_new_map(void)
 	{
 		bots_globals.bots[index].player_index = NONE;
 		bots_globals.bots[index].search_slot = NONE;
+		bots_globals.bots[index].skull_index = NONE;
 	}
 	bots_globals.map_ready = FALSE;
 	bots_globals.prepared_bsp_index = NONE;
@@ -5043,11 +5063,24 @@ static boolean bots_target_unit_score(struct bots_bot *bot, struct player_datum 
 			candidate->score -= 30.0f;
 		}
 	}
-	/* (king of the hill: who stands on the hill, before anyone) */
-	if (target_player_index != NONE && bots_king_active() &&
-		game_engine_king_point_on_hill(&object->object.bounding_sphere_center))
+	/* (king of the hill: who stands on a hill, before anyone) */
+	if (target_player_index != NONE && bots_king_active() && !headhunter_enabled() &&
+		bots_king_point_on_hill(&object->object.bounding_sphere_center))
 	{
 		candidate->score -= 20.0f;
+	}
+	/* port: (Headhunter: who carries skulls, the more the sooner, and most
+	of all on their way into a hill) */
+	if (target_player_index != NONE && bots_king_active() && headhunter_enabled())
+	{
+		long skulls = headhunter_player_skulls(target_player_index);
+
+		if (skulls > 0)
+		{
+			candidate->score -= 6.0f + (real)MIN(skulls, 10) * 2.0f;
+			if (bots_headhunter_hill_distance(&object->object.bounding_sphere_center) < 10.0f)
+				candidate->score -= 10.0f;
+		}
 	}
 	return TRUE;
 }
@@ -6030,49 +6063,139 @@ boolean bots_quake_defender(long bot_index)
 /* ---------- king of the hill
 
 Quake III Arena's bots have no king of the hill; its rules here are their
-key area's defence (LTG_DEFENDKEYAREA, ai_dmq3.c) on the hill the game
-draws (game_engine_king_hill), which scores each team (each player, free
-for all) with anyone on it every tick, contested or not:
+key area's defence (LTG_DEFENDKEYAREA, ai_dmq3.c) on the hills the game
+draws (game_engine_king_hill_at: Multi-Hill's several), which score each
+team (each player, free for all) with anyone on them every tick, contested
+or not:
 
-- a bot goes to a place on the hill (a random one inside its outline, so
-  that they spread over it), and on it, from place to place inside it every
-  few seconds, fighting from there: its strafing turns back at the hill's
-  edge (bots_bot_fight), and it chases no one off it;
-- whoever stands on the hill is fought before anyone (bots_target_score);
+- a bot goes to a place on a hill (the one it went to while it is in play,
+  else the nearest; a random place inside its outline, so that they spread
+  over it), and on it, from place to place inside it every few seconds,
+  fighting from there: its strafing turns back at the hill's edge
+  (bots_bot_fight), and it chases no one off it;
+- whoever stands on a hill is fought before anyone (bots_target_score);
 - the hill moved: to the new one at once;
 - in a team game of five or more, the team's first bot (and its second of
   eight or more) guards the hill's approaches instead: a roaming place 8 to
   16 units from the hill at a time;
-- a better weapon is fetched on the way, not while on the hill. */
+- a better weapon is fetched on the way, not while on the hill.
+
+Headhunter (headhunter.c) plays on King's engine, its hills where skulls are
+delivered: its bots' own rules are below (bots_headhunter_choose_goal). */
 
 static boolean bots_king_active(void)
 {
 	return game_engine_running() && game_engine_get_variant()->game_engine_index == game_engine_king;
 }
 
-/* the hill, once a tick */
+/* the hills, once a tick */
 static void bots_king_update(void)
 {
 	long now = game_time_get();
+	long count, index;
 
 	if (bots_globals.king.tick == now)
 		return;
 	bots_globals.king.tick = now;
-	bots_globals.king.present = game_engine_king_hill(bots_globals.king.points,
-		(long)NUMBEROF(bots_globals.king.points), &bots_globals.king.point_count, &bots_globals.king.bottom,
-		&bots_globals.king.top, &bots_globals.king.center, &bots_globals.king.hill_id);
+	bots_globals.king.hill_count = 0;
+	count = MIN(game_engine_king_hill_count(), BOTS_KING_MAXIMUM_HILLS);
+	for (index = 0; index < count; index++)
+	{
+		struct bots_king_hill *hill = &bots_globals.king.hills[bots_globals.king.hill_count];
+
+		if (game_engine_king_hill_at(index, hill->points, (long)NUMBEROF(hill->points), &hill->point_count,
+				&hill->bottom, &hill->top, &hill->center, &hill->hill_id) && hill->point_count > 0)
+		{
+			bots_globals.king.hill_count++;
+		}
+	}
+	bots_globals.king.present = bots_globals.king.hill_count > 0;
 }
 
-/* whether the bot's unit (its middle, as the game counts it) is on the hill */
-static boolean bots_king_on_hill(long unit_index)
+/* whether a point (a unit's middle, as the game counts it) is on a hill */
+static boolean bots_king_point_on_hill(real_point3d const *point)
 {
 	bots_king_update();
-	return bots_globals.king.present && unit_index != NONE &&
-		game_engine_king_point_on_hill(&object_get(unit_index)->object.bounding_sphere_center);
+	return bots_globals.king.present && game_engine_king_point_hill_index(point) != NONE;
+}
+
+/* the hill a point is on, NULL for none */
+static struct bots_king_hill const *bots_king_hill_at_point(real_point3d const *point)
+{
+	long game_index, index;
+	real_point3d center;
+	real_point3d points[12];
+	long point_count, hill_id;
+	real bottom, top;
+
+	bots_king_update();
+	game_index = bots_globals.king.present ? game_engine_king_point_hill_index(point) : NONE;
+	if (game_index == NONE ||
+		!game_engine_king_hill_at(game_index, points, 12, &point_count, &bottom, &top, &center, &hill_id))
+	{
+		return NULL;
+	}
+	for (index = 0; index < bots_globals.king.hill_count; index++)
+	{
+		if (bots_globals.king.hills[index].hill_id == hill_id)
+			return &bots_globals.king.hills[index];
+	}
+	return NULL;
+}
+
+/* whether the bot's unit (its middle, as the game counts it) is on a hill */
+static boolean bots_king_on_hill(long unit_index)
+{
+	return unit_index != NONE && bots_king_point_on_hill(&object_get(unit_index)->object.bounding_sphere_center);
+}
+
+/* whether the bot's unit holds a hill: on one in king of the hill (not in
+Headhunter, where a hill is only stepped into) */
+static boolean bots_king_holding(long unit_index)
+{
+	return bots_king_active() && !headhunter_enabled() && bots_king_on_hill(unit_index);
+}
+
+/* the hill nearest a point, and how far (NULL for none) */
+static struct bots_king_hill const *bots_king_nearest_hill(real_point3d const *point, real *distance)
+{
+	struct bots_king_hill const *best = NULL;
+	real best_distance = REAL_MAX;
+	long index;
+
+	bots_king_update();
+	for (index = 0; index < bots_globals.king.hill_count; index++)
+	{
+		real here = bots_distance3d(point, &bots_globals.king.hills[index].center);
+
+		if (here < best_distance)
+		{
+			best_distance = here;
+			best = &bots_globals.king.hills[index];
+		}
+	}
+	if (distance)
+		*distance = best_distance;
+	return best;
+}
+
+/* the hill the bot goes to: the one it went to while it is in play, else
+the nearest */
+static struct bots_king_hill const *bots_king_bot_hill(struct bots_bot const *bot, real_point3d const *position)
+{
+	long index;
+
+	bots_king_update();
+	for (index = 0; index < bots_globals.king.hill_count; index++)
+	{
+		if (bots_globals.king.hills[index].hill_id == bot->hill_id)
+			return &bots_globals.king.hills[index];
+	}
+	return bots_king_nearest_hill(position, NULL);
 }
 
 /* whether the bot guards the hill's approaches: a team's first bot of five
-or more, and its second of eight or more */
+or more, and its second of eight or more (none in Headhunter) */
 static boolean bots_king_guard(struct bots_bot *bot, struct player_datum *player)
 {
 	long own_bot_index = (long)(bot - bots_globals.bots);
@@ -6081,7 +6204,7 @@ static boolean bots_king_guard(struct bots_bot *bot, struct player_datum *player
 	long team_size = 0;
 	long rank = 0;
 
-	if (!game_engine_has_teams())
+	if (!game_engine_has_teams() || headhunter_enabled())
 		return FALSE;
 	data_iterator_new(&iterator, player_data);
 	while ((other = (struct player_datum *)data_iterator_next(&iterator)) != NULL)
@@ -6098,58 +6221,86 @@ static boolean bots_king_guard(struct bots_bot *bot, struct player_datum *player
 	return rank < (team_size >= 8 ? 2 : team_size >= 5 ? 1 : 0);
 }
 
-/* a walkable place inside the hill: between its middle and one of its
+/* a walkable place inside a hill: between its middle and one of its
 points, the ground under it */
-static boolean bots_king_place(struct bots_bot *bot, real_point3d *place)
+static boolean bots_king_place(struct bots_bot *bot, struct bots_king_hill const *hill, real_point3d *place)
 {
 	long tries;
 
 	for (tries = 0; tries < 6; tries++)
 	{
-		real_point3d const *corner = &bots_globals.king.points[bots_random(bot) %
-			(unsigned long)bots_globals.king.point_count];
+		real_point3d const *corner = &hill->points[bots_random(bot) % (unsigned long)hill->point_count];
 		real along = bots_random_real(bot) * 0.75f;
 		real_point3d probe;
 
-		probe.x = bots_globals.king.center.x + (corner->x - bots_globals.king.center.x) * along;
-		probe.y = bots_globals.king.center.y + (corner->y - bots_globals.king.center.y) * along;
-		probe.z = bots_globals.king.center.z + (corner->z - bots_globals.king.center.z) * along + 0.5f;
+		probe.x = hill->center.x + (corner->x - hill->center.x) * along;
+		probe.y = hill->center.y + (corner->y - hill->center.y) * along;
+		probe.z = hill->center.z + (corner->z - hill->center.z) * along + 0.5f;
 		if (bots_surface_below(&probe, place) != NONE)
 		{
 			/* (a place the game counts: a player's middle half a unit up) */
 			real_point3d middle = *place;
 
 			middle.z += 0.5f;
-			if (game_engine_king_point_on_hill(&middle))
+			if (game_engine_king_point_hill_index(&middle) != NONE)
 				return TRUE;
 		}
 	}
 	return FALSE;
 }
 
-/* where the bot goes in king of the hill; FALSE to let it roam */
-static boolean bots_king_choose_goal(struct bots_bot *bot, struct player_datum *player, real_point3d const *position)
+/* the bot to a place on a hill (a new one: the hill moved, this one
+reached, or its time up: a few seconds on the hill, longer on the way) */
+static boolean bots_king_hill_goal(struct bots_bot *bot, struct player_datum *player, real_point3d const *position,
+	struct bots_king_hill const *hill)
 {
 	long now = game_time_get();
 	real_point3d ground;
 	long surface_index;
 
-	bots_king_update();
-	if (!bots_globals.king.present || bots_globals.king.point_count <= 0)
+	if (bot->hill_id != hill->hill_id || now >= bot->hill_until_tick ||
+		bot->goal_kind != _bots_goal_objective || bots_distance2d(position, &bot->hill_point) < 1.0f)
+	{
+		boolean on_hill = bots_king_on_hill(player->unit_index);
+
+		if (!bots_king_place(bot, hill, &bot->hill_point))
+			bot->hill_point = hill->center;
+		bot->hill_id = hill->hill_id;
+		bot->hill_until_tick = now + TICKS_PER_SECOND * (on_hill ? 2 + (long)(bots_random(bot) % 3) : 12);
+	}
+	surface_index = bots_surface_below(&bot->hill_point, &ground);
+	if (surface_index == NONE)
+		return FALSE;
+	bots_set_goal(bot, _bots_goal_objective, &ground, surface_index);
+	return TRUE;
+}
+
+/* where the bot goes in king of the hill; FALSE to let it roam */
+static boolean bots_king_choose_goal(struct bots_bot *bot, struct player_datum *player, real_point3d const *position)
+{
+	long now = game_time_get();
+	struct bots_king_hill const *hill;
+	real_point3d ground;
+	long surface_index;
+
+	hill = bots_king_bot_hill(bot, position);
+	if (!hill)
 		return FALSE;
 	if (bots_king_guard(bot, player))
 	{
-		if (now >= bot->guard_until_tick || bots_distance2d(&bot->guard_point, &bots_globals.king.center) > 18.0f)
+		if (now >= bot->guard_until_tick || bot->hill_id != hill->hill_id ||
+			bots_distance2d(&bot->guard_point, &hill->center) > 18.0f)
 		{
 			long index, tries;
 
-			bot->guard_point = bots_globals.king.center;
+			bot->guard_point = hill->center;
+			bot->hill_id = hill->hill_id;
 			for (tries = 0; tries < 10 && bots_globals.roam_point_count > 0; tries++)
 			{
 				real distance;
 
 				index = (long)(bots_random(bot) % (unsigned long)bots_globals.roam_point_count);
-				distance = bots_distance2d(&bots_globals.roam_points[index], &bots_globals.king.center);
+				distance = bots_distance2d(&bots_globals.roam_points[index], &hill->center);
 				if (distance >= 8.0f && distance <= 16.0f)
 				{
 					bot->guard_point = bots_globals.roam_points[index];
@@ -6164,23 +6315,128 @@ static boolean bots_king_choose_goal(struct bots_bot *bot, struct player_datum *
 		bots_set_goal(bot, _bots_goal_objective, &ground, surface_index);
 		return TRUE;
 	}
-	/* (a new place: the hill moved, this one reached, or its time up: a few
-	seconds on the hill, longer on the way) */
-	if (bot->hill_id != bots_globals.king.hill_id || now >= bot->hill_until_tick ||
-		bot->goal_kind != _bots_goal_objective || bots_distance2d(position, &bot->hill_point) < 1.0f)
-	{
-		boolean on_hill = bots_king_on_hill(player->unit_index);
+	return bots_king_hill_goal(bot, player, position, hill);
+}
 
-		if (!bots_king_place(bot, &bot->hill_point))
-			bot->hill_point = bots_globals.king.center;
-		bot->hill_id = bots_globals.king.hill_id;
-		bot->hill_until_tick = now + TICKS_PER_SECOND * (on_hill ? 2 + (long)(bots_random(bot) % 3) : 12);
+/* ---------- Headhunter
+
+A death drops skulls (headhunter.c), picked up by walking over them and
+scored by stepping into a hill with them; a bot that dies with them drops
+them all. Its bots play Slayer (after whom they last saw, the weapons near,
+about the map) and besides:
+
+- pick up the skulls on the ground near them (up to 30 units off, 10 while
+  in a fight; the nearer and the more each is worth, the sooner), walked
+  onto (goal_exact); one not reached in 12 seconds left be a while;
+- carrying skulls, go to the nearest hill to deliver them once they carry
+  their fill (2 to 5, a bot's own), enough to win, the hill is near (12
+  units), or they are badly hurt; on their way, only the skulls close by
+  (5 units) picked up too, until delivered;
+- whoever carries skulls is fought sooner, the more they carry, and most of
+  all near a hill (bots_target_unit_score);
+- no hill held, no guard of a hill's approaches: a hill is only stepped
+  into. */
+
+/* how far a point is from the nearest hill (REAL_MAX for none) */
+static real bots_headhunter_hill_distance(real_point3d const *point)
+{
+	real distance = REAL_MAX;
+
+	bots_king_nearest_hill(point, &distance);
+	return distance;
+}
+
+/* the bot to the skull on the ground it gets soonest, within reach */
+static boolean bots_headhunter_skull_goal(struct bots_bot *bot, real_point3d const *position, real reach)
+{
+	enum { _skulls_seen = 64 };
+	long objects[_skulls_seen], values[_skulls_seen];
+	long count = headhunter_skulls_on_ground(objects, values, _skulls_seen);
+	long now = game_time_get();
+	long best = NONE, index;
+	real best_score = REAL_MAX;
+	real_point3d ground;
+	long surface_index;
+
+	for (index = 0; index < count; index++)
+	{
+		struct object_datum *object = object_try_and_get(objects[index]);
+		real distance, score;
+
+		if (!object || bots_item_unreachable(bot, objects[index]))
+			continue;
+		distance = bots_distance3d(&object->object.position, position);
+		if (distance > reach)
+			continue;
+		score = distance - (real)MIN(values[index], 5) * 2.0f;
+		if (score < best_score)
+		{
+			best_score = score;
+			best = index;
+		}
 	}
-	surface_index = bots_surface_below(&bot->hill_point, &ground);
-	if (surface_index == NONE)
+	if (best == NONE)
+	{
+		bot->skull_index = NONE;
 		return FALSE;
+	}
+	if (objects[best] != bot->skull_index)
+	{
+		bot->skull_index = objects[best];
+		bot->skull_since_tick = now;
+	}
+	/* (one not reached in a while: left be, another next time) */
+	else if (now - bot->skull_since_tick > TICKS_PER_SECOND * 12)
+	{
+		bots_item_set_unreachable(bot, bot->skull_index);
+		bot->skull_index = NONE;
+		return FALSE;
+	}
+	surface_index = bots_surface_below(&object_get(objects[best])->object.position, &ground);
+	if (surface_index == NONE)
+	{
+		bots_item_set_unreachable(bot, objects[best]);
+		bot->skull_index = NONE;
+		return FALSE;
+	}
 	bots_set_goal(bot, _bots_goal_objective, &ground, surface_index);
+	bot->goal_exact = TRUE;
 	return TRUE;
+}
+
+/* where a Headhunter bot goes: a skull near, a hill to deliver what it
+carries; FALSE to play Slayer */
+static boolean bots_headhunter_choose_goal(struct bots_bot *bot, long player_index, struct player_datum *player,
+	real_point3d const *position, boolean fighting)
+{
+	long bot_index = (long)(bot - bots_globals.bots);
+	long carried = headhunter_player_skulls(player_index);
+	long to_win = headhunter_skulls_to_win(player_index);
+	/* (its fill: 2 to 5 skulls, its own, the same each game) */
+	long fill = 2 + (bot_index * 5 + 1) % 4;
+	real hill_distance = REAL_MAX;
+	struct bots_king_hill const *hill = bots_king_nearest_hill(position, &hill_distance);
+
+	if (carried <= 0)
+		bot->headhunter_delivering = FALSE;
+	else if (hill && !bot->headhunter_delivering)
+	{
+		struct unit_datum *unit = unit_get(player->unit_index);
+		boolean hurt = unit->object.body_vitality < 0.5f && unit->object.shield_vitality < 0.25f;
+
+		if (carried >= fill || (to_win != NONE && carried >= to_win) || hill_distance < 12.0f || hurt)
+			bot->headhunter_delivering = TRUE;
+	}
+	if (bots_headhunter_skull_goal(bot, position, bot->headhunter_delivering ? 5.0f : fighting ? 10.0f : 30.0f))
+		return TRUE;
+	if (bot->headhunter_delivering && hill)
+	{
+		/* (the nearest hill: those it went to may have moved) */
+		if (bot->hill_id != hill->hill_id)
+			bot->hill_until_tick = 0;
+		return bots_king_hill_goal(bot, player, position, hill);
+	}
+	return FALSE;
 }
 
 /* ---------- OpenCE's modes of Slayer
@@ -6605,7 +6861,8 @@ static void bots_choose_goal(struct bots_bot *bot, long player_index, real_point
 	struct player_datum *player = player_get(player_index);
 	boolean ctf = bots_ctf_active();
 	boolean king = bots_king_active();
-	boolean on_hill = king && bots_king_on_hill(player->unit_index);
+	boolean headhunter = king && headhunter_enabled();
+	boolean on_hill = bots_king_holding(player->unit_index);
 	boolean infection = infection_enabled();
 	boolean zombie = infection && bots_zombie(player);
 	/* (a while from the game's goals, which it found no way to) */
@@ -6626,6 +6883,9 @@ static void bots_choose_goal(struct bots_bot *bot, long player_index, real_point
 	game's goals, but for the ball it carries, nor a zombie (which takes
 	nothing), nor on the hill it holds */
 	if (!bot->held_objective && !zombie && !on_hill && bots_powerup_goal(bot, unit_get(player->unit_index), position, fighting))
+		return;
+	/* port: Headhunter: a skull near, a hill to deliver those it carries */
+	if (objectives && headhunter && bots_headhunter_choose_goal(bot, player_index, player, position, fighting))
 		return;
 	if (objectives && ctf && bots_ctf_urgent_goal(bot, player, position))
 	{
@@ -6649,8 +6909,8 @@ static void bots_choose_goal(struct bots_bot *bot, long player_index, real_point
 		}
 	}
 	/* (capture the flag's and king of the hill's bots go for the flags and
-	the hill, not after whom they last saw) */
-	if (!ctf && !king && !infection && !fighting && bots_target_unit(bot) != NONE && bot->target_last_surface_index != NONE &&
+	the hill, not after whom they last saw; Headhunter's do, for skulls) */
+	if (!ctf && (!king || headhunter) && !infection && !fighting && bots_target_unit(bot) != NONE && bot->target_last_surface_index != NONE &&
 		now - bot->target_seen_tick < TICKS_PER_SECOND * 8)
 	{
 		bots_set_goal(bot, _bots_goal_enemy, &bot->target_last_position, bot->target_last_surface_index);
@@ -6705,7 +6965,7 @@ static void bots_choose_goal(struct bots_bot *bot, long player_index, real_point
 	{
 		if (ctf && bots_ctf_choose_goal(bot, player, position))
 			return;
-		if (king && bots_king_choose_goal(bot, player, position))
+		if (king && !headhunter && bots_king_choose_goal(bot, player, position))
 			return;
 		if (infection && bots_infection_choose_goal(bot, player, position))
 			return;
@@ -7636,18 +7896,19 @@ static void bots_bot_fight(struct bots_bot *bot, struct bots_tick *tick)
 		tick->throttle_scale = 1.0f;
 		/* (king of the hill: a bot on the hill strafes on it, the other way at
 		its edge, and back towards its middle if both ways leave it) */
-		if (bots_king_active() && bots_king_on_hill(tick->player->unit_index) &&
-			!bots_king_guard(bot, tick->player))
+		struct bots_king_hill const *hill = bots_king_holding(tick->player->unit_index) ?
+			bots_king_hill_at_point(&tick->object->object.bounding_sphere_center) : NULL;
+
+		if (hill && !bots_king_guard(bot, tick->player))
 		{
 			real_point3d ahead = tick->object->object.bounding_sphere_center;
 
 			ahead.x += (real)cos(tick->move_direction) * 1.2f;
 			ahead.y += (real)sin(tick->move_direction) * 1.2f;
-			if (!game_engine_king_point_on_hill(&ahead))
+			if (!bots_king_point_on_hill(&ahead))
 			{
 				bot->strafe_sign = -bot->strafe_sign;
-				tick->move_direction = (real)atan2(bots_globals.king.center.y - tick->position.y,
-					bots_globals.king.center.x - tick->position.x);
+				tick->move_direction = (real)atan2(hill->center.y - tick->position.y, hill->center.x - tick->position.x);
 			}
 		}
 	}
@@ -7655,7 +7916,7 @@ static void bots_bot_fight(struct bots_bot *bot, struct bots_tick *tick)
 	foot: a rider's vehicle moves it; not a zombie's: Infection's own fight) */
 	if (!zombie && tick->object->object.parent_object_index == NONE)
 	{
-		boolean on_hill = bots_king_active() && bots_king_on_hill(tick->player->unit_index);
+		boolean on_hill = bots_king_holding(tick->player->unit_index);
 		boolean holding = on_hill || bot->held_objective || bots_tactics_holding((long)(bot - bots_globals.bots));
 		boolean keep_off = infection_enabled() && infection_unit_is_zombie(target_unit_index);
 
@@ -9337,7 +9598,7 @@ static void bots_bot_update(struct bots_bot *bot, long bot_index, struct player_
 		/* port: hurt in a fight: a health pack near, backed towards as it
 		fights (not a zombie, which takes nothing, nor on the hill it holds) */
 		else if (!bot->held_objective && !bots_zombie(tick.player) &&
-			!(bots_king_active() && bots_king_on_hill(tick.player->unit_index)))
+			!bots_king_holding(tick.player->unit_index))
 		{
 			bots_powerup_goal(bot, tick.unit, &tick.position, TRUE);
 		}
@@ -9643,9 +9904,31 @@ static void bots_report(void)
 					guards++;
 			}
 		}
-		platform_log("bots: king: hill %ld%s; %s %ld s on the hill, %ld on it now; %s %ld s, %ld on it now; %ld guarding",
-			bots_globals.king.hill_id, bots_globals.king.present ? "" : " (none)", teams ? "red" : "bots", seconds[0],
+		platform_log("bots: king: hill %ld%s (%ld in play); %s %ld s on the hill, %ld on it now; %s %ld s, %ld on it now; "
+			"%ld guarding", bots_globals.king.present ? bots_globals.king.hills[0].hill_id : NONE,
+			bots_globals.king.present ? "" : " (none)", bots_globals.king.hill_count, teams ? "red" : "bots", seconds[0],
 			on[0], teams ? "blue" : "players", seconds[1], on[1], guards);
+		/* port: (Headhunter: the skulls on the ground, and those the bots
+		carry, on their way to a hill or not) */
+		if (headhunter_enabled())
+		{
+			long objects[64], values[64], skulls = 0, carried = 0, delivering = 0, index;
+			long ground = headhunter_skulls_on_ground(objects, values, 64);
+
+			for (index = 0; index < ground; index++)
+				skulls += values[index];
+			for (index = 0; index < BOTS_MAXIMUM; index++)
+			{
+				struct bots_bot const *own = &bots_globals.bots[index];
+
+				if (own->player_index == NONE)
+					continue;
+				carried += headhunter_player_skulls(own->player_index);
+				delivering += own->headhunter_delivering ? 1 : 0;
+			}
+			platform_log("bots: headhunter: %ld skulls on the ground (%ld objects); bots carry %ld, %ld delivering",
+				skulls, ground, carried, delivering);
+		}
 	}
 }
 

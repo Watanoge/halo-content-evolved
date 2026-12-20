@@ -13,9 +13,11 @@ devices, for example the Pixel 9 Pro XL.
 
 The Android build uses the platform layer of the Linux build
 (`port/linux/src`). Refer to [port/linux/README.md](../linux/README.md).
-Physical mice use the same control bindings. During play, F12 toggles mouse
-capture; captured mode hides Android's pointer and uses relative movement for
-continuous aiming, while releasing capture restores normal pointer behavior.
+Physical mice use the same control bindings. While playing, the mouse is
+captured: Android's pointer hides and its relative movement aims without
+stopping at the edge of the screen. In the menus and the scores after a game
+the capture is released, so the pointer shows again. F12 releases or
+captures it by hand.
 
 ## Importing maps
 
@@ -234,7 +236,10 @@ on-screen keyboard instead, which the controller drives
 After a multiplayer game, the carnage report shows buttons in place of its
 prompt at the bottom: the host's CONTINUE goes on to the next game (PICK
 GAME), as A does, and LEAVE leaves the game, as B does (the host's LEAVE
-ends it for everyone). A client has LEAVE only. The buttons follow the touch
+ends it for everyone). A client has LEAVE only. In a network game whose
+text chat shows, CHAT, left of them, brings up Android's keyboard for a
+chat line to all the players (a tap above the keyboard or back cancels
+it, and no button is pressed while you type). The buttons follow the touch
 controls (`input.touch_controls`): while a controller is connected, or with
 `off`, the report shows the prompt as on the Xbox, and A and B act as before
 (`port/linux/game/touch_postgame.c`).
@@ -350,7 +355,7 @@ have rows of their own in Video Setup:
 - `display.max_fps` (`FRAME RATE LIMIT`) limits the frame rate while
   `display.vsync` is off: `0` (the default) is twice the display's refresh
   rate, `-1` no limit, or the most frames each second.
-- `display.show_fps` (`SHOW FRAMES`) draws the frame rate at the bottom right
+- `display.show_fps` (`SHOW FRAMES` in Graphics) draws the frame rate at the bottom right
   of a game, which is the quickest way to see what a device manages; the
   same setting on the other ports (`port/linux/README.md`).
 
@@ -362,7 +367,7 @@ These settings are only for Android:
 | `input.touch_controls` | `"auto"` (the default): show the overlay when using touch and hide it when using a controller. `"on"`: keep gameplay touch buttons visible with a controller, unless hidden with **Hide**. `"off"`: disable the gameplay overlay and its device gyro and vibration. The menus take taps in all modes. With `"auto"` and a controller connected, or with `"off"`, cinematics and the carnage report use their controller prompts. |
 | `display.screen_width` | The number of columns of the 480-line picture. `0` (the default): the shape of the display (1068 on a 20:9 phone). `640`: the 4:3 shape of the Xbox. |
 | `display.stats_log` | `false` (the default): `true` writes a line a second to the log with the frame rate, the mode, the map, the renderer and the size of the 3D view, for a bug report or to compare two builds. |
-| `display.resolution_scaling` | Also Linux's, with another default on Android. `"original"` (the default): the game draws the 480 lines of the Xbox, which the display scales up. `"native"`: the game draws at the display's resolution (1080 lines on a 1080p phone). `"75%"`, `"50%"` or `"25%"`: that part of the display's resolution each way, scaled up: less for the GPU to draw, for more frames a second and less heat. Video Setup's Resolution Scaling sets it, from the next frame. |
+| `display.resolution_scaling` | Also Linux's, with another default on Android. `"original"` (the default): the game draws the 480 lines of the Xbox, which the display scales up. `"native"`: the game draws at the display's resolution (1080 lines on a 1080p phone). `"75%"`, `"50%"` or `"25%"`: that part of the display's resolution each way, scaled up: less for the GPU to draw, for more frames a second and less heat. Video Setup > Display > Resolution Scaling sets it, from the next frame. |
 | `debug.sample_seconds` | Refer to "Find problems". |
 | `debug.memory_watch` | `true` (the default): the app notices the game's writes to textures and vertices by page protection. `false`: it compares page contents once a frame instead, which is slower. Under OpenGL ES, geometry is streamed in either mode. Refer to "Limits". |
 | `debug.profile_hz` | Refer to "Find problems". |

@@ -380,7 +380,7 @@ void modern_spot_publish(int slot, const float frame[16], const float origin[3],
 }
 void modern_spot_camera(const float camera[16], const float projection[16]) { (void)camera; (void)projection; }
 void modern_spot_bsp(void) {}
-void modern_spot_emit(struct xgpu_text *text) { (void)text; }
+void modern_spot_emit(struct xgpu_text *text, int early_coverage) { (void)text; (void)early_coverage; }
 
 void modern_environment_model_clear(void) {}
 int modern_environment_model_active(void) { return 0; }

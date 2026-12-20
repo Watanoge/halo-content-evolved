@@ -1337,15 +1337,15 @@ boolean network_replay_watch(
 	if (has_setup)
 	{
 		randomizer_set_remote(setup.randomizer_on, setup.randomizer_setup, setup.randomizer_crazy);
-		skulls_set_remote(setup.skulls_flags,
-			(setup.skulls_flags & HALO_PORT_ADVERTISED_SKULLS_FLAG) ? setup.skulls : NULL);
+		skulls_set_remote(setup.skulls_flags, setup.skulls);
 		tag_multiplayer_replay_share_set(setup.share_active ? setup.share_hash : NULL, setup.share_size,
 			setup.share_kind);
 		playback.tag_count = setup.tag_count;
 		playback.tag_hash = setup.tag_hash;
 		error(_error_log, "replay: its level: randomizer %s, skulls %s%s, %s, %ld shared tags (%08lx)",
 			setup.randomizer_on ? "on" : "off", (setup.skulls_flags & HALO_PORT_ADVERTISED_SKULLS_FLAG) ? "on" : "off",
-			(setup.skulls_flags & HALO_PORT_ADVERTISED_SKULL_DROPS_FLAG) ? " (dropped)" : "",
+			(setup.skulls[HALO_PORT_ADVERTISED_SKULL_DROPS_OFFSET - HALO_PORT_ADVERTISED_SKULLS_OFFSET] &
+				HALO_PORT_ADVERTISED_SKULL_DROPS_BIT) ? " (dropped)" : "",
 			setup.share_active ? "a Tag Injector share" : "no Tag Injector share", setup.tag_count, setup.tag_hash);
 	}
 	csstrncpy(playback.level_name, game.map.name, sizeof(playback.level_name) - 1);

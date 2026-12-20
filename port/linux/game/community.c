@@ -43,6 +43,7 @@ nothing here waits on the network. The answers are JSON ({"data": ...} or
 #include "halo_skulls.h"
 #include "randomizer.h"
 #include "service_rank.h"
+#include "spv3_update.h"
 #include "../src/community_net.h"
 #include "../src/port_config.h"
 
@@ -2378,6 +2379,8 @@ void community_update(boolean main_menu)
 	char const *data;
 
 	news_poll(main_menu);
+	/* (SPV3.4's update list against its maps here: spv3_update.c) */
+	spv3_update_poll(main_menu);
 	if (request_poll(&community.daily, &data) && data)
 		challenge_read(data);
 	if (request_poll(&community.history, &data) && data)

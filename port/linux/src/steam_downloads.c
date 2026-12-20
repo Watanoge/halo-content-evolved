@@ -96,6 +96,8 @@ int posix_server_write_private_file(const char *path, const void *data, unsigned
 enum
 {
 	WORKSHOP_PAGE_ITEMS = 20,
+	/* (tries of a sign-in or a depot key that Steam answers busy or unavailable) */
+	LOGON_ATTEMPTS = 3,
 	/* the browse list's rows before its items: search, sort and type */
 	BROWSE_FILTER_ROWS = 3,
 	MAXIMUM_INSTALLED = 512,
@@ -1102,7 +1104,9 @@ static void ownership_check(void)
 {
 	unsigned char key[32];
 	int result = steam_cm_depot_key(steam.cm, STEAM_HALO1_DEPOT, STEAM_APP_MCC, key);
-	int owns = result == STEAM_RESULT_OK ? 1 : result == STEAM_RESULT_FAIL ? -1 : 0;
+	/* (Steam busy or down, result 20 and the like: not known, never NOT
+	OWNED; a player was shut out of downloads by one) */
+	int owns = result == STEAM_RESULT_OK ? 1 : steam_result_transient(result) ? -1 : 0;
 
 	platform_log("steam: Halo 1's depot key result %d: %s", result,
 		owns > 0 ? "owned" : owns == 0 ? "NOT OWNED" : "unknown");
@@ -1116,7 +1120,8 @@ static int session_ensure(char *error, int error_size)
 {
 	unsigned char machine_id[256];
 	size_t machine_id_size;
-	int result;
+	int result = STEAM_RESULT_FAIL;
+	int attempt;
 
 	if (steam.cm && steam_cm_connected(steam.cm))
 		return 1;
@@ -1126,11 +1131,26 @@ static int session_ensure(char *error, int error_size)
 		snprintf(error, (size_t)error_size, "Sign in with Steam first.");
 		return 0;
 	}
-	steam.cm = steam_cm_open(error, error_size);
-	if (!steam.cm)
-		return 0;
 	machine_id_size = steam_cm_machine_id(steam.seed, machine_id, sizeof(machine_id));
-	result = steam_cm_logon_token(steam.cm, steam.token, DEVICE_NAME, machine_id, machine_id_size);
+	/* (a server that answers busy or unavailable: the next ones of Steam's
+	list, a moment later) */
+	for (attempt = 0; attempt < LOGON_ATTEMPTS; attempt++)
+	{
+		if (attempt)
+		{
+			struct timespec pause = { 1, 0 };
+
+			platform_log("steam: sign-in answered %d, trying another server", result);
+			session_drop();
+			nanosleep(&pause, NULL);
+		}
+		steam.cm = steam_cm_open_past(attempt, error, error_size);
+		if (!steam.cm)
+			return 0;
+		result = steam_cm_logon_token(steam.cm, steam.token, DEVICE_NAME, machine_id, machine_id_size);
+		if (!steam_result_transient(result) || result == STEAM_RESULT_FAIL)
+			break;
+	}
 	if (result != STEAM_RESULT_OK)
 	{
 		snprintf(error, (size_t)error_size, "%s", steam_cm_error(steam.cm));
@@ -1793,12 +1813,26 @@ static int depot_open(uint32_t depot, uint64_t manifest, unsigned char key[32], 
 	pthread_mutex_lock(&steam.session_lock);
 	if (session_ensure(error, error_size))
 	{
-		result = steam_cm_depot_key(steam.cm, depot, STEAM_APP_MCC, key);
-		platform_log("steam: depot %u: key result %d", (unsigned)depot, result);
+		int attempt;
+
+		/* (Steam busy or unavailable: asked again a moment later) */
+		for (attempt = 0; attempt < LOGON_ATTEMPTS; attempt++)
+		{
+			struct timespec pause = { 2, 0 };
+
+			result = steam_cm_depot_key(steam.cm, depot, STEAM_APP_MCC, key);
+			platform_log("steam: depot %u: key result %d", (unsigned)depot, result);
+			if (result == STEAM_RESULT_OK || !steam_result_transient(result) || result == STEAM_RESULT_FAIL)
+				break;
+			nanosleep(&pause, NULL);
+		}
 		if (result == STEAM_RESULT_OK)
 			code = steam_cm_manifest_code(steam.cm, STEAM_APP_MCC, depot, manifest);
 		if (!code && result == STEAM_RESULT_OK)
 			snprintf(error, (size_t)error_size, "%s", steam_cm_error(steam.cm));
+		else if (result != STEAM_RESULT_OK && steam_result_transient(result))
+			snprintf(error, (size_t)error_size, "Steam's servers are busy or down for now (result %d): try again "
+				"in a few minutes.", result);
 		else if (result != STEAM_RESULT_OK)
 			snprintf(error, (size_t)error_size, "Steam gives this account no key to these files (result %d): it "
 				"must own Halo: The Master Chief Collection%s.", result,

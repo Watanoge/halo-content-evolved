@@ -126,9 +126,16 @@ function showUpdate(text, disabled) {
   $('update-button').textContent = updating ? 'Updating…' : 'Update';
   $('update-text').hidden = !updateAvailable || updating;
   $('update-text').textContent = text;
-  $('play').textContent = updateAvailable ? 'Play anyways' : 'Play';
+  showPlayLabel();
   updatePlay();
 }
+
+// (Play anyways beside an update of the launcher's or SPV3.4's: spv34.js
+// sets spv34Outdated)
+function showPlayLabel() {
+  $('play').textContent = updateAvailable || window.spv34Outdated ? 'Play anyways' : 'Play';
+}
+window.showPlayLabel = showPlayLabel;
 
 async function checkForUpdate() {
   if (!navigator.serviceWorker || !navigator.serviceWorker.controller || !stamp.version) return;
@@ -251,18 +258,21 @@ function formatBytes(bytes) {
 
 async function refreshData() {
   dataReady = false;
-  let text = 'No game data yet: choose your disc image of Halo: Combat Evolved for the Xbox.';
+  let text = 'Not installed';
   try {
     const root = await navigator.storage.getDirectory();
     const maps = await root.getDirectoryHandle('maps');
     const marker = await (await maps.getFileHandle('.complete')).getFile();
     const complete = JSON.parse(await marker.text());
-    text = `${complete.files.length} files of maps (${formatBytes(complete.bytes)}), ready.`;
+    text = `${complete.files.length} files (${formatBytes(complete.bytes)})`;
     dataReady = true;
   } catch {
     // none, or a copy that did not finish
   }
   $('data-status').textContent = text;
+  $('data-row').classList.toggle('good', dataReady);
+  $('data-pick').hidden = dataReady;
+  $('data-delete').hidden = !dataReady;
   $('delete-data').disabled = !dataReady;
   await refreshStorage();
   updatePlay();  if (window.spv34Refresh) window.spv34Refresh();
@@ -293,12 +303,16 @@ async function beginStorageTask(statusId) {
   }
 }
 
-async function importData(message) {
+// (its last answer, once the copy ends: done or error; null if it could not
+// start. watch(progress), when given, sees the copy as it goes: spv34.js's)
+async function importData(message, watch) {
   const release = await beginStorageTask('import-text');
-  if (!release) return;
+  if (!release) return null;
   let worker;
   try { worker = new Worker('xiso-worker.js'); }
-  catch (error) { await release(); $('import-text').textContent = error.message; return; }
+  catch (error) { await release(); $('import-text').textContent = error.message; return { type: 'error', message: error.message }; }
+  let settle;
+  const settled = new Promise((resolve) => { settle = resolve; });
   $('import-progress').hidden = false;
   $('import-bar').style.width = '0';
   $('import-text').textContent = 'Reading…';
@@ -310,6 +324,7 @@ async function importData(message) {
     if (data.type === 'progress') {
       $('import-bar').style.width = (100 * data.done / data.total).toFixed(1) + '%';
       $('import-text').textContent = `Copying ${data.file}: ${formatBytes(data.done)} of ${formatBytes(data.total)}`;
+      if (watch) watch({ ...data, verb: 'Copying' });
       return;
     }
     worker.terminate();
@@ -322,13 +337,16 @@ async function importData(message) {
       logLine('import failed: ' + data.message);
     }
     await refreshData();
+    settle(data);
   };
   worker.onerror = async (event) => {
     worker.terminate();
     await release();
     $('import-text').textContent = 'The copy failed: ' + event.message;
+    settle({ type: 'error', message: 'The copy failed: ' + event.message });
   };
   worker.postMessage(message);
+  return settled;
 }
 
 function setImporting(importing) {
@@ -344,9 +362,72 @@ function setImporting(importing) {
   spv3Controls(busy);
   if (!busy && !spv3Busy) refreshSpv3().catch(() => {});
   $('delete-data').disabled = busy || !dataReady;
+  $('data-pick').disabled = busy;
+  $('data-delete').disabled = busy || !dataReady;
   $('play').disabled = busy || !canPlay();
   if (window.spv34Refresh) window.spv34Refresh();
 }
+
+// A small question before a file chooser: which kind (a zip or a folder, a
+// disc image or a folder); its press opens inputs[index]'s chooser.
+function pickKind(title, text, labels, inputs) {
+  const dialog = $('pick-kind');
+  $('pick-kind-title').textContent = title;
+  $('pick-kind-text').textContent = text;
+  const buttons = [$('pick-kind-first'), $('pick-kind-second')];
+  buttons.forEach((button, index) => {
+    button.textContent = labels[index];
+    button.onclick = () => { dialog.close(); inputs[index].click(); };
+  });
+  dialog.showModal();
+}
+$('pick-kind-close').addEventListener('click', () => $('pick-kind').close());
+$('pick-kind').addEventListener('click', (event) => { if (event.target === $('pick-kind')) $('pick-kind').close(); });
+
+$('data-pick').addEventListener('click', () => pickKind('Xbox maps', 'Your Halo Xbox disc image, or its maps folder.',
+  ['Disc image…', 'Folder…'], [$('image-input'), $('folder-input')]));
+$('data-delete').addEventListener('click', () => $('delete-data').click());
+
+// The Game data page's tabs: the screens of the tab chosen (data-tab), the
+// others put away; the tab kept in the address (#game-data/mods).
+const dataTabs = [...document.querySelectorAll('#data-tabs [data-tab]')];
+function showDataTab(name) {
+  if (!dataTabs.some((tab) => tab.dataset.tab === name)) name = 'maps';
+  for (const tab of dataTabs) tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
+  for (const screen of document.querySelectorAll('[data-page-view="game-data"][data-tab]')) {
+    screen.classList.toggle('tab-off', screen.dataset.tab !== name);
+  }
+}
+for (const tab of dataTabs) tab.addEventListener('click', () => showDataTab(tab.dataset.tab));
+// (Game maps' sections fold by their title, as they were left)
+const foldedKey = 'opence-folded-sections';
+const folded = new Set((() => { try { return JSON.parse(localStorage.getItem(foldedKey)) || []; } catch { return []; } })());
+for (const screen of document.querySelectorAll('[data-page-view="game-data"][data-tab="maps"]')) {
+  screen.classList.add('collapsible');
+  screen.classList.toggle('collapsed', folded.has(screen.id));
+  const title = screen.querySelector(':scope > h2');
+  title.tabIndex = 0;
+  title.setAttribute('role', 'button');
+  const toggle = () => {
+    const now = screen.classList.toggle('collapsed');
+    title.setAttribute('aria-expanded', String(!now));
+    if (now) folded.add(screen.id); else folded.delete(screen.id);
+    try { localStorage.setItem(foldedKey, JSON.stringify([...folded])); } catch { /* private mode */ }
+  };
+  title.setAttribute('aria-expanded', String(!screen.classList.contains('collapsed')));
+  title.addEventListener('click', toggle);
+  title.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); } });
+}
+// (a link to one of its screens opens its tab: navigation.js has put the
+// page's own name in the address by now, so the link's is read from the event)
+const dataTabOf = { 'mods-panel': 'mods', 'profiles-panel': 'profiles', 'checks-panel': 'browser' };
+const initialDataTab = dataTabOf[location.hash.slice(1)];
+window.addEventListener('hashchange', (event) => {
+  const requested = new URL(event.newURL).hash.slice(1);
+  if (requested === 'game-data') return;
+  showDataTab(dataTabOf[requested] || 'maps');
+});
+showDataTab(initialDataTab || 'maps');
 
 $('image-input').addEventListener('change', (event) => {
   const file = event.target.files[0];
@@ -389,18 +470,133 @@ async function refreshCustomMaps() {
     // none yet
   }
   const missing = ['bitmaps.map', 'sounds.map', 'loc.map'].filter((name) => !resources.includes(name));
-  let text = 'None yet.';
+  let text = 'None yet';
   if (maps || resources.length) {
     text = `${maps} map${maps === 1 ? '' : 's'} (${formatBytes(bytes)})` +
-      (missing.length ? `; ${missing.join(', ')} missing: the maps cannot be played without them.` : ', ready.');
+      (missing.length ? ` · missing ${missing.join(', ')}` : '');
   }
-  $('custom-status').textContent = text;
+  $('custom-status').textContent = maps ? `${maps} map${maps === 1 ? '' : 's'} (${formatBytes(bytes)})` : 'None yet';
+  customRequiredHave = resources;
+  $('custom-required-status').textContent = `${resources.length}/3 installed`;
+  $('custom-required-row').classList.toggle('bad', maps > 0 && missing.length > 0);
+  $('custom-required-row').classList.toggle('good', !missing.length);
+  if (filesDialogShowing === 'custom') showCustomRequiredDialog();
   summarize('summary-custom', null, maps ? `${maps} map${maps === 1 ? '' : 's'}` : 'None yet');
   $('custom-remove').disabled = !(maps || resources.length);
   $('custom-export').disabled = !(maps || resources.length);
   await refreshMccMaps();
   await refreshStorage();
 }
+
+// ---------- the shared files' and required files' dialog: a row a file
+// (Installed, or Missing and Select file…), and a zip of them
+
+let filesDialogShowing = '';
+let customRequiredHave = [];
+
+// rows: [{ label, detail, have, accept, pick(file) }]; buttons: [{ label,
+// accept, folder, pick(files) }]
+function showFilesDialog(name, title, rows, buttons) {
+  filesDialogShowing = name;
+  const dialog = $('files-dialog');
+  $('files-dialog-title').textContent = title;
+  const chooser = (accept, folder, take) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    if (accept) input.accept = accept;
+    if (folder) { input.webkitdirectory = true; input.multiple = true; }
+    input.addEventListener('change', () => {
+      const files = [...input.files];
+      if (files.length) take(files);
+    });
+    input.click();
+  };
+  const busy = launcherStorageActive || gameStarted || !!mapImportWorker;
+  $('files-dialog-list').replaceChildren(...rows.map((row) => {
+    const item = document.createElement('li');
+    item.className = row.have ? 'good' : 'bad';
+    const text = document.createElement('span');
+    text.textContent = row.label;
+    const detail = document.createElement('span');
+    detail.className = 'detail';
+    detail.textContent = row.have ? 'Installed' : 'Missing';
+    const button = document.createElement('button');
+    button.textContent = row.have ? 'Replace…' : 'Select file…';
+    button.disabled = busy;
+    button.addEventListener('click', () => chooser(row.accept, false, (files) => row.pick(files[0])));
+    const right = document.createElement('span');
+    right.className = 'files-dialog-right';
+    right.append(detail, button);
+    item.append(text, right);
+    return item;
+  }));
+  $('files-dialog-bar').replaceChildren(...buttons.map((entry) => {
+    const button = document.createElement('button');
+    button.textContent = entry.label;
+    button.disabled = busy;
+    button.addEventListener('click', () => chooser(entry.accept, entry.folder, entry.pick));
+    return button;
+  }));
+  if (!dialog.open) dialog.showModal();
+}
+$('files-dialog-close').addEventListener('click', () => $('files-dialog').close());
+$('files-dialog').addEventListener('click', (event) => { if (event.target === $('files-dialog')) $('files-dialog').close(); });
+$('files-dialog').addEventListener('close', () => { filesDialogShowing = ''; });
+
+function filesDialogStatus(text) {
+  $('files-dialog-status').textContent = text || '';
+}
+
+// (a file chosen alone, named as the game names it)
+function named(file, name) {
+  return file.name.toLowerCase() === name ? file : new File([file], name, { lastModified: file.lastModified });
+}
+
+function showCustomRequiredDialog() {
+  const rows = ['bitmaps.map', 'sounds.map', 'loc.map'].map((name) => ({
+    label: name, have: customRequiredHave.includes(name), accept: '.map',
+    pick: (file) => customMapsTask({ type: 'add', files: [named(file, name)] }),
+  }));
+  showFilesDialog('custom', 'Required files', rows, [
+    { label: 'Import zip…', accept: '.zip,application/zip', pick: (files) => customMapsTask({ type: 'add', files }) },
+  ]);
+}
+
+function showMccSharedDialog() {
+  const rows = MCC_SHARED.map((entry) => ({
+    label: entry.label, have: !!mccSharedHave[entry.key], accept: '.map',
+    pick: (file) => mapImport('shared', [named(file, entry.key.split('/')[1])], { paths: [entry.path], single: true }),
+  }));
+  showFilesDialog('mcc', 'Shared files', rows, [
+    { label: 'Import zip…', accept: '.zip,application/zip', pick: (files) => mccSharedZip(files[0]) },
+    { label: 'Import folder…', folder: true, pick: (files) => mapImport('shared', files) },
+  ]);
+}
+
+// A zip of MCC's shared files: its bitmaps.map and sounds.map, each by the
+// folder it is in (maps or custom_edition), read out of the zip once.
+async function mccSharedZip(zip) {
+  try {
+    filesDialogStatus('Reading the zip…');
+    const entries = (await HaloArchive.open(zip)).filter((entry) => /(^|\/)(bitmaps|sounds)\.map$/i.test(entry.webkitRelativePath));
+    if (!entries.length) throw new Error('No bitmaps.map or sounds.map in this zip.');
+    const files = [];
+    const paths = [];
+    for (const entry of entries) {
+      filesDialogStatus(`Reading ${entry.webkitRelativePath}…`);
+      const name = entry.webkitRelativePath.split('/').pop().toLowerCase();
+      files.push(new File([await new Response(entry.stream()).blob()], name));
+      paths.push(entry.webkitRelativePath);
+    }
+    filesDialogStatus('');
+    mapImport('shared', files, { paths });
+  } catch (error) {
+    filesDialogStatus(error.message);
+  }
+}
+
+$('mcc-shared-row').addEventListener('click', showMccSharedDialog);
+$('custom-required-row').addEventListener('click', showCustomRequiredDialog);
 
 // a worker's progress: the bar, and what it is doing to which file
 function showProgress(data) {
@@ -574,9 +770,13 @@ function showSpv3Parts(zips) {
   bar.hidden = !zips.length;
 }
 
-async function spv3Task(message) {
+// (its last answer, once it ends: done, room or error; null if it could not
+// start. watch(progress), as importData's)
+async function spv3Task(message, watch) {
   const release = await beginStorageTask('spv3-status');
-  if (!release) return;
+  if (!release) return null;
+  let settle;
+  const settled = new Promise((resolve) => { settle = resolve; });
   const adding = message.type === 'zip' || message.type === 'folder';
   // (asked, and answered, before the room is measured: Firefox gives a site
   // its larger share only once it may keep its data)
@@ -586,7 +786,7 @@ async function spv3Task(message) {
   }
   let worker;
   try { worker = new Worker('spv3-worker.js'); }
-  catch (error) { await release(); $('spv3-status').textContent = error.message; return; }
+  catch (error) { await release(); $('spv3-status').textContent = error.message; return { type: 'error', message: error.message }; }
   spv3Busy = true;
   spv3Controls(true);
   // (the zips saved from here read the files this may change)
@@ -594,18 +794,20 @@ async function spv3Task(message) {
   $('import-progress').hidden = false;
   $('import-bar').style.width = '0';
   $('import-text').textContent = message.type === 'remove' ? 'Removing SPV3…' : 'Reading SPV3…';
-  const finish = async (text) => {
+  const finish = async (text, data) => {
     worker.terminate();
     spv3Busy = false;
     await release();
     $('import-text').textContent = text;
     await refreshSpv3();
     await refreshStorage();
+    settle({ ...(data || { type: 'error' }), text });
   };
   worker.onmessage = async (event) => {
     const data = event.data;
     if (data.type === 'progress') {
       showProgress(data);
+      if (watch) watch(data);
       return;
     }
     if (data.type === 'room') {
@@ -620,36 +822,38 @@ async function spv3Task(message) {
         worker.postMessage({ ...message, fit: true });
         return;
       }
-      await finish(short);
+      await finish(short, data);
       return;
     }
     if (data.type === 'error') {
       logLine('spv3: ' + data.message);
-      await finish(data.message);
+      await finish(data.message, data);
       return;
     }
     logLine(`spv3: ${message.type}: ${data.files} files, ${data.bytes} bytes, ${data.kept} kept, left out ${data.leftOut.join(' ')}`);
     const already = data.kept ? ` (${data.kept} already there)` : '';
     if (message.type === 'remove') {
-      await finish('Removed SPV3.');
+      await finish('Removed SPV3.', data);
     } else if (message.type === 'console') {
       await finish(`SPV3 is in ${data.where}: ${data.files} files${already}. ` +
         (/switch\//i.test(data.where) ? 'Eject the card, put it back in the console and choose SPV3 on the Launchpad.' :
-          'On the console it goes in the game\'s folder, beside maps (sdmc:/switch/halo on a Switch).'));
+          'On the console it goes in the game\'s folder, beside maps (sdmc:/switch/halo on a Switch).'), data);
     } else if (message.type === 'zips') {
       await finish(`Save ${data.zips.length > 1 ? `all ${data.zips.length} zips` : 'the zip'} below, then unzip ` +
         `${data.zips.length > 1 ? 'them' : 'it'} into the game's folder (sdmc:/switch/halo on a Switch), so that ` +
-        'spv34_maps sits beside maps.');
+        'spv34_maps sits beside maps.', data);
       showSpv3Parts(data.zips);
     } else {
       await finish(`SPV3 is ready: ${data.files} files${already}` +
         (data.leftOut.length ? `, without ${data.leftOut.length} levels there was no room for ` +
           `(${data.leftOut.join(', ')}): add SPV3 again once there is room` : '') +
-        '. Choose it on the Launchpad.');
+        '. Choose it on the Launchpad.', data);
     }
   };
-  worker.onerror = (event) => finish('The SPV3 copy failed: ' + event.message);
+  worker.onerror = (event) => finish('The SPV3 copy failed: ' + event.message,
+    { type: 'error', message: 'The SPV3 copy failed: ' + event.message });
   worker.postMessage(message);
+  return settled;
 }
 
 $('spv3-zip-input').addEventListener('change', (event) => {
@@ -663,8 +867,8 @@ $('spv3-folder-input').addEventListener('change', (event) => {
   const files = [...event.target.files];
   event.target.value = '';
   if (!files.length) return;
-  spv3Source = { files };
-  spv3Task({ type: 'folder', files });
+  spv3Source = { files, paths: files.map((file) => file.webkitRelativePath || file.name) };
+  spv3Task({ type: 'folder', ...spv3Source });
 });
 $('spv3-remove').addEventListener('click', () => {
   if (confirm('Remove SPV3 from this browser?')) spv3Task({ type: 'remove' });
@@ -717,6 +921,29 @@ async function mccSharedSet(maps, kind) {
   }
 }
 
+// MCC's shared files, one by one: where each comes from in MCC, and where it
+// goes (its path, as mcc-shared-worker.js tells the set by its folder)
+const MCC_SHARED = [
+  { key: 'singleplayer/bitmaps.map', label: 'Campaign bitmaps.map', path: 'maps/bitmaps.map', from: 'halo1/maps' },
+  { key: 'multiplayer/bitmaps.map', label: 'Multiplayer bitmaps.map', path: 'custom_edition/bitmaps.map',
+    from: 'halo1/maps/custom_edition' },
+  { key: 'multiplayer/sounds.map', label: 'Multiplayer sounds.map', path: 'custom_edition/sounds.map',
+    from: 'halo1/maps/custom_edition' },
+];
+let mccSharedHave = {};
+
+async function mccSharedFiles(maps) {
+  const have = {};
+  for (const entry of MCC_SHARED) {
+    const [kind, name] = entry.key.split('/');
+    try {
+      await (await (await (await maps.getDirectoryHandle('_shared')).getDirectoryHandle(kind)).getFileHandle(name)).getFile();
+      have[entry.key] = true;
+    } catch { /* missing */ }
+  }
+  return have;
+}
+
 async function refreshMccMaps() {
   let packages = 0, shared = { singleplayer: null, multiplayer: null };
   try {
@@ -726,6 +953,7 @@ async function refreshMccMaps() {
     catch (error) { if (error.name !== 'NotFoundError') throw error; }
     if (dir) {
       for (const kind of Object.keys(shared)) shared[kind] = await mccSharedSet(dir, kind);
+      mccSharedHave = await mccSharedFiles(dir);
       let scanned = 0;
       for await (const [name, handle] of dir.entries()) {
         if (++scanned > 4096) throw new Error('Too many stored map entries to list.');
@@ -734,10 +962,13 @@ async function refreshMccMaps() {
       }
     }
     $('mcc-maps-list').textContent = packages ? `${packages} package${packages === 1 ? '' : 's'}` : 'None yet';
-    $('mcc-shared-singleplayer').textContent = shared.singleplayer === null ? 'Missing: bitmaps.map'
-      : `Ready (${formatBytes(shared.singleplayer)})`;
-    $('mcc-shared-multiplayer').textContent = shared.multiplayer === null ? 'Missing: bitmaps.map and sounds.map'
-      : `Ready (${formatBytes(shared.multiplayer)})`;
+    if (!dir) mccSharedHave = {};
+    const have = MCC_SHARED.filter((entry) => mccSharedHave[entry.key]).length;
+    $('mcc-shared-status').textContent = `${have}/${MCC_SHARED.length} installed`;
+    // (missing matters once there are maps to play)
+    $('mcc-shared-row').classList.toggle('bad', packages > 0 && have < MCC_SHARED.length);
+    $('mcc-shared-row').classList.toggle('good', have === MCC_SHARED.length);
+    if (filesDialogShowing === 'mcc') showMccSharedDialog();
     const sets = (shared.singleplayer !== null) + (shared.multiplayer !== null);
     summarize('summary-mcc', packages ? sets === 2 : null,
       !packages && !sets ? 'None yet' :
@@ -745,11 +976,12 @@ async function refreshMccMaps() {
         sets ? 'some shared files missing' : 'shared files missing'}`);
   } catch (error) {
     $('mcc-maps-list').textContent = 'Could not list the MCC maps: ' + error.message;
-    for (const kind of ['singleplayer', 'multiplayer']) $('mcc-shared-' + kind).textContent = 'Could not look';
+    $('mcc-shared-status').textContent = 'Could not look';
   }
 }
 
-function mapImport(family, selected) {
+// (extra: the worker's options beyond the package name: paths, single)
+function mapImport(family, selected, extra) {
   if (mapImportWorker || launcherStorageActive || gameStarted || !selected.length) return;
   const worker = new Worker(family === 'ce' ? 'ce-import-worker.js' :
     family === 'shared' ? 'mcc-shared-worker.js' : 'mcc-import-worker.js');
@@ -777,7 +1009,7 @@ function mapImport(family, selected) {
     } else if (data.type === 'error') finished(data.message);
   };
   worker.onerror = event => finished('Import stopped: ' + event.message + '. Storage recovery will run before the next game.');
-  worker.postMessage({ type: 'import', files: selected, options: { name: $('mcc-package-name').value } });
+  worker.postMessage({ type: 'import', files: selected, options: { name: $('mcc-package-name').value, ...(extra || {}) } });
 }
 
 for (const [id, family] of [['mcc-folder-input', 'mcc'], ['mcc-files-input', 'mcc'], ['mcc-shared-input', 'shared']]) {

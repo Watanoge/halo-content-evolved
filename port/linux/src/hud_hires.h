@@ -107,6 +107,11 @@ unsigned char *hud_hires_png_decode(const unsigned char *data, unsigned long siz
 /* upload malloc'd RGBA pixels to a mipmapped GL texture (takes ownership & frees pixels) */
 unsigned int hud_hires_rgba_texture(unsigned char *pixels, unsigned long width, unsigned long height,
 	unsigned long *levels);
+/* Mod pictures are selected only while binding HUD draws. The file index
+belongs to the current scan. A draw can borrow its texture until Present. */
+long hud_hires_mod_file(const unsigned long *resource);
+unsigned int hud_hires_mod_texture(long file, unsigned long width, unsigned long height, unsigned long *levels);
+void hud_hires_mod_end_frame(void);
 /* the HUD's textures for a map's bitmaps (port/linux/game/hud_hires_tags.c),
 decoded from their PNGs as it loads, on a thread of their own, so that they
 are only uploaded when first drawn; and, as it is unloaded, that stopped and

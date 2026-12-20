@@ -80,8 +80,8 @@ extern D3DDevice *global_d3d_device;
 #define BLEND_MILLISECONDS 400UL
 #define ANIMATION_FRAMES_PER_SECOND 30UL
 #define D3D_BUFFER_DATA_OFFSET 4
-/* (models.c's _render_model_menu_bit) */
-#define RENDER_MODEL_MENU_FLAG (1UL << 4)
+/* (models.c's _render_model_menu_bit; bit 4 is models.h's first-person legs) */
+#define RENDER_MODEL_MENU_FLAG (1UL << 5)
 #define VIEW_VERTICAL_ANGLE 0.42f
 #define VIEW_ANGLE_AROUND 0.08f
 /* his controls: how far the right stick must go, how fast it turns him at its

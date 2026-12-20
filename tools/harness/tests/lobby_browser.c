@@ -62,8 +62,9 @@ static int has(int shown, const char *name)
 }
 
 /* a Custom Edition map is missing; Hugeass can be downloaded */
-static int map_state(const char *map)
+static int map_state(const char *map, int format)
 {
+	(void)format;
 	if (!strcmp(map, "custom_maps\\hugeass"))
 		return P2P_LOBBY_MAP_DOWNLOADABLE;
 	if (!strncmp(map, "custom_maps\\", 12))

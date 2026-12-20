@@ -1425,6 +1425,18 @@ static void spv3_write_installed_stamp(struct spv3_extract_plan const *plan)
 	FILE *f;
 	int sn;
 
+	/* (the maps' hashes recorded before, by the web launcher's zip or the
+	game's own check, port/linux/game/spv3_update.c, are of the files this
+	replaced: read again from the files) */
+	static char const *const records[] = { "spv34_files.json", "spv34_verified.txt" };
+	int record;
+
+	for (record = 0; record < 2; record++)
+	{
+		sn = snprintf(stamp_path, sizeof(stamp_path), "%s/%s", plan->dest_spv3_dir, records[record]);
+		if (sn > 0 && (size_t)sn < sizeof(stamp_path))
+			remove(stamp_path);
+	}
 	sn = snprintf(stamp_path, sizeof(stamp_path), "%s/spv34_installed.txt", plan->dest_spv3_dir);
 	if (sn < 0 || (size_t)sn >= sizeof(stamp_path))
 		return;

@@ -231,6 +231,9 @@ the selected lights' soft falloff, and the visibility fields too */
 #define XGPU_PLASMA_MODEL_OCCLUSION 2u
 
 char *nv2a_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key);
+#ifndef HALO_GLES
+int nv2a_model_detail_blend(const struct nv2a_pixel_shader_key *key);
+#endif
 
 #ifdef HALO_GLES
 /* ES samplers have no LOD bias of their own */
@@ -330,6 +333,7 @@ void xgpu_mcc_texture_forget(DWORD const *resource);
 there already, or a renderer that makes them at their first draw) */
 BOOL xgpu_mcc_texture_prepare(DWORD const *resource);
 #ifndef HALO_GLES
+void xgpu_mcc_decode_dispose(void);
 GLuint xgpu_mcc_shadow_mask(DWORD const *resource, GLuint texture);
 GLuint xgpu_upload_shadow_mask(struct xgpu_texture_description const *description,
 	void const *pixels, unsigned long bytes);

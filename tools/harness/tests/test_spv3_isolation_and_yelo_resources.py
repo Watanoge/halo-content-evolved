@@ -53,6 +53,8 @@ def test_graceful_load_failure_and_menu_isolation_wiring():
     assert "custom_edition_cache_last_error" in ce_c
     loc_fn = function(ce_c, "custom_edition_locale_open")
     assert "SPV3_MAP_DIRECTORY" in loc_fn
+    load_read_fn = function(ce_c, "custom_edition_loading_read")
+    assert "uint64_t offset" in load_read_fn
 
     nsm_c = read("source/networking/network_server_manager.c")
     assert "never inherit an SPV3 staged map while in OpenCE or Xbox mode" in nsm_c
