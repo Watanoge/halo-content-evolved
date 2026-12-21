@@ -327,6 +327,10 @@ static void selection_tabs(struct map_selection_view const *view, point2d offset
 	short selected = category ? !view->campaign : view->format_tab;
 	short tab;
 
+	/* (port: a gametype list of one bank, Firefight's or Forge's, has
+	nothing to choose: no tab and no bumpers) */
+	if (!category && view->gametype && count <= 1)
+		return;
 	for (tab = -1; tab <= count; tab++)
 	{
 		rectangle2d box;
@@ -983,7 +987,7 @@ static void editor_option(struct map_selection_view const *view, short row, rect
 	menu_panel_name(&text, view->names[row], strip ? MENU_PANEL_CENTER : MENU_PANEL_LEFT,
 		0.79f, color, TRUE, row == view->selected);
 	ui_widget_port_editor_target(view->controls[row], &target);
-	for (side = 0; side < 2; side++)
+	for (side = 0; side < 2 && !view->value_buttons[row]; side++)
 	{
 		struct bitmap_data *arrow = menu_panel_bitmap(side ? "pc\\bitmaps\\arrow_sm_right" : "pc\\bitmaps\\arrow_sm_left", 0);
 		short x = side ? value.x1 - 10 : value.x0;

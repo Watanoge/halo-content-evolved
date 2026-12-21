@@ -2839,6 +2839,23 @@ OPENCE_ROWS = [
 ]
 OPENCE_ITEM = f"{PLAYLIST_EDIT}/playlist_edit_opence_item"
 
+# the gametype editor's GAME OPTIONS for a gametype that is not Firefight's
+# (menu_functions.c's game_options_*): BASE GAMEMODE, which opens the
+# gametype list hosting a game opens (its tabs STANDARD, OPENCE, CUSTOM and
+# CONTENT EVOLVED) to take a gametype as this one's base, then the rows of
+# the gametype it is, OPENCE OPTIONS' (HARDCORE, Infection's, Gun Game's) and
+# the game engine's rules screen's (the PC version's). The engines' rows are
+# their screens' own, each screen's rows all, in their order, so that its
+# helps follow on ("game settings lists text update" counts every row's
+# values, shown or not; BASE GAMEMODE, a row of no spinner, one)
+GAME_OPTIONS_EDIT = f"{PLAYLIST_EDIT}/game_options_edit"
+GAME_OPTIONS_BASE_HELP = "The gametype this one is built on. A opens the\\ngametype lists to pick another."
+# the engines' rules screens (their folders and lists), in the order of
+# their rows on GAME OPTIONS
+GAME_OPTIONS_ENGINES = [("ctf_edit", "ctf_options_menu"), ("koth_edit", "koth_options_menu"),
+                        ("slayer_edit", "slayer_options_menu"), ("oddball_edit", "oddball_options_menu"),
+                        ("race_edit", "race_options_menu")]
+
 # Floodfection's settings (port/linux/game/infection.c's
 # _floodfection_setting_*, packed in the gametype's options; the loadout the
 # gametype's own), a screen of three (FLOOD_SCREENS) that Server Setup's
@@ -2939,10 +2956,10 @@ STRING_INSERTS = {
         "Show servers on maps you do not have if their\\nhost shares them: they download as you join."]),
         # (the port's rows' helps: BROWSER_FILTER_ROWS)
         (12, [text for *_, helps in BROWSER_FILTER_ROWS for text in helps])],
-    # (the gametype editor's OPENCE OPTIONS' words, after the PC version's:
-    # menu_functions.c's playlist_edit_description)
+    # (the gametype editor's TAG PROFILE's words, after the PC version's:
+    # menu_functions.c's playlist_edit_description, which adds the profile)
     f"{PLAYLIST_EDIT}/playlist_edit_list_extended_dsc_text": [(8, [
-        "Choose the rules of OpenCE's\\ngametypes: SWAT, Infection,\\nGun Game, Headhunter and\\nHardcore. This gametype:",
+        "The Tag Injector profile this\\ngametype plays: hosting it\\nskips the TAG PROFILE screen.\\nThis gametype's:",
         # (and its FLOODFECTION's, a Floodfection gametype's: FLOOD_ITEM)
         "The Spartans' loadout and last\\nstands, and the infected's\\nforms.\\nThis gametype:"])],
         f"{PLAYER_EDIT}/cap_player_options": [(28, AIM_ASSIST_HELP + [
@@ -5937,12 +5954,96 @@ def _opence_options() -> list:
              .replace(f'bitmap="{OPENCE_EDIT}/header_opence"',
                       'type="text" text="OPENCE OPTIONS" font="ui\\large_ui" color="#FFFFFFFF" text_x="13" text_y="16"')
              for line in lines]
+    # (the editor's row in OPENCE OPTIONS' place: its rows are GAME OPTIONS'
+    # now, _game_options; TAG PROFILE, the Tag Injector multiplayer profile
+    # the gametype plays, which hosting it takes in place of the game's TAG
+    # PROFILE screen: menu_functions.c's gametype_tag_profile_open)
     lines += _widget(OPENCE_ITEM, [("type", "text"), ("left", 51), ("top", 309), ("width", 232), ("height", 32),
-                                   ("bitmap", "bitmaps/list_item_bkd"), ("text", "OPENCE OPTIONS"),
+                                   ("bitmap", "bitmaps/list_item_bkd"), ("text", "TAG PROFILE"),
                                    ("font", "ui\\large_ui"), ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 5)],
-                     [f'<on event="a" open="{OPENCE_EDIT}/opence_screen"/>',
-                      f'<on event="start" open="{OPENCE_EDIT}/opence_screen"/>',
+                     ['<on event="a" run="mp gametype tag profile"/>',
+                      '<on event="start" run="mp gametype tag profile"/>',
                       '<on event="left_mouse" run="mouse emit accept event"/>'])
+    return lines
+
+
+def _pc_menus() -> tuple:
+    """the PC version's menus as tools/ce_menus.py wrote them (its widgets by
+    name, and its string lists' words by name), for the screens made of its
+    rows: GAME OPTIONS' engines'"""
+    import xml.etree.ElementTree as ElementTree
+
+    folder = Path(__file__).resolve().parent.parent / "port/assets/menus/ce"
+    widgets, strings = {}, {}
+    for path in sorted(folder.glob("*.xml")):
+        root = ElementTree.parse(path).getroot()
+        for widget in root.iter("widget"):
+            widgets[widget.get("name")] = widget
+        for string_list in root.iter("strings"):
+            strings[string_list.get("name")] = [string.get("text") for string in string_list.findall("string")]
+    return widgets, strings
+
+
+def _game_options() -> list:
+    """the gametype editor's GAME OPTIONS for a gametype that is not
+    Firefight's (GAME_OPTIONS_EDIT): BASE GAMEMODE (A: "mp game options
+    base"), then OPENCE OPTIONS' rows and each engine screen's, those of the
+    gametype shown (menu_functions.c's "mp game options update"), OK setting
+    them all ("mp profile set game options"). Its helps: BASE GAMEMODE's,
+    OPENCE OPTIONS', then each engine screen's, whole"""
+    base = GAME_OPTIONS_EDIT
+    widgets, strings = _pc_menus()
+    children = ['<data input="mp game options update"/>', '<data input="game settings lists text update"/>',
+                '<on event="created" run="mp profile init game options"/>']
+    helps = [GAME_OPTIONS_BASE_HELP]
+    shown = [f"{base}/op_go_base"]
+    shown += [f"{OPENCE_EDIT}/op_{key}" for key, *_ in OPENCE_ROWS]
+    helps += [text for *_, row_helps in OPENCE_ROWS for text in row_helps]
+    for folder, list_name in GAME_OPTIONS_ENGINES:
+        engine_list = widgets.get(f"{PLAYLIST_EDIT}/{folder}/{list_name}")
+        if engine_list is None:
+            raise SystemExit(f"port_settings: GAME OPTIONS needs {PLAYLIST_EDIT}/{folder}/{list_name} (ce_menus.py)")
+        help_list = widgets[engine_list.get("description")].get("string_list")
+        shown += [child.get("widget") for child in engine_list.findall("child")
+                  if "/op_" in child.get("widget")]
+        helps += strings[help_list]
+    for index, row in enumerate(shown):
+        children.append(f'<child widget="{row}" x="54" y="{73 + 25 * min(index, 13)}"/>')
+    children.append(f'<child widget="{base}/game_options_button_bar" y="414"/>')
+    lines = _widget(f"{base}/game_options_screen", [("width", 640), ("height", 480),
+                                                    ("flags", "pass_unhandled_to_focused_child"),
+                                                    ("bitmap", "bitmaps/gradient")],
+                    [f'<child widget="{base}/header_game_options"/>', f'<child widget="{base}/game_options_menu"/>'])
+    lines += _header(f"{base}/header_game_options", None, title="GAME OPTIONS")
+    lines += _widget(f"{base}/game_options_help", [("type", "text"), ("controller", 1), ("left", 68), ("top", 341),
+                                                   ("width", 482), ("height", 71),
+                                                   ("string_list", f"{base}/cap_game_options"),
+                                                   ("font", "ui\\large_ui"), ("color", "#FFFFFFFF")], [])
+    lines += _widget(f"{base}/game_options_menu", [("type", "column_list"), ("width", 640), ("height", 480),
+                                                   ("flags", "pass_unhandled_to_focused_child up_down_tabs_children"),
+                                                   ("description", f"{base}/game_options_help")], children)
+    lines += _widget(f"{base}/game_options_button_bar", [("type", "column_list"), ("width", 640), ("height", 28),
+                                                         ("flags", "pass_unhandled_to_focused_child "
+                                                                   "left_right_tabs_items")],
+                     ['<data input="common button bar update"/>',
+                      f'<child widget="{base}/game_options_button_ok" x="380" y="1"/>',
+                      '<child widget="common_button_cancel" x="510" y="1"/>'])
+    lines += _button(f"{base}/game_options_button_ok", 1,
+                     ['<on event="a" run="mp profile set game options" back="true"/>',
+                      '<on event="start" run="mp profile set game options" back="true"/>'])
+    # (BASE GAMEMODE: its label, and its value, the gametype it is, the code's)
+    lines += _widget(f"{base}/op_go_base", [("width", 512), ("height", 28), ("flags", "pass_unhandled_to_focused_child"),
+                                            ("bitmap", "bitmaps/option_bkds"), ("color", "#FF2896FF")],
+                     ['<on event="a" run="mp game options base"/>', '<on event="start" run="mp game options base"/>',
+                      '<on event="left_mouse" run="mouse emit accept event"/>',
+                      f'<child widget="{base}/go_base_label"/>', f'<child widget="{base}/go_base_value" x="286" y="1"/>'])
+    lines += _widget(f"{base}/go_base_label", [("type", "text"), ("controller", 1), ("width", 280), ("height", 22),
+                                               ("text", "BASE GAMEMODE:"), ("font", "ui\\large_ui"),
+                                               ("color", "#FF2896FF"), ("text_x", 13), ("text_y", 4)], [])
+    lines += _widget(f"{base}/go_base_value", [("type", "text"), ("controller", 1), ("left", 2), ("top", 2),
+                                               ("width", 206), ("height", 20), ("font", "ui\\large_ui"),
+                                               ("color", "#FF2896FF"), ("align", "center"), ("text_y", 4)], [])
+    lines += _strings(f"{base}/cap_game_options", helps)
     return lines
 
 
@@ -6584,6 +6685,7 @@ def multiplayer_files() -> dict:
         TEAMPLAY_EDIT.replace("/", ".") + ".port.xml": head + _teamplay_options_extras() + ["</menus>", ""],
         KOTH_EDIT.replace("/", ".") + ".port.xml": head + _setup_option_rows(KOTH_EDIT, "king", KOTH_ROWS, 30) + ["</menus>", ""],
         OPENCE_EDIT.replace("/", ".") + ".port.xml": head + _opence_options() + ["</menus>", ""],
+        GAME_OPTIONS_EDIT.replace("/", ".") + ".port.xml": head + _game_options() + ["</menus>", ""],
         FLOOD_EDIT.replace("/", ".") + ".port.xml": head + _floodfection_options() + ["</menus>", ""],
         MODS.replace("/", ".") + ".xml": [head[0], "<!-- The port's Mods screen, in the PC version's style "
                                           "(tools/port_settings.py) -->", head[2]] + _mods() + _mods_hub() + ["</menus>", ""],

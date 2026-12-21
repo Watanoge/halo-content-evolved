@@ -62,6 +62,8 @@ struct map_selection_view
 	boolean editor, locked;
 	struct widget_instance *controls[10];
 	wchar_t const *values[10];
+	/* (port: a value its A sets, drawn without the spinners' arrows) */
+	boolean value_buttons[10];
 	short bank;
 	short format, port, first, count, selected;
 	/* port: the format tab shown (of menu_map_selection_formats'), and

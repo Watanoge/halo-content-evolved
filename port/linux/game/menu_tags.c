@@ -420,6 +420,9 @@ static char const *const port_function_names[] =
 	"mp profile set player options", "mp profile set item options", "mp profile set indicator opts",
 	/* (the gametype editor's OPENCE OPTIONS: OpenCE's gametypes, game_modes.c) */
 	"mp profile init opence options", "mp profile set opence options",
+	/* (and its GAME OPTIONS, OPENCE OPTIONS' rows with the engines' rules,
+	and TAG PROFILE, the gametype's Tag Injector multiplayer profile) */
+	"mp profile init game options", "mp profile set game options", "mp game options base", "mp gametype tag profile",
 	/* (and its FLOODFECTION SETTINGS' screens: infection.c's settings) */
 	"mp profile init floodfection options", "mp profile set floodfection options",
 	/* (Firefight & Forge gamemode and rules handlers) */
@@ -552,6 +555,8 @@ static char const *const port_game_data_input_names[] =
 	/* (the gametype editor's: the Xbox's stops the game on the buttons'
 	row; the Xbox's read only player_ui's gametype, not Server Setup's) */
 	"game settings lists text update", "get edit game settings name", "mp edit profile set rule text",
+	/* (its GAME OPTIONS: the rows of the gametype chosen) */
+	"mp game options update",
 	"port password update",
 	/* (the profile settings' picture: on Gamepad Setup's row, the
 	button-layout overlay in its place) */

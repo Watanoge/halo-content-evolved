@@ -4429,6 +4429,28 @@ short ui_widget_port_list_index(
 	return index;
 }
 
+/* port: the same, but rows hidden or disabled still count: lists whose
+descriptions are fixed per row (Multiplayer's, whose CO-OP CAMPAIGN and LOCAL
+Firefight hides) keep each row's own words */
+short ui_widget_port_list_row_index(
+	struct widget_instance *list_widget)
+{
+	boolean skip_labels = pc_menu_tag(list_widget->definition_tag_index);
+	struct widget_instance *child;
+	short index = 0;
+
+	for (child = list_widget->child; child && child != list_widget->focused_child; child = child->next)
+	{
+		/* (a label: no handlers of its own and no children, whatever its
+		state: widget_instance_can_handle_events without the disabled test) */
+		if (!skip_labels || child->child ||
+			ui_widget_definition_get(child->definition_tag_index)->event_handlers.count > 0 ||
+			child->type == _ui_widget_type_spinner_list || child->type == _ui_widget_type_column_list)
+			index++;
+	}
+	return index;
+}
+
 /* port: Server Setup may have opened from Create Game or from the
 running lobby, whose stack entry it should return to after applying */
 boolean ui_widget_port_previous_screen(struct widget_instance *widget, long tag)

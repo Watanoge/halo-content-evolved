@@ -16126,9 +16126,11 @@ static struct
 	and Server Setup, whose TAG PROFILE row shows its choice), and the first
 	of its rows shown */
 	boolean tag_profile_shown;
-	/* the screen chooses a Firefight variant's profile, of those made, and
-	goes back to its rules (firefight_tag_profile_open) */
-	boolean tag_profile_variant;
+	/* the screen chooses a gametype's profile and goes back to its editor
+	(_tag_profile_for_*): a Firefight variant's, of the Tag Injector's
+	profiles (firefight_tag_profile_open), or another gametype's, of its
+	multiplayer profiles (gametype_tag_profile_open); else the game's */
+	byte tag_profile_variant;
 	short tag_profile_first;
 } multiplayer = { .maximum_players_index = NONE };
 
@@ -16429,6 +16431,14 @@ before Server Setup when the game asks for its profile: below) */
 	"pc\\main_menu\\multiplayer_type_select\\server_settings\\tag_profile\\tag_profile_screen"
 static boolean tag_profile_asked(void);
 static long firefight_tag_profile_of(unsigned long hash);
+static long gametype_tag_profile_of(unsigned long hash);
+/* (multiplayer.tag_profile_variant's) */
+enum
+{
+	_tag_profile_for_game = 0,
+	_tag_profile_for_firefight,
+	_tag_profile_for_gametype
+};
 static struct game_variant_options *edit_options(void);
 
 static short map_step_count(void)
@@ -16958,6 +16968,7 @@ static boolean map_list_choose(struct widget_instance *list, boolean *widget_del
 		if (!ui_widget_port_cooperative_level_choose(map_name, chosen))
 			return campaign_fail();
 		tag_multiplayer_game_campaign_profile_set(NONE);
+		multiplayer.tag_profile_variant = _tag_profile_for_game;
 		multiplayer.tag_profile_shown = tag_profile_asked();
 		if (multiplayer.tag_profile_shown)
 			return ui_widget_port_open(list, TAG_PROFILE_SCREEN_NAME, widget_deleted);
@@ -17675,10 +17686,19 @@ enum
 	GAMETYPE_BANK_OPENCE,
 	GAMETYPE_BANK_CUSTOM,
 	GAMETYPE_BANK_TAG_INJECTION,
+	/* (Firefight's lists: its built-in variants, STOCK, then those saved,
+	CUSTOM: gametype_selection_banks) */
 	GAMETYPE_BANK_FIREFIGHT,
 	GAMETYPE_BANK_FORGE,
+	GAMETYPE_BANK_FIREFIGHT_CUSTOM,
 	NUMBER_OF_GAMETYPE_BANKS
 };
+
+/* whether a bank is one of Firefight's two */
+static boolean gametype_bank_firefight(short bank)
+{
+	return bank == GAMETYPE_BANK_FIREFIGHT || bank == GAMETYPE_BANK_FIREFIGHT_CUSTOM;
+}
 
 /* Check if a profile matches the current gamemode filter (Forge vs Firefight vs Standard MP) */
 static boolean gametype_profile_matches_gamemode(long profile_index)
@@ -17707,7 +17727,8 @@ static short gametype_bank(long profile_index)
 	boolean has_variant = playlist_profile_get(profile_index, &variant);
 
 	if (has_variant && variant.game_engine_index == 6)
-		return GAMETYPE_BANK_FIREFIGHT;
+		return ((unsigned long)profile_index & PLAYLIST_READ_ONLY_BIT) ? GAMETYPE_BANK_FIREFIGHT :
+			GAMETYPE_BANK_FIREFIGHT_CUSTOM;
 	if (has_variant && wcsstr(variant.human_readable_game_description, L"Forge") != NULL)
 		return GAMETYPE_BANK_FORGE;
 	if (!((unsigned long)profile_index & PLAYLIST_READ_ONLY_BIT))
@@ -18165,14 +18186,34 @@ void pc_menu_gametype_scroll_click(struct widget_instance *row)
 
 
 /* (the gametypes come) the list on the gametype used last, as it opens */
+/* the one bank a gametype list shows, or NONE for the standard banks' tabs:
+Forge's in Forge, Firefight's in Firefight and for a single-player map's
+Firefight game; Edit Gametypes (playlist_select_list) by the mode alone, as
+no map was chosen for it and the last map list's kind may still be a
+campaign level's */
+/* (GAME OPTIONS' BASE GAMEMODE opened the gametype list: a gametype chosen
+there is the gametype edited's base, game_options_base_take) */
+static boolean game_options_base_pick = FALSE;
+static boolean game_options_base_take(long profile_index);
+
+static short gametype_list_exclusive_bank(struct widget_instance *list)
+{
+	boolean editing = (list && list->name && !strcmp(list->name, "playlist_select_list")) || game_options_base_pick;
+
+	if (multiplayer.gamemode == _gamemode_forge)
+		return GAMETYPE_BANK_FORGE;
+	if (multiplayer.firefight_mode || multiplayer.gamemode == _gamemode_firefight ||
+		(!editing && !map_list.hosting && map_kind_singleplayer(map_list.kind)))
+		return GAMETYPE_BANK_FIREFIGHT;
+	return NONE;
+}
+
 static void gametype_list_show(struct widget_instance *list, short const *banks, short last)
 {
 	struct widget_instance *chooser = named(list, "list_item_0_chooser", 0);
 	struct widget_instance *spinner = named(list, "list_item_0_chooser_spinner", 0);
-	boolean exclusive_mode = multiplayer.gamemode == _gamemode_firefight ||
-		multiplayer.gamemode == _gamemode_forge ||
-		multiplayer.firefight_mode ||
-		(!map_list.hosting && map_kind_singleplayer(map_list.kind));
+	short exclusive_bank = gametype_list_exclusive_bank(list);
+	boolean exclusive_mode = exclusive_bank != NONE;
 	short index;
 	short initial_bank;
 
@@ -18196,12 +18237,13 @@ static void gametype_list_show(struct widget_instance *list, short const *banks,
 			}
 		}
 	}
-	else if (multiplayer.firefight_mode || multiplayer.gamemode == _gamemode_firefight ||
-		(!map_list.hosting && map_kind_singleplayer(map_list.kind)))
+	else if (exclusive_bank == GAMETYPE_BANK_FIREFIGHT)
 	{
-		initial_bank = GAMETYPE_BANK_FIREFIGHT;
-		if (!multiplayer.gametype_count || gametype_bank(multiplayer.gametypes[last]) != GAMETYPE_BANK_FIREFIGHT)
+		/* (the bank of the one used last, STOCK or CUSTOM, else STOCK's first) */
+		initial_bank = multiplayer.gametype_count ? gametype_bank(multiplayer.gametypes[last]) : GAMETYPE_BANK_FIREFIGHT;
+		if (!gametype_bank_firefight(initial_bank))
 		{
+			initial_bank = GAMETYPE_BANK_FIREFIGHT;
 			for (index = 0; index < multiplayer.gametype_count; index++)
 			{
 				if (gametype_bank(multiplayer.gametypes[index]) == GAMETYPE_BANK_FIREFIGHT)
@@ -18215,7 +18257,7 @@ static void gametype_list_show(struct widget_instance *list, short const *banks,
 	else
 	{
 		initial_bank = multiplayer.gametype_count ? gametype_bank(multiplayer.gametypes[last]) : GAMETYPE_BANK_STANDARD;
-		if (initial_bank == GAMETYPE_BANK_FIREFIGHT || initial_bank == GAMETYPE_BANK_FORGE)
+		if (gametype_bank_firefight(initial_bank) || initial_bank == GAMETYPE_BANK_FORGE)
 		{
 			initial_bank = GAMETYPE_BANK_STANDARD;
 			for (index = 0; index < multiplayer.gametype_count; index++)
@@ -18329,14 +18371,20 @@ static void gametype_name(short item, wchar_t *text)
 }
 
 /* the gametype list's tabs: its banks (STANDARD, OPENCE, CUSTOM and the Tag
-Injector's), or Firefight's or Forge's alone where that is the only one
+Injector's), Firefight's two (STOCK, CUSTOM), or Forge's alone
 (gametype_list_show hides the chooser there); their words set for
 menu_map_selection.c, and the tab of the bank shown */
 static short gametype_selection_banks(short *banks)
 {
 	short bank, count = 0;
 
-	if (multiplayer.bank_shown == GAMETYPE_BANK_FIREFIGHT || multiplayer.bank_shown == GAMETYPE_BANK_FORGE)
+	if (gametype_bank_firefight(multiplayer.bank_shown))
+	{
+		banks[0] = GAMETYPE_BANK_FIREFIGHT;
+		banks[1] = GAMETYPE_BANK_FIREFIGHT_CUSTOM;
+		return 2;
+	}
+	if (multiplayer.bank_shown == GAMETYPE_BANK_FORGE)
 	{
 		banks[0] = multiplayer.bank_shown;
 		return 1;
@@ -18350,7 +18398,7 @@ static short gametype_selection_tabs(void)
 {
 	static wchar_t const *const names[NUMBER_OF_GAMETYPE_BANKS] =
 	{
-		L"STANDARD", L"OPENCE", L"CUSTOM", L"CONTENT EVOLVED", L"FIREFIGHT", L"FORGE"
+		L"STANDARD", L"OPENCE", L"CUSTOM", L"CONTENT EVOLVED", L"STOCK", L"FORGE", L"CUSTOM"
 	};
 	short banks[NUMBER_OF_GAMETYPE_BANKS];
 	wchar_t const *labels[NUMBER_OF_GAMETYPE_BANKS];
@@ -18479,10 +18527,8 @@ static void gametype_list_update(struct widget_instance *list)
 	struct widget_instance *description = list->parameters.list.extended_description;
 	struct widget_instance *chooser = named(list, "list_item_0_chooser", 0);
 	struct widget_instance *spinner = named(list, "list_item_0_chooser_spinner", 0);
-	boolean exclusive_mode = multiplayer.gamemode == _gamemode_firefight ||
-		multiplayer.gamemode == _gamemode_forge ||
-		multiplayer.firefight_mode ||
-		(!map_list.hosting && map_kind_singleplayer(map_list.kind));
+	short exclusive_bank = gametype_list_exclusive_bank(list);
+	boolean exclusive_mode = exclusive_bank != NONE;
 	struct widget_instance *row;
 	struct widget_instance *widget;
 	short row_index = 0, focused = NONE, scroll_focus = 0, count, lead;
@@ -18517,12 +18563,15 @@ static void gametype_list_update(struct widget_instance *list)
 
 	if (exclusive_mode)
 	{
-		short target_bank = (multiplayer.gamemode == _gamemode_forge) ?
-			GAMETYPE_BANK_FORGE : GAMETYPE_BANK_FIREFIGHT;
-
-		if (multiplayer.bank_shown != target_bank)
-			gametype_bank_read(target_bank);
+		/* (Firefight's: either of its two, its tabs') */
+		if (multiplayer.bank_shown != exclusive_bank &&
+			!(exclusive_bank == GAMETYPE_BANK_FIREFIGHT && gametype_bank_firefight(multiplayer.bank_shown)))
+			gametype_bank_read(exclusive_bank);
 	}
+	/* (and a standard list never keeps Firefight's or Forge's bank from a
+	mode before) */
+	else if (gametype_bank_firefight(multiplayer.bank_shown) || multiplayer.bank_shown == GAMETYPE_BANK_FORGE)
+		gametype_bank_read(GAMETYPE_BANK_STANDARD);
 	/* (the PC menus' list, drawn by menu_map_selection.c: its tabs choose the
 	bank (gametype_selection_change), so the hidden chooser's spinner is not
 	read back, and the stock description stays hidden under the drawn panel) */
@@ -18699,9 +18748,9 @@ Of one (from 0), the campaign profile it is and the profile the randomizer
 plays (each NONE when it is not one), or the multiplayer profile (returned) */
 static long tag_profile_count(void)
 {
-	if (multiplayer.tag_profile_variant)
+	if (multiplayer.tag_profile_variant == _tag_profile_for_firefight)
 		return port_tag_profiles_count();
-	if (!tag_profile_cooperative())
+	if (multiplayer.tag_profile_variant == _tag_profile_for_gametype || !tag_profile_cooperative())
 		return port_tag_mp_profiles_count();
 	return port_tag_campaign_profiles_count() + (config_boolean("game.randomizer") ? port_tag_profiles_count() : 0);
 }
@@ -18731,8 +18780,10 @@ static void tag_profile_name(long index, char *text, unsigned int size)
 	long mp_profile = tag_profile_place(index, &campaign_profile, &profile);
 	char name[96];
 
-	if (multiplayer.tag_profile_variant)
+	if (multiplayer.tag_profile_variant == _tag_profile_for_firefight)
 		snprintf(name, sizeof(name), "%s", port_tag_profiles_name(index));
+	else if (multiplayer.tag_profile_variant == _tag_profile_for_gametype)
+		snprintf(name, sizeof(name), "%s", port_tag_mp_profiles_name(index));
 	else if (profile != NONE)
 		snprintf(name, sizeof(name), "%s (RANDOMIZER)", port_tag_profiles_name(profile));
 	else
@@ -18755,7 +18806,10 @@ static short tag_profile_row(struct widget_instance *widget)
 /* "mp tag profiles init": the profile chosen last focused, else NONE */
 static boolean tag_profiles_initialize(struct widget_instance *list)
 {
-	long chosen = multiplayer.tag_profile_variant ? firefight_tag_profile_of(edit_options()->firefight_tag_profile) :
+	long chosen = multiplayer.tag_profile_variant == _tag_profile_for_firefight ?
+		firefight_tag_profile_of(edit_options()->firefight_tag_profile) :
+		multiplayer.tag_profile_variant == _tag_profile_for_gametype ?
+		gametype_tag_profile_of(edit_options()->firefight_tag_profile) :
 		tag_profile_cooperative() ? tag_campaign_profile_chosen() : tag_multiplayer_profile_chosen();
 	short place = (short)(chosen == NONE ? 0 : chosen + 1);
 
@@ -18781,7 +18835,8 @@ static void tag_profiles_update(struct widget_instance *list)
 	short count = (short)(tag_profile_count() + 1);
 	short focused = tag_profile_row(list->focused_child);
 	short *first = &multiplayer.tag_profile_first;
-	boolean cooperative = tag_profile_cooperative();
+	boolean cooperative = multiplayer.tag_profile_variant != _tag_profile_for_gametype && tag_profile_cooperative();
+	boolean firefight = multiplayer.tag_profile_variant == _tag_profile_for_firefight;
 	long campaign_profile;
 	long randomizer_profile;
 	short index;
@@ -18825,14 +18880,17 @@ static void tag_profiles_update(struct widget_instance *list)
 		if (index != focused || !help)
 			continue;
 		tag_profile_place(place - 1, &campaign_profile, &randomizer_profile);
-		if (multiplayer.tag_profile_variant && !place)
+		if (firefight && !place)
 			snprintf(text, sizeof(text), "The waves' own enemies and the drops' own weapons.");
-		else if (multiplayer.tag_profile_variant && !halo_custom_edition_tag_cache())
+		else if (firefight && !halo_custom_edition_tag_cache())
 			snprintf(text, sizeof(text), "Needs Custom Edition maps on (Settings > Gameplay).");
-		else if (multiplayer.tag_profile_variant)
+		else if (firefight)
 			snprintf(text, sizeof(text), "%ld AI join the waves, %ld weapons the drops. Only\nthis build's "
 				"players see the game.", tag_injector_profile_enabled_count(place - 1, 'actv'),
 				tag_injector_profile_enabled_count(place - 1, 'weap'));
+		/* (a gametype's: hosting it skips the game's TAG PROFILE screen) */
+		else if (multiplayer.tag_profile_variant == _tag_profile_for_gametype && !place)
+			snprintf(text, sizeof(text), "None of its own: hosting it asks for the\ngame's profile, as any gametype does.");
 		else if (!place)
 			snprintf(text, sizeof(text), cooperative ? "The levels' own AI and weapons, or the\nrandomizer's if it is on (Server Setup)." :
 				"The map's own weapons. Every player can see and\njoin the game, on any build.");
@@ -18863,8 +18921,12 @@ static void tag_profiles_update(struct widget_instance *list)
 		{
 			long profile = port_tag_profiles_find(port_tag_mp_profiles_option(place - 1, "profile"));
 
-			snprintf(text, sizeof(text), "Weapons of %s. Only players of this build see\nthe game; they download them from you.",
-				profile == NONE ? "a profile not there" : port_tag_profiles_name(profile));
+			if (multiplayer.tag_profile_variant == _tag_profile_for_gametype)
+				snprintf(text, sizeof(text), "Weapons of %s, played whenever you host this\ngametype: "
+					"no TAG PROFILE screen asks.", profile == NONE ? "a profile not there" : port_tag_profiles_name(profile));
+			else
+				snprintf(text, sizeof(text), "Weapons of %s. Only players of this build see\nthe game; they download them from you.",
+					profile == NONE ? "a profile not there" : port_tag_profiles_name(profile));
 		}
 		for (character = 0; text[character] && character < (short)NUMBEROF(wide) - 1; character++)
 			wide[character] = (wchar_t)(unsigned char)text[character];
@@ -18883,10 +18945,13 @@ static boolean tag_profile_choose(struct widget_instance *widget, boolean *widge
 
 	if (place == NONE || place > tag_profile_count() || (profile != NONE && !halo_custom_edition_tag_cache()))
 		return campaign_fail();
-	if (multiplayer.tag_profile_variant)
+	if (multiplayer.tag_profile_variant != _tag_profile_for_game)
 	{
+		/* (a gametype's, by its multiplayer profile's file: gametype_tag_profile_of) */
 		edit_options()->firefight_tag_profile = profile == NONE ? 0UL :
-			firefight_tag_profile_hash(port_tag_profiles_folder(profile));
+			firefight_tag_profile_hash(multiplayer.tag_profile_variant == _tag_profile_for_gametype ?
+				port_tag_mp_profiles_file(profile) : port_tag_profiles_folder(profile));
+		platform_log("menus: the gametype's tag profile %ld (%08lx)", profile, edit_options()->firefight_tag_profile);
 		ui_play_audio_feedback_sound(SOUND_FORWARD);
 		ui_widget_port_go_back(widget);
 		*widget_deleted = TRUE;
@@ -18948,6 +19013,17 @@ static boolean gametype_choose(struct widget_instance *list, boolean *widget_del
 		gametype_page(scroll);
 		return FALSE;
 	}
+	/* (GAME OPTIONS' base: taken, back to it; FALSE, no Server Setup) */
+	if (game_options_base_pick)
+	{
+		if (multiplayer.gametype_chosen >= multiplayer.bank_count ||
+			!game_options_base_take(multiplayer.gametypes[multiplayer.bank[multiplayer.gametype_chosen]]))
+			return campaign_fail();
+		ui_play_audio_feedback_sound(SOUND_FORWARD);
+		ui_widget_port_go_back(list);
+		*widget_deleted = TRUE;
+		return FALSE;
+	}
 	gametype_setup_end();
 	if (multiplayer.gametype_chosen >= multiplayer.bank_count)
 		return campaign_fail();
@@ -18955,9 +19031,27 @@ static boolean gametype_choose(struct widget_instance *list, boolean *widget_del
 		return FALSE;
 	firefight_game_skulls_remember();
 	tag_multiplayer_game_profile_set(NONE);
+	multiplayer.tag_profile_variant = _tag_profile_for_game;
 	multiplayer.tag_profile_shown = tag_profile_asked();
 	if (multiplayer.tag_profile_shown)
+	{
+		/* (a gametype with a multiplayer profile of its own, on this machine,
+		plays it: no screen asks; Server Setup's TAG PROFILE shows it) */
+		struct game_variant variant;
+
+		if (player_ui_game_variant_specified(&variant) && variant.game_engine_index != game_engine_firefight &&
+			halo_custom_edition_tag_cache())
+		{
+			long profile = gametype_tag_profile_of(player_ui_get_game_variant_options()->firefight_tag_profile);
+
+			if (profile != NONE)
+			{
+				tag_multiplayer_game_profile_set(profile);
+				return TRUE;
+			}
+		}
 		return ui_widget_port_open(list, TAG_PROFILE_SCREEN_NAME, widget_deleted);
+	}
 	return TRUE;
 }
 
@@ -27011,6 +27105,11 @@ static void gametype_options_each(struct widget_instance *list, boolean save)
 	{
 		struct widget_instance *spinner;
 
+		/* (GAME OPTIONS' rows of other gametypes, hidden, are another
+		engine's and share its union: only the rows shown are set, and
+		OPENCE OPTIONS' MODE, hidden, which GAMETYPE sets: game_options_show) */
+		if (save && !row->visible && !strcmp(list->name, "game_options_menu") && strcmp(row->name, "op_oce_mode"))
+			continue;
 		if (!strcmp(row->name, "op_shield_effects"))
 			visible_set(row, gametype_edit.setup);
 		for (spinner = row->child; spinner; spinner = spinner->next)
@@ -27251,6 +27350,11 @@ PROFILE screen, which go back to it (made again) */
 
 #define FIREFIGHT_RULES_SCREEN \
 	"pc\\main_menu\\settings_select\\multiplayer_setup\\playlist_edit\\firefight_edit\\firefight_options_screen"
+/* (the gametype list hosting a game opens, its tabs: BASE GAMEMODE's) */
+#define GAMETYPE_BASE_SCREEN "pc\\main_menu\\gametype_select\\gametype_select_screen"
+/* (tools/port_settings.py's _game_options) */
+#define GAME_OPTIONS_SCREEN \
+	"pc\\main_menu\\settings_select\\multiplayer_setup\\playlist_edit\\game_options_edit\\game_options_screen"
 
 /* a Firefight variant has one type: its GAME OPTIONS, and Server Setup's,
 are its rules (FALSE: the type's list is not opened) */
@@ -27258,8 +27362,17 @@ static boolean gametype_game_options_open(struct widget_instance *widget, boolea
 {
 	struct game_variant *variant = edit_variant();
 
-	if (!variant || variant->game_engine_index != game_engine_firefight)
+	if (!variant)
 		return TRUE;
+	if (variant->game_engine_index != game_engine_firefight)
+	{
+		/* (Edit Gametypes' other gametypes: GAME OPTIONS, the gametype and
+		its rules on one screen; Server Setup's keeps the type's list) */
+		if (gametype_edit.setup || multiplayer.firefight_mode || multiplayer.gamemode == _gamemode_firefight)
+			return TRUE;
+		ui_widget_port_open(widget, GAME_OPTIONS_SCREEN, widget_deleted);
+		return FALSE;
+	}
 	ui_widget_port_open(widget, FIREFIGHT_RULES_SCREEN, widget_deleted);
 	return FALSE;
 }
@@ -27331,7 +27444,7 @@ static void firefight_rules_show(struct widget_instance *list)
 	long profile;
 
 	skulls_menu_variant = FALSE;
-	multiplayer.tag_profile_variant = FALSE;
+	multiplayer.tag_profile_variant = _tag_profile_for_game;
 	if (rotation && !variant->game_engine_variant.firefight.progression_skulls)
 		rotation->parameters.list.selected_index = 0;
 	firefight_skulls_summary(text, sizeof(text));
@@ -27402,7 +27515,54 @@ static boolean firefight_tag_profile_open(struct widget_instance *widget, boolea
 	if (!gametype_options_save(widget))
 		return campaign_fail();
 	port_tag_profiles_scan();
-	multiplayer.tag_profile_variant = TRUE;
+	multiplayer.tag_profile_variant = _tag_profile_for_firefight;
+	return ui_widget_port_open(widget, TAG_PROFILE_SCREEN_NAME, widget_deleted);
+}
+
+/* the multiplayer profile of a gametype's (not Firefight's) firefight_tag_profile
+(the hash of its file), NONE if not on this machine: of the profiles scanned
+last, else (rescan, or none scanned yet) of a new scan */
+static long gametype_tag_profile_find(unsigned long hash, boolean rescan)
+{
+	long count;
+	long profile;
+
+	if (!hash)
+		return NONE;
+	if (!port_tag_mp_profiles_scans())
+		port_tag_mp_profiles_scan();
+	for (;;)
+	{
+		count = port_tag_mp_profiles_count();
+		for (profile = 0; profile < count; profile++)
+		{
+			if (firefight_tag_profile_hash(port_tag_mp_profiles_file(profile)) == hash)
+				return profile;
+		}
+		if (!rescan)
+			return NONE;
+		port_tag_mp_profiles_scan();
+		rescan = FALSE;
+	}
+}
+
+static long gametype_tag_profile_of(unsigned long hash)
+{
+	return gametype_tag_profile_find(hash, TRUE);
+}
+
+/* "mp gametype tag profile" (the gametype editor's TAG PROFILE): the game's
+TAG PROFILE screen, choosing the gametype's multiplayer profile; back to the
+editor (tag_profile_choose) */
+static boolean gametype_tag_profile_open(struct widget_instance *widget, boolean *widget_deleted)
+{
+	struct game_variant *variant = edit_variant();
+
+	if (!variant || variant->game_engine_index == game_engine_firefight)
+		return campaign_fail();
+	port_tag_mp_profiles_scan();
+	multiplayer.tag_profile_variant = _tag_profile_for_gametype;
+	platform_log("menus: the gametype's TAG PROFILE, of %ld multiplayer profiles", port_tag_mp_profiles_count());
 	return ui_widget_port_open(widget, TAG_PROFILE_SCREEN_NAME, widget_deleted);
 }
 
@@ -27454,6 +27614,270 @@ static boolean gametype_options_save(struct widget_instance *widget)
 			edit_variant()->universal_variant.teams = FALSE;
 	}
 	return TRUE;
+}
+
+/* ---- GAME OPTIONS (Edit Gametypes' for a gametype not Firefight's:
+tools/port_settings.py's _game_options): BASE GAMEMODE, then OPENCE
+OPTIONS' rows and each game engine's rules screen's, those of the gametype's
+type shown. BASE GAMEMODE opens the gametype list hosting a game opens (its
+tabs): the gametype chosen there is this one's base, its rules and options
+taken at once (game_options_base_take), the rows read again */
+
+/* the gametypes it shows rows of: each its name (BASE GAMEMODE's value), its
+game engine, and its OPENCE OPTIONS MODE (oce_mode_spinner's place) */
+enum
+{
+	_game_options_ctf,
+	_game_options_king,
+	_game_options_slayer,
+	_game_options_oddball,
+	_game_options_race,
+	_game_options_swat,
+	_game_options_infection,
+	_game_options_gun_game,
+	_game_options_headhunter,
+	_game_options_floodfection,
+	_game_options_tag_gun_game,
+	NUMBER_OF_GAME_OPTIONS_TYPES
+};
+
+static struct
+{
+	char const *name;
+	long engine;
+	short mode_place;
+} const game_options_types[NUMBER_OF_GAME_OPTIONS_TYPES] =
+{
+	{ "CAPTURE THE FLAG", game_engine_ctf, 0 },
+	{ "KING OF THE HILL", game_engine_king, 0 },
+	{ "SLAYER", game_engine_slayer, 0 },
+	{ "ODDBALL", game_engine_oddball, 0 },
+	{ "RACE", game_engine_race, 0 },
+	{ "SWAT", game_engine_slayer, 1 },
+	{ "INFECTION", game_engine_slayer, 2 },
+	{ "GUN GAME", game_engine_slayer, 3 },
+	{ "HEADHUNTER", game_engine_king, 6 },
+	{ "FLOODFECTION", game_engine_slayer, 4 },
+	{ "TAG GUN GAME", game_engine_slayer, 5 },
+};
+
+/* the type shown (its rows' engine's rules are the variant's), and whether
+a base was taken since the rows were read */
+static short game_options_type_shown = NONE;
+static boolean game_options_reread = FALSE;
+
+/* the gametype's type, by its engine and OpenCE mode */
+static short game_options_type_of(struct game_variant *variant, struct game_variant_options *options)
+{
+	short mode_variant = game_modes_variant_mode_variant(variant, options);
+
+	switch (game_modes_variant_mode(variant, options))
+	{
+	case _game_mode_swat: return _game_options_swat;
+	case _game_mode_infection:
+		return mode_variant == _game_mode_variant_floodfection ? _game_options_floodfection : _game_options_infection;
+	case _game_mode_gun_game:
+		return mode_variant == _game_mode_variant_tag_gun_game ? _game_options_tag_gun_game : _game_options_gun_game;
+	case _game_mode_headhunter: return _game_options_headhunter;
+	}
+	switch (variant->game_engine_index)
+	{
+	case game_engine_ctf: return _game_options_ctf;
+	case game_engine_king: return _game_options_king;
+	case game_engine_oddball: return _game_options_oddball;
+	case game_engine_race: return _game_options_race;
+	}
+	return _game_options_slayer;
+}
+
+/* the engine whose rules a row is, by the first row of each engine's
+screen, as GAME OPTIONS has them in turn (NONE: BASE GAMEMODE's, GAMETYPE's,
+OPENCE OPTIONS'); `engine` the last row's */
+static long game_options_row_engine(struct widget_instance *row, long engine)
+{
+	static struct
+	{
+		char const *first_row;
+		long engine;
+	} const engines[] =
+	{
+		{ "op_go_base", NONE }, { "op_oce_mode", NONE }, { "op_assault", game_engine_ctf },
+		{ "op_moving_hill", game_engine_king }, { "op_death_bonus", game_engine_slayer },
+		{ "op_trait_with_ball", game_engine_oddball }, { "op_team_scoring", game_engine_race },
+	};
+	short index;
+
+	for (index = 0; index < NUMBEROF(engines); index++)
+	{
+		if (!strcmp(row->name, engines[index].first_row))
+			return engines[index].engine;
+	}
+	return engine;
+}
+
+/* the type's rows shown: its engine's rules (King's score in minutes or
+Headhunter's skulls; Slayer's TEAM PLAY not for the modes that set it),
+HARDCORE, and OPENCE OPTIONS' rows of its mode (their own, shown by
+gametype_option_help after this); MODE hidden, GAMETYPE's own */
+static void game_options_show(struct widget_instance *list, short type)
+{
+	struct widget_instance *row;
+	long engine = NONE;
+	boolean team_set = type == _game_options_infection || type == _game_options_gun_game ||
+		type == _game_options_floodfection || type == _game_options_tag_gun_game;
+
+	for (row = list->child; row; row = row->next)
+	{
+		if (strncmp(row->name, "op_", 3))
+			continue;
+		engine = game_options_row_engine(row, engine);
+		if (engine == NONE)
+		{
+			if (!strcmp(row->name, "op_oce_mode"))
+				row->visible = FALSE;
+			else if (!strcmp(row->name, "op_go_base") || !strcmp(row->name, "op_oce_hardcore"))
+				row->visible = TRUE;
+			continue;
+		}
+		row->visible = engine == game_options_types[type].engine;
+		if (row->visible && engine == game_engine_king && !strcmp(row->name, "op_score_to_win"))
+			row->visible = type != _game_options_headhunter;
+		else if (row->visible && engine == game_engine_king && !strcmp(row->name, "op_skulls_to_win"))
+			row->visible = type == _game_options_headhunter;
+		else if (row->visible && engine == game_engine_slayer && !strcmp(row->name, "op_team_play"))
+			row->visible = !team_set;
+	}
+	if (named(list, "oce_mode_spinner", 0))
+		named(list, "oce_mode_spinner", 0)->parameters.list.selected_index = game_options_types[type].mode_place;
+	if (list->focused_child && !list->focused_child->visible && named(list, "op_go_base", 0))
+		list->focused_child = named(list, "op_go_base", 0);
+}
+
+/* the type the gametype's: its engine (another's rules cleared, as the
+type's list clears them: gametype_engine_set) and its mode */
+static void game_options_type_set(short type)
+{
+	struct game_variant *variant = edit_variant();
+	struct game_variant_options *options = edit_options();
+	struct gametype_option const *mode = gametype_option_named("oce_mode_spinner");
+
+	if (variant->game_engine_index != game_options_types[type].engine)
+	{
+		csmemset(&variant->game_engine_variant, 0, sizeof(variant->game_engine_variant));
+		variant->game_engine_index = game_options_types[type].engine;
+	}
+	if (mode)
+		gametype_option_value_set(mode, mode->values[game_options_types[type].mode_place], variant, options);
+	/* (Infection is played on teams, Gun Game free for all: gametype_options_save) */
+	if (options->mode == _game_mode_infection)
+		variant->universal_variant.teams = TRUE;
+	else if (options->mode == _game_mode_gun_game)
+		variant->universal_variant.teams = FALSE;
+}
+
+/* the rows read again from the gametype, its type's shown, and BASE
+GAMEMODE's value its name */
+static void game_options_read(struct widget_instance *list)
+{
+	short type = game_options_type_of(edit_variant(), edit_options());
+	wchar_t name[ROW_TEXT_LENGTH];
+
+	game_options_type_set(type);
+	gametype_options_each(list, FALSE);
+	game_options_type_shown = type;
+	game_options_show(list, type);
+	text_widen(name, NUMBEROF(name), game_options_types[type].name);
+	text_set(named(list, "go_base_value", 0), name);
+}
+
+/* "mp profile init game options" */
+static boolean game_options_initialize(struct widget_instance *list)
+{
+	struct game_variant *variant = edit_variant();
+
+	if (!variant || variant->game_engine_index == game_engine_firefight)
+		return campaign_fail();
+	game_options_base_pick = FALSE;
+	game_options_read(list);
+	platform_log("menus: GAME OPTIONS opened on gametype %d (engine %ld, mode %d)", game_options_type_shown,
+		edit_variant()->game_engine_index, edit_options()->mode);
+	return TRUE;
+}
+
+/* "mp game options base" (BASE GAMEMODE's A): the rows shown kept, then the
+gametype list hosting a game opens, its tabs, a gametype chosen there this
+one's base (game_options_base_take) */
+static boolean game_options_base_open(struct widget_instance *widget, boolean *widget_deleted)
+{
+	if (!gametype_options_save(widget))
+		return campaign_fail();
+	game_options_base_pick = TRUE;
+	return ui_widget_port_open(widget, GAMETYPE_BASE_SCREEN, widget_deleted);
+}
+
+/* a gametype chosen as the base (gametype_choose): its rules and options
+this one's, but its name, its saved place (flags) and its tag profile */
+static boolean game_options_base_take(long profile_index)
+{
+	struct game_variant *variant = edit_variant();
+	struct game_variant_options *options = edit_options();
+	struct game_variant base;
+	struct game_variant_options base_options;
+	wchar_t name[NUMBEROF(base.human_readable_game_description)];
+	word flags;
+	unsigned long tag_profile;
+
+	game_options_base_pick = FALSE;
+	if (!variant || !options || !playlist_profile_get(profile_index, &base) ||
+		!playlist_profile_get_options(profile_index, &base_options) ||
+		base.game_engine_index == game_engine_firefight)
+	{
+		return FALSE;
+	}
+	memcpy(name, variant->human_readable_game_description, sizeof(name));
+	flags = variant->flags;
+	tag_profile = options->firefight_tag_profile;
+	*variant = base;
+	*options = base_options;
+	memcpy(variant->human_readable_game_description, name, sizeof(name));
+	variant->flags = flags;
+	options->firefight_tag_profile = tag_profile;
+	game_options_reread = TRUE;
+	platform_log("menus: GAME OPTIONS based on gametype %lx (engine %ld, mode %d)", profile_index,
+		variant->game_engine_index, options->mode);
+	return TRUE;
+}
+
+/* "mp game options update" (each frame, before the help): its rows read
+again after a base was taken (the screen may be the one gone back to), its
+type's shown */
+static void game_options_update(struct widget_instance *list)
+{
+	short shown = game_options_type_shown;
+
+	/* (the gametype list was left: no base asked of it now) */
+	game_options_base_pick = FALSE;
+	if (!edit_variant() || shown < 0 || shown >= NUMBER_OF_GAME_OPTIONS_TYPES)
+		return;
+	if (game_options_reread)
+	{
+		game_options_reread = FALSE;
+		game_options_read(list);
+		return;
+	}
+	game_options_show(list, shown);
+}
+
+/* "mp profile set game options" (OK) */
+static boolean game_options_save(struct widget_instance *widget)
+{
+	struct widget_instance *list = gametype_options_list(widget);
+
+	if (!list || game_options_type_shown < 0 || game_options_type_shown >= NUMBER_OF_GAME_OPTIONS_TYPES)
+		return campaign_fail();
+	game_options_show(list, game_options_type_shown);
+	game_options_type_set(game_options_type_shown);
+	return gametype_options_save(widget);
 }
 
 /* ---- Server Setup's options: a copy of the game's gametype (the one chosen
@@ -28330,6 +28754,9 @@ static void playlist_edit_description(struct widget_instance *list)
 
 	visible_set(named(list, "playlist_edit_floodfection_item", 0), variant && options &&
 		game_modes_variant_mode_variant(variant, options) == _game_mode_variant_floodfection);
+	/* (TAG PROFILE, in OPENCE OPTIONS' place: a Firefight variant's is on its
+	rules, firefight_rules_show) */
+	visible_set(named(list, "playlist_edit_opence_item", 0), variant && variant->game_engine_index != game_engine_firefight);
 	index = list->focused_child ? ui_widget_port_list_index(list) : NONE;
 	if (!description || !description->child || !description->child->next || index < PLAYLIST_EDIT_OPENCE_ROW)
 		return;
@@ -28823,14 +29250,14 @@ static void gametype_option_help(struct widget_instance *list)
 			/* (FLOODFECTION SETTINGS' rows and SHIELD EFFECTS, which open screens:
 			a help each; and a Firefight variant's) */
 			else if (!strncmp(row->name, "op_fl_", 6) || !strncmp(row->name, "op_ff", 5) ||
-				!strcmp(row->name, "op_shield_effects"))
+				!strcmp(row->name, "op_shield_effects") || !strcmp(row->name, "op_go_base"))
 				description->parameters.text_box.string_list_index = index;
 			return;
 		}
 		if (spinner)
 			index += spinner->parameters.list.number_of_items;
 		else if (!strncmp(row->name, "op_fl_", 6) || !strncmp(row->name, "op_ff", 5) ||
-			!strcmp(row->name, "op_shield_effects"))
+			!strcmp(row->name, "op_shield_effects") || !strcmp(row->name, "op_go_base"))
 			index++;
 	}
 }
@@ -28848,7 +29275,7 @@ static boolean gametype_editor_page(struct widget_instance *list)
 {
 	static char const *const pages[] =
 	{
-		"edit_playlist_select_list", "gametype_select_list", "opence_menu",
+		"edit_playlist_select_list", "gametype_select_list", "opence_menu", "game_options_menu",
 		"player_options_menu", "item_options_menu", "vehicle_options_menu",
 		"indicator_options_menu", "teamplay_options_menu", "ctf_options_menu",
 		"koth_options_menu", "slayer_options_menu", "oddball_options_menu", "race_options_menu"
@@ -28878,7 +29305,8 @@ static void gametype_engine_name(struct widget_instance *text_box)
 /* the original spinners hold even the hidden values needed when changing mode */
 struct widget_instance *pc_menu_gametype_editor_draw(struct widget_instance *list, point2d offset)
 {
-	struct widget_instance *rows[MAXIMUM_ROWS], *row, *help;
+	/* (the rows shown: GAME OPTIONS' are more than a screen's, and scroll) */
+	struct widget_instance *rows[32], *row, *help;
 	struct map_selection_view view;
 	struct game_variant *variant;
 	boolean hub, rules;
@@ -28923,6 +29351,15 @@ struct widget_instance *pc_menu_gametype_editor_draw(struct widget_instance *lis
 		view.names[i] = ui_widget_port_editor_text(spinner ? item->child : item, NONE);
 		if (spinner)
 			view.values[i] = ui_widget_port_editor_text(spinner, NONE);
+		/* (a row of a label and a value its A sets, GAME OPTIONS' BASE
+		GAMEMODE: no arrows) */
+		else if (item->child && item->child->next && item->child->next->name &&
+			strstr(item->child->next->name, "_value") && item->child->next->parameters.text_box.text)
+		{
+			view.names[i] = ui_widget_port_editor_text(item->child, NONE);
+			view.values[i] = item->child->next->parameters.text_box.text;
+			view.value_buttons[i] = TRUE;
+		}
 		view.pictures[i] = rules ? sibling_index(item) : gametype_picture_frame(variant);
 	}
 	text_append(view.title, NUMBEROF(view.title), view.names[view.selected]);
@@ -28939,9 +29376,26 @@ struct widget_instance *pc_menu_gametype_editor_draw(struct widget_instance *lis
 		visible_set(label, FALSE);
 		if (hub && index == PLAYLIST_EDIT_OPENCE_ROW)
 			index = PLAYLIST_EDIT_OPENCE_WORDS;
+		else if (hub && index == PLAYLIST_EDIT_FLOODFECTION_ROW)
+			index = PLAYLIST_EDIT_FLOODFECTION_WORDS;
 		text_append(view.description, NUMBEROF(view.description), ui_widget_port_editor_text(help ? help->child : NULL, index));
 		text_append(view.description, NUMBEROF(view.description), L" ");
-		if (hub)
+		/* (TAG PROFILE's: the gametype's profile) */
+		if (hub && index == PLAYLIST_EDIT_OPENCE_WORDS)
+		{
+			unsigned long hash = edit_options() ? edit_options()->firefight_tag_profile : 0UL;
+			/* (drawn each frame: no scan of the profiles' folder) */
+			long profile = gametype_tag_profile_find(hash, FALSE);
+			char text[96];
+
+			if (profile != NONE)
+				upper_copy(text, sizeof(text), port_tag_mp_profiles_name(profile));
+			else
+				snprintf(text, sizeof(text), hash ? "NOT ON THIS MACHINE" : "NONE");
+			text_widen(name, NUMBEROF(name), text);
+			text_append(view.description, NUMBEROF(view.description), name);
+		}
+		else if (hub)
 		{
 			ustrncpy(name, variant->human_readable_game_description, NUMBEROF(name) - 1);
 			name[NUMBEROF(name) - 1] = 0;
@@ -31018,6 +31472,23 @@ boolean pc_menu_event_function_invoke(
 		{
 			return gametype_engine_set(widget);
 		}
+		/* (GAME OPTIONS': before the other screens' "mp profile init"/"set") */
+		else if (!strcmp(name, "mp profile init game options"))
+		{
+			return game_options_initialize(widget);
+		}
+		else if (!strcmp(name, "mp profile set game options"))
+		{
+			return game_options_save(widget);
+		}
+		else if (!strcmp(name, "mp game options base"))
+		{
+			return game_options_base_open(widget, widget_deleted);
+		}
+		else if (!strcmp(name, "mp gametype tag profile"))
+		{
+			return gametype_tag_profile_open(widget, widget_deleted);
+		}
 		else if (!strncmp(name, "mp profile init ", 16) || !strcmp(name, "mp prof init teamplay options") ||
 			!strcmp(name, "mp prof init vehicle options"))
 		{
@@ -32083,6 +32554,8 @@ void pc_menu_game_data_function_invoke(
 		gametype_edit_list_update(widget);
 	else if (!strcmp(name, "get edit game settings name"))
 		gametype_edit_name(widget);
+	else if (!strcmp(name, "mp game options update"))
+		game_options_update(widget);
 	else if (!strcmp(name, "game settings lists text update"))
 	{
 		gametype_option_help(widget);
