@@ -41,7 +41,8 @@ the tabs out by them, the view's format_tab the one shown
 more; the bits of `disabled` are tabs shown greyed, which choose nothing:
 YELO, until its maps are supported) */
 #define MENU_MAP_SELECTION_FORMATS 8
-void menu_map_selection_formats(wchar_t const *const *labels, short count, short selected, unsigned long disabled);
+void menu_map_selection_formats(boolean gametype, wchar_t const *const *labels, short count, short selected,
+	unsigned long disabled);
 boolean menu_map_selection_format_disabled(short tab);
 short menu_map_selection_format_count(void);
 boolean pc_menu_map_selection_active(struct widget_instance *screen);

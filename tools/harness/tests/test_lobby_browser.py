@@ -80,7 +80,7 @@ def test_case(case):
     (('button == _gamepad_analog_button_left_trigger ? -1 : 1', '1'), 'controller'),
     (('!strcmp(hint->map, game->map)', '1'), 'legacy_glyph'),
     (('line.y0 = (y - thickness) / scale;', 'line.y0 = y / scale - 1.0f;'), 'dividers'),
-    (('return strcmp(a->favourite_id, b->favourite_id);', 'return strcmp(a->name, b->name);'),
+    (('return strcmp(first->favourite_id, second->favourite_id);', 'return strcmp(first->name, second->name);'),
      'player_ties'),
     (('!match[length] || match[length] ==', '1 || match[length] =='), 'favourites'),
     (('return second->favourite - first->favourite;', 'return 0;'), 'pinned'),

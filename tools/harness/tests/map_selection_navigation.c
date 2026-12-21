@@ -149,7 +149,11 @@ static void check_navigation(char const *case_name, boolean solo)
 			pc_menu_map_selection_hit_bounds(&rows[i], &box);
 			CHECK(box.x0 == 75 + (i - 1) * 167 && box.y0 == 77 && box.y1 == 401, "card %d", i);
 			menu_map_selection_tab(TRUE, FALSE, i - 1, &bank);
-			CHECK(bank.x0 + bank.x1 == box.x0 + box.x1 && bank.y1 < box.y0, "off-centre bank %d", i);
+			/* (fork: four gametype banks spread over the cards' width, not
+			one over each card; one scrolled away is empty) */
+			CHECK((i > 1 && bank.x1 <= bank.x0) ||
+				(bank.x0 >= 75 && bank.x1 <= 75 + 2 * 167 + 160 && bank.x1 > bank.x0 && bank.y1 < box.y0),
+				"bank %d off the cards' strip", i);
 		}
 		pc_menu_map_selection_hit_bounds(&back, &box);
 		CHECK(box.x0 < 400 && box.x1 < 470, "back should precede select");

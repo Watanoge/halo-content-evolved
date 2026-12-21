@@ -2320,7 +2320,7 @@ void *custom_edition_cache_bundle_open(
 		custom_edition_sounds_decode_tags(tag_cache, loaded_bytes, (long)COMBINED_DECODED_OFFSET,
 			COMBINED_BITMAPS_OFFSET - COMBINED_DECODED_OFFSET, sound_tags, sound_tag_count, NULL);
 	}
-	status = custom_edition_cache_convert(tag_cache, loaded_bytes, report->identity.name, &conversion, NULL);
+	status = custom_edition_cache_convert(tag_cache, loaded_bytes, report->identity.name, TRUE, &conversion, NULL);
 	if (status != _cache_file_status_ok || !custom_edition_cache_tags_validate(tag_cache, report))
 	{
 		error(_error_silent, "custom edition: cannot take tags out of '%s': %s", path,

@@ -73,7 +73,7 @@ int main(int argc,char **argv)
  top();
  if(!strcmp(name,"item"))
  {
-  expect(1,"altis94",L"Open folder to\r\nchoose a map.\r\nPublisher\r\naltis94");
+  expect(1,"altis94",L"Open folder to\r\nchoose a map.\r\n\r\nPublisher: altis94");
   CHECK(!strcmp(asked_item,"3629556661"),"asked Steam about %s",asked_item);
  }
  else if(!strcmp(name,"not-yet"))

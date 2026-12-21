@@ -1,4 +1,6 @@
+#include <stddef.h>
 #include "harness.h"
+typedef unsigned short word;
 #include "enums.inc"
 
 static struct advertised_game advertised[MAXIMUM_ADVERTISED_GAMES];
@@ -45,6 +47,9 @@ static wchar_t const *catalog_title;
 static wchar_t const *mcc_server_map_title(char const *level) { return catalog_title; }
 #define mcc_level_name(path) (!strncmp(path, "mcc_maps\\", 9))
 #define custom_edition_level_name(path) (!strncmp(path, "custom_maps\\", 12))
+/* (port: a map the CE share names, and the browser's versions outside a Forge session) */
+#define custom_edition_shared_level_name(path) 0
+#define BROWSER_VERSION_PLAYS(version) HALO_PORT_NETWORK_VERSION_PLAYS((version), FALSE)
 
 /* The server browser's choice and order of the games found
 (port/linux/src/p2p_lobby.c): synthetic listings, filtered and sorted as the
@@ -103,6 +108,7 @@ static void add(const char *name, const char *map, int engine, int players, int 
 	game->open = 1;
 	game->ping = -1;
 	game->network_version = HALO_PORT_NETWORK_VERSION;
+	snprintf(game->favourite_id, sizeof(game->favourite_id), "%016x", count);
 }
 
 /* the standard set: two dedicated servers, three player games */
@@ -139,10 +145,13 @@ static int has(int shown, const char *name)
 	return 0;
 }
 
+static int map_checks;
+
 /* a Custom Edition map is missing; Hugeass can be downloaded */
 static int map_state(const char *map, int format)
 {
 	(void)format;
+	map_checks++;
 	if (!strcmp(map, "custom_maps\\hugeass"))
 		return P2P_LOBBY_MAP_DOWNLOADABLE;
 	if (!strncmp(map, "custom_maps\\", 12))
@@ -428,6 +437,40 @@ int main(int argc, char **argv)
 		choices.source = P2P_LOBBY_SOURCE_PLAYERS;
 		shown = p2p_lobby_filter(games, count, &choices, NULL);
 		CHECK(shown == 3 && !has(shown, "Bravo dedicated"), "P2P GAMES: the player-hosted");
+	} else CASE("population") {
+		games[0].bot_count = 4;
+		games[1].bot_count = -1;
+		games[2].bot_count = 16;
+		choices.source = P2P_LOBBY_SOURCE_BOTS;
+		shown = p2p_lobby_filter(games, count, &choices, NULL);
+		CHECK(shown == 2 && has(shown, "Bravo dedicated") && has(shown, "Charlie empty"), "mixed and bot-only");
+		choices.show_empty = 0;
+		CHECK(p2p_lobby_filter(games, shown, &choices, NULL) == 1, "empty means no humans");
+		standard();
+		games[0].bot_count = 4;
+		games[1].bot_count = -1;
+		choices = all_choices();
+		choices.source = P2P_LOBBY_SOURCE_HUMANS;
+		shown = p2p_lobby_filter(games, count, &choices, NULL);
+		CHECK(shown == 3 && !has(shown, "alpha player") && !has(shown, "Bravo dedicated"), "known zero only");
+		standard();
+		add("Co-op", "a10", 0, 2, 4, 0, 0);
+		choices.source = P2P_LOBBY_SOURCE_COOP;
+		CHECK(p2p_lobby_filter(games, count, &choices, NULL) == 1 && has(1, "Co-op"), "campaign only");
+	} else CASE("bots_ping") {
+		games[0].bot_count = 4;
+		games[0].ping = 90;
+		games[1].bot_count = -1;
+		games[2].bot_count = 16;
+		games[2].ping = 12;
+		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_BOTS, 0);
+		CHECK(games[0].bot_count == 16 && games[1].bot_count == 4 && games[4].bot_count == -1, "most bots");
+		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_BOTS, 1);
+		CHECK(games[0].bot_count == 0 && games[3].bot_count == 16 && games[4].bot_count == -1, "fewest bots");
+		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_PING, 0);
+		CHECK(games[0].ping == 12 && games[1].ping == 90 && games[2].ping == -1, "lowest ping");
+		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_PING, 1);
+		CHECK(games[0].ping == 90 && games[1].ping == 12 && games[2].ping == -1, "highest ping");
 	} else CASE("empty_full") {
 		choices.show_empty = 0;
 		shown = p2p_lobby_filter(games, count, &choices, NULL);
@@ -438,6 +481,13 @@ int main(int argc, char **argv)
 		shown = p2p_lobby_filter(games, count, &choices, NULL);
 		CHECK(shown == 4 && !has(shown, "delta full"), "no full servers");
 		CHECK(has(shown, "Bravo dedicated"), "12 of 16 is not full");
+		standard();
+		games[0].bot_count = 4;
+		games[1].bot_count = 3;
+		games[3].bot_count = -1;
+		shown = p2p_lobby_filter(games, count, &choices, NULL);
+		CHECK(shown == 3 && !has(shown, "Bravo dedicated") && !has(shown, "delta full"),
+			"reported bots take slots, an unreported count never frees one");
 	} else CASE("game_type") {
 		choices.engine_type = 2;
 		shown = p2p_lobby_filter(games, count, &choices, NULL);
@@ -454,9 +504,46 @@ int main(int argc, char **argv)
 		CHECK(shown == 5 && has(shown, "Echo dedicated empty") && !has(shown, "Foxtrot"), "IF DOWNLOADABLE");
 		standard();
 		add("Foxtrot", "custom_maps\\lockout", 1, 3, 16, 0, 0);
+		map_checks = 0;
 		choices.maps = P2P_LOBBY_MAPS_YES;
 		shown = p2p_lobby_filter(games, count, &choices, map_state);
-		CHECK(shown == 6, "YES: every map");
+		CHECK(shown == 6 && !map_checks, "YES: every map without checking the local catalogue");
+		choices.maps = P2P_LOBBY_MAPS_NO;
+		choices.source = P2P_LOBBY_SOURCE_DEDICATED;
+		shown = p2p_lobby_filter(games, count, &choices, map_state);
+		CHECK(shown == 1 && map_checks == 2, "only check maps on the two dedicated servers");
+	} else CASE("local_join") {
+		struct p2p_local_game local = { 0 };
+		struct advertised_game *host = &advertised[3];
+
+		multiplayer.mode = _multiplayer_mode_lan;
+		local.index = 3;
+		host->valid = TRUE;
+		games[1].local = &local;
+		games[1].identifier[0] = host->xnaddr[2] = 17;
+		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_NAME, FALSE);
+		CHECK(browser_local_game(&games[0]) == host, "the selected host follows its sorted row");
+		peer = TRUE;
+		CHECK(!browser_local_game(&games[0]), "a tunnel game cannot be joined from LAN");
+		multiplayer.mode = _multiplayer_mode_direct_link;
+		CHECK(browser_local_game(&games[0]) == host, "Direct Link joins the tunnel game");
+		host->key_id[0]++;
+		CHECK(!browser_local_game(&games[0]), "another game has taken its place");
+		host->key_id[0]--;
+		host->valid = FALSE;
+		CHECK(!browser_local_game(&games[0]), "a stale game cannot be joined");
+	} else CASE("local_maps") {
+		struct p2p_local_game missing = { { 0 }, "custom_maps\\prisoner" };
+		struct p2p_local_game installed = { { 0 }, "levels\\test\\prisoner\\prisoner" };
+
+		count = 0;
+		add("System link", "Prisoner", 2, 1, 8, 0, 0);
+		games[0].local = &missing;
+		add("Direct Link", "Prisoner", 2, 2, 16, 1, 0);
+		games[1].local = &installed;
+		choices.maps = P2P_LOBBY_MAPS_NO;
+		shown = p2p_lobby_filter(games, count, &choices, map_state);
+		CHECK(shown == 1 && has(shown, "Direct Link"), "the full path distinguishes maps with the same title");
 	} else CASE("dedicated_first") {
 		static const char *const expected[] = { "Bravo dedicated", "Echo dedicated empty", "delta full",
 			"alpha player", "Charlie empty" };
@@ -472,7 +559,7 @@ int main(int argc, char **argv)
 			"Charlie empty", "delta full" };
 		static const char *const players[] = { "Bravo dedicated", "delta full", "alpha player", "Charlie empty",
 			"Echo dedicated empty" };
-		static const char *const players_reversed[] = { "Echo dedicated empty", "Charlie empty", "alpha player",
+		static const char *const players_reversed[] = { "Charlie empty", "Echo dedicated empty", "alpha player",
 			"delta full", "Bravo dedicated" };
 
 		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_NAME, 0);
@@ -482,24 +569,13 @@ int main(int argc, char **argv)
 		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_MAP, 0);
 		CHECK(order_is(maps, count), "by map");
 		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_PLAYERS, 0);
-		CHECK(order_is(players, count), "the most players first (equal ones by name)");
+		CHECK(order_is(players, count), "the most players first (equal ones by id)");
 		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_PLAYERS, 1);
 		CHECK(order_is(players_reversed, count), "the fewest first");
 		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_LOCKED, 0);
 		CHECK(!strcmp(games[0].name, "Charlie empty"), "a password's first");
 		p2p_lobby_sort(games, count, P2P_LOBBY_SORT_TYPE, 0);
 		CHECK(games[0].engine_type == 1 && games[count - 1].engine_type == 3, "by type");
-	} else CASE("other_version") {
-		add("Golf newer", "bloodgulch", 1, 15, 16, 1, 0);
-		games[count - 1].network_version = HALO_PORT_NETWORK_VERSION + 1;
-		shown = p2p_lobby_filter(games, count, &choices, NULL);
-		CHECK(shown == 6 && has(shown, "Golf newer"), "kept: shown greyed");
-		p2p_lobby_sort(games, shown, P2P_LOBBY_SORT_DEDICATED, 0);
-		CHECK(!strcmp(games[shown - 1].name, "Golf newer"), "last, though it has the most players");
-		p2p_lobby_sort(games, shown, P2P_LOBBY_SORT_PLAYERS, 1);
-		CHECK(!strcmp(games[shown - 1].name, "Golf newer"), "last the other way too");
-		CHECK(!strcmp(games[0].name, "Charlie empty") || !strcmp(games[0].name, "Echo dedicated empty"),
-			"the fewest first");
 	} else CASE("ping_order") {
 		static const char *const lowest[] = { "delta full", "Bravo dedicated", "alpha player", "Charlie empty",
 			"Echo dedicated empty" };
@@ -525,6 +601,18 @@ int main(int argc, char **argv)
 		CHECK(p2p_lobby_sort_parse("-ping", &reverse) == P2P_LOBBY_SORT_PING && reverse, "-ping: reversed");
 		p2p_lobby_sort_text(P2P_LOBBY_SORT_PING, 0, text, sizeof(text));
 		CHECK(!strcmp(text, "ping"), "written back");
+	} else CASE("other_version") {
+		add("Golf newer", "bloodgulch", 1, 15, 16, 1, 0);
+		games[count - 1].network_version = HALO_PORT_NETWORK_VERSION + 1;
+		choices.favourites = "0000000000000006";
+		shown = p2p_lobby_filter(games, count, &choices, NULL);
+		CHECK(shown == 6 && has(shown, "Golf newer"), "kept: shown greyed");
+		p2p_lobby_sort(games, shown, P2P_LOBBY_SORT_DEDICATED, 0);
+		CHECK(!strcmp(games[shown - 1].name, "Golf newer"), "last, though it has the most players");
+		p2p_lobby_sort(games, shown, P2P_LOBBY_SORT_PLAYERS, 1);
+		CHECK(!strcmp(games[shown - 1].name, "Golf newer"), "last the other way too");
+		CHECK(!strcmp(games[0].name, "Charlie empty") || !strcmp(games[0].name, "Echo dedicated empty"),
+			"the fewest first");
 	} else CASE("older_in_range") {
 		/* an older version this build plays with: listed as any other; one
 		older than the oldest, last */
@@ -546,6 +634,8 @@ int main(int argc, char **argv)
 		char text[32];
 
 		CHECK(p2p_lobby_sort_parse("players", &reverse) == P2P_LOBBY_SORT_PLAYERS && !reverse, "players");
+		CHECK(p2p_lobby_sort_parse("bots", &reverse) == P2P_LOBBY_SORT_BOTS && !reverse, "bots");
+		CHECK(p2p_lobby_sort_parse("-ping", &reverse) == P2P_LOBBY_SORT_PING && reverse, "ping reversed");
 		CHECK(p2p_lobby_sort_parse("-map", &reverse) == P2P_LOBBY_SORT_MAP && reverse, "-map: reversed");
 		CHECK(p2p_lobby_sort_parse("dedicated", &reverse) == P2P_LOBBY_SORT_DEDICATED && !reverse, "dedicated");
 		CHECK(p2p_lobby_sort_parse("servers", &reverse) == P2P_LOBBY_SORT_PLAYERS && !reverse,

@@ -228,9 +228,9 @@ void menu_map_selection_tab(boolean gametype, boolean category, short tab, recta
 	short middle = menu_map_selection_rows() == FILMSTRIP_ROWS ? 205 : 210;
 	short y = category ? 99 : 75;
 	short count = selection_formats.count;
-	boolean xbox = menu_xbox_selection();
+	boolean xbox_style = menu_xbox_selection();
 
-	if (xbox)
+	if (xbox_style)
 	{
 		/* (upstream's Xbox style: the two categories under the cards, the
 		formats at the top right, the gametype banks over the cards, their
@@ -250,13 +250,23 @@ void menu_map_selection_tab(boolean gametype, boolean category, short tab, recta
 		set_rectangle2d(bounds, middle + category_edges[tab + 1], y, middle + category_edges[tab + 2], y + 23);
 		return;
 	}
+	/* (upstream's Xbox banks line up with the cards while they fit them; more
+	of ours, as the four gametype banks, spread over the strip instead) */
+	if (xbox_style && gametype && count <= XBOX_SELECTION_CARDS && tab >= 0 &&
+		tab < (count ? count : XBOX_SELECTION_CARDS))
+	{
+		selection_card_bounds(tab, bounds);
+		bounds->y0 = 11;
+		bounds->y1 = 33;
+		return;
+	}
 	/* (port: the glyphs either side, and between them the tabs as
 	menu_map_selection_formats laid them out; one scrolled away is empty) */
 	if (tab < 0 || tab >= count)
 	{
 		short left, right;
 
-		if (xbox && gametype)
+		if (xbox_style && gametype)
 		{
 			menu_selection_arrow_bounds(tab >= count, bounds);
 			bounds->x0 -= 6;
@@ -276,7 +286,7 @@ void menu_map_selection_tab(boolean gametype, boolean category, short tab, recta
 		return;
 	}
 	set_rectangle2d(bounds, middle + selection_formats.x0[tab], y, middle + selection_formats.x1[tab],
-		y + (xbox && gametype ? 22 : 23));
+		y + (xbox_style && gametype ? 22 : 23));
 }
 
 /* an arrow inside either glyph when tabs are scrolled away that side */

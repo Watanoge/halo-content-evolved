@@ -17572,7 +17572,7 @@ static void map_selection_draw_list(struct widget_instance *list, point2d offset
 		{
 			view.description[0] = view.publisher[0] = 0;
 			memset(view.finished, 0, sizeof(view.finished));
-			map_selection_description(&view, row);
+			map_selection_description(&view, kind, row);
 			menu_map_card_draw(&view, row, offset);
 		}
 	}
