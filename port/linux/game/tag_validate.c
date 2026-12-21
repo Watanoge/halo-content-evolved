@@ -118,6 +118,10 @@ as it is). A Custom Edition map's move too where its tag cache is not at
 #define VALIDATE_MOVE(pointer) ((void)0)
 #endif
 
+/* the definition pointers of blocks' last elements left as they are
+(claim_trailing_definition) */
+#define MAXIMUM_KEPT_DEFINITIONS 256
+
 /* ---------- structures */
 
 /* a tag in the header's table (cache_files.c's struct
@@ -237,6 +241,10 @@ static struct
 	/* blocks and data accepted as another's (claim_extent) */
 	long shared_extents;
 	long refused_group;
+	/* blocks' last elements' definition pointers that are the next tag's
+	bytes (claim_trailing_definition): left as they are */
+	void const *kept_definitions[MAXIMUM_KEPT_DEFINITIONS];
+	short kept_definition_count;
 } tag_validate_globals;
 
 /* a bit for each byte of the tag cache that a tag's root, block or data
@@ -624,6 +632,88 @@ static boolean claim_extent(
 	return FALSE;
 }
 
+/* port: whether a definition's elements end with a block's or data's
+definition pointer (which nothing reads at run time) */
+static boolean definition_ends_with_definition_pointer(
+	struct tag_schema_definition const *definition)
+{
+	struct tag_schema_field const *field;
+
+	for (field = definition->fields; field && field->type != _tag_schema_terminator; field++)
+	{
+		if ((field->type == _tag_schema_block || field->type == _tag_schema_data ||
+				field->type == _tag_schema_file_data) &&
+			field->offset + (long)field->size * (field->count > 0 ? field->count : 1) == definition->size)
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* whether any of size bytes at address is claimed (nothing claimed by it) */
+static boolean claimed_any(
+	void const *address,
+	unsigned long size)
+{
+	byte const *tag_cache = (byte const *)tag_validate_globals.header;
+	unsigned long first = (unsigned long)((byte const *)address - tag_cache);
+	unsigned long bit;
+
+	if (first > tag_validate_globals.tag_cache_size || size > tag_validate_globals.tag_cache_size - first)
+		return TRUE;
+	for (bit = first; bit < first + size; bit++)
+	{
+		if (tag_validate_claims[bit / CLAIM_BITS] & (1UL << (bit % CLAIM_BITS)))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* port: a Custom Edition map's block whose last element's last 4 bytes, a
+definition pointer, are the next tag's first (forge1,8's ustr
+var_kill_penalty: a packer that overlapped what Halo PC never reads): its
+bytes up to them claimed, and that pointer left as it is. FALSE if the block
+is not one */
+static boolean claim_trailing_definition(
+	struct tag_validation *validation,
+	struct tag_block const *block,
+	struct tag_schema_definition const *definition)
+{
+	unsigned long size = (unsigned long)block->count * (unsigned long)definition->size;
+	byte const *trailing = (byte const *)block->address + size - 4;
+
+	if (!tag_validate_globals.custom_edition || block->count <= 0 || size <= 4 ||
+		!claimed_any(trailing, 4) ||
+		tag_validate_globals.kept_definition_count >= MAXIMUM_KEPT_DEFINITIONS ||
+		!definition_ends_with_definition_pointer(definition) ||
+		claimed_any(block->address, size - 4) ||
+		!claim(block->address, size - 4))
+	{
+		return FALSE;
+	}
+	extent_note(block->address, size - 4, definition);
+	tag_validate_globals.kept_definitions[tag_validate_globals.kept_definition_count++] = trailing;
+	tag_validate_correct(validation, "has %ld elements of %ld bytes at %08lx, the last 4 of them another's: kept",
+		block->count, definition->size, (unsigned long)block->address);
+	return TRUE;
+}
+
+/* port: whether a block's or data's definition pointer is another tag's
+bytes (claim_trailing_definition): not to be written */
+static boolean definition_kept(
+	void const *definition_pointer)
+{
+	short index;
+
+	for (index = 0; index < tag_validate_globals.kept_definition_count; index++)
+	{
+		if (tag_validate_globals.kept_definitions[index] == definition_pointer)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 /* whether a string ends in the region, or in the tags (where a bsp's tag
 references' names are) */
 static boolean string_valid(
@@ -786,7 +876,8 @@ static void validate_block_extent(
 	struct tag_schema_definition const *definition = field->definition;
 
 	VALIDATE_MOVE(block->address);
-	block->definition = NULL;
+	if (!tag_validate_globals.kept_definition_count || !definition_kept(&block->definition))
+		block->definition = NULL;
 	/* port: a Custom Edition or Halo PC map's block of fewer than no
 	elements (HaloMD's mgmsuper_1: the grenade smoke effect's events, -1),
 	which Halo PC, counting up to it, took for none: none */
@@ -826,7 +917,8 @@ static void validate_block_extent(
 			block->count, definition->size, (unsigned long)block->address);
 		return;
 	}
-	if (!claim_extent(block->address, (unsigned long)block->count * definition->size, definition))
+	if (!claim_trailing_definition(validation, block, definition) &&
+		!claim_extent(block->address, (unsigned long)block->count * definition->size, definition))
 	{
 		tag_validate_refuse(validation, "has %ld elements of %ld bytes at %08lx, which overlap another's%s",
 			block->count, definition->size, (unsigned long)block->address,
@@ -844,7 +936,8 @@ static void validate_data_extent(
 	struct tag_data *data,
 	struct tag_schema_field const *field)
 {
-	data->definition = NULL;
+	if (!tag_validate_globals.kept_definition_count || !definition_kept(&data->definition))
+		data->definition = NULL;
 	if (data->size < 0)
 	{
 		tag_validate_refuse(validation, "has %ld bytes", data->size);
