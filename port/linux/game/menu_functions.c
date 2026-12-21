@@ -29126,9 +29126,9 @@ static void mp_type_screen_update(struct widget_instance *list)
 	struct widget_instance *gametypes_item = list ? named(list, "multiplayer_type_gametypes_item", 0) : NULL;
 	struct widget_instance *desc = list ? list->parameters.list.extended_description : NULL;
 	boolean is_standard = multiplayer.gamemode == _gamemode_standard;
-	/* (Firefight's list is its variants alone: gametype_edit_gather; plain
-	multiplayer and Forge have none here) */
-	boolean can_edit_gametypes = multiplayer.gamemode == _gamemode_firefight;
+	/* (Firefight's list is its variants alone: gametype_selection_banks;
+	Forge has none here) */
+	boolean can_edit_gametypes = multiplayer.gamemode != _gamemode_forge;
 	struct widget_instance *local_item = list ? named(list, "multiplayer_type_create_local_item", 0) : NULL;
 
 	if (screen)
