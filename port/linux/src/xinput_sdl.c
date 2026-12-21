@@ -2376,13 +2376,16 @@ static DWORD connected_gamepads(void)
 	DWORD mask = XDEVICE_PORT0_MASK;
 	int port;
 
-	/* the first pad shares port 0 with the keyboard (port_gamepad) */
+	/* (port zero stays open for the keyboard, but disconnected pads stop receiving XInputGetState) */
 	for (port = 0; port < PORT_COUNT; port++)
-		controller_device_update((short)port, port_gamepad(gamepads, count, port));
-	for (port = 1; port < PORT_COUNT; port++)
 	{
-		if (port_gamepad(gamepads, count, port))
+		SDL_Gamepad *gamepad = port_gamepad(gamepads, count, port);
+
+		controller_device_update((short)port, gamepad);
+		if (gamepad)
 			mask |= 1UL << port;
+		else
+			keyboard_prompt_pad((short)port, 0, FALSE);
 	}
 	return mask;
 }
@@ -2541,7 +2544,7 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 	int captured;
 	struct platform_input_state input;
 	short aiming_deflection;
-	unsigned long prompt_buttons;
+	unsigned char prompt_buttons = 0;
 	int prompt_index;
 
 	memset(state, 0, sizeof(*state));
@@ -2557,6 +2560,7 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 	{
 		platform_input_read(&input, TRUE);
 		menus_up = input.menus;
+#if defined(HALO_ANDROID) || defined(HALO_WEB)
 		if (input.focused)
 		{
 			unsigned int mouse = 0;
@@ -2565,6 +2569,7 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 			if (input.mouse_dx || input.mouse_dy || input.mouse_wheel) mouse |= 0x100;
 			keyboard_prompt_keys(input.keys, sizeof(input.keys), mouse);
 		}
+#endif
 		mouse_poll(&input);
 		wheel_update();
 		keyboard_actions_held = 0;
@@ -2605,13 +2610,9 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 	chat_pad_record((short)port, &physical);
 	chat_physical_pad[port] = chat_pad[port];
 	/* Observe physical input before keyboard/touch merging or remapping. */
-	prompt_buttons = physical.wButtons;
 	for (prompt_index = 0; prompt_index < 8; prompt_index++)
-		if (physical.bAnalogButtons[prompt_index] > 30) prompt_buttons |= 1UL << (16 + prompt_index);
-	keyboard_prompt_pad((short)port, prompt_buttons,
-		abs(physical.sThumbLX) > 12000 || abs(physical.sThumbLY) > 12000 ||
-		abs(physical.sThumbRX) > 12000 || abs(physical.sThumbRY) > 12000,
-		gamepad != NULL);
+		if (physical.bAnalogButtons[prompt_index] > 30) prompt_buttons |= 1 << prompt_index;
+	keyboard_prompt_pad((short)port, prompt_buttons, gamepad != NULL);
 	if (port == 0)
 		forge_unmapped_pad = physical;
 	captured = controller_remap_input((short)port, &physical, gamepad != NULL);

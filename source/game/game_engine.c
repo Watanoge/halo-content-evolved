@@ -611,6 +611,7 @@ struct network_game *network_game_server_get_game(struct network_game_server *se
 #include "opence_features.h"
 #include "social_extensions.h"
 #include "network_replay.h" /* port: port/linux/game/network_replay_playback.c */
+#include "menu_button_glyphs.h" /* port: port/linux/game/menu_button_glyphs.c */
 #include "touch_postgame.h" /* port: port/linux/game/touch_postgame.c */
 
 /* network_game_globals.c's */
@@ -3569,6 +3570,9 @@ postgame_prompt:
 				FALSE);
 			return;
 		}
+		/* port: the PC menu prompts replace the whole line, even on maps that spell out keys */
+		if (menu_postgame_prompts(server != NULL, bounds.y0, prompt_color.alpha))
+			return;
 		if (server)
 		{
 			bounds.x0 = 380;
