@@ -54,6 +54,18 @@ def build(work, defines):
         assert result.returncode == 0, result.stderr
     exe = work / "steam_client"
     subprocess.run([clang, *map(str, objects), "-lpthread", "-o", str(exe)], check=True)
+    # (steam_cm.c's own unit, which includes it to reach its static functions: a server played over a socket pair)
+    unit = work / "steam_cm_handshake.o"
+    result = subprocess.run([clang, "-std=gnu11", "-D_GNU_SOURCE", *defines, "-Wall", "-Wextra", "-Werror",
+                             "-Wno-unused-parameter", "-Wno-unused-function",
+                             "-include", str(ROOT / "tools/tests/steam_client_platform.h"),
+                             "-I", str(SRC), "-I", str(ZLIB), "-c", str(ROOT / "tools/tests/steam_cm_handshake.c"),
+                             "-o", str(unit)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    others = [one for one in objects if one.name in ("steam_crypto.c.o", "steam_net.c.o", "adler32.c.o", "crc32.c.o",
+                                                     "inffast.c.o", "inflate.c.o", "inftrees.c.o", "zutil.c.o")]
+    subprocess.run([clang, str(unit), *map(str, others), "-lpthread", "-o", str(work / "steam_cm_handshake")],
+                   check=True)
     return exe
 
 
@@ -75,6 +87,10 @@ def run(client, *arguments, secret=None):
     result = subprocess.run([str(client), *map(str, arguments)], capture_output=True, env=environment)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     return result.stdout
+
+
+def test_nothing_said_before_the_channel_reaches_the_session(client):
+    assert run(client.parent / "steam_cm_handshake") == b"handshake ok\n"
 
 
 def test_crypto_known_answers(client):
