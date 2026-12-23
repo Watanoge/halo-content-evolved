@@ -50,6 +50,7 @@ static void port_tag_profiles_shared_path(char const *n, char *p, unsigned long 
 static long port_tag_profiles_share_manifest(char const *f, char const *id, char const *o, long r, int u, char const *const *a, int c, char *t, unsigned long s)
 { (void)f; (void)id; (void)o; (void)r; (void)u; (void)a; (void)c; (void)t; (void)s; return -1; }
 static long port_tag_profiles_share_delta_build(char const *f, long const *t, long c, char const *a) { (void)f; (void)t; (void)c; (void)a; return -1; }
+static unsigned long long port_tag_profiles_share_delta_estimate(char const *f, long const *t, long c) { (void)f; (void)t; (void)c; return 0; }
 static int port_tag_profiles_downloaded_apply(long p, char const *d) { (void)p; (void)d; return 1; }
 static int port_tag_profiles_downloaded_identity(long p, char const *id, char const *o, char const *const *a, int c, long r, int u, char const *s)
 { (void)p; (void)id; (void)o; (void)a; (void)c; (void)r; (void)u; (void)s; return 1; }

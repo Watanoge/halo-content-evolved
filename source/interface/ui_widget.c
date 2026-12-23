@@ -1526,8 +1526,10 @@ enum
 #define KILLS_TO_WIN_STRINGS \
 	"ui\\shell\\main_menu\\settings_select\\multiplayer_setup\\playlist_edit\\slayer_edit\\var_kills_to_win"
 #if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
+/* (the Display page's since Video Settings was split into pages: a spinner
+not matched here lists STOCK alone) */
 #define VK_DRIVER_STRINGS \
-	"pc\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\vk_driver_spinner strings"
+	"pc\\main_menu\\settings_select\\player_setup\\player_profile_edit\\video_settings\\display\\vk_driver_spinner strings"
 void vk_driver_list_read(void);
 short vk_driver_list_count(void);
 wchar_t const *vk_driver_list_label(short index);
