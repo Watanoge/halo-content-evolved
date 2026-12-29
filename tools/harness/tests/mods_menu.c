@@ -379,6 +379,17 @@ static void draw_unicode_string_compute_bounds(rectangle2d const *bounds, wchar_
 	text->x1 = cursor->x0;
 }
 
+/* (menu_workshop.c's screen is not up in any of these) */
+#define menu_mods_workshop() FALSE
+#define menu_workshop_reset() ((void)0)
+#define menu_workshop_query(text) ((void)(text))
+#define menu_workshop_dialog() FALSE
+#define menu_workshop_category() 0
+#define menu_workshop_button(button) ((void)(button), FALSE)
+#define menu_workshop_click(x, y) ((void)(x), (void)(y), FALSE)
+#define menu_workshop_scroll(steps) ((void)(steps), FALSE)
+#define menu_workshop_draw(list, offset, port) ((void)(list), (void)(offset), (void)(port))
+
 /* (menu_functions.c's: a mod's deletion, its warning, and the import) */
 static boolean mods_import(void)
 {

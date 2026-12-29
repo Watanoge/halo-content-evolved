@@ -14812,8 +14812,7 @@ static void steam_update(struct widget_instance *list)
 				virtual_keyboard_set_caption(wide);
 			}
 			virtual_keyboard_allow_any_name();
-			/* (an empty search clears the filter: steam_downloads_text_typed;
-			the sign-in's kinds ignore an empty text) */
+			/* (the sign-in's kinds ignore an empty text) */
 			virtual_keyboard_allow_empty_text();
 			if (virtual_keyboard_launch(steam_screen.typed, (word)sizeof(steam_screen.typed), 8))
 				steam_screen.typing = kind;
@@ -14913,16 +14912,26 @@ static void steam_update(struct widget_instance *list)
 	}
 }
 
-/* "port steam choose" (A on a row) */
-static boolean steam_choose(struct widget_instance *widget)
+static boolean hub_open(struct widget_instance *widget, char const *name, boolean *widget_deleted);
+
+/* "port steam choose" (A on a row): BROWSE WORKSHOP opens the Mods screen
+on the Workshop (menu_workshop.c), whose B comes back here */
+static boolean steam_choose(struct widget_instance *widget, boolean *widget_deleted)
 {
 	short place = steam_row_place(steam_row(widget));
 
 	if (place == NONE)
 		place = *steam_downloads_chosen();
 	*steam_downloads_chosen() = place;
+	if (steam_downloads_choose(place))
+	{
+		boolean opened = hub_open(widget, "pc\\main_menu\\mods\\mods_screen", widget_deleted);
+
+		if (*widget_deleted)
+			menu_mods_open_workshop();
+		return opened;
+	}
 	ui_play_audio_feedback_sound(SOUND_FORWARD);
-	steam_downloads_choose(place);
 	return TRUE;
 }
 
@@ -15002,8 +15011,6 @@ struct bitmap_data *steam_menu_picture(void)
 
 /* CE MAPS' BROWSE MAPS: the Mods screen's Community Maps tab
 (menu_community_maps.c), whose B comes back to CE MAPS */
-static boolean hub_open(struct widget_instance *widget, char const *name, boolean *widget_deleted);
-
 static boolean community_maps_open(struct widget_instance *widget, boolean *widget_deleted)
 {
 	boolean opened = hub_open(widget, "pc\\main_menu\\mods\\mods_screen", widget_deleted);
@@ -31507,7 +31514,7 @@ boolean pc_menu_event_function_invoke(
         else if (!strcmp(name,"port steam init") || !strcmp(name,"port steam close"))
             return steam_screen_reset(!strcmp(name,"port steam init"));
         else if (!strcmp(name,"port steam choose"))
-            return steam_choose(widget);
+            return steam_choose(widget, widget_deleted);
         else if (!strcmp(name,"port steam back"))
             return steam_back(widget, widget_deleted);
         else if (!strcmp(name,"port mcc downloads open")) mcc_share_menu_open();
@@ -31606,7 +31613,7 @@ boolean pc_menu_event_function_invoke(
 		}
 		else if (!strcmp(name, "port steam choose"))
 		{
-			return steam_choose(widget);
+			return steam_choose(widget, widget_deleted);
 		}
 		else if (!strcmp(name, "port steam back"))
 		{

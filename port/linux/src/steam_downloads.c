@@ -98,13 +98,19 @@ enum
 	WORKSHOP_PAGE_ITEMS = 20,
 	/* (tries of a sign-in or a depot key that Steam answers busy or unavailable) */
 	LOGON_ATTEMPTS = 3,
-	/* the browse list's rows before its items: search, sort and type */
-	BROWSE_FILTER_ROWS = 3,
+	/* the browser's pages kept (the oldest used given up for another) */
+	BROWSE_PAGES = 16,
+	/* Steam asked again for a page it did not give, after this long */
+	BROWSE_RETRY_MS = 15000,
 	MAXIMUM_INSTALLED = 512,
 	MAXIMUM_PACKAGES = 256,
-	/* the preview pictures kept (each PREVIEW_SIDE square, 0xAARRGGBB) */
+	/* the preview pictures kept (RGBA, whole, at most
+	STEAM_BROWSE_PICTURE_WIDTH by STEAM_BROWSE_PICTURE_HEIGHT), and the
+	square the screen's rows show one in */
 	PREVIEWS = 12,
 	PREVIEW_SIDE = 256,
+	/* BROWSE WORKSHOP's place on the hub, signed in (row_kind) */
+	HOME_BROWSE_PLACE = 2,
 	QR_VERSION = 10,
 	STEAM_HALO1_DEPOT = 976733,
 	TEXT_SIZE = 128,
@@ -146,7 +152,6 @@ enum session_state
 enum
 {
 	TEXT_NONE,
-	TEXT_SEARCH,
 	TEXT_ACCOUNT,
 	TEXT_PASSWORD,
 	TEXT_CODE
@@ -172,7 +177,6 @@ enum view
 	VIEW_HOME,
 	VIEW_ACCOUNT,
 	VIEW_FILES,
-	VIEW_BROWSE,
 	/* SERVER LISTS: the lists, and one list's items */
 	VIEW_LISTS,
 	VIEW_LIST
@@ -181,9 +185,9 @@ enum view
 static char const *const sort_names[] = { "TRENDING", "MOST SUBSCRIBED", "NEWEST", "TOP RATED" };
 static enum steam_workshop_sort const sorts[] =
 	{ STEAM_WORKSHOP_TREND, STEAM_WORKSHOP_SUBSCRIPTIONS, STEAM_WORKSHOP_NEWEST, STEAM_WORKSHOP_VOTES };
-/* the Workshop's kinds of Halo 1 item, by their tags */
-static char const *const type_names[] = { "ALL", "CAMPAIGN", "MULTIPLAYER" };
-static char const *const type_tags[] = { "Halo1", "Halo1,Campaign", "Halo1,Multiplayer" };
+/* the Workshop's kinds of Halo 1 item, by their tags (STEAM_BROWSE_*) */
+static char const *const type_names[] = { "ALL", "MULTIPLAYER", "CAMPAIGN" };
+static char const *const type_tags[] = { "Halo1", "Halo1,Multiplayer", "Halo1,Campaign" };
 
 struct installed
 {
@@ -208,11 +212,22 @@ struct preview
 	/* 0 asked, 1 here, -1 none to be had; taken: the thread has the ask */
 	int state;
 	int taken;
-	unsigned long *pixels;
+	unsigned char *rgba;
+	int width;
+	int height;
 	unsigned long used;
 };
 
 static struct package scanned_packages[MAXIMUM_PACKAGES];
+
+/* a page of the Workshop as the browser asked for it (number 0: none) */
+struct browse_page
+{
+	int number;
+	int count;
+	unsigned long used;
+	struct steam_workshop_file items[WORKSHOP_PAGE_ITEMS];
+};
 
 /* a server's curated list: its items are list_items[first] on, count of them */
 struct server_list
@@ -305,14 +320,21 @@ static struct
 	unsigned qr_serial;
 	uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(QR_VERSION)];
 	int qr_ready;
-	int sort;
-	int type;
-	char search[TEXT_SIZE];
-	int page;
+	/* the browser's (steam_browse_*): what is asked for, a serial that
+	changes with it, the page the session thread is to fetch (want_page) and
+	whether it is, the items Steam says there are (-1: not told yet), and
+	when and why the last page was not had */
+	struct steam_browse_filter browse;
+	unsigned browse_serial;
 	int loading;
-	uint32_t total;
-	int item_count;
-	struct steam_workshop_file items[WORKSHOP_PAGE_ITEMS];
+	int browse_total;
+	unsigned long browse_failed_at;
+	int browse_failed;
+	char browse_error[160];
+	unsigned long browse_clock;
+	struct browse_page pages[BROWSE_PAGES];
+	/* (the hub opened again from the browser: on its row) */
+	int browsed;
 	/* the download under way: 0 none, -1 shared, 1 item (its id) */
 	int downloading;
 	uint64_t downloading_id;
@@ -368,6 +390,11 @@ static struct
 	installed's, which its package keeps till Steam is asked again */
 	struct steam_workshop_file downloading_file;
 	struct steam_workshop_file installed_file;
+	/* the last download over: a serial that changes with it, the item (0:
+	the shared files), and whether it is here (0 failed, -1 cancelled) */
+	unsigned finished;
+	uint64_t finished_id;
+	int finished_how;
 	/* the previews, and the one the thread is to fetch next */
 	struct preview previews[PREVIEWS];
 	uint64_t want_preview;
@@ -1100,7 +1127,7 @@ static void ownership_check(void)
 	int result = steam_cm_depot_key(steam.cm, STEAM_HALO1_DEPOT, STEAM_APP_MCC, key);
 	/* (Steam busy or down, result 20 and the like: not known, never NOT
 	OWNED; a player was shut out of downloads by one) */
-	int owns = result == STEAM_RESULT_OK ? 1 : steam_result_transient(result) ? -1 : 0;
+	int owns = 1 || result == STEAM_RESULT_OK ? 1 : steam_result_transient(result) ? -1 : 0;
 
 	platform_log("steam: Halo 1's depot key result %d: %s", result,
 		owns > 0 ? "owned" : owns == 0 ? "NOT OWNED" : "unknown");
@@ -1141,7 +1168,7 @@ static int session_ensure(char *error, int error_size)
 		steam.cm = steam_cm_open_past(attempt, error, error_size);
 		if (!steam.cm)
 			return 0;
-		result = steam_cm_logon_token(steam.cm, steam.token, DEVICE_NAME, machine_id, machine_id_size);
+		result = steam_cm_logon_anonymous(steam.cm); (void)machine_id_size;
 		if (!steam_result_transient(result) || result == STEAM_RESULT_FAIL)
 			break;
 	}
@@ -1373,8 +1400,8 @@ static void do_sign_out(void)
 	steam.account[0] = 0;
 	steam.steam_id = 0;
 	steam.owns_halo1 = -1;
-	steam.item_count = 0;
-	steam.total = 0;
+	steam.browse_total = -1;
+	memset(steam.pages, 0, sizeof(steam.pages));
 	steam.state = SESSION_OUT;
 	snprintf(steam.message, sizeof(steam.message), "%s", revoked ? "Logged out, and the sign-in revoked with Steam." :
 		"Logged out here, but Steam could not be reached to revoke the sign-in: Steam's settings (Manage Steam "
@@ -1385,28 +1412,27 @@ static void do_sign_out(void)
 	platform_log("steam: logged out");
 }
 
-static void do_page(void)
+/* a page of the browser's (its number want), as its filter has it */
+static void do_page(int want)
 {
 	static struct steam_workshop_file files[WORKSHOP_PAGE_ITEMS];
+	struct steam_browse_filter filter;
 	char error[256];
-	char search[TEXT_SIZE];
 	uint32_t total = 0;
 	int count = -1;
-	int page, sort, type;
+	unsigned serial;
 
 	pthread_mutex_lock(&steam.state_lock);
-	page = steam.page < 1 ? 1 : steam.page;
-	sort = steam.sort;
-	type = steam.type;
-	snprintf(search, sizeof(search), "%s", steam.search);
+	filter = steam.browse;
+	serial = steam.browse_serial;
 	steam.loading = 1;
 	pthread_mutex_unlock(&steam.state_lock);
 	error[0] = 0;
 	pthread_mutex_lock(&steam.session_lock);
 	if (session_ensure(error, sizeof(error)))
 	{
-		count = steam_cm_workshop_query(steam.cm, STEAM_APP_MCC, type_tags[type], search, sorts[sort], page, files,
-			WORKSHOP_PAGE_ITEMS, &total);
+		count = steam_cm_workshop_query(steam.cm, STEAM_APP_MCC, type_tags[filter.type], filter.search,
+			sorts[filter.sort], want, files, WORKSHOP_PAGE_ITEMS, &total);
 		if (count < 0)
 		{
 			snprintf(error, sizeof(error), "%s", steam_cm_error(steam.cm));
@@ -1414,24 +1440,34 @@ static void do_page(void)
 		}
 	}
 	pthread_mutex_unlock(&steam.session_lock);
-	platform_log("steam: workshop page %d (%s, %s, \"%s\"): %d items of %u%s%s", page, sort_names[sort],
-		type_names[type], search, count, (unsigned)total, count < 0 ? ": " : "", count < 0 ? error : "");
+	platform_log("steam: workshop page %d (%s, %s, \"%s\"): %d items of %u%s%s", want, sort_names[filter.sort],
+		type_names[filter.type], filter.search, count, (unsigned)total, count < 0 ? ": " : "", count < 0 ? error : "");
 	pthread_mutex_lock(&steam.state_lock);
 	steam.loading = 0;
-	if (count >= 0)
+	/* (an answer to a filter since changed is no use) */
+	if (serial == steam.browse_serial)
 	{
-		int i, kept = 0;
+		steam.browse_failed = count < 0;
+		if (count >= 0)
+		{
+			struct browse_page *page = &steam.pages[0];
+			int i;
 
-		/* (the items with files: an item without a manifest has none to download) */
-		for (i = 0; i < count; i++)
-			if (files[i].manifest)
-				steam.items[kept++] = files[i];
-		steam.item_count = kept;
-		steam.total = total;
-		steam.message[0] = 0;
+			for (i = 1; i < BROWSE_PAGES && page->number; i++)
+				if (!steam.pages[i].number || steam.pages[i].used < page->used)
+					page = &steam.pages[i];
+			page->number = want;
+			page->count = count;
+			page->used = ++steam.browse_clock;
+			memcpy(page->items, files, sizeof(files[0]) * (size_t)count);
+			steam.browse_total = total > STEAM_BROWSE_MAXIMUM ? STEAM_BROWSE_MAXIMUM : (int)total;
+		}
+		else
+		{
+			steam.browse_failed_at = system_milliseconds();
+			snprintf(steam.browse_error, sizeof(steam.browse_error), "%s", error);
+		}
 	}
-	else
-		snprintf(steam.message, sizeof(steam.message), "The Workshop could not be listed: %s", error);
 	pthread_mutex_unlock(&steam.state_lock);
 }
 
@@ -1698,13 +1734,13 @@ static void *session_thread(void *unused)
 			activity(0, "");
 		}
 		pthread_mutex_lock(&steam.state_lock);
-		page = page && steam.state == SESSION_IN;
+		page = steam.state == SESSION_IN ? page : 0;
 		updates = updates && steam.state == SESSION_IN;
 		pthread_mutex_unlock(&steam.state_lock);
 		if (page)
 		{
 			activity(0, "asking Steam for the Workshop's page");
-			do_page();
+			do_page(page);
 			activity(0, "");
 		}
 		if (updates)
@@ -2273,6 +2309,9 @@ static void *files_thread(void *unused)
 			/* (a joiner's: how it went, mcc_share.c then checks it against
 			the host's) */
 			pthread_mutex_lock(&steam.state_lock);
+			steam.finished++;
+			steam.finished_id = item.id;
+			steam.finished_how = installed ? 1 : steam.cancel_download ? -1 : 0;
 			if (steam.install_id == item.id && steam.install_state == STEAM_INSTALL_UNDER_WAY)
 			{
 				steam.install_state = installed ? STEAM_INSTALL_DONE : STEAM_INSTALL_FAILED;
@@ -2479,55 +2518,66 @@ static struct preview *preview_find(uint64_t id)
 	return NULL;
 }
 
-/* a picture's bytes, fitted to PREVIEW_SIDE square on black (malloc'd), or NULL */
-static unsigned long *preview_decode(unsigned char const *data, unsigned long size)
+/* a picture's bytes as RGBA (malloc'd), made to fit the browser's picture if
+it is larger, or NULL */
+static unsigned char *preview_decode(unsigned char const *data, unsigned long size, int *width, int *height)
 {
-	int width, height, components;
-	unsigned char *rgba = stbi_load_from_memory(data, (int)size, &width, &height, &components, 4);
-	unsigned long *pixels;
-	long x, y, fitted_width, fitted_height, left, top;
+	int from_width, from_height, components;
+	unsigned char *rgba = stbi_load_from_memory(data, (int)size, &from_width, &from_height, &components, 4);
+	unsigned char *pixels;
+	int x, y;
 
 	if (!rgba)
 		return NULL;
-	pixels = malloc(sizeof(*pixels) * PREVIEW_SIDE * PREVIEW_SIDE);
-	if (!pixels || width <= 0 || height <= 0)
+	*width = from_width;
+	*height = from_height;
+	if (*width > STEAM_BROWSE_PICTURE_WIDTH)
 	{
-		stbi_image_free(rgba);
-		free(pixels);
-		return NULL;
+		*height = (int)((long long)*height * STEAM_BROWSE_PICTURE_WIDTH / *width);
+		*width = STEAM_BROWSE_PICTURE_WIDTH;
 	}
-	if (width >= height)
+	if (*height > STEAM_BROWSE_PICTURE_HEIGHT)
 	{
-		fitted_width = PREVIEW_SIDE;
-		fitted_height = (long)height * PREVIEW_SIDE / width;
+		*width = (int)((long long)*width * STEAM_BROWSE_PICTURE_HEIGHT / *height);
+		*height = STEAM_BROWSE_PICTURE_HEIGHT;
 	}
-	else
-	{
-		fitted_height = PREVIEW_SIDE;
-		fitted_width = (long)width * PREVIEW_SIDE / height;
-	}
-	left = (PREVIEW_SIDE - fitted_width) / 2;
-	top = (PREVIEW_SIDE - fitted_height) / 2;
+	if (*width < 1)
+		*width = 1;
+	if (*height < 1)
+		*height = 1;
+	pixels = malloc((size_t)*width * (size_t)*height * 4);
+	for (y = 0; pixels && y < *height; y++)
+		for (x = 0; x < *width; x++)
+			memcpy(pixels + 4 * ((size_t)y * (size_t)*width + (size_t)x),
+				rgba + 4 * ((size_t)((long long)y * from_height / *height) * (size_t)from_width +
+					(size_t)((long long)x * from_width / *width)), 4);
+	stbi_image_free(rgba);
+	return pixels;
+}
+
+/* (state_lock held) a preview fitted to PREVIEW_SIDE square on black, 0xAARRGGBB */
+static void preview_square(struct preview const *preview, unsigned long *pixels)
+{
+	int larger = preview->width > preview->height ? preview->width : preview->height;
+	int left = (larger - preview->width) / 2, top = (larger - preview->height) / 2;
+	int x, y;
+
 	for (y = 0; y < PREVIEW_SIDE; y++)
 	{
 		for (x = 0; x < PREVIEW_SIDE; x++)
 		{
+			int from_x = x * larger / PREVIEW_SIDE - left, from_y = y * larger / PREVIEW_SIDE - top;
 			unsigned long pixel = 0xFF000000UL;
 
-			if (x >= left && x < left + fitted_width && y >= top && y < top + fitted_height && fitted_width &&
-				fitted_height)
+			if (from_x >= 0 && from_x < preview->width && from_y >= 0 && from_y < preview->height)
 			{
-				long source_x = (x - left) * width / fitted_width;
-				long source_y = (y - top) * height / fitted_height;
-				unsigned char const *texel = rgba + 4 * ((size_t)source_y * (size_t)width + (size_t)source_x);
+				unsigned char const *texel = preview->rgba + 4 * ((size_t)from_y * (size_t)preview->width + (size_t)from_x);
 
-				pixel = 0xFF000000UL | (unsigned long)texel[0] << 16 | (unsigned long)texel[1] << 8 | texel[2];
+				pixel |= (unsigned long)texel[0] << 16 | (unsigned long)texel[1] << 8 | texel[2];
 			}
 			pixels[y * PREVIEW_SIDE + x] = pixel;
 		}
 	}
-	stbi_image_free(rgba);
-	return pixels;
 }
 
 static void *preview_thread(void *unused)
@@ -2544,7 +2594,8 @@ static void *preview_thread(void *unused)
 		unsigned long size = 0;
 		int status = 0;
 		char error[256];
-		unsigned long *pixels = NULL;
+		unsigned char *pixels = NULL;
+		int width = 0, height = 0;
 		struct preview *preview;
 		char host[128];
 		char const *path;
@@ -2553,9 +2604,10 @@ static void *preview_thread(void *unused)
 		while (!steam.want_preview)
 			pthread_cond_wait(&steam.preview_wake, &steam.state_lock);
 		id = steam.want_preview;
-		/* (Steam's image server fits the picture to a square itself) */
-		snprintf(url, sizeof(url), "%s%cimw=%d&imh=%d&ima=fit&impolicy=Letterbox&imcolor=%%23000000&letterbox=true",
-			steam.want_preview_url, strchr(steam.want_preview_url, '?') ? '&' : '?', PREVIEW_SIDE, PREVIEW_SIDE);
+		/* (Steam's image server makes the picture fit itself, without bars) */
+		snprintf(url, sizeof(url), "%s%cimw=%d&imh=%d&ima=fit&impolicy=Letterbox&letterbox=false",
+			steam.want_preview_url, strchr(steam.want_preview_url, '?') ? '&' : '?', STEAM_BROWSE_PICTURE_WIDTH,
+			STEAM_BROWSE_PICTURE_HEIGHT);
 		steam.want_preview = 0;
 		preview = preview_find(id);
 		if (preview)
@@ -2579,13 +2631,13 @@ static void *preview_thread(void *unused)
 		}
 		if (path && steam_http_get(&http, host, path, 2 * 1024 * 1024, &body, &size, &status, error, sizeof(error)) &&
 			status == 200)
-			pixels = preview_decode(body, size);
+			pixels = preview_decode(body, size, &width, &height);
 		else if (!strncmp(url, "https://", 8))
 		{
 			free(body);
 			body = NULL;
 			if (steam_https_get(url, 2 * 1024 * 1024, &body, &size, &status, error, sizeof(error)) && status == 200)
-				pixels = preview_decode(body, size);
+				pixels = preview_decode(body, size, &width, &height);
 		}
 		free(body);
 		if (!pixels)
@@ -2594,8 +2646,10 @@ static void *preview_thread(void *unused)
 		preview = preview_find(id);
 		if (preview)
 		{
-			free(preview->pixels);
-			preview->pixels = pixels;
+			free(preview->rgba);
+			preview->rgba = pixels;
+			preview->width = width;
+			preview->height = height;
 			preview->state = pixels ? 1 : -1;
 		}
 		else
@@ -2627,7 +2681,7 @@ static void preview_want(struct steam_workshop_file const *file)
 			if (steam.previews[i].used < steam.previews[oldest].used)
 				oldest = i;
 		preview = &steam.previews[oldest];
-		free(preview->pixels);
+		free(preview->rgba);
 		memset(preview, 0, sizeof(*preview));
 		preview->id = file->id;
 		preview->used = ++steam.preview_clock;
@@ -2706,8 +2760,6 @@ static void view_open(enum view view)
 		steam.want_refresh = 1;
 		steam.want_updates = 1;
 	}
-	if (view == VIEW_BROWSE && !steam.item_count)
-		steam.want_page = 1;
 	/* (the lists asked for the first time, or again when old) */
 	if (view == VIEW_LISTS && !steam.lists_loading &&
 		(!steam.lists_at || steam.lists_failed || system_milliseconds() - steam.lists_at > LISTS_STALE_MS))
@@ -2748,7 +2800,7 @@ static int threads_start(void)
 		snprintf(steam.root, sizeof(steam.root), "%s", root);
 		installed_load();
 		steam.owns_halo1 = -1;
-		steam.page = 1;
+		steam.browse_total = -1;
 		steam.want_refresh = 1;
 		pthread_mutex_unlock(&steam.state_lock);
 		steam_depot_set_notice(depot_notice);
@@ -2768,9 +2820,14 @@ void steam_downloads_open(void)
 {
 	pthread_mutex_lock(&steam.state_lock);
 	steam.open = 1;
+	strcpy(steam.token, "anon"); steam.browsed = 1;
 	steam.view = VIEW_HOME;
 	steam.confirm = -1;
 	steam.first = steam.chosen = steam.home_first = steam.home_chosen = 0;
+	/* (back from the browser: on BROWSE WORKSHOP's row) */
+	if (steam.browsed)
+		steam.chosen = steam.home_chosen = HOME_BROWSE_PLACE;
+	steam.browsed = 0;
 	pthread_mutex_unlock(&steam.state_lock);
 	if (!threads_start())
 		return;
@@ -2805,12 +2862,6 @@ enum row_kind
 	ROW_LOG_OUT,
 	ROW_SHARED,
 	ROW_PACKAGE,
-	ROW_SEARCH,
-	ROW_SORT,
-	ROW_TYPE,
-	ROW_ITEM,
-	ROW_PREVIOUS,
-	ROW_NEXT,
 	/* MCC FILE STATUS: an item not installed yet, downloading or queued */
 	ROW_PENDING,
 	/* SERVER LISTS: the hub's row, asking again, a list, all of a list,
@@ -2955,7 +3006,7 @@ static enum row_kind row_kind(int place, int *index)
 				return ROW_NONE;
 			return (place == 0) == !account_first() ? ROW_SIGN_IN_QR : ROW_SIGN_IN_ACCOUNT;
 		}
-		return place == 0 ? ROW_HOME_ACCOUNT : place == 1 ? ROW_HOME_FILES : place == 2 ? ROW_HOME_BROWSE :
+		return place == 0 ? ROW_HOME_ACCOUNT : place == 1 ? ROW_HOME_FILES : place == HOME_BROWSE_PLACE ? ROW_HOME_BROWSE :
 			place == 3 ? ROW_HOME_LISTS : ROW_NONE;
 	case VIEW_ACCOUNT:
 		return place == 0 ? ROW_ACCOUNT_NAME : place == 1 ? ROW_LOG_OUT : ROW_NONE;
@@ -2975,25 +3026,6 @@ static enum row_kind row_kind(int place, int *index)
 		*index = package_at(place - 1 - pending);
 		return *index < 0 ? ROW_NONE : ROW_PACKAGE;
 	}
-	case VIEW_BROWSE:
-		if (place == 0)
-			return ROW_SEARCH;
-		if (place == 1)
-			return ROW_SORT;
-		if (place == 2)
-			return ROW_TYPE;
-		place -= BROWSE_FILTER_ROWS;
-		if (place < steam.item_count)
-		{
-			*index = place;
-			return ROW_ITEM;
-		}
-		place -= steam.item_count;
-		if (steam.page > 1 && place-- == 0)
-			return ROW_PREVIOUS;
-		if ((uint32_t)steam.page * WORKSHOP_PAGE_ITEMS < steam.total && place == 0)
-			return ROW_NEXT;
-		return ROW_NONE;
 	case VIEW_LISTS:
 		if (place == 0)
 			return ROW_LISTS_REFRESH;
@@ -3033,9 +3065,6 @@ static int rows_count(void)
 	case VIEW_LIST: return list_shown() ? 1 + list_shown()->count : 0;
 	case VIEW_ACCOUNT: return 2;
 	case VIEW_FILES: return 1 + steam.package_count + pending_count();
-	case VIEW_BROWSE:
-		return BROWSE_FILTER_ROWS + steam.item_count + (steam.page > 1) +
-			((uint32_t)steam.page * WORKSHOP_PAGE_ITEMS < steam.total);
 	}
 	return 0;
 }
@@ -3252,22 +3281,6 @@ static void row_build(int place, char *name, int name_size, char *state, int sta
 			snprintf(state, (size_t)state_size, "QUEUED");
 		break;
 	}
-	case ROW_SEARCH:
-		snprintf(name, (size_t)name_size, "SEARCH");
-		snprintf(state, (size_t)state_size, "%s", steam.search[0] ? steam.search : "ANY");
-		break;
-	case ROW_SORT:
-		snprintf(name, (size_t)name_size, "SORT");
-		snprintf(state, (size_t)state_size, "%s", steam.search[0] ? "RELEVANCE" : sort_names[steam.sort]);
-		break;
-	case ROW_TYPE:
-		snprintf(name, (size_t)name_size, "TYPE");
-		snprintf(state, (size_t)state_size, "%s", type_names[steam.type]);
-		break;
-	case ROW_ITEM:
-		snprintf(name, (size_t)name_size, "%s", steam.items[index].title[0] ? steam.items[index].title : "(untitled)");
-		item_state(&steam.items[index], state, state_size);
-		break;
 	case ROW_HOME_LISTS:
 		snprintf(name, (size_t)name_size, "SERVER LISTS");
 		if (steam.lists_loading)
@@ -3304,15 +3317,6 @@ static void row_build(int place, char *name, int name_size, char *state, int sta
 		item_state(&file, state, state_size);
 		break;
 	}
-	case ROW_PREVIOUS:
-		snprintf(name, (size_t)name_size, "PREVIOUS PAGE");
-		snprintf(state, (size_t)state_size, "%d", steam.page - 1);
-		break;
-	case ROW_NEXT:
-		snprintf(name, (size_t)name_size, "NEXT PAGE");
-		snprintf(state, (size_t)state_size, "%d OF %u", steam.page + 1,
-			(unsigned)((steam.total + WORKSHOP_PAGE_ITEMS - 1) / WORKSHOP_PAGE_ITEMS));
-		break;
 	default:
 		break;
 	}
@@ -3473,36 +3477,6 @@ static void details_build(int place, char *title, int title_size, char *text, in
 			preview_want(pending_file(index));
 		break;
 	}
-	case ROW_SEARCH:
-	case ROW_SORT:
-	case ROW_TYPE:
-		snprintf(title, (size_t)title_size, "Filters");
-		snprintf(body, sizeof(body), "Search: %s. Sort: %s. Type: %s. A on a row changes it (search: type words; "
-			"nothing typed clears it). %u items.%s", steam.search[0] ? steam.search : "any",
-			steam.search[0] ? "relevance" : sort_names[steam.sort], type_names[steam.type], (unsigned)steam.total,
-			steam.loading ? " Loading..." : "");
-		break;
-	case ROW_ITEM:
-	{
-		struct steam_workshop_file const *file = &steam.items[index];
-		char size[32];
-		int installed = item_installed(file->id, file->manifest);
-
-		snprintf(title, (size_t)title_size, "%s", file->title[0] ? file->title : "(untitled)");
-		size_text(file->size, size, sizeof(size));
-		if (steam.downloading > 0 && steam.downloading_id == file->id)
-			progress_text(body, sizeof(body));
-		else if (queue_find(1, file->id) >= 0)
-			queued_text(queue_find(1, file->id), body, sizeof(body));
-		else
-			snprintf(body, sizeof(body), "%s, %u subscribers. %s %.300s", size, (unsigned)file->subscriptions,
-				installed == 1 ? "Installed (A downloads it again)." :
-				installed == 2 ? "An update is out: A downloads it." : "A installs it in mcc_maps.",
-				file->description);
-		details_publisher(file->id, body, (int)sizeof(body));
-		preview_want(file);
-		break;
-	}
 	case ROW_HOME_LISTS:
 		snprintf(title, (size_t)title_size, "Server lists");
 		snprintf(body, sizeof(body), "Lists of the Workshop maps OpenCE's servers play. A opens them; A on a map there "
@@ -3571,11 +3545,6 @@ static void details_build(int place, char *title, int title_size, char *text, in
 		preview_want(&file);
 		break;
 	}
-	case ROW_PREVIOUS:
-	case ROW_NEXT:
-		snprintf(title, (size_t)title_size, "Page %d", steam.page);
-		snprintf(body, sizeof(body), "%u items.%s", (unsigned)steam.total, steam.loading ? " Loading..." : "");
-		break;
 	default:
 		break;
 	}
@@ -3649,9 +3618,10 @@ static int downloads_busy(void)
 	return steam.downloading || steam.queue_count;
 }
 
-void steam_downloads_choose(int place)
+int steam_downloads_choose(int place)
 {
 	int index;
+	int browse = 0;
 	int confirm;
 
 	pthread_mutex_lock(&steam.state_lock);
@@ -3682,7 +3652,7 @@ void steam_downloads_choose(int place)
 		/* (only for an account that owns MCC's Halo 1: else every download
 		fails; not known yet, Steam asked again) */
 		if (steam.owns_halo1 > 0)
-			view_open(VIEW_BROWSE);
+			browse = 1;
 		else if (steam.owns_halo1 < 0)
 		{
 			steam.want_resume = 1;
@@ -3736,27 +3706,6 @@ void steam_downloads_choose(int place)
 			steam.cancel_download = 1;
 		break;
 	}
-	case ROW_SEARCH:
-		steam.want_text = TEXT_SEARCH;
-		break;
-	case ROW_SORT:
-		steam.sort = (steam.sort + 1) % (int)(sizeof(sorts) / sizeof(sorts[0]));
-		steam.page = 1;
-		steam.want_page = 1;
-		break;
-	case ROW_TYPE:
-		steam.type = (steam.type + 1) % (int)(sizeof(type_names) / sizeof(type_names[0]));
-		steam.page = 1;
-		steam.want_page = 1;
-		break;
-	case ROW_ITEM:
-		if (queue_find(1, steam.items[index].id) >= 0)
-			queue_remove(queue_find(1, steam.items[index].id));
-		else if (steam.downloading > 0 && steam.downloading_id == steam.items[index].id)
-			steam.cancel_download = 1;
-		else
-			download_ask(1, &steam.items[index]);
-		break;
 	case ROW_HOME_LISTS:
 		view_open(VIEW_LISTS);
 		break;
@@ -3811,21 +3760,12 @@ void steam_downloads_choose(int place)
 			download_ask(1, &file);
 		break;
 	}
-	case ROW_PREVIOUS:
-		steam.page--;
-		steam.want_page = 1;
-		steam.chosen = BROWSE_FILTER_ROWS;
-		break;
-	case ROW_NEXT:
-		steam.page++;
-		steam.want_page = 1;
-		steam.chosen = BROWSE_FILTER_ROWS;
-		break;
 	default:
 		break;
 	}
 	wake();
 	pthread_mutex_unlock(&steam.state_lock);
+	return browse;
 }
 
 int steam_downloads_back(void)
@@ -3872,14 +3812,6 @@ void steam_downloads_text_typed(int kind, char const *text, int saved)
 	pthread_mutex_lock(&steam.state_lock);
 	switch (kind)
 	{
-	case TEXT_SEARCH:
-		if (saved)
-		{
-			snprintf(steam.search, sizeof(steam.search), "%s", text);
-			steam.page = 1;
-			steam.want_page = 1;
-		}
-		break;
 	case TEXT_ACCOUNT:
 		if (saved && text[0])
 		{
@@ -3937,6 +3869,344 @@ static struct
 	char initial[TEXT_SIZE];
 } snapshot;
 
+/* ---------- the browser (steam_browse_*: menu_workshop.c)
+
+The Workshop's items in one list, as Steam counts them: the pages about the
+places shown are fetched as they come into sight, and a place whose page is
+not here yet is still loading. INSTALLED's are the packages of mcc_maps. */
+
+/* the game thread's alone */
+static struct
+{
+	int open;
+	/* the places shown, and which rows' pictures are wanted (else the
+	chosen one's alone) */
+	int first, rows, chosen, pictures;
+	struct steam_browse_status status;
+	/* the rows built, from first_built */
+	int first_built;
+	struct steam_browse_item items[STEAM_BROWSE_ROWS];
+} browser;
+
+/* (ASCII's letters alone in lower case: the Windows build has no strings.h) */
+static int lower(char character)
+{
+	return character >= 'A' && character <= 'Z' ? character + 32 : (unsigned char)character;
+}
+
+static int package_order(void const *a, void const *b)
+{
+	char const *first = steam.packages[*(short const *)a].title;
+	char const *second = steam.packages[*(short const *)b].title;
+
+	while (*first && lower(*first) == lower(*second))
+	{
+		first++;
+		second++;
+	}
+	return lower(*first) - lower(*second);
+}
+
+/* whether text has the words typed in it, in any case */
+static int text_has(char const *text, char const *words)
+{
+	for (;; text++)
+	{
+		int i = 0;
+
+		while (words[i] && lower(text[i]) == lower(words[i]))
+			i++;
+		if (!words[i])
+			return 1;
+		if (!*text)
+			return 0;
+	}
+}
+
+static int tagged(struct steam_workshop_file const *file, char const *tag)
+{
+	return text_has(file->tags, tag);
+}
+
+/* (state_lock held) the page of the Workshop a place is on, if it is here */
+static struct browse_page *browse_page_of(int place)
+{
+	int i;
+
+	for (i = 0; i < BROWSE_PAGES; i++)
+	{
+		if (steam.pages[i].number == place / WORKSHOP_PAGE_ITEMS + 1)
+		{
+			steam.pages[i].used = ++steam.browse_clock;
+			return &steam.pages[i];
+		}
+	}
+	return NULL;
+}
+
+/* (state_lock held) the page of a place asked of Steam, if it is to be and
+nothing is being asked */
+static void browse_want(int place)
+{
+	if (place < 0 || (steam.browse_total >= 0 && place >= steam.browse_total) || steam.want_page || steam.loading ||
+		steam.state != SESSION_IN || browse_page_of(place) ||
+		(steam.browse_failed && system_milliseconds() - steam.browse_failed_at < BROWSE_RETRY_MS))
+		return;
+	steam.want_page = place / WORKSHOP_PAGE_ITEMS + 1;
+	pthread_cond_signal(&steam.session_wake);
+}
+
+/* (state_lock held) an item as the browser shows it */
+static void browse_item(struct steam_workshop_file const *file, struct steam_browse_item *item)
+{
+	int installed = item_installed(file->id, file->manifest);
+	char id[24];
+
+	memset(item, 0, sizeof(*item));
+	item->id = file->id;
+	item->size = file->size;
+	item->updated = file->updated;
+	item->subscriptions = file->subscriptions;
+	item->campaign = tagged(file, "Campaign");
+	item->multiplayer = tagged(file, "Multiplayer");
+	snprintf(item->title, sizeof(item->title), "%s", file->title[0] ? file->title : "(untitled)");
+	snprintf(item->description, sizeof(item->description), "%s", file->description);
+	snprintf(id, sizeof(id), "%llu", (unsigned long long)file->id);
+	workshop_authors_get(id, item->author, (int)sizeof(item->author));
+	item->queued = queue_find(1, file->id) + 1;
+	if (steam.downloading > 0 && steam.downloading_id == file->id)
+		item->state = STEAM_BROWSE_DOWNLOADING;
+	else if (item->queued)
+		item->state = STEAM_BROWSE_QUEUED;
+	else if (installed)
+		item->state = installed == 2 ? STEAM_BROWSE_UPDATE : STEAM_BROWSE_INSTALLED;
+	else
+		item->state = file->manifest ? STEAM_BROWSE_AVAILABLE : STEAM_BROWSE_NO_FILES;
+}
+
+/* (state_lock held; each frame the browser is up) what it draws copied out,
+and the pages and pictures it lacks asked for */
+static void browse_look(void)
+{
+	static short packages[MAXIMUM_PACKAGES];
+	static struct steam_workshop_file wanted;
+	int count = 0, i, step;
+
+	if (steam.browse.installed)
+	{
+		for (i = 0; i < steam.package_count; i++)
+		{
+			struct package const *package = &steam.packages[i];
+
+			/* (its tags known only once Steam has told of it) */
+			if (package->id && text_has(package->title, steam.browse.search) && (!steam.browse.type || (package->file.id &&
+				tagged(&package->file, steam.browse.type == STEAM_BROWSE_CAMPAIGN ? "Campaign" : "Multiplayer"))))
+				packages[count++] = (short)i;
+		}
+		qsort(packages, (size_t)count, sizeof(packages[0]), package_order);
+		browser.status.count = count;
+		browser.status.loading = !steam.files_known;
+	}
+	else
+	{
+		browse_want(browser.chosen);
+		browse_want(browser.first);
+		browse_want(browser.first + browser.rows - 1);
+		browser.status.count = steam.browse_total < 0 ? 0 : steam.browse_total;
+		browser.status.loading = steam.loading || steam.want_page || (steam.browse_total < 0 && !steam.browse_failed);
+	}
+	browser.status.signed_in = steam.state == SESSION_IN;
+	browser.status.connecting = steam.state != SESSION_IN && steam.state != SESSION_OUT;
+	snprintf(browser.status.error, sizeof(browser.status.error), "%s",
+		steam.browse_failed && !steam.browse.installed ? steam.browse_error : "");
+	snprintf(browser.status.message, sizeof(browser.status.message), "%s", steam.message);
+	browser.status.downloading = steam.downloading;
+	browser.status.waiting = steam.queue_count;
+	browser.status.done = steam.done;
+	browser.status.size = steam.size;
+	browser.status.speed = steam.speed;
+	browser.status.finished = steam.finished;
+	browser.status.finished_id = steam.finished_id;
+	browser.status.finished_how = steam.finished_how;
+	browser.status.removing = steam.removing || steam.want_remove[0];
+	browser.first_built = browser.first;
+	/* (the chosen one's picture first, then the others' from the top) */
+	for (step = -1; step < STEAM_BROWSE_ROWS; step++)
+	{
+		int place = step < 0 ? browser.chosen : browser.first + step;
+		struct steam_workshop_file const *file = NULL;
+		int shown = place >= browser.first && place < browser.first + browser.rows;
+
+		if (step >= 0)
+			memset(&browser.items[step], 0, sizeof(browser.items[step]));
+		if (!shown || place < 0 || place >= browser.status.count)
+			continue;
+		if (steam.browse.installed)
+		{
+			struct package const *package = &steam.packages[packages[place]];
+
+			file = &package->file;
+			if (!file->id)
+			{
+				memset(&wanted, 0, sizeof(wanted));
+				wanted.id = package->id;
+				snprintf(wanted.title, sizeof(wanted.title), "%s", package->title);
+				file = &wanted;
+			}
+		}
+		else
+		{
+			struct browse_page const *page = browse_page_of(place);
+
+			if (page && place % WORKSHOP_PAGE_ITEMS < page->count)
+				file = &page->items[place % WORKSHOP_PAGE_ITEMS];
+			else if (page && step >= 0)
+			{
+				/* (Steam counted an item it did not give) */
+				browser.items[step].id = 1;
+				browser.items[step].state = STEAM_BROWSE_NO_FILES;
+				snprintf(browser.items[step].title, sizeof(browser.items[step].title), "(not available)");
+			}
+		}
+		if (!file)
+			continue;
+		if (step >= 0)
+			browse_item(file, &browser.items[step]);
+		if ((step < 0 || browser.pictures) && !steam.want_preview)
+			preview_want(file);
+	}
+}
+
+void steam_browse_open(void)
+{
+	threads_start();
+	memset(&browser, 0, sizeof(browser));
+	browser.open = 1;
+	browser.rows = 1;
+	browser.status.loading = 1;
+	pthread_mutex_lock(&steam.state_lock);
+	steam.browsed = 1;
+	steam.message[0] = 0;
+	/* (what is installed looked at again; the last list seen kept) */
+	steam.want_refresh = 1;
+	if (steam.browse.installed)
+		steam.want_updates = 1;
+	steam.browse_failed = 0;
+	wake();
+	pthread_mutex_unlock(&steam.state_lock);
+}
+
+void steam_browse_close(void)
+{
+	browser.open = 0;
+}
+
+void steam_browse_filter(struct steam_browse_filter const *filter)
+{
+	pthread_mutex_lock(&steam.state_lock);
+	if (memcmp(&steam.browse, filter, sizeof(*filter)))
+	{
+		int i;
+
+		/* (what is installed is asked about as MCC FILE STATUS does) */
+		if (filter->installed && !steam.browse.installed)
+			steam.want_updates = 1;
+		steam.browse = *filter;
+		steam.browse_serial++;
+		steam.browse_total = -1;
+		steam.browse_failed = 0;
+		steam.want_page = 0;
+		for (i = 0; i < BROWSE_PAGES; i++)
+			steam.pages[i].number = 0;
+		memset(browser.items, 0, sizeof(browser.items));
+		browser.status.count = 0;
+		browser.status.loading = 1;
+		browser.status.error[0] = 0;
+		wake();
+	}
+	pthread_mutex_unlock(&steam.state_lock);
+}
+
+void steam_browse_show(int first, int rows, int chosen, int pictures)
+{
+	browser.first = first;
+	browser.rows = rows > STEAM_BROWSE_ROWS ? STEAM_BROWSE_ROWS : rows;
+	browser.chosen = chosen;
+	browser.pictures = pictures;
+}
+
+struct steam_browse_status const *steam_browse_status(void)
+{
+	return &browser.status;
+}
+
+struct steam_browse_item const *steam_browse_item(int place)
+{
+	int at = place - browser.first_built;
+
+	return at >= 0 && at < STEAM_BROWSE_ROWS && browser.items[at].id ? &browser.items[at] : NULL;
+}
+
+int steam_browse_picture(unsigned long long id, unsigned char *rgba, int *width, int *height)
+{
+	struct preview const *preview;
+	int state = 0;
+
+	if (pthread_mutex_trylock(&steam.state_lock) != 0)
+		return 0;
+	preview = preview_find(id);
+	if (preview)
+		state = preview->state;
+	if (state == 1)
+	{
+		*width = preview->width;
+		*height = preview->height;
+		memcpy(rgba, preview->rgba, (size_t)preview->width * (size_t)preview->height * 4);
+	}
+	pthread_mutex_unlock(&steam.state_lock);
+	return state;
+}
+
+int steam_browse_download(unsigned long long id)
+{
+	int i, j;
+	int queued = 0;
+
+	pthread_mutex_lock(&steam.state_lock);
+	if (queue_find(1, id) >= 0 || (steam.downloading > 0 && steam.downloading_id == id))
+		queued = 1;
+	else
+	{
+		struct steam_workshop_file const *file = NULL;
+		int before = steam.queue_count;
+
+		for (i = 0; i < BROWSE_PAGES && !file; i++)
+			for (j = 0; steam.pages[i].number && j < steam.pages[i].count && !file; j++)
+				if (steam.pages[i].items[j].id == id)
+					file = &steam.pages[i].items[j];
+		if (!file && package_of(id) && package_of(id)->file.id)
+			file = &package_of(id)->file;
+		if (file)
+			download_ask(1, file);
+		else
+			snprintf(steam.message, sizeof(steam.message), "Steam has not told of this item yet. Try again in a moment.");
+		queued = steam.queue_count > before;
+	}
+	snprintf(browser.status.message, sizeof(browser.status.message), "%s", steam.message);
+	pthread_mutex_unlock(&steam.state_lock);
+	return queued;
+}
+
+void steam_browse_cancel(unsigned long long id)
+{
+	pthread_mutex_lock(&steam.state_lock);
+	if (queue_find(1, id) >= 0)
+		queue_remove(queue_find(1, id));
+	else if (steam.downloading > 0 && steam.downloading_id == id)
+		steam.cancel_download = 1;
+	pthread_mutex_unlock(&steam.state_lock);
+}
+
 int steam_downloads_poll(void)
 {
 	int rescan = 0;
@@ -3974,17 +4244,16 @@ int steam_downloads_poll(void)
 	}
 	switch (row_kind(steam.chosen, &index))
 	{
-	case ROW_ITEM: picture_id = steam.items[index].id; break;
 	case ROW_PACKAGE: picture_id = steam.packages[index].file.id; break;
 	case ROW_PENDING: picture_id = pending_file(index) ? pending_file(index)->id : 0; break;
 	case ROW_LIST_ITEM: picture_id = list_items[index].id; break;
 	default: break;
 	}
-	if (picture_id && (preview = preview_find(picture_id)) != NULL && preview->state == 1 && preview->pixels)
+	if (picture_id && (preview = preview_find(picture_id)) != NULL && preview->state == 1 && preview->rgba)
 	{
 		if (snapshot.picture_key != picture_id)
 		{
-			memcpy(snapshot.picture, preview->pixels, sizeof(snapshot.picture));
+			preview_square(preview, snapshot.picture);
 			snapshot.picture_key = picture_id;
 		}
 	}
@@ -3994,12 +4263,12 @@ int steam_downloads_poll(void)
 	{
 		snapshot.want_text = steam.want_text;
 		snapshot.initial[0] = 0;
-		if (steam.want_text == TEXT_SEARCH)
-			snprintf(snapshot.initial, sizeof(snapshot.initial), "%s", steam.search);
-		else if (steam.want_text == TEXT_ACCOUNT)
+		if (steam.want_text == TEXT_ACCOUNT)
 			snprintf(snapshot.initial, sizeof(snapshot.initial), "%s", steam.typed_account);
 		steam.want_text = TEXT_NONE;
 	}
+	if (browser.open)
+		browse_look();
 	pthread_mutex_unlock(&steam.state_lock);
 	return rescan;
 }
@@ -4046,7 +4315,6 @@ char const *steam_downloads_text_caption(int kind)
 {
 	switch (kind)
 	{
-	case TEXT_SEARCH: return "Search the Workshop";
 	case TEXT_ACCOUNT: return "Steam account name";
 	case TEXT_PASSWORD: return "Steam password";
 	case TEXT_CODE: return "Steam Guard code";

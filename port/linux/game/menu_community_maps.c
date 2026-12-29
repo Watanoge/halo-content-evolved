@@ -9,6 +9,7 @@ the menu thread replaces the list, between frames and outside dialogs.
 #include "community_maps.h"
 #include "menu_community_maps.h"
 #include "menu_mods.h"
+#include "menu_workshop.h"
 #include "menu_button_glyphs.h"
 #include "menu_map_selection.h"
 #include "menu_map_vote.h"
@@ -354,6 +355,11 @@ void menu_community_query(char const *text)
 	char *query = browser.filter.query;
 	size_t length;
 
+	if (menu_mods_workshop())
+	{
+		menu_workshop_query(text);
+		return;
+	}
 	if (!*query && map)
 	{
 		browser.before_source = map->source;
@@ -395,12 +401,12 @@ void menu_community_open(void)
 
 boolean menu_community_dialog(void)
 {
-	return browser.dialog != BROWSE;
+	return browser.dialog != BROWSE || (menu_mods_workshop() && menu_workshop_dialog());
 }
 
 short menu_community_category(void)
 {
-	return browser.filter.category;
+	return menu_mods_workshop() ? menu_workshop_category() : browser.filter.category;
 }
 
 static void dialog(short kind)
@@ -410,6 +416,19 @@ static void dialog(short kind)
 	browser.key = 0;
 	browser.option = kind == FILTERS ? APPLY : 0;
 	browser.targets = 0;
+}
+
+/* port: the Workshop's search box is this one (menu_workshop.c) */
+void menu_community_search_open(char const *query)
+{
+	snprintf(browser.filter.query, sizeof(browser.filter.query), "%s", query);
+	dialog(SEARCH);
+}
+
+/* port: the rest of the screen is the Workshop's while it is open */
+static boolean workshop_shown(void)
+{
+	return menu_mods_workshop() && browser.dialog == BROWSE;
 }
 
 /* Offer only the local root, Community Maps and folders already known to CE.
@@ -755,6 +774,8 @@ static void move_selection(long step, boolean page, boolean wrap)
 
 boolean menu_community_scroll(short steps)
 {
+	if (workshop_shown())
+		return menu_workshop_scroll(steps);
 	if (!menu_community_dialog())
 		move_selection(-(long)steps, FALSE, FALSE);
 	return TRUE;
@@ -819,6 +840,8 @@ boolean menu_community_button(short button)
 {
 	struct community_filter *filter = &browser.filter;
 
+	if (workshop_shown())
+		return menu_workshop_button(button);
 	if (menu_community_dialog())
 	{
 		dialog_button(button);
@@ -880,6 +903,8 @@ boolean menu_community_click(short x, short y)
 {
 	short i;
 
+	if (workshop_shown())
+		return menu_workshop_click(x, y);
 	for (i = 0; i < browser.targets; i++)
 	{
 		rectangle2d box = browser.target[i].box;
@@ -1045,30 +1070,33 @@ static void size_text(struct community_map const *map, wchar_t *size)
 	mods_wide_text(text, size, 32);
 }
 
+void menu_community_installed_draw(rectangle2d box, boolean card)
+{
+	/* (the menu font has no check mark) */
+	short left = card ? box.x0 : box.x1 - menu_panel_width(L"Installed", FALSE, 0.94f) - 17;
+	short middle = (box.y0 + box.y1) / 2;
+	short i;
+	rectangle2d pixel;
+
+	for (i = 0; i < 10; i++)
+	{
+		short y = middle + (i < 3 ? i : 6 - i);
+
+		set_rectangle2d(&pixel, left + i, y, left + i + 2, y + 2);
+		draw_quad(&pixel, MAP_GREEN);
+	}
+	if (card)
+		box.x0 += 17;
+	menu_panel_label(&box, L"Installed", FALSE, card ? MENU_PANEL_LEFT : MENU_PANEL_RIGHT, 0.94f, MAP_GREEN);
+}
+
 static void state_text(struct community_map const *map, rectangle2d box, boolean card)
 {
 	wchar_t size[32];
 	short alignment = card ? MENU_PANEL_LEFT : MENU_PANEL_RIGHT;
 
 	if (map->installed)
-	{
-		/* (the menu font has no check mark) */
-		short left = card ? box.x0 : box.x1 - menu_panel_width(L"Installed", FALSE, 0.94f) - 17;
-		short middle = (box.y0 + box.y1) / 2;
-		short i;
-		rectangle2d pixel;
-
-		for (i = 0; i < 10; i++)
-		{
-			short y = middle + (i < 3 ? i : 6 - i);
-
-			set_rectangle2d(&pixel, left + i, y, left + i + 2, y + 2);
-			draw_quad(&pixel, MAP_GREEN);
-		}
-		if (card)
-			box.x0 += 17;
-		menu_panel_label(&box, L"Installed", FALSE, alignment, 0.94f, MAP_GREEN);
-	}
+		menu_community_installed_draw(box, card);
 	else
 	{
 		size_text(map, size);
@@ -1213,7 +1241,7 @@ static void map_row(struct community_map const *map, rectangle2d box, boolean st
 	state_text(map, part, FALSE);
 }
 
-static rectangle2d row_bounds(short row, short rows, point2d offset)
+rectangle2d menu_community_row_bounds(short row, short rows, point2d offset)
 {
 	short top, height;
 	rectangle2d box;
@@ -1230,6 +1258,36 @@ static rectangle2d row_bounds(short row, short rows, point2d offset)
 	return mods_box(0, top, 373, top + height, offset);
 }
 
+/* one of the two page arrows: where it is, in *arrow without the offset
+(the cards' alone, which draw it) */
+rectangle2d menu_community_arrow_draw(boolean right, point2d offset, rectangle2d *arrow)
+{
+	rectangle2d box;
+
+	if (menu_xbox_selection())
+	{
+		menu_selection_arrow_bounds(right, arrow);
+		offset_rectangle2d(arrow, 0, -19);
+		box = *arrow;
+		offset_rectangle2d(&box, offset.x, offset.y);
+	}
+	else
+	{
+		struct bitmap_data *bitmap = menu_panel_bitmap(right ? "pc\\bitmaps\\arrow_sm_right" :
+			"pc\\bitmaps\\arrow_sm_left", 0);
+		rectangle2d source, glyph;
+		short x = right ? 611 : 576;
+
+		box = mods_box(x, 448, x + 31, 476, offset);
+		glyph = box;
+		inset_rectangle2d(&glyph, 11, 8);
+		set_rectangle2d(&source, 0, 0, 6, 11);
+		if (bitmap)
+			draw_bitmap_in_rect(bitmap, &glyph, &source, NULL, 0xFFFFFFFF, NULL, TRUE);
+	}
+	return box;
+}
+
 static void map_list(point2d offset)
 {
 	struct community_catalogue const *catalogue = &browser.catalogue;
@@ -1244,29 +1302,8 @@ static void map_list(point2d offset)
 	{
 		for (i = 0; i < 2; i++)
 		{
-			rectangle2d box;
+			rectangle2d box = menu_community_arrow_draw(i, offset, &arrows[i]);
 
-			if (menu_xbox_selection())
-			{
-				menu_selection_arrow_bounds(i, &arrows[i]);
-				offset_rectangle2d(&arrows[i], 0, -19);
-				box = arrows[i];
-				offset_rectangle2d(&box, offset.x, offset.y);
-			}
-			else
-			{
-				struct bitmap_data *arrow = menu_panel_bitmap(i ? "pc\\bitmaps\\arrow_sm_right" :
-					"pc\\bitmaps\\arrow_sm_left", 0);
-				rectangle2d source, glyph;
-				short x = 576 + i * 35;
-
-				box = mods_box(x, 448, x + 31, 476, offset);
-				glyph = box;
-				inset_rectangle2d(&glyph, 11, 8);
-				set_rectangle2d(&source, 0, 0, 6, 11);
-				if (arrow)
-					draw_bitmap_in_rect(arrow, &glyph, &source, NULL, 0xFFFFFFFF, NULL, TRUE);
-			}
 			note_choice(box, offset, i ? NEXT_PAGE : PREVIOUS_PAGE);
 		}
 	}
@@ -1278,7 +1315,7 @@ static void map_list(point2d offset)
 	{
 		struct community_map const *map = catalogue->results[first + i];
 		boolean selected = first + i == catalogue->chosen;
-		rectangle2d box = row_bounds(i, rows, offset);
+		rectangle2d box = menu_community_row_bounds(i, rows, offset);
 
 		note_choice(box, offset, first + i);
 		if (menu_xbox_selection())
@@ -1297,8 +1334,8 @@ static void map_list(point2d offset)
 	}
 }
 
-static void action_button(struct widget_instance *list, short port, rectangle2d box, short button, wchar_t const *label,
-	boolean focused, boolean enabled)
+void menu_community_action_draw(struct widget_instance *list, short port, rectangle2d box, short button,
+	wchar_t const *label, boolean focused, boolean enabled)
 {
 	if (enabled)
 		ui_widget_port_button_target(list, &box, button);
@@ -1323,22 +1360,60 @@ static char const *repository_status(void)
 	}
 }
 
-static void footer(struct widget_instance *list, point2d offset, short port)
+/* the screen's buttons: labels[] X's, Y's, A's and B's, and START's DETAILS */
+void menu_community_footer_draw(struct widget_instance *list, point2d offset, short port,
+	wchar_t const *const labels[4], boolean choosable, boolean details)
 {
 	static short const left[] = { 0, 125, 399, 524 };
 	static short const paired[][2] = { { 4, 96 }, { 96, 198 }, { 434, 550 }, { 550, 628 } };
 	static short const edges[] = { 74, 196, 315, 469, 566 };
 	static short const buttons[] = { _gamepad_analog_button_x, _gamepad_analog_button_y,
 		_gamepad_analog_button_a, _gamepad_analog_button_b };
+	boolean cards = menu_xbox_selection();
+	boolean paired_actions = menu_controller_navigation(port);
+	rectangle2d box;
+	short i;
+
+	for (i = 0; i < 4; i++)
+	{
+		boolean enabled = i != 2 || choosable;
+
+		if (cards && !paired_actions)
+		{
+			boolean focus;
+
+			box = mods_box(edges[i], 412, edges[i + 1], 443, offset);
+			focus = enabled && mods_button_focus(box, FALSE);
+			if (enabled)
+				ui_widget_port_button_target(list, &box, buttons[i]);
+			inset_rectangle2d(&box, 3, 0);
+			menu_xbox_action(box, buttons[i], port, labels[i], focus, enabled ? 1.0f : 0.42f, MENU_PANEL_CENTER);
+		}
+		else
+		{
+			short column = i < 2 ? 1 - i : i;
+
+			box = paired_actions ? mods_box(paired[column][0], 415, paired[column][1], 440, offset) :
+				mods_box(left[column], 415, left[column] + 116, 440, offset);
+			menu_community_action_draw(list, port, box, buttons[i], labels[i], i == 2, enabled);
+		}
+	}
+	if (cards || paired_actions)
+	{
+		box = paired_actions ? mods_box(262, 415, 378, 440, offset) : mods_box(471, 450, 580, 475, offset);
+		menu_community_action_draw(list, port, box, _gamepad_binary_button_start, L"DETAILS", FALSE, details);
+	}
+}
+
+static void footer(struct widget_instance *list, point2d offset, short port)
+{
 	struct community_map const *map = community_selected(&browser.catalogue);
 	struct community_filter const *filter = &browser.filter;
 	boolean filtered = filter->source || filter->show || filter->sort || filter->format;
 	boolean cards = menu_xbox_selection();
-	boolean paired_actions = menu_controller_navigation(port);
 	wchar_t const *labels[] = { filtered ? L"FILTERS *" : L"FILTERS", *filter->query ? L"CLEAR" : L"SEARCH",
 		!map && browser.catalogue.count ? L"RESET" : map && map->installed ? L"MANAGE" : L"DOWNLOAD", L"BACK" };
 	rectangle2d box;
-	short i;
 
 	{
 		wchar_t text[110];
@@ -1364,35 +1439,7 @@ static void footer(struct widget_instance *list, point2d offset, short port)
 		box = cards ? mods_box(360, 450, 467, 475, offset) : mods_box(0, 449, 520, 475, offset);
 		menu_panel_text(&box, text, FALSE, cards, 0.92f, MAP_LIGHT);
 	}
-	for (i = 0; i < 4; i++)
-	{
-		boolean enabled = i != 2 || browser.catalogue.count > 0;
-
-		if (cards && !paired_actions)
-		{
-			boolean focus;
-
-			box = mods_box(edges[i], 412, edges[i + 1], 443, offset);
-			focus = enabled && mods_button_focus(box, FALSE);
-			if (enabled)
-				ui_widget_port_button_target(list, &box, buttons[i]);
-			inset_rectangle2d(&box, 3, 0);
-			menu_xbox_action(box, buttons[i], port, labels[i], focus, enabled ? 1.0f : 0.42f, MENU_PANEL_CENTER);
-		}
-		else
-		{
-			short column = i < 2 ? 1 - i : i;
-
-			box = paired_actions ? mods_box(paired[column][0], 415, paired[column][1], 440, offset) :
-				mods_box(left[column], 415, left[column] + 116, 440, offset);
-			action_button(list, port, box, buttons[i], labels[i], i == 2, enabled);
-		}
-	}
-	if (cards || paired_actions)
-	{
-		box = paired_actions ? mods_box(262, 415, 378, 440, offset) : mods_box(471, 450, 580, 475, offset);
-		action_button(list, port, box, _gamepad_binary_button_start, L"DETAILS", FALSE, map != NULL);
-	}
+	menu_community_footer_draw(list, offset, port, labels, browser.catalogue.count > 0, map != NULL);
 }
 
 static void no_maps(point2d offset, short port)
@@ -1493,7 +1540,8 @@ static void search_dialog(struct widget_instance *list, point2d offset, short po
 	rectangle2d box = mods_box(166, top, 474, top + 23, offset);
 
 	menu_panel_text(&box, browser.keyboard && menu_button_glyph_keyboard_active(port) ?
-		L"Enter to search, Backspace to erase" : L"Map name, file name or author", FALSE, TRUE, 1.0f, MAP_LIGHT);
+		L"Enter to search, Backspace to erase" : menu_mods_workshop() ? L"Words to look for" :
+		L"Map name, file name or author", FALSE, TRUE, 1.0f, MAP_LIGHT);
 	box = mods_box(166, top + 30, 474, top + 67, offset);
 	menu_panel_draw(&box);
 	mods_wide_text(value, text, NUMBEROF(text));
@@ -1544,10 +1592,10 @@ static void search_dialog(struct widget_instance *list, point2d offset, short po
 	else
 	{
 		box = mods_box(190, top, 306, top + 25, offset);
-		action_button(list, port, box, _gamepad_binary_button_start, L"SEARCH", TRUE, TRUE);
+		menu_community_action_draw(list, port, box, _gamepad_binary_button_start, L"SEARCH", TRUE, TRUE);
 		offset_rectangle2d(&box, 144, 0);
 	}
-	action_button(list, port, box, _gamepad_analog_button_b, L"CANCEL", FALSE, TRUE);
+	menu_community_action_draw(list, port, box, _gamepad_analog_button_b, L"CANCEL", FALSE, TRUE);
 }
 
 static wchar_t const *map_status(struct community_map const *map)
@@ -1647,7 +1695,7 @@ static void removal_dialog(struct widget_instance *list, short port, point2d off
 		menu_panel_text(&box, checking ? L"Checking the installed file..." : browser.problem,
 			FALSE, TRUE, 0.95f, MAP_LIGHT);
 		box = mods_box(262, 286, 378, 311, offset);
-		action_button(list, port, box, _gamepad_analog_button_b, checking ? L"CANCEL" : L"BACK", TRUE, TRUE);
+		menu_community_action_draw(list, port, box, _gamepad_analog_button_b, checking ? L"CANCEL" : L"BACK", TRUE, TRUE);
 	}
 }
 
@@ -1703,18 +1751,18 @@ static void map_dialog(struct widget_instance *list, short port, point2d offset,
 	else if (browser.dialog == DOWNLOAD && !browser.problem)
 	{
 		box = mods_box(181, 313, 315, 338, offset);
-		action_button(list, port, box, _gamepad_analog_button_a, L"DOWNLOAD", TRUE, TRUE);
+		menu_community_action_draw(list, port, box, _gamepad_analog_button_a, L"DOWNLOAD", TRUE, TRUE);
 		box = mods_box(325, 313, 459, 338, offset);
-		action_button(list, port, box, _gamepad_analog_button_b, L"CANCEL", FALSE, TRUE);
+		menu_community_action_draw(list, port, box, _gamepad_analog_button_b, L"CANCEL", FALSE, TRUE);
 	}
 	else
 	{
 		box = mods_box(262, 313, 378, 338, offset);
-		action_button(list, port, box, _gamepad_analog_button_b, L"BACK", TRUE, TRUE);
+		menu_community_action_draw(list, port, box, _gamepad_analog_button_b, L"BACK", TRUE, TRUE);
 	}
 }
 
-static void progress_bar(rectangle2d box, unsigned long received, unsigned long total)
+void menu_community_progress_draw(rectangle2d box, unsigned long received, unsigned long total)
 {
 	static unsigned long const colors[] = { 0xFF9FEDFF, 0xFF7BDEFF, 0xFF5ACFFF, 0xFF34BAFF, 0xFF14A6FF, 0xFF008EFF };
 	static short const inset[] = { 3, 1, 1, 0, 0, 1, 1, 3 };
@@ -1770,7 +1818,7 @@ static void download_progress(point2d offset, struct map_download const *downloa
 	box = mods_box(158, 198, 482, 222, offset);
 	menu_panel_text(&box, sources[download->source], FALSE, TRUE, 0.94f, MAP_LIGHT);
 	box = mods_box(174, 231, 466, 239, offset);
-	progress_bar(box, received, total);
+	menu_community_progress_draw(box, received, total);
 	box = mods_box(174, 245, 466, 272, offset);
 	snprintf(value, sizeof(value), "%lu.%lu / %lu.%lu MB", done / 10, done % 10, mb / 10, mb % 10);
 	mods_wide_text(value, text, NUMBEROF(text));
@@ -1794,7 +1842,7 @@ static void transfer_dialog(struct widget_instance *list, short port, point2d of
 	else
 		download_progress(offset, &browser.download, map->bytes);
 	box = mods_box(262, 288, 378, 313, offset);
-	action_button(list, port, box, _gamepad_analog_button_b, failed ? L"BACK" : L"CANCEL", TRUE, TRUE);
+	menu_community_action_draw(list, port, box, _gamepad_analog_button_b, failed ? L"BACK" : L"CANCEL", TRUE, TRUE);
 }
 
 void menu_community_join_draw(struct widget_instance *widget, point2d offset, short port)
@@ -1846,13 +1894,13 @@ void menu_community_join_draw(struct widget_instance *widget, point2d offset, sh
 			short half_width = menu_controller_navigation(port) ? 86 : 76;
 
 			box = mods_box(320 - half_width, first_y, 320 + half_width, first_y + 26, offset);
-			action_button(widget, port, box, _gamepad_analog_button_a, L"COMMUNITY MAPS", TRUE, view->available);
+			menu_community_action_draw(widget, port, box, _gamepad_analog_button_a, L"COMMUNITY MAPS", TRUE, view->available);
 		}
 		box = mods_box(266, host_y, 374, host_y + 26, offset);
-		action_button(widget, port, box, _gamepad_analog_button_x, L"HOST", !view->available, TRUE);
+		menu_community_action_draw(widget, port, box, _gamepad_analog_button_x, L"HOST", !view->available, TRUE);
 		offset_rectangle2d(&box, 0, 32);
 	}
-	action_button(widget, port, box, _gamepad_analog_button_b, L"CANCEL", active, TRUE);
+	menu_community_action_draw(widget, port, box, _gamepad_analog_button_b, L"CANCEL", active, TRUE);
 }
 
 void menu_community_draw(struct widget_instance *list, point2d offset, short port)
@@ -1863,6 +1911,11 @@ void menu_community_draw(struct widget_instance *list, point2d offset, short por
 	struct community_map const *map;
 	rectangle2d box;
 
+	if (workshop_shown())
+	{
+		menu_workshop_draw(list, offset, port);
+		return;
+	}
 	if (browser.dialog == CHECK_REMOVE)
 		update_removal();
 	else if (transfer_open())
@@ -1888,7 +1941,7 @@ void menu_community_draw(struct widget_instance *list, point2d offset, short por
 		menu_panel_draw(&box);
 		map_preview(map, box, NULL);
 		box = mods_box(456, 415, 584, 440, offset);
-		action_button(list, port, box, _gamepad_analog_button_b, L"BACK", TRUE, TRUE);
+		menu_community_action_draw(list, port, box, _gamepad_analog_button_b, L"BACK", TRUE, TRUE);
 		return;
 	}
 	if (browser.dialog == SEARCH && menu_controller_navigation(port))
@@ -1902,7 +1955,7 @@ void menu_community_draw(struct widget_instance *list, point2d offset, short por
 	menu_panel_draw(&box);
 	box = mods_box(158, box.y0 + 12 - offset.y, 482, box.y0 + 40 - offset.y, offset);
 	menu_panel_name(&box, browser.dialog == DOWNLOADING && !browser.download.received ?
-		L"CONNECTING" : titles[browser.dialog], MENU_PANEL_CENTER, 0.95f, MAP_BLUE, FALSE, FALSE);
+		L"CONNECTING" : menu_mods_workshop() ? L"SEARCH STEAM WORKSHOP" : titles[browser.dialog], MENU_PANEL_CENTER, 0.95f, MAP_BLUE, FALSE, FALSE);
 	if (browser.dialog == FILTERS)
 		filters_dialog(offset, port);
 	else if (browser.dialog == SEARCH)
@@ -1915,7 +1968,7 @@ void menu_community_draw(struct widget_instance *list, point2d offset, short por
 		box = mods_box(157, 228, 483, 266, offset);
 		menu_panel_text(&box, L"Missing from list. Reopen Mods.", FALSE, TRUE, 0.95f, MAP_LIGHT);
 		box = mods_box(262, 286, 378, 311, offset);
-		action_button(list, port, box, _gamepad_analog_button_b, L"BACK", TRUE, TRUE);
+		menu_community_action_draw(list, port, box, _gamepad_analog_button_b, L"BACK", TRUE, TRUE);
 	}
 	else if (map && (transfer_open() || browser.dialog == FAILED))
 		transfer_dialog(list, port, offset, map);

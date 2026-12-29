@@ -8,6 +8,7 @@ Closing the list reverts changes that the player has not saved.
 #include "cseries.h"
 #include "menu_mods.h"
 #include "menu_community_maps.h"
+#include "menu_workshop.h"
 #include "menu_button_glyphs.h"
 #include "hud_button_layout.h"
 #include "menu_map_selection.h"
@@ -38,11 +39,13 @@ static struct
 	boolean community;
 	/* opened there, from CE MAPS: B goes back to it */
 	boolean community_only;
+	/* opened from STEAM WORKSHOP: its browser in Community Maps' place */
+	boolean workshop;
 	boolean details;
 	long conflict, first_map, map_count;
 	boolean hovering;
 	point2d mouse;
-} mods_menu = { FALSE, FALSE, FALSE, NONE };
+} mods_menu = { FALSE, FALSE, FALSE, FALSE, NONE };
 
 enum { MOD_MAP_ROWS = 9 };
 
@@ -64,6 +67,21 @@ void menu_mods_reset(void)
 	mods_menu.community = FALSE;
 	mods_menu.community_only = FALSE;
 	menu_community_reset();
+	menu_workshop_reset();
+	mods_menu.workshop = FALSE;
+}
+
+void menu_mods_open_workshop(void)
+{
+	mods_menu.community = TRUE;
+	mods_menu.community_only = TRUE;
+	mods_menu.workshop = TRUE;
+	menu_workshop_open();
+}
+
+boolean menu_mods_workshop(void)
+{
+	return mods_menu.workshop;
 }
 
 void menu_mods_open_community(void)
@@ -401,6 +419,12 @@ boolean menu_mods_header(point2d offset)
 	rectangle2d box = mods_box(left, 9, left + 435, 68, offset);
 	rectangle2d source;
 
+	if (mods_menu.workshop)
+	{
+		box = mods_box(menu_xbox_selection() ? 56 : 14, 25, 400, 60, offset);
+		menu_panel_name(&box, L"STEAM WORKSHOP", MENU_PANEL_LEFT, 1.5f, 0xFFFFFFFF, FALSE, FALSE);
+		return TRUE;
+	}
 	if (!header)
 		return FALSE;
 	set_rectangle2d(&source, 0, 0, 363, 59);

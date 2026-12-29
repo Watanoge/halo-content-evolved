@@ -38,6 +38,10 @@ boolean pc_menu_mods_buttons(struct widget_instance *screen);
 void menu_mods_reset(void);
 /* CE MAPS' BROWSE MAPS: on Community Maps, whose B leaves the screen */
 void menu_mods_open_community(void);
+/* STEAM WORKSHOP's BROWSE WORKSHOP: its browser (menu_workshop.c), whose B
+leaves the screen too */
+void menu_mods_open_workshop(void);
+boolean menu_mods_workshop(void);
 /* Android's: a mod's .zip file chosen, and the mod chosen deleted at a second press (menu_functions.c) */
 boolean mods_import(void);
 boolean mods_delete(void);

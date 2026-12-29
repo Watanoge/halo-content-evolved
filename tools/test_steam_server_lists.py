@@ -26,7 +26,7 @@ def test_lists_text_is_read(tmp_path):
         "#include <assert.h>", "#include <stdint.h>", "#include <stdlib.h>", "#include <string.h>",
         "#include <stdio.h>", "enum { STEAM_URL_SIZE = 256 };",
         block(source, r"struct server_list\n\{"), block(source, r"struct list_item\n\{"),
-        block(source, r"static void field_copy\("),
+        block(source, r"static void field_copy\([^;\n]*\)\n"),
         block(source, r"int steam_downloads_parse_lists\("),
         r'''
 int main(void) {
