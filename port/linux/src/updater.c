@@ -60,6 +60,9 @@ writing into it would break its signature: update_install_app) */
 #include <stdlib.h>
 #include <string.h>
 
+/* (the session ended well: port/linux/game/crash_notice.c) */
+void crash_notice_end(void);
+
 /* (given for this file by the build: tools/linux_build.py, windows_build.py) */
 #ifndef HALO_BUILD_NUMBER
 #define HALO_BUILD_NUMBER 0
@@ -710,7 +713,10 @@ static void updater_update(void)
 #else
 		if (update_launch(updater_executable))
 #endif
+		{
+			crash_notice_end();
 			exit(EXIT_SUCCESS);
+		}
 		snprintf(error, sizeof(error), "the new version is in place, but could not be started: start it again");
 	}
 	platform_log("update: failed: %s", error);

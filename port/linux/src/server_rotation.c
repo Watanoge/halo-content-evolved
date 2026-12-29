@@ -781,7 +781,8 @@ void server_rotation_resolve(struct server_entry *entry)
 		}
 		if (custom_map_file(folder, entry->map_name, path, sizeof(path)) ||
 			(platform_custom_edition_root()[0] &&
-				(snprintf(folder, sizeof(folder), "%s/maps", platform_custom_edition_root()),
+				/* (Wine can keep another spelling of the maps folder) */
+				(platform_translate_path("h:\\maps", folder, sizeof(folder)),
 				custom_map_file(folder, entry->map_name, path, sizeof(path)))))
 		{
 			entry->map_kind = _server_map_custom;
@@ -799,7 +800,8 @@ void server_rotation_resolve(struct server_entry *entry)
 	{
 		if (custom_map_file(folder, entry->map_name, path, sizeof(path)) ||
 			(platform_custom_edition_root()[0] &&
-				(snprintf(folder, sizeof(folder), "%s/maps", platform_custom_edition_root()),
+				/* (Wine can keep another spelling of the maps folder) */
+				(platform_translate_path("h:\\maps", folder, sizeof(folder)),
 				custom_map_file(folder, entry->map_name, path, sizeof(path)))))
 		{
 			server_map_header(path, &version, &type);

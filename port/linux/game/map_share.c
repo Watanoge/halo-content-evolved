@@ -81,6 +81,7 @@ a part file to open) it leaves for that thread.
 #include "custom_edition_cache.h"
 #include "custom_edition_maps.h"
 #include "map_share.h"
+#include "map_share_community.h"
 #include "tag_multiplayer.h"
 #include "mcc_share.h"
 #include "server_director.h"
@@ -474,6 +475,12 @@ struct download
 	/* (the map archive's download) the host's answer meanwhile (an
 	_offer_* result, NONE before it), and the file it goes to */
 	short host_offer;
+	/* the archive has the map but could not send it: the player chooses
+	Community Maps' other sources or the host (map_share_community.c) */
+	boolean archive_failed;
+	/* One plus the offered map's index until a source has been chosen.
+	No connections may bind the file indices while the list can change. */
+	short choosing;
 	char archive_path[MAP_SHARE_PATH_SIZE];
 	unsigned long archive_rate;
 };
@@ -1105,7 +1112,7 @@ static short download_file_with_hash(
 	struct download *download = &map_share_globals.download;
 	short index;
 
-	if (download->state != _download_transferring)
+	if (download->state != _download_transferring || download->choosing)
 		return NONE;
 	for (index = 0; index < download->file_count; index++)
 	{
@@ -1943,6 +1950,8 @@ static void download_end(
 
 	if (download->state == _download_archive || download->state == _download_archive_looking)
 		map_archive_fetch_end();
+	if (download->choosing)
+		map_share_community_end();
 	globals->failure[0] = 0;
 	fs_source_end(_fs_source_off);
 	globals->fs.token_valid = FALSE;
@@ -1984,6 +1993,16 @@ static void download_end(
 		free(file->asked);
 	}
 	csmemset(download, 0, sizeof(*download));
+}
+
+/* the game left, with nothing to tell (the player cancelled) */
+static void download_leave(
+	void)
+{
+	download_report(_progress_failed);
+	download_end(FALSE);
+	map_share_globals.download.state = _download_failed;
+	network_game_abort();
 }
 
 /* the download failed: the player told why when the main menu comes, and
@@ -2079,7 +2098,7 @@ static byte files_wanted(
 	}
 	for (kind = _map_share_file_bitmaps; kind <= _map_share_file_locale; kind++)
 	{
-		if (!custom_edition_resource_map_file_path(kind, path))
+		if (!custom_edition_resource_map_present(kind))
 			wanted |= FLAG(kind);
 	}
 	return wanted;
@@ -2399,6 +2418,15 @@ static void download_offered(
 	/* (the hashes come first: no piece can be checked without them) */
 	for (index = 0; index < download->file_count; index++)
 		download->files[index].state = _file_awaiting_hashes;
+	/* (no archive to try first, as in the browser, or it failed) */
+	for (index = 0; index < download->file_count; index++)
+	{
+		if (download->files[index].kind == _map_share_file_map &&
+			(download->archive_failed || !map_archive_available()))
+		{
+			download->choosing = index + 1;
+		}
+	}
 	download->state = _download_transferring;
 	download->progress_at = system_milliseconds();
 	download->offered_at = download->progress_at;
@@ -2669,50 +2697,97 @@ static char const *downloaded_maps_file_name(
 	return slash ? slash + 1 : map_path;
 }
 
-/* whether the list beside a map's file names it */
-static boolean downloaded_maps_listed(
-	char const *map_path)
+/* whether a list of downloaded maps names one. A list that is there and
+cannot be read tells nothing: the map is held to the tighter rules */
+static boolean downloaded_maps_list_contains(
+	char const *list_path,
+	char const *name)
 {
-	char list_path[MAP_SHARE_PATH_SIZE];
 	char line[MAP_SHARE_PATH_SIZE];
-	char const *name = downloaded_maps_file_name(map_path);
 	boolean listed = FALSE;
-	FILE *stream;
+	FILE *stream = fopen(list_path, "rb");
 
-	if (!downloaded_maps_list_path(map_path, list_path, sizeof(list_path)))
-		return FALSE;
-	stream = fopen(list_path, "rb");
 	if (!stream)
-		return FALSE;
+		return GetFileAttributesA(list_path) != (unsigned long)-1;
 	while (!listed && fgets(line, sizeof(line), stream))
 	{
 		line[strcspn(line, "\r\n")] = 0;
 		listed = line[0] && !csstrcasecmp(line, name);
 	}
+	if (ferror(stream))
+		listed = TRUE;
 	fclose(stream);
 	return listed;
 }
 
-/* a map file map sharing downloaded, named in the list beside it */
-static void downloaded_maps_mark(
+/* (a map in a folder of custom_maps: the list at the top names it too, so
+that moving a download to another folder does not lift its restrictions) */
+static boolean downloaded_maps_in_folder(
+	char const *map_path)
+{
+	size_t prefix = sizeof(CUSTOM_EDITION_MAP_DIRECTORY) - 1;
+
+	return (size_t)(downloaded_maps_file_name(map_path) - map_path) > prefix &&
+		!_strnicmp(map_path, CUSTOM_EDITION_MAP_DIRECTORY, prefix);
+}
+
+/* whether the list beside a map's file names it, or the one at the top */
+static boolean downloaded_maps_listed(
 	char const *map_path)
 {
 	char list_path[MAP_SHARE_PATH_SIZE];
-	FILE *stream;
+	char const *name = downloaded_maps_file_name(map_path);
 
-	if (downloaded_maps_listed(map_path) ||
-		!downloaded_maps_list_path(map_path, list_path, sizeof(list_path)))
-	{
-		return;
-	}
+	if (!downloaded_maps_list_path(map_path, list_path, sizeof(list_path)))
+		return FALSE;
+	return downloaded_maps_list_contains(list_path, name) || (downloaded_maps_in_folder(map_path) &&
+		downloaded_maps_list_contains(CUSTOM_EDITION_MAP_DIRECTORY DOWNLOADED_MAPS_FILE, name));
+}
+
+static boolean downloaded_maps_append(
+	char const *list_path,
+	char const *name)
+{
+	FILE *stream;
+	boolean written;
+
+	if (downloaded_maps_list_contains(list_path, name))
+		return TRUE;
 	stream = fopen(list_path, "ab");
 	if (!stream)
 	{
-		error(_error_silent, "map sharing: could not name %s in %s", downloaded_maps_file_name(map_path), list_path);
-		return;
+		error(_error_silent, "map sharing: could not name %s in %s", name, list_path);
+		return FALSE;
 	}
-	fprintf(stream, "%s\r\n", downloaded_maps_file_name(map_path));
-	fclose(stream);
+	written = fprintf(stream, "%s\r\n", name) > 0;
+	return !fclose(stream) && written;
+}
+
+/* a map file map sharing downloaded, named in the list beside it and the one
+at the top; FALSE if it could not be */
+boolean downloaded_maps_mark(
+	char const *map_path)
+{
+	char list_path[MAP_SHARE_PATH_SIZE];
+	char const *name = downloaded_maps_file_name(map_path);
+
+	if (!downloaded_maps_list_path(map_path, list_path, sizeof(list_path)))
+		return FALSE;
+	if (downloaded_maps_in_folder(map_path) &&
+		!downloaded_maps_append(CUSTOM_EDITION_MAP_DIRECTORY DOWNLOADED_MAPS_FILE, name))
+	{
+		return FALSE;
+	}
+	return downloaded_maps_append(list_path, name);
+}
+
+/* (a download renamed: its new name listed first, so that a failure leaves it
+held to the tighter rules) */
+boolean map_share_preserve_download(
+	char const *from,
+	char const *to)
+{
+	return !downloaded_maps_listed(from) || downloaded_maps_mark(to);
 }
 
 /* (halo_linux_source_fixups.h) */
@@ -2769,6 +2844,14 @@ static void download_finish(
 		same, or a part of one) */
 		if (file->kind == _map_share_file_tags)
 			DeleteFileA(file->final_path);
+		/* (its scripts held to tighter rules before the map is there at all:
+		downloaded_maps_mark) */
+		if (file->kind == _map_share_file_map && !downloaded_maps_mark(file->final_path))
+		{
+			download_unfinish(index);
+			download_fail("Could not record the map in downloaded_maps.txt.");
+			return;
+		}
 		if (!MoveFileA(file->part_path, file->final_path))
 		{
 			download_unfinish(index);
@@ -2805,12 +2888,6 @@ static void download_finish(
 		return;
 	}
 	error(_error_silent, "map sharing: downloaded %s (%lu bytes)", download->level_name, download->done_bytes);
-	/* (its scripts held to tighter rules: downloaded_maps_mark) */
-	for (index = 0; index < download->file_count; index++)
-	{
-		if (download->files[index].kind == _map_share_file_map)
-			downloaded_maps_mark(download->files[index].final_path);
-	}
 	download_report(_progress_done);
 	/* (sent on to the others from here, without hashing them again) */
 	for (index = 0; index < download->file_count; index++)
@@ -4333,6 +4410,8 @@ static void download_archive_fall_back(
 	char reason[320];
 
 	error(_error_silent, "map sharing: %s from the map archive: %s", download->level_name, why);
+	/* (what is not in its list is not in Community Maps' either) */
+	download->archive_failed = download->state == _download_archive;
 	map_archive_fetch_end();
 	if (download->host_offer == _offer_off || download->host_offer == _offer_unavailable)
 	{
@@ -4464,6 +4543,54 @@ static void download_archive_update(
 	}
 }
 
+/* Leave the host's resource files in the offer. A repository install
+already has its own receipt and must never be moved or rolled back as
+one of the host's part files. */
+static boolean download_choose_source(struct download *download, unsigned long now)
+{
+	short index = download->choosing - 1;
+	struct download_file *file = &download->files[index];
+	unsigned long received = 0;
+	short action = map_share_community_update(tag_name_strip_path(download->level_name), file->size,
+		file->hash, download->file_count > 1, download->serial << 3 | index, &received);
+
+	if (action == COMMUNITY_JOIN_WAIT)
+	{
+		if (received > download->done_bytes)
+		{
+			download->done_bytes = received;
+			download->progress_at = now;
+		}
+		if (elapsed(download->progress_at, now, STALL_TIMEOUT))
+			download_fail("The download of the map stopped.");
+		else if (elapsed(download->reported_at, now, PROGRESS_INTERVAL))
+			download_report(_progress_downloading);
+		return FALSE;
+	}
+	if (action == COMMUNITY_JOIN_CANCEL)
+	{
+		download_leave();
+		return FALSE;
+	}
+	map_share_community_end();
+	download->choosing = 0;
+	download->offered_at = now;
+	download->progress_at = now;
+	download->done_bytes = 0;
+	if (action == COMMUNITY_JOIN_INSTALLED)
+	{
+		error(_error_silent, "map sharing: installed %s from Community Maps", download->level_name);
+		download->done_bytes = file->size;
+		free(file->have);
+		free(file->writing);
+		free(file->asked);
+		download->file_count--;
+		if (index != download->file_count)
+			*file = download->files[download->file_count];
+	}
+	return TRUE;
+}
+
 static void download_update(
 	void)
 {
@@ -4493,6 +4620,8 @@ static void download_update(
 			download_fail_about("The host did not answer the request for the %s.");
 		return;
 	}
+	if (download->choosing && !download_choose_source(download, now))
+		return;
 	piece_writes_collect();
 	/* (met by the connections' thread) */
 	if (map_share_globals.failure[0])

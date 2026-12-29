@@ -61,6 +61,7 @@ opened again opens only the maps that are new or have changed since.
 #include "custom_edition_maps.h"
 #include "map_share.h"
 #include "../src/posix.h" /* port: custom_edition_maps_names_fingerprint */
+#include "../src/map_download.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -148,6 +149,11 @@ struct custom_edition_map
 	/* an Xbox multiplayer map (custom_xbox_map_level), not a Custom Edition
 	one: its default description says so */
 	boolean xbox_map;
+	/* (Community Maps': no description file, the file's size, and its header's
+	checksum, which the archives list versions by) */
+	boolean default_text;
+	unsigned long file_size;
+	char version[9];
 	boolean picture_read;
 	struct bitmap_data *picture;
 	/* the folder's listing has <name>.bmp and <name>.txt (its own name's,
@@ -213,6 +219,7 @@ struct identity_cache_entry
 	uint64_t key;
 	uint64_t time;
 	unsigned long size;
+	unsigned long checksum;
 	short scenario_type;
 	/* (an Xbox multiplayer map: custom_xbox_map_level) */
 	boolean xbox_map;
@@ -256,7 +263,8 @@ static short identity_cached(
 	unsigned long size,
 	uint64_t time,
 	boolean *xbox_map,
-	char const **forge_name)
+	char const **forge_name,
+	unsigned long *checksum)
 {
 	uint64_t key = name_hash(path, NULL);
 	long slot = (long)(key % IDENTITY_CACHE_SIZE);
@@ -273,6 +281,7 @@ static short identity_cached(
 	{
 		*xbox_map = entry->xbox_map;
 		*forge_name = entry->forge_name;
+		*checksum = entry->checksum;
 		return entry->scenario_type;
 	}
 	if (!entry->used)
@@ -290,12 +299,13 @@ static short identity_cached(
 	entry->size = size;
 	entry->time = time;
 	entry->used = TRUE;
-	entry->scenario_type = custom_edition_cache_file_scenario_type(path, &entry->xbox_map);
+	entry->scenario_type = custom_edition_cache_file_scenario_type(path, &entry->xbox_map, &entry->checksum);
 	*xbox_map = entry->xbox_map;
 	entry->forge_name[0] = 0;
 	if (entry->scenario_type == _scenario_type_multiplayer)
 		custom_edition_cache_file_forge_name(path, entry->forge_name, sizeof(entry->forge_name));
 	*forge_name = entry->forge_name;
+	*checksum = entry->checksum;
 
 	return entry->scenario_type;
 }
@@ -476,6 +486,7 @@ static void custom_edition_map_description_read(
 
 	if (!length)
 	{
+		map->default_text = TRUE;
 		if (map->xbox_map)
 			csmemcpy(map->description, default_xbox_description, sizeof(default_xbox_description));
 		else
@@ -510,6 +521,7 @@ static void custom_edition_map_add(
 	short scenario_type;
 	boolean xbox_map = FALSE;
 	char const *forge_name = "";
+	unsigned long checksum = 0;
 
 	if (csstrcasecmp(extension, "map"))
 	{
@@ -539,7 +551,7 @@ static void custom_edition_map_add(
 		return;
 	}
 	csprintf(path, "%s%s.%s", directory, name, extension);
-	scenario_type = identity_cached(path, size, time, &xbox_map, &forge_name);
+	scenario_type = identity_cached(path, size, time, &xbox_map, &forge_name, &checksum);
 	campaign = scenario_type == _scenario_type_solo;
 	if (!campaign && scenario_type != _scenario_type_multiplayer)
 	{
@@ -593,6 +605,8 @@ static void custom_edition_map_add(
 		map->display_name[character] = 0;
 	}
 	map->xbox_map = xbox_map;
+	map->file_size = size;
+	snprintf(map->version, sizeof(map->version), "%08lX", checksum);
 	custom_edition_map_description_read(map, descriptions);
 	map->own_description = (descriptions & DESCRIPTION_OWN_NAME) != 0;
 	map->own_picture = (descriptions & PICTURE_OWN_NAME) != 0;
@@ -1142,6 +1156,57 @@ static void custom_edition_maps_scan_finish(
 	return;
 }
 
+/* A Community Maps download's picture, which only its receipt names. A
+local BMP takes priority. */
+static struct bitmap_data *downloaded_map_picture(struct custom_edition_map const *map)
+{
+	char path[MAXIMUM_FILENAME_LENGTH + 1], digest[65];
+	struct bitmap_data *bitmap;
+	unsigned char *rgba;
+	unsigned long width, height, w, h, x, y;
+
+	if (!map->file_size || strncmp(map->folder, CUSTOM_EDITION_MAP_DIRECTORY, sizeof(CUSTOM_EDITION_MAP_DIRECTORY) - 1))
+		return NULL;
+	if (!custom_edition_map_beside(map, ".map", path, sizeof(path)))
+		return NULL;
+	if (!map_download_picture_digest(path, map->file_size, digest))
+		return NULL;
+	rgba = map_repository_cached_picture(digest, &width, &height);
+	if (!rgba)
+		return NULL;
+
+	/* Match the centre crop of a player-supplied picture. */
+	w = MIN(width, MAX(1, height * LEVEL_PICTURE_SHAPE_WIDTH / LEVEL_PICTURE_SHAPE_HEIGHT));
+	h = MIN(height, MAX(1, width * LEVEL_PICTURE_SHAPE_HEIGHT / LEVEL_PICTURE_SHAPE_WIDTH));
+	bitmap = bitmap_2d_new(PICTURE_TEXTURE_SIZE, PICTURE_TEXTURE_SIZE, 0, _bitmap_format_a8r8g8b8);
+	if (bitmap && bitmap->base_address)
+	{
+		uint32_t *pixels = XBOX_POINTER(uint32_t, bitmap->base_address);
+
+		for (y = 0; y < PICTURE_TEXTURE_SIZE; y++)
+		{
+			unsigned long row = (height - h) / 2 + y * h / PICTURE_TEXTURE_SIZE;
+
+			for (x = 0; x < PICTURE_TEXTURE_SIZE; x++)
+			{
+				unsigned long column = (width - w) / 2 + x * w / PICTURE_TEXTURE_SIZE;
+				unsigned char const *p = rgba + (row * width + column) * 4;
+
+				*pixels++ = ((uint32_t)p[3] << 24) | (p[0] << 16) | (p[1] << 8) | p[2];
+			}
+		}
+		bitmap_rebuild(bitmap);
+	}
+	/* (the repository allocates these pixels with the C library) */
+	(free)(rgba);
+	if (bitmap && !bitmap->hardware_format)
+	{
+		bitmap_delete(bitmap);
+		bitmap = NULL;
+	}
+	return bitmap;
+}
+
 /* Loads the map's picture as a texture. Returns NULL if it has none, or if
 it can't be shown (logged). */
 static struct bitmap_data *custom_edition_map_picture_stream_read(
@@ -1166,7 +1231,7 @@ static struct bitmap_data *custom_edition_map_picture_read(
 	}
 	if (!stream)
 	{
-		return NULL;
+		return downloaded_map_picture(map);
 	}
 
 	return custom_edition_map_picture_stream_read(stream, path);
@@ -1743,4 +1808,53 @@ void custom_edition_maps_picture_forget(
 		bitmap_delete(map->picture);
 	map->picture = NULL;
 	map->picture_read = FALSE;
+}
+
+/* ---------- Community Maps' (menu_community_maps.c) */
+
+void custom_edition_maps_browse(void)
+{
+	custom_edition_maps_look_again();
+	custom_edition_maps_look_for();
+}
+
+/* (Forge's maps are files of their own here, which play without a sidecar's
+base map) */
+boolean custom_edition_maps_sidecar_only(short display_index)
+{
+	(void)display_index;
+	return FALSE;
+}
+
+boolean custom_edition_maps_location(short display_index, char folder[CUSTOM_EDITION_FOLDER_SIZE],
+	unsigned long *file_size, char const **version)
+{
+	struct custom_edition_map *map = custom_edition_map_get(display_index);
+
+	folder[0] = 0;
+	*file_size = map ? map->file_size : 0;
+	*version = map ? map->version : NULL;
+	if (!map)
+		return FALSE;
+	csstrncpy(folder, map->category, CUSTOM_EDITION_FOLDER_SIZE - 1);
+	folder[CUSTOM_EDITION_FOLDER_SIZE - 1] = 0;
+	return csstrcmp(map->folder, CUSTOM_EDITION_MAP_DIRECTORY) != 0;
+}
+
+boolean custom_edition_maps_download_name(char const *name)
+{
+	return stock_map_index(name) == NONE && csstrlen(name) <= MAXIMUM_MAP_NAME_LENGTH;
+}
+
+boolean custom_edition_maps_room(boolean campaign)
+{
+	return campaign ? custom_edition_maps_globals.campaign_count < MAXIMUM_CUSTOM_EDITION_CAMPAIGNS :
+		custom_edition_maps_globals.map_count < CUSTOM_EDITION_MAPS_MAXIMUM;
+}
+
+wchar_t const *custom_edition_maps_local_description(short display_index)
+{
+	struct custom_edition_map *map = custom_edition_map_get(display_index);
+
+	return map && !map->default_text ? map->description : L"";
 }

@@ -160,7 +160,6 @@ their handlers open opens.
 #include "tag_pack.h"
 #include "map_manager.h"
 #include "../src/steam_downloads.h"
-#include "../src/map_archive.h"
 #include "interface/virtual_keyboard.h"
 #include "social.h"
 #include "social_chat.h"
@@ -202,9 +201,13 @@ const char *tag_name_strip_path(char const *name);
 #include "network_map_vote.h"
 #include "menu_map_vote.h"
 #include "menu_map_selection.h"
+#include "menu_mods.h"
+#include "menu_community_maps.h"
+#include "map_share_community.h"
 #include "text/draw_string.h"
 /* (internet play's server browser: the platform layer's) */
 #include "../src/p2p.h"
+#include "../src/port_mods.h"
 /* (the server browser's master servers, and Server Setup's publisher key) */
 #include "../src/master_list.h"
 #include "../src/player_link.h" /* port: port/linux/src/player_link.c */
@@ -247,6 +250,7 @@ int config_profile_text(char const *folder, char const *name, char *text, unsign
 int config_profile_write(char const *folder, char const *name, char const *value);
 void platform_display_apply(void);
 int halo_hdr_calibration_available(void);
+int platform_ten_bit_color_offered(void);
 void halo_hdr_calibration_show(int pattern, int paper_white, int peak_brightness);
 void platform_binding_capture_begin(void);
 int platform_binding_capture_poll(int *input);
@@ -383,6 +387,7 @@ struct pc_menu_setting
 	char const *values[MAXIMUM_STRINGS];
 	short loaded_index;
 	short kept_index;
+	short previous_index;
 };
 
 struct pc_menu_setting *pc_menu_setting_get(long definition_index);
@@ -688,6 +693,7 @@ static boolean setting_load(struct widget_instance *widget)
 		setting->loaded_index == kept_loaded_index && ui_widget_port_going_back())
 		widget->parameters.list.selected_index = setting->kept_index;
 	setting->kept_index = NONE;
+	setting->previous_index = widget->parameters.list.selected_index;
 	return TRUE;
 }
 
@@ -2552,9 +2558,6 @@ CUSTOM MULTIPLAYER's rows: the game's own maps are no files of custom_maps. */
 /* (the words' box is 146 units wide, in the small font) */
 #define MAP_DELETE_LINE_CHARACTERS 22
 
-/* (the Mods screen's: UTF-8 words as the menus' text) */
-static void mods_wide_text(char const *text, wchar_t *wide, short length);
-
 static struct
 {
 	/* the row the words are about: the list's kind, the folder open, the row
@@ -2746,7 +2749,6 @@ static void mcc_solo_map_text(short row, wchar_t *text)
 	mcc_map_browser_text(&mcc_solo_browsers[mcc_solo_list.campaign], row, text);
 }
 
-static void mods_wide_text(char const *text, wchar_t *wide, short length);
 static void text_append(wchar_t *text, short size, wchar_t const *word);
 
 /* the help under a folder in the MCC map lists' panel, in a text box of this length */
@@ -6550,6 +6552,20 @@ static void video_rows_show(struct widget_instance *list)
 	}
 }
 
+/* (OK saves hidden spinners too, so keep an unsaved choice in reach) */
+static void color_depth_row_show(struct widget_instance *list)
+{
+	struct widget_instance *spinner = named(list, "color_depth_spinner", 0);
+	struct widget_instance *row;
+
+	if (!spinner)
+		return;
+	row = spinner->parent;
+	row->visible = spinner->parameters.list.selected_index == 1 || platform_ten_bit_color_offered();
+	if (!row->visible && list->focused_child == row && row->previous)
+		focus_row(list, sibling_index(row->previous));
+}
+
 #if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
 /* Video Setup's VULKAN DRIVER's archives: the zips in the data folder's
 freedreno_drivers (where the launcher downloads Turnip, Updater.java, and
@@ -6992,50 +7008,15 @@ static void hdr_calibration_row_show(struct widget_instance *list)
 	}
 }
 
-/* where Dynamic Lighting's rows start, and how far apart they are
-(tools/port_settings.py's "spacing") */
-#define DYNAMIC_LIGHTING_ROWS_TOP 73
-#define DYNAMIC_LIGHTING_ROWS_PITCH 28
-
-/* Dynamic Lighting's rows (tools/port_settings.py): BLOOM where the renderer
-has it (the OpenGL one), the added lights' where the image has them (not
-Android's OpenGL one), one under the other without gaps. The list passes over
-hidden rows */
-static void dynamic_lighting_rows_show(struct widget_instance *list)
+/* a category's row of Graphics' (tools/port_settings.py), there or not */
+static void graphics_category_row_show(struct widget_instance *list, char const *name, boolean shown)
 {
-	struct widget_instance *bloom = named(list, "op_bloom", 0);
-	struct widget_instance *row;
-	short index, first_index = NONE, top;
-
-	if (!bloom)
-		return;
-	top = DYNAMIC_LIGHTING_ROWS_TOP;
-	for (index = 0, row = list->child; row; row = row->next, index++)
-	{
-		if (strncmp(row->name, "op_", 3))
-			continue;
-		row->visible = row == bloom ? halo_screen_bloom_available() : lighting_menu_available() != 0;
-		if (!row->visible)
-			continue;
-		if (first_index == NONE)
-			first_index = index;
-		row->vertical_offset = top;
-		top += DYNAMIC_LIGHTING_ROWS_PITCH;
-	}
-	if (list->focused_child && !list->focused_child->visible && first_index != NONE)
-		focus_row(list, first_index);
-}
-
-/* "op_dynamic_lighting": not in an image with neither the added lights nor bloom */
-static void dynamic_lighting_row_show(struct widget_instance *list)
-{
-	struct widget_instance *row = named(list, "op_dynamic_lighting", 0);
+	struct widget_instance *row = named(list, name, 0);
 	struct widget_instance *child;
-	short index;
 
 	if (!row)
 		return;
-	row->visible = lighting_menu_available() || halo_screen_bloom_available();
+	row->visible = shown;
 	/* (the rows below moved up into its place, so it leaves no gap: once,
 	as the next row is then where it is) */
 	for (child = row->next; child && strncmp(child->name, "op_", 3); child = child->next)
@@ -7050,12 +7031,15 @@ static void dynamic_lighting_row_show(struct widget_instance *list)
 					child->vertical_offset -= shift;
 	}
 	if (!row->visible && list->focused_child == row && row->previous)
-	{
-		for (index = 0, child = list->child; child && child != row->previous; child = child->next)
-			index++;
-		list->focused_child = row->previous;
-		list->parameters.list.selected_index = index;
-	}
+		focus_row(list, sibling_index(row->previous));
+}
+
+/* DYNAMIC LIGHTING where the image has the added lights (not Android's
+OpenGL one), SCREEN EFFECTS where the renderer has them (the OpenGL one) */
+static void graphics_category_rows_show(struct widget_instance *list)
+{
+	graphics_category_row_show(list, "op_dynamic_lighting", lighting_menu_available() != 0);
+	graphics_category_row_show(list, "op_screen_effects", halo_screen_bloom_available() != 0);
 }
 
 /* the number a spinner of a setting shows; 0 if none */
@@ -7763,6 +7747,7 @@ static struct
 	{ "controls.scoreboard", L"SHOW SCORES", 2 },
 	{ "controls.pause", L"PAUSE MENU", 2 },
 	{ "controls.screenshot", L"SCREENSHOT", 2 },
+	{ "controls.teammate_names", L"TEAMMATE NAMES", 2 },
 	{ "controls.push_to_talk", L"PUSH TO TALK", 3 },
 	{ "controls.chat", L"CHAT", 3 },
 	{ "controls.team_chat", L"TEAM CHAT", 3 },
@@ -7969,7 +7954,7 @@ static boolean controls_back(struct widget_instance *widget, boolean *widget_del
 tag) for each of controls[], in order; NONE where it has none */
 static short const control_label_strings[] =
 {
-	1, 2, 3, 4, 16, 17, 9, 10, 14, 13, 19, 12, 11, 20, 18, 26, 0x7000, 27, 23, 23, 24, 0x7001, 0x7002
+	1, 2, 3, 4, 16, 17, 9, 10, 14, 13, 19, 12, 11, 20, 18, 26, 0x7000, 27, 0x7003, 23, 23, 24, 0x7001, 0x7002
 };
 
 /* "controls update menu": the group's rows, their bindings (the one left
@@ -8068,8 +8053,9 @@ takes a mod from a .zip file (the app's file picker) and DELETE deletes the
 mod chosen at a second press: both keep what was chosen as OK does, and
 find the mods again */
 
-/* the most rows (Android's ten, its IMPORT and DELETE below them) */
-#define MOD_ROWS 11
+/* the rows of the lists laid out as the Mods screen once was (the Tag
+Injector's, Social's, the Map Manager's) */
+#define TEXT_LIST_ROWS 11
 /* how often the mods folder is looked at while IMPORT's mod is awaited */
 #define MOD_IMPORT_LOOK_MILLISECONDS 1000
 #define MOD_DETAILS_LENGTH 1024
@@ -8104,29 +8090,6 @@ static char const *const social_text_box_names[NUMBER_OF_MOD_TEXT_BOXES] = { "so
 	"social_name" };
 static short const mod_text_box_characters[NUMBER_OF_MOD_TEXT_BOXES] = { 17, 30, 24 };
 
-/* (port/linux/src/port_mods.c, port_mods.h's) */
-enum
-{
-	_port_mod_fine,
-	_port_mod_out_of_order,
-	_port_mod_incompatible,
-	_port_mod_unplayable,
-};
-
-long port_mods_count(void);
-long port_mods_at(long position);
-char const *port_mods_name(long index);
-int port_mods_on(long index);
-int port_mods_status(long index, char *text, unsigned long size);
-int port_mods_details(long index, char *text, unsigned long size);
-long port_mods_move(long position, long places);
-void port_mods_turn(long index, int on);
-int port_mods_save(void);
-void port_mods_revert(void);
-char const *port_mods_folder(long index);
-long port_mods_folders(void);
-char const *port_mods_root(void);
-int port_mods_delete(long index);
 /* (mods.c) */
 void mods_apply(void);
 /* (the app's file picker, which takes the mods chosen from their .zip files
@@ -8140,8 +8103,6 @@ static struct
 	focus from the rows) */
 	short first;
 	short chosen;
-	/* the rows the screen has (fewer on Android) */
-	short rows;
 	/* the mod DELETE asks about (its folder: a second press deletes it),
 	and what the last DELETE did, in the details until another is chosen */
 	char deleting[64];
@@ -8156,11 +8117,6 @@ static struct
 	NONE before then */
 	long fonts[NUMBER_OF_MOD_TEXT_BOXES];
 	short widths[NUMBER_OF_MOD_TEXT_BOXES];
-	/* what the details show (they are wrapped again when it changes), and
-	the mod each row's name is of, in which font (NONE: none yet) */
-	char shown[256];
-	long row_mods[MOD_ROWS];
-	long row_fonts[MOD_ROWS];
 } mods_screen;
 
 /* the row (op_mod_<n>) a widget is or is in, else NULL */
@@ -8193,7 +8149,7 @@ static long mod_at_place(short place)
 
 /* UTF-8 text (mod.toml's) as the menus' (a line break the game's \r\n; a
 character the menus' UTF-16 cannot hold, or a broken one, a ?) */
-static void mods_wide_text(char const *text, wchar_t *wide, short length)
+void mods_wide_text(char const *text, wchar_t *wide, short length)
 {
 	short index = 0;
 
@@ -8333,26 +8289,40 @@ static short mods_wrap(char const *text, char *wrapped, size_t size, short box, 
 	return line;
 }
 
+static boolean community_download_screen(struct widget_instance *screen)
+{
+	return screen && screen->name && !strcmp(screen->name, "community_download") &&
+		pc_menu_tag(screen->definition_tag_index);
+}
+
+/* These screens draw the buttons that also supply their pointer targets. */
+boolean pc_menu_mods_buttons(struct widget_instance *screen)
+{
+	return pc_menu_mods_active(screen) || community_download_screen(screen);
+}
+
+boolean pc_menu_mods_active(struct widget_instance *screen)
+{
+	return screen && screen->name && !strcmp(screen->name, "mods_screen") && pc_menu_tag(screen->definition_tag_index);
+}
+
 /* "port mods init" (the list's created), and "port mods close" (its
 deleted: what OK has not kept is forgotten) */
 static boolean mods_screen_reset(void)
 {
 	short index;
 
+	menu_mods_reset();
 	port_mods_revert();
 	mods_screen.first = 0;
 	mods_screen.chosen = 0;
-	mods_screen.rows = MOD_ROWS;
 	mods_screen.deleting[0] = 0;
 	mods_screen.why[0] = 0;
-	mods_screen.shown[0] = 0;
 	for (index = 0; index < NUMBER_OF_MOD_TEXT_BOXES; index++)
 	{
 		mods_screen.fonts[index] = NONE;
 		mods_screen.widths[index] = 0;
 	}
-	for (index = 0; index < MOD_ROWS; index++)
-		mods_screen.row_mods[index] = NONE;
 	return TRUE;
 }
 
@@ -8360,14 +8330,16 @@ static boolean mods_screen_reset(void)
 is, so that it is still off when it can be) */
 static boolean mods_toggle(struct widget_instance *widget)
 {
-	struct widget_instance *row = mod_row(widget);
-	/* (the list's north button: the one chosen) */
-	short place = row ? mod_row_place(row) : (mods_screen.chosen < (short)port_mods_count() ? mods_screen.chosen : NONE);
+	short place = mod_row_place(mod_row(widget));
 	long mod = mod_at_place(place);
+	int status;
 
 	if (place == NONE)
 		return FALSE;
-	if (port_mods_status(mod, NULL, 0) != _port_mod_unplayable)
+	status = port_mods_status(mod, NULL, 0);
+	if (!port_mods_on(mod) && status == _port_mod_incompatible)
+		menu_mods_conflict(mod);
+	else if (status != _port_mod_unplayable)
 		port_mods_turn(mod, !port_mods_on(mod));
 	return TRUE;
 }
@@ -8381,7 +8353,6 @@ static boolean mods_move(struct widget_instance *widget, short places)
 	struct widget_instance *row = mod_row(widget);
 	short count = (short)port_mods_count();
 	short place = row ? mod_row_place(row) : mods_screen.chosen;
-	short rows = mods_screen.rows ? mods_screen.rows : MOD_ROWS;
 	short moved;
 
 	/* (no mods: nothing to move) */
@@ -8391,125 +8362,22 @@ static boolean mods_move(struct widget_instance *widget, short places)
 		return FALSE;
 	moved = (short)(count - 1 - port_mods_move(count - 1 - place, -places));
 	mods_screen.chosen = moved;
-	if (moved < mods_screen.first)
-		mods_screen.first = moved;
-	else if (moved >= mods_screen.first + rows)
-		mods_screen.first = (short)(moved - rows + 1);
+	mods_screen.first = selection_first_visible(mods_screen.first, moved, count, menu_mods_rows());
 	if (row && row->parent)
 		focus_row(row->parent, (short)(moved - mods_screen.first));
-	/* (the list's shoulders: its focus follows the mod too) */
-	else if (!row && widget && !strcmp(widget->name + MAX(0, (long)strlen(widget->name) - 9), "mods_list"))
-		focus_row(widget, (short)(moved - mods_screen.first));
 	return TRUE;
 }
 
-/* the details of the mod at `place` on the list, in the frame (the list's
-description): its name; what is wrong with it, beside its icon; whether it
-is on and its priority (1 the top, the mod that wins); and what its
-mod.toml says */
-static void mods_details_show(struct widget_instance *details, short place, short count)
-{
-	long mod = mod_at_place(place);
-	struct widget_instance *icon = named(details, "mod_details_status", 0);
-	char problem[MOD_DETAILS_LENGTH];
-	char about[MOD_DETAILS_LENGTH];
-	char text[MOD_DETAILS_LENGTH];
-	wchar_t wide[MOD_DETAILS_LENGTH];
-	int status;
-	short line;
-	char shown[sizeof(mods_screen.shown)];
-
-	/* (wrapped again only when what they show, or its fonts, change) */
-	snprintf(shown, sizeof(shown), "%ld %d %d %d %d %ld %d %ld %d %s", mod, port_mods_status(mod, NULL, 0),
-		port_mods_on(mod), place, count, mods_screen.fonts[_mod_details_name],
-		mods_screen.widths[_mod_details_name], mods_screen.fonts[_mod_details_text],
-		mods_screen.widths[_mod_details_text], mods_screen.why);
-	if (!strcmp(shown, mods_screen.shown))
-		return;
-	strcpy(mods_screen.shown, shown);
-	if (mod < 0)
-	{
-		/* (no mods: where they go) */
-		mods_wide_text(count ? "" : "No mods", wide, NUMBEROF(wide));
-		text_set_length(named(details, "mod_details_name", 0), wide, NUMBEROF(wide));
-		text[0] = 0;
-		line = 0;
-		if (mods_screen.why[0])
-		{
-			line = mods_wrap(mods_screen.why, text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-			line = mods_wrap(" ", text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-		}
-		if (!count)
-		{
-			line = mods_wrap("Each mod is a folder of its own in the mods folder, beside the maps folder.", text,
-				sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-#if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
-			line = mods_wrap(" ", text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-			mods_wrap("IMPORT takes one from a .zip file of its folder's files.", text, sizeof(text),
-				_mod_details_text, MOD_DETAILS_LINES, line);
-#endif
-		}
-		mods_wide_text(text, wide, NUMBEROF(wide));
-		text_set_length(named(details, "mod_details_text", 0), wide, NUMBEROF(wide));
-		visible_set(icon, FALSE);
-		return;
-	}
-	status = port_mods_status(mod, problem, sizeof(problem));
-	text[0] = 0;
-	mods_wrap(port_mods_name(mod), text, sizeof(text), _mod_details_name, 2, 0);
-	mods_wide_text(text, wide, NUMBEROF(wide));
-	text_set_length(named(details, "mod_details_name", 0), wide, NUMBEROF(wide));
-	visible_set(icon, status != _port_mod_fine);
-	if (icon)
-		icon->animation.current_frame_index = status == _port_mod_out_of_order ? 1 : 2;
-	text[0] = 0;
-	line = 0;
-	if (mods_screen.why[0])
-	{
-		line = mods_wrap(mods_screen.why, text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-		line = mods_wrap(" ", text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-	}
-	if (status != _port_mod_fine)
-	{
-		/* (its first line indented, for the icon) */
-		snprintf(text, sizeof(text), "     %s", problem);
-		strcpy(problem, text);
-		text[0] = 0;
-		line = mods_wrap(problem, text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-		line = mods_wrap(" ", text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-	}
-	snprintf(about, sizeof(about), "%s\nPriority: %d of %d", status == _port_mod_unplayable ? "Cannot be played" :
-		port_mods_on(mod) ? "On" : "Off", place + 1, count);
-	line = mods_wrap(about, text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-	line = mods_wrap(" ", text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-	port_mods_details(mod, about, sizeof(about));
-	mods_wrap(about, text, sizeof(text), _mod_details_text, MOD_DETAILS_LINES, line);
-	mods_wide_text(text, wide, NUMBEROF(wide));
-	text_set_length(named(details, "mod_details_text", 0), wide, NUMBEROF(wide));
-}
-
-/* "port mods update": the rows (the list moving on at its ends while there
-are more mods past them), each mod's name (cut short where it is too long),
-ON or OFF and its icon (out of the order it asks for; another says it cannot
-be played with it, or it cannot be played), and the details of the mod
-chosen */
 /* the mods found again (after DELETE, or once IMPORT's has come): what the
-menu has chosen kept first, as OK keeps it, then played, and the rows and
-the details written again */
+menu has chosen kept first, as OK keeps it, then played */
 static void mods_found_again(void)
 {
-	short index;
 	short count;
 
 	mods_apply();
 	count = (short)port_mods_count();
-	if (mods_screen.chosen >= count)
-		mods_screen.chosen = (short)MAX(0, count - 1);
-	if (mods_screen.first > 0 && mods_screen.first >= count)
-		mods_screen.first = (short)MAX(0, count - 1);
-	mods_screen.shown[0] = 0;
-	for (index = 0; index < MOD_ROWS; index++)
-		mods_screen.row_mods[index] = NONE;
+	mods_screen.chosen = (short)PIN(mods_screen.chosen, 0, MAX(0, count - 1));
+	mods_screen.first = (short)PIN(mods_screen.first, 0, MAX(0, count - 1));
 }
 
 static void map_display_name(char const *map_name, wchar_t *text);
@@ -8541,90 +8409,116 @@ static void mods_import_look(void)
 	platform_log("mods: a mod was imported: %ld found", port_mods_count());
 }
 
+/* The list owns focus even when the selected mod has scrolled.
+The buttons keep the last mod chosen while the player reorders it. */
 static void mods_update(struct widget_instance *list)
 {
 	struct widget_instance *row;
-	struct widget_instance *focused;
-	short count;
-	short focused_index;
-	short rows = 0;
+	short rows = menu_mods_rows();
+	short count, place, index = 0;
 
 	mods_import_look();
-	focused = mod_row(list->focused_child);
 	count = (short)port_mods_count();
-	focused_index = focused ? (short)(atoi(focused->name + 7) - 1) : NONE;
-	for (row = list->child; row; row = row->next)
+	place = mod_row_place(mod_row(list->focused_child));
+	mods_screen.chosen = count ? (short)PIN(mods_screen.chosen, 0, count - 1) : 0;
+	mods_screen.first = (short)PIN(mods_screen.first, 0, MAX(0, count - rows));
+	if (place != NONE && place < mods_screen.first + rows && place != mods_screen.chosen)
 	{
-		if (!strncmp(row->name, "op_mod_", 7))
-			rows++;
-	}
-	mods_screen.rows = rows = (short)PIN(rows, 1, MOD_ROWS);
-	if (focused_index == rows - 1 && mods_screen.first + rows < count && list_scrolls_at_end())
-	{
-		mods_screen.first++;
-		focus_row(list, --focused_index);
-	}
-	else if (focused_index == 0 && mods_screen.first > 0 && list_scrolls_at_end())
-	{
-		mods_screen.first--;
-		focus_row(list, ++focused_index);
-	}
-	if (mods_screen.first > 0 && mods_screen.first + rows > count)
-		mods_screen.first = (short)MAX(0, count - rows);
-	if (focused_index != NONE && mods_screen.first + focused_index < count &&
-		mods_screen.chosen != mods_screen.first + focused_index)
-	{
-		mods_screen.chosen = (short)(mods_screen.first + focused_index);
+		mods_screen.chosen = place;
 		mods_screen.deleting[0] = 0;
 		mods_screen.why[0] = 0;
 	}
 	for (row = list->child; row; row = row->next)
 	{
-		short place;
-		short row_index;
-		long mod;
-		struct widget_instance *icon;
-		int status;
-
-		if (strncmp(row->name, "op_mod_", 7))
-			continue;
-		/* (its background: the focused one's outlined frame, which the
-		engine shows only on a bitmap of two frames, as the browser's) */
-		row->animation.current_frame_index = row == focused ? 1 : 0;
-		place = mod_row_place(row);
-		row->visible = place != NONE;
-		if (place == NONE)
+		if (!strncmp(row->name, "op_mod_", 7))
 		{
-			if (row == focused)
-				focus_row(list, count ? (short)(count - 1 - mods_screen.first) : NONE);
-			continue;
+			row->visible = index < rows && mods_screen.first + index < count;
+			index++;
 		}
-		mod = mod_at_place(place);
-		status = port_mods_status(mod, NULL, 0);
-		row_index = (short)PIN(atoi(row->name + 7) - 1, 0, MOD_ROWS - 1);
-		if (mods_screen.row_mods[row_index] != mod ||
-			mods_screen.row_fonts[row_index] != mods_screen.fonts[_mod_row_name])
-		{
-			char const *name = port_mods_name(mod);
-			char shortened[MOD_DETAILS_LENGTH];
-			wchar_t wide[ROW_TEXT_LENGTH];
-
-			if (mods_text_fits(_mod_row_name, name, strlen(name)))
-				snprintf(shortened, sizeof(shortened), "%s", name);
-			else
-				mods_text_shorten(_mod_row_name, name, strlen(name), shortened, sizeof(shortened));
-			mods_wide_text(shortened, wide, ROW_TEXT_LENGTH);
-			text_set(named(row, "mod_name", 0), wide);
-			mods_screen.row_mods[row_index] = mod;
-			mods_screen.row_fonts[row_index] = mods_screen.fonts[_mod_row_name];
-		}
-		text_set(named(row, "mod_state", 0), port_mods_on(mod) ? L"ON" : L"OFF");
-		icon = named(row, "mod_status", 0);
-		visible_set(icon, status != _port_mod_fine);
-		if (icon)
-			icon->animation.current_frame_index = status == _port_mod_out_of_order ? 1 : 2;
 	}
-	mods_details_show(list->parameters.list.extended_description, count ? mods_screen.chosen : NONE, count);
+	if (!list->focused_child || !list->focused_child->visible ||
+		(count && menu_xbox_selection() && !mod_row(list->focused_child)))
+		focus_row(list, count ? (short)(mods_screen.chosen - mods_screen.first) : NONE);
+}
+
+static void mods_draw(struct widget_instance *list, point2d offset)
+{
+	struct mods_view view = { 0 };
+	struct widget_instance *row, *bar = named(list, "button_bar", 0);
+	short index = 0;
+
+	view.first = mods_screen.first;
+	view.chosen = mods_screen.chosen;
+	view.count = (short)port_mods_count();
+	view.focused_button = NONE;
+	for (row = list->child; row && index < MOD_ROWS; row = row->next)
+		if (!strncmp(row->name, "op_mod_", 7))
+			view.rows[index++] = row;
+	index = 0;
+	for (row = bar ? bar->child : NULL; row && index < NUMBEROF(view.buttons); row = row->next)
+	{
+		if (list->focused_child == bar && bar->focused_child == row)
+			view.focused_button = index;
+		view.buttons[index++] = row;
+	}
+	menu_mods_draw(list, offset, controller_of(list), &view);
+}
+
+/* Page arrows wrap between groups. Wheel and stick movement keep the
+chosen mod visible, and the PC list can still tab down to its buttons. */
+static boolean mods_scroll(struct widget_instance *screen, long delta, boolean page, boolean wheel)
+{
+	struct widget_instance *list = named(screen, "mods_list", 0);
+	short count = (short)port_mods_count();
+	short rows = menu_mods_rows();
+	long next = mods_screen.chosen + delta;
+	boolean wrap;
+
+	if (menu_mods_community() || menu_mods_details() || !list)
+		return TRUE;
+	/* Controller shortcuts leave A on the chosen mod at both ends of the list. */
+	wrap = menu_xbox_selection() || menu_controller_navigation(controller_of(list));
+	if (!count || (!wheel && !page && !mod_row(list->focused_child) && !wrap))
+		return wheel || page;
+	if (page)
+	{
+		next = (mods_screen.chosen / rows + delta) * rows;
+		next = next < 0 ? (count - 1) / rows * rows : next >= count ? 0 : next;
+		mods_screen.first = (short)MIN(next, MAX(0, count - rows));
+	}
+	else if (!wheel && (next < 0 || next >= count))
+	{
+		if (!wrap)
+			return FALSE;
+		next = next < 0 ? count - 1 : 0;
+	}
+	mods_screen.chosen = (short)PIN(next, 0, count - 1);
+	mods_screen.first = selection_first_visible(mods_screen.first, mods_screen.chosen, count, rows);
+	focus_row(list, (short)(mods_screen.chosen - mods_screen.first));
+	ui_play_audio_feedback_sound(SOUND_CURSOR);
+	return TRUE;
+}
+
+static boolean mods_direction(struct widget_instance *screen, short button)
+{
+	switch (button)
+	{
+	case _gamepad_binary_button_dpad_up:
+	case _gamepad_binary_button_dpad_down:
+		return mods_scroll(screen, button == _gamepad_binary_button_dpad_up ? -1 : 1, FALSE, FALSE);
+	case _gamepad_binary_button_dpad_left:
+	case _gamepad_binary_button_dpad_right:
+		return menu_xbox_selection() &&
+			mods_scroll(screen, button == _gamepad_binary_button_dpad_left ? -1 : 1, FALSE, FALSE);
+	case _gamepad_analog_button_left_trigger:
+	case _gamepad_analog_button_right_trigger:
+	{
+		struct widget_instance *list = named(screen, "mods_list", 0);
+
+		return mods_move(list ? list->focused_child : NULL, button == _gamepad_analog_button_left_trigger ? -1 : 1);
+	}
+	}
+	return FALSE;
 }
 
 /* "port mods save" (OK): kept, and played at once (port_mods_save keeps
@@ -8667,7 +8561,7 @@ and ENEMIES' lists how (ROTATION, REPLACEMENT, MANUAL's choices for each of
 the campaign's weapons, and each of its enemies: its ranks, if it has any,
 each with its REPLACEMENT and, if it holds weapons, its LOADOUT). */
 
-#define TAG_ROWS MOD_ROWS
+#define TAG_ROWS TEXT_LIST_ROWS
 #define TAG_PROFILE_NAME 24
 /* how long the word of the last thing done stays at the details' top */
 #define TAG_MESSAGE_MILLISECONDS 5000
@@ -14218,27 +14112,10 @@ static void tags_update(struct widget_instance *list)
 	}
 }
 
-/* "port mods accept" (A, or Start, on a row): the Switch's and the PS5's
-save and go back, as OK, the north button turning a mod on or off; a
-touchscreen's tap, and the other platforms' A, turn it on or off */
-static boolean mods_accept(struct widget_instance *widget, boolean *widget_deleted)
-{
-#if defined(HALO_SWITCH) || defined(HALO_PS5)
-	mods_save();
-	ui_play_audio_feedback_sound(SOUND_FORWARD);
-	ui_widget_port_go_back(widget);
-	*widget_deleted = TRUE;
-	return TRUE;
-#else
-	(void)widget_deleted;
-	return mods_toggle(widget);
-#endif
-}
-
-/* "port mods delete" (A on DELETE, Android's alone): the first press asks,
+/* DELETE (Android's alone, in the mod's DETAILS: menu_mods.c): the first press asks,
 the second deletes the mod chosen (the one asked about, unless another was
 chosen since), what the menu has chosen kept first */
-static boolean mods_delete(void)
+boolean mods_delete(void)
 {
 	short count = (short)port_mods_count();
 	long mod = mod_at_place(count ? mods_screen.chosen : NONE);
@@ -14266,10 +14143,16 @@ static boolean mods_delete(void)
 	return TRUE;
 }
 
-/* "port mods import" (A on IMPORT, Android's alone): the app's file picker,
+/* what DELETE says of the mod chosen, or NULL */
+char const *mods_delete_text(void)
+{
+	return mods_screen.why[0] ? mods_screen.why : NULL;
+}
+
+/* IMPORT (Android's alone: menu_mods.c): the app's file picker,
 then each .zip chosen taken into a folder of its name on the app's own
 thread; the screen finds it there (mods_import_look) */
-static boolean mods_import(void)
+boolean mods_import(void)
 {
 #if defined(HALO_ANDROID) && !defined(HALO_SWITCH)
 	char folder[1024];
@@ -15143,269 +15026,17 @@ struct bitmap_data *steam_menu_picture(void)
 	return steam_screen.qr;
 }
 
-/* ---------- BROWSE MAPS (Mods > CE MAPS > BROWSE MAPS: map_archive.c,
-tools/port_settings.py's _map_archive): FractumSeraph's map archive, laid
-out as the Steam Workshop is, with its text boxes' names; the rows SEARCH,
-TYPE, SORT and SHOW, a page of maps, and the pages */
-
-#define ARCHIVE_SCREEN "pc\\main_menu\\mods\\ce_maps\\browse_screen"
-#define ARCHIVE_ROWS 11
-#define ARCHIVE_DETAILS_LINES 9
-/* (above the picture: tools/port_settings.py's MAP_ARCHIVE_PICTURE_BOUNDS) */
-#define ARCHIVE_DETAILS_LINES_PICTURED 7
-
+/* CE MAPS' BROWSE MAPS: the Mods screen's Community Maps tab
+(menu_community_maps.c), whose B comes back to CE MAPS */
 static boolean hub_open(struct widget_instance *widget, char const *name, boolean *widget_deleted);
 
-static struct
+static boolean community_maps_open(struct widget_instance *widget, boolean *widget_deleted)
 {
-	char shown[MOD_DETAILS_LENGTH];
-	char row_shown[ARCHIVE_ROWS][2 * ROW_TEXT_LENGTH + 16];
-	/* the search's keyboard up, and what is typed in it */
-	boolean typing;
-	wchar_t typed[64];
-	/* the chosen map's picture's texture, and which it holds */
-	struct bitmap_data *picture;
-	unsigned picture_serial;
-	boolean picture_filled;
-} archive_screen;
+	boolean opened = hub_open(widget, "pc\\main_menu\\mods\\mods_screen", widget_deleted);
 
-/* the chosen map's screenshot over archive_picture (NULL when none): drawn
-by ui_widget.c */
-struct bitmap_data *archive_menu_picture(void)
-{
-	unsigned serial;
-	int side = map_archive_picture(&serial, NULL);
-
-	if (side != MAP_ARCHIVE_PICTURE_SIDE)
-		return NULL;
-	if (!archive_screen.picture)
-	{
-		archive_screen.picture = bitmap_2d_new(MAP_ARCHIVE_PICTURE_SIDE, MAP_ARCHIVE_PICTURE_SIDE, 0, 11 /* a8r8g8b8 */);
-		if (archive_screen.picture && !rasterizer_bitmap_new(archive_screen.picture))
-		{
-			bitmap_delete(archive_screen.picture);
-			archive_screen.picture = NULL;
-		}
-		if (!archive_screen.picture)
-			return NULL;
-		archive_screen.picture_filled = FALSE;
-	}
-	if (!archive_screen.picture_filled || archive_screen.picture_serial != serial)
-	{
-		if (map_archive_picture(&serial, (unsigned long *)archive_screen.picture->base_address) !=
-			MAP_ARCHIVE_PICTURE_SIDE)
-			return NULL;
-		rasterizer_bitmap_changed(archive_screen.picture);
-		archive_screen.picture_serial = serial;
-		archive_screen.picture_filled = TRUE;
-	}
-	return archive_screen.picture;
-}
-
-/* (locked) the place on the list of the row, else NONE */
-static short archive_row_place(struct widget_instance *row)
-{
-	short place = row ? (short)(*map_archive_first() + atoi(row->name + 7) - 1) : NONE;
-
-	return place >= 0 && place < map_archive_count() ? place : NONE;
-}
-
-/* "port archive init" and "port archive close" */
-static boolean archive_screen_reset(boolean opening)
-{
-	short index;
-
-	if (opening)
-		map_archive_open();
-	else
-		map_archive_close();
-	archive_screen.shown[0] = 0;
-	csmemset(archive_screen.row_shown, 0, sizeof(archive_screen.row_shown));
-	for (index = 0; index < NUMBER_OF_MOD_TEXT_BOXES; index++)
-	{
-		mods_screen.fonts[index] = NONE;
-		mods_screen.widths[index] = 0;
-	}
-	return TRUE;
-}
-
-/* "port archive update": as "port steam update", of map_archive.c's rows
-(the last frame's standing when its thread holds the lock); the map lists
-look again when it put a map in custom_maps */
-static void archive_update(struct widget_instance *list)
-{
-	struct widget_instance *row;
-	struct widget_instance *focused;
-	struct widget_instance *details = list->parameters.list.extended_description;
-	short *first;
-	short *chosen;
-	short count;
-	short focused_index;
-	char search[64];
-	boolean search_wanted;
-
-	/* (what was typed, once the keyboard has closed) */
-	if (archive_screen.typing && !virtual_keyboard_active())
-	{
-		char text[64];
-		short index;
-
-		for (index = 0; index < (short)NUMBEROF(text) - 1 && archive_screen.typed[index]; index++)
-			text[index] = archive_screen.typed[index] < 128 ? (char)archive_screen.typed[index] : '?';
-		text[index] = 0;
-		archive_screen.typing = FALSE;
-		if (virtual_keyboard_last_exit_saved_text())
-			map_archive_search(text);
-	}
-	if (!map_archive_try_lock())
-		return;
-	if (map_archive_take_rescan())
-	{
-		custom_edition_maps_look_again();
-		map_browse_forget();
-	}
-	search_wanted = !archive_screen.typing && !virtual_keyboard_active() &&
-		map_archive_take_search(search, (int)sizeof(search));
-	first = map_archive_first();
-	chosen = map_archive_chosen();
-	count = (short)map_archive_count();
-	if (*chosen >= count)
-		*chosen = (short)MAX(count - 1, 0);
-	/* (the rows changed: the chosen one focused again) */
-	if (map_archive_take_moved())
-	{
-		if (*chosen < *first || *chosen >= *first + ARCHIVE_ROWS)
-			*first = (short)PIN(*chosen - ARCHIVE_ROWS / 2, 0, MAX(count - ARCHIVE_ROWS, 0));
-		focus_row(list, count ? (short)(*chosen - *first) : NONE);
-		csmemset(archive_screen.row_shown, 0, sizeof(archive_screen.row_shown));
-	}
-	focused = maps_row(list->focused_child);
-	focused_index = focused ? (short)(atoi(focused->name + 7) - 1) : NONE;
-	if (focused_index == ARCHIVE_ROWS - 1 && *first + ARCHIVE_ROWS < count && list_scrolls_at_end())
-	{
-		(*first)++;
-		focus_row(list, --focused_index);
-	}
-	else if (focused_index == 0 && *first > 0 && list_scrolls_at_end())
-	{
-		(*first)--;
-		focus_row(list, ++focused_index);
-	}
-	if (*first > 0 && *first + ARCHIVE_ROWS > count)
-		*first = (short)MAX(0, count - ARCHIVE_ROWS);
-	if (focused_index != NONE && *first + focused_index < count)
-		*chosen = (short)(*first + focused_index);
-	for (row = list->child; row; row = row->next)
-	{
-		short place;
-		short row_index;
-		char name[ROW_TEXT_LENGTH];
-		char state[ROW_TEXT_LENGTH];
-		char shown[sizeof(archive_screen.row_shown[0])];
-
-		if (strncmp(row->name, "op_map_", 7))
-			continue;
-		row->animation.current_frame_index = row == focused ? 1 : 0;
-		place = archive_row_place(row);
-		row->visible = place != NONE;
-		if (place == NONE)
-		{
-			if (row == focused)
-				focus_row(list, count ? (short)(count - 1 - *first) : NONE);
-			continue;
-		}
-		row_index = (short)PIN(atoi(row->name + 7) - 1, 0, ARCHIVE_ROWS - 1);
-		map_archive_row(place, name, sizeof(name), state, sizeof(state));
-		snprintf(shown, sizeof(shown), "%s|%s|%ld", name, state, mods_screen.fonts[_mod_row_name]);
-		if (strcmp(shown, archive_screen.row_shown[row_index]))
-		{
-			char shortened[MOD_DETAILS_LENGTH];
-			wchar_t wide[ROW_TEXT_LENGTH];
-
-			if (mods_text_fits(_mod_row_name, name, strlen(name)))
-				snprintf(shortened, sizeof(shortened), "%s", name);
-			else
-				mods_text_shorten(_mod_row_name, name, strlen(name), shortened, sizeof(shortened));
-			mods_wide_text(shortened, wide, ROW_TEXT_LENGTH);
-			text_set(named(row, "map_name", 0), wide);
-			mods_wide_text(state, wide, ROW_TEXT_LENGTH);
-			text_set(named(row, "map_state", 0), wide);
-			snprintf(archive_screen.row_shown[row_index], sizeof(archive_screen.row_shown[0]), "%s", shown);
-		}
-	}
-	if (details)
-	{
-		char title[MOD_DETAILS_LENGTH];
-		char text[MOD_DETAILS_LENGTH];
-		char wrapped[MOD_DETAILS_LENGTH];
-		char shown[sizeof(archive_screen.shown)];
-		wchar_t wide[MOD_DETAILS_LENGTH];
-
-		map_archive_details(count ? *chosen : NONE, title, sizeof(title), text, sizeof(text));
-		snprintf(shown, sizeof(shown), "%ld %d %ld %d|%s|%s", mods_screen.fonts[_mod_details_name],
-			mods_screen.widths[_mod_details_name], mods_screen.fonts[_mod_details_text],
-			mods_screen.widths[_mod_details_text], title, text);
-		if (strcmp(shown, archive_screen.shown))
-		{
-			snprintf(archive_screen.shown, sizeof(archive_screen.shown), "%s", shown);
-			wrapped[0] = 0;
-			mods_wrap(title, wrapped, sizeof(wrapped), _mod_details_name, 2, 0);
-			mods_wide_text(wrapped, wide, NUMBEROF(wide));
-			text_set_length(named(details, "map_details_name", 0), wide, NUMBEROF(wide));
-			wrapped[0] = 0;
-			mods_wrap(text, wrapped, sizeof(wrapped), _mod_details_text, ARCHIVE_DETAILS_LINES_PICTURED, 0);
-			mods_wide_text(wrapped, wide, NUMBEROF(wide));
-			text_set_length(named(details, "map_details_text", 0), wide, NUMBEROF(wide));
-		}
-	}
-	map_archive_unlock();
-	/* (the search's keyboard, opened outside the lock) */
-	if (search_wanted)
-	{
-		short index;
-		static wchar_t const caption[] = L"SEARCH MAPS";
-
-		csmemset(archive_screen.typed, 0, sizeof(archive_screen.typed));
-		for (index = 0; search[index] && index < (short)NUMBEROF(archive_screen.typed) - 1; index++)
-			archive_screen.typed[index] = (wchar_t)(unsigned char)search[index];
-		virtual_keyboard_set_caption(caption);
-		virtual_keyboard_allow_any_name();
-		/* (an empty search shows every map) */
-		virtual_keyboard_allow_empty_text();
-		if (virtual_keyboard_launch(archive_screen.typed, (word)sizeof(archive_screen.typed), 8))
-			archive_screen.typing = TRUE;
-	}
-}
-
-/* "port archive choose" (A on a row) */
-static boolean archive_choose(struct widget_instance *widget)
-{
-	short place;
-
-	if (!map_archive_try_lock())
-		return TRUE;
-	place = archive_row_place(maps_row(widget));
-	if (place == NONE)
-		place = *map_archive_chosen();
-	*map_archive_chosen() = place;
-	map_archive_unlock();
-	ui_play_audio_feedback_sound(SOUND_FORWARD);
-	map_archive_choose(place);
-	return TRUE;
-}
-
-/* "port archive back" (B, and BACK): not while maps are coming */
-static boolean archive_back(struct widget_instance *widget, boolean *widget_deleted)
-{
-	if (map_archive_back())
-	{
-		ui_play_audio_feedback_sound(SOUND_ERROR);
-		return TRUE;
-	}
-	ui_play_audio_feedback_sound(SOUND_BACK);
-	ui_widget_port_go_back(widget);
-	*widget_deleted = TRUE;
-	return TRUE;
+	if (*widget_deleted)
+		menu_mods_open_community();
+	return opened;
 }
 
 /* "port maps choose" (A on a row): a Theater loading closes the menus
@@ -15428,7 +15059,7 @@ static boolean maps_choose(struct widget_instance *widget, boolean *widget_delet
 		map_import_start();
 		break;
 	case _map_manager_browse:
-		return hub_open(widget, ARCHIVE_SCREEN, widget_deleted);
+		return community_maps_open(widget, widget_deleted);
 	}
 	return TRUE;
 }
@@ -15538,7 +15169,7 @@ static void hub_look(void)
 	hub_screen.looked = system_milliseconds();
 	hub_screen.ce_missing = 0;
 	for (index = 0; index < (short)NUMBEROF(hub_ce_shared_types); index++)
-		hub_screen.ce_missing += !custom_edition_resource_map_file_path(hub_ce_shared_types[index], path);
+		hub_screen.ce_missing += !custom_edition_resource_map_present(hub_ce_shared_types[index]);
 	hub_screen.mcc_count = steam_downloads_shared_files(hub_screen.mcc_present, hub_screen.mcc_names,
 		(int)NUMBEROF(hub_screen.mcc_present));
 	hub_screen.mods_count = port_mods_count();
@@ -16311,6 +15942,64 @@ static void text_field_insert(char const *text)
 	text_field.text[length] = 0;
 }
 
+static void text_field_read(void)
+{
+	struct key_stroke key;
+
+	text_field_shown_time = system_milliseconds();
+	while (input_get_key(&key))
+	{
+		size_t length = strlen(text_field.text);
+
+		if (key.key_code == _key_backspace)
+		{
+			if (length)
+				text_field.text[length - 1] = 0;
+		}
+		else if (TEST_FLAG(key.modifier_flags, KEY_MODIFIER_CONTROL_BIT) && key.key_code == _key_v)
+		{
+			char clipboard[TEXT_FIELD_LENGTH];
+
+			if (platform_clipboard_get(clipboard, sizeof(clipboard)))
+				text_field_insert(clipboard);
+		}
+		else if ((unsigned char)key.ascii_code >= ' ' && (unsigned char)key.ascii_code <= '~')
+		{
+			char character[2] = { key.ascii_code, 0 };
+
+			text_field_insert(character);
+		}
+	}
+}
+
+/* Community Maps draws its own field. The menu still owns typing, paste
+and the platform keyboard for its lifetime. */
+char const *mods_search_field(struct widget_instance *list, char const *query, short length)
+{
+	if (!text_field_editing(list))
+		text_field_begin(list, query, length, menu_community_query);
+	text_field_read();
+	return text_field.text;
+}
+
+void mods_search_key(char key)
+{
+	char character[2] = { key, 0 };
+
+	if (text_field.done != menu_community_query)
+		return;
+	if (key)
+		text_field_insert(character);
+	else if (*text_field.text)
+		text_field.text[strlen(text_field.text) - 1] = 0;
+}
+
+void mods_search_end(boolean keep)
+{
+	if (text_field.done == menu_community_query)
+		text_field_end(keep);
+}
+
 /* the keys typed since the last frame, and the field shown (a caret
 blinking while it is edited) */
 
@@ -16321,32 +16010,7 @@ static void text_field_show(struct widget_instance *value, char const *text, boo
 
 	if (editing)
 	{
-		struct key_stroke key;
-
-		text_field_shown_time = system_milliseconds();
-		while (input_get_key(&key))
-		{
-			size_t length = strlen(text_field.text);
-
-			if (key.key_code == _key_backspace)
-			{
-				if (length)
-					text_field.text[length - 1] = 0;
-			}
-			else if (TEST_FLAG(key.modifier_flags, KEY_MODIFIER_CONTROL_BIT) && key.key_code == _key_v)
-			{
-				char clipboard[TEXT_FIELD_LENGTH];
-
-				if (platform_clipboard_get(clipboard, sizeof(clipboard)))
-					text_field_insert(clipboard);
-			}
-			else if ((unsigned char)key.ascii_code >= ' ' && (unsigned char)key.ascii_code <= '~')
-			{
-				char character[2] = { key.ascii_code, 0 };
-
-				text_field_insert(character);
-			}
-		}
+		text_field_read();
 		text = text_field.text;
 	}
 	for (index = 0; text[index] && index < TEXT_FIELD_LENGTH; index++)
@@ -16399,6 +16063,16 @@ static boolean multiplayer_host(struct widget_instance *widget, struct event_rec
 	multiplayer_mode_set(widget);
 	if (!multiplayer_player(controller))
 		return FALSE;
+	/* The server advertises the previous map before the picker opens.
+	Let the playlist use its default if that map has been removed. */
+	if (custom_edition_level_name(main_get_multiplayer_map_name()))
+	{
+		char path[256];
+
+		custom_edition_maps_look_again();
+		if (!halo_custom_edition_tag_cache() || !custom_edition_map_file_named(main_get_multiplayer_map_name(), path))
+			main_set_multiplayer_map_name("");
+	}
 	p2p_set_hosting_allowed(multiplayer.mode == _multiplayer_mode_host_internet);
 	/* (in the server browser, if PUBLIC: Server Setup's LISTING, which a
 	new game starts with as network.host_public says) */
@@ -17262,6 +16936,16 @@ boolean pc_menu_map_selection_click(struct widget_instance *screen, short x, sho
 	short category, tab, count;
 	boolean gametype, solo, categories;
 
+	if (pc_menu_mods_active(screen))
+	{
+		short page;
+
+		if (menu_mods_community())
+			return menu_community_click(x, y);
+		page = menu_mods_page(x, y, (short)port_mods_count());
+		return page && mods_scroll(screen, page, TRUE, FALSE);
+	}
+
 	if (xbox_card_screen(screen))
 	{
 		short side;
@@ -17356,6 +17040,8 @@ static boolean map_selection_move(struct widget_instance *screen, short delta, b
 
 boolean pc_menu_map_selection_scroll(struct widget_instance *screen, short steps)
 {
+	if (pc_menu_mods_active(screen))
+		return menu_mods_community() ? menu_community_scroll(steps) : mods_scroll(screen, -(long)steps, FALSE, TRUE);
 	if (screen && screen->name && !strcmp(screen->name, "player_profile_manager"))
 		screen = screen->focused_child;
 	if (player_selection_screen(screen))
@@ -17380,6 +17066,8 @@ boolean pc_menu_map_selection_scroll(struct widget_instance *screen, short steps
 
 boolean pc_menu_map_selection_button(struct widget_instance *screen, short button)
 {
+	if (pc_menu_mods_active(screen))
+		return mods_direction(screen, button);
 	if ((button == _gamepad_binary_button_dpad_left || button == _gamepad_binary_button_dpad_right) &&
 		xbox_card_screen(screen))
 		return pc_menu_map_selection_scroll(screen, button == _gamepad_binary_button_dpad_left ? 1 : -1);
@@ -17641,8 +17329,21 @@ boolean pc_menu_map_selection_draw(struct widget_instance *widget, point2d offse
 {
 	struct widget_instance *parent = widget->parent;
 
+	if (community_download_screen(widget))
+	{
+		menu_community_join_draw(widget, offset, controller_of(widget));
+		return TRUE;
+	}
 	if (!parent || !widget->name)
 		return FALSE;
+	if (pc_menu_mods_active(parent))
+	{
+		if (!strcmp(widget->name, "mods_list"))
+			mods_draw(widget, offset);
+		else if (!strcmp(widget->name, "header_mods"))
+			return menu_mods_header(offset);
+		return TRUE;
+	}
 	if (!strncmp(widget->name, "list_item_", 10))
 		return pc_menu_map_selection_active(parent->parent) || player_selection_screen(parent->parent);
 	if (player_selection_screen(parent))
@@ -21034,6 +20735,7 @@ static void browser_stop_join(void)
 /* "gamespy screen dispose" */
 static void lobby_browser_end(void)
 {
+	menu_map_previews_dispose(MENU_PREVIEW_BROWSER);
 	/* (the join screen left: a friend's game's join's panel goes too) */
 	social_menu_join_end(NULL);
 	lobby_browser.seek_key[0] = 0;
@@ -21124,6 +20826,13 @@ static char const *browser_map_level(char const *map, int format)
 	if (format == P2P_MAP_MCC)
 		return NULL;
 	return map;
+}
+
+/* the internet listing can end in the middle of a name. Only use a
+complete CE filename for a picture, never a remembered format or title */
+static char const *browser_ce_preview(char const *map, int format)
+{
+	return format == P2P_MAP_CE && strlen(map) < P2P_LISTING_MAP_SIZE ? map : NULL;
 }
 
 static int lobby_browser_map_state(char const *map, int format)
@@ -22043,6 +21752,8 @@ static void browser_details(struct browser_view *view, unsigned long now, int st
 		if (masters_down)
 			browser_word(_browser_word_masters_down, view->reason, length);
 		view->map = game->local ? game->local->level : browser_map_level(game->map, game->map_format);
+		view->ce_map = game->local ? menu_ce_preview_name(view->map) :
+			browser_ce_preview(game->map, game->map_format);
 		view->mode = !game->engine_type ? L"CO-OP CAMPAIGN" :
 			game->engine_type == 1 && !game->kind ? L"CAPTURE THE FLAG" :
 			game->engine_type == 2 && !game->kind && game->has_teams ? L"TEAM SLAYER" :
@@ -25639,6 +25350,7 @@ static struct
 
 static void map_vote_begin(struct network_map_vote_status const *status)
 {
+	menu_map_previews_dispose(MENU_PREVIEW_VOTE);
 	map_vote_screen.opened_round = status->round;
 	map_vote_screen.session = status->session;
 	map_vote_screen.showing_winner = FALSE;
@@ -25756,6 +25468,8 @@ static void map_vote_update(struct widget_instance *list)
 
 	if (heard && map_vote_new(status))
 		map_vote_begin(status);
+	if (heard && !map_vote_screen.closing)
+		menu_map_vote_previews_update(status);
 	if (heard && status->winner != NONE && !map_vote_screen.showing_winner)
 	{
 		map_vote_screen.showing_winner = TRUE;
@@ -26761,6 +26475,8 @@ static struct gametype_option const gametype_options[] =
 	/* (and the text chat: port/linux/game/network_chat.c) */
 	{ "text_chat_spinner", _option_setting, 0, 0, 3, { 0 }, "network.text_chat", { "on", "links", "off" } },
 	{ "aim_assist_spinner", _option_setting, 0, 0, 2, { 0 }, "network.block_mouse_aim_assist", { "false", "true" } },
+	/* (whether the players may have the kill feed: network_host_policy.c) */
+	{ "kill_feed_spinner", _option_setting, 0, 0, 2, { 0 }, "network.kill_feed", { "true", "false" } },
 	/* (the shield effects every machine draws: network_host_policy.c) */
 	{ "shield_look_spinner", _option_setting, 0, 0, 2, { 0 }, "network.allow_shield_look", { "false", "true" } },
 	{ "shield_effects_spinner", _option_setting, 0, 0, 7, { 0 }, "network.shield_effects",
@@ -31820,12 +31536,6 @@ boolean pc_menu_event_function_invoke(
             return steam_choose(widget);
         else if (!strcmp(name,"port steam back"))
             return steam_back(widget, widget_deleted);
-        else if (!strcmp(name,"port archive init") || !strcmp(name,"port archive close"))
-            return archive_screen_reset(!strcmp(name,"port archive init"));
-        else if (!strcmp(name,"port archive choose"))
-            return archive_choose(widget);
-        else if (!strcmp(name,"port archive back"))
-            return archive_back(widget, widget_deleted);
         else if (!strcmp(name,"port mcc downloads open")) mcc_share_menu_open();
         else if (!strcmp(name,"port mcc downloads previous")) mcc_share_menu_step(-1);
         else if (!strcmp(name,"port mcc downloads next")) mcc_share_menu_step(1);
@@ -31843,6 +31553,14 @@ boolean pc_menu_event_function_invoke(
 		{
 			settings_each(screen_of(widget), setting_keep);
 		}
+		else if (!strcmp(name, "port community download"))
+			map_share_community_action(COMMUNITY_JOIN_DOWNLOAD);
+		else if (!strcmp(name, "port community host"))
+			map_share_community_action(COMMUNITY_JOIN_HOST);
+		else if (!strcmp(name, "port community cancel"))
+			map_share_community_action(COMMUNITY_JOIN_CANCEL);
+		else if (!strcmp(name, "port community closed"))
+			map_share_community_closed();
 		else if (!strcmp(name, "port mods init") || !strcmp(name, "port mods close"))
 		{
 			return mods_screen_reset();
@@ -31850,10 +31568,6 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port mods toggle"))
 		{
 			return mods_toggle(widget);
-		}
-		else if (!strcmp(name, "port mods accept"))
-		{
-			return mods_accept(widget, widget_deleted);
 		}
 		else if (!strcmp(name, "port mods move up") || !strcmp(name, "port mods move down"))
 		{
@@ -31923,18 +31637,6 @@ boolean pc_menu_event_function_invoke(
 		else if (!strcmp(name, "port steam back"))
 		{
 			return steam_back(widget, widget_deleted);
-		}
-		else if (!strcmp(name, "port archive init") || !strcmp(name, "port archive close"))
-		{
-			return archive_screen_reset(!strcmp(name, "port archive init"));
-		}
-		else if (!strcmp(name, "port archive choose"))
-		{
-			return archive_choose(widget);
-		}
-		else if (!strcmp(name, "port archive back"))
-		{
-			return archive_back(widget, widget_deleted);
 		}
 		else if (!strcmp(name, "port maps init") || !strcmp(name, "port maps close"))
 		{
@@ -32021,14 +31723,6 @@ boolean pc_menu_event_function_invoke(
 		{
 			return theater_import();
 		}
-		else if (!strcmp(name, "port mods delete"))
-		{
-			return mods_delete();
-		}
-		else if (!strcmp(name, "port mods import"))
-		{
-			return mods_import();
-		}
 		else if (!strcmp(name, "port map import"))
 		{
 			return map_import_start();
@@ -32114,6 +31808,10 @@ boolean pc_menu_event_function_invoke(
 				ui_widget_port_dispatch_event(team, BUTTON_A, controller, widget_deleted);
 			return FALSE;
 		}
+		else if (!strcmp(name, "port map vote dispose"))
+			menu_map_previews_dispose(MENU_PREVIEW_VOTE);
+		else if (!strcmp(name, "port lobby dispose"))
+			menu_map_previews_dispose(MENU_PREVIEW_LOBBY);
 		else if (!strcmp(name, "port map vote choose"))
 		{
 			return map_vote_choose(widget);
@@ -32583,13 +32281,13 @@ void pc_menu_game_data_function_invoke(
 	{
 		menu_style_rows_show(widget);
 		video_rows_show(widget);
+		color_depth_row_show(widget);
 		vk_driver_row_show(widget);
 		hud_button_style_row_show(widget);
 		master_servers_show(widget);
 		discord_account_show(widget);
 		hdr_calibration_row_show(widget);
-		dynamic_lighting_row_show(widget);
-		dynamic_lighting_rows_show(widget);
+		graphics_category_rows_show(widget);
 		settings_help(widget);
 	}
 	else if (!strcmp(name, "port shadow rows"))
@@ -32677,7 +32375,7 @@ void pc_menu_game_data_function_invoke(
             (widget->parameters.list.selected_index==4 && !page))
             focus_row(widget,mcc_share_game_can_download() ? 1 : fetch ? 2 : steam ? 3 : page ? 4 : 5);
     }
-	else if (!strcmp(name, "port mods update"))
+	else if (!strcmp(name, "port mods update") && !menu_mods_community())
 		mods_update(widget);
 	else if (!strcmp(name, "port tags update"))
 		tags_update(widget);
@@ -32689,8 +32387,6 @@ void pc_menu_game_data_function_invoke(
 		hub_update(widget);
 	else if (!strcmp(name, "port steam update"))
 		steam_update(widget);
-	else if (!strcmp(name, "port archive update"))
-		archive_update(widget);
 	else if (!strcmp(name, "port social update"))
 		social_screen_update(widget);
 	else if (!strcmp(name, "color picker update"))
@@ -32899,6 +32595,14 @@ boolean pc_menu_controller_button(struct widget_instance *screen, short button, 
 		return FALSE;
 	/* (Tab and Delete post Y and X without a physical pad. Enter
 	and mouse clicks still go to the focused item) */
+	/* Mods uses the triggers for priority and Y for details in every layout. */
+	if (button == BUTTON_X && (menu_xbox_selection() || (physical && menu_controller_navigation(port))) &&
+		pc_menu_mods_active(screen))
+	{
+		bar = controller_child(list, "button_bar");
+		action = controller_child(bar, "button_ok");
+		return action && ui_widget_port_dispatch_event(action, BUTTON_A, port, deleted);
+	}
 	if (!physical || !menu_controller_navigation(port))
 	{
 		if (!menu_xbox_selection() || (button != BUTTON_X && button != BUTTON_Y) || text_field_editing(NULL))
@@ -32952,8 +32656,6 @@ boolean pc_menu_controller_button(struct widget_instance *screen, short button, 
 					ui_widget_port_dispatch_event(action, BUTTON_A, port, deleted);
 				return TRUE;
 			}
-			if (!strcmp(list->name, "mods_list"))
-				return mods_move(row, button == BUTTON_X ? 1 : -1);
 		}
 		/* (Back can have focus and the delete dialogs truncate both button names.
 		The common caption index identifies OK.) */

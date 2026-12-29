@@ -192,9 +192,11 @@ static boolean map_share_version_beside_write(char const *path, byte const *hash
 }
 
 /* (map_share.c's: a downloaded map named in custom_maps' list of them) */
-static void downloaded_maps_mark(char const *path)
+static boolean marker_failed;
+static boolean downloaded_maps_mark(char const *path)
 {
 	(void)path;
+	return !marker_failed;
 }
 
 static void custom_edition_maps_look_again(void)
@@ -276,6 +278,24 @@ static void host_file_connection_publish(long machine_index)
 static void host_file_connection_end(struct host_machine *machine)
 {
 	(void)machine;
+}
+
+/* (the maps' archive, the Community Maps prompt and the tag share: none here) */
+static void map_archive_fetch_end(void)
+{
+}
+
+static int choices_closed;
+static void map_share_community_end(void)
+{
+	choices_closed++;
+}
+
+static boolean tag_multiplayer_share_downloaded(char const *path, byte const *hash)
+{
+	(void)path;
+	(void)hash;
+	return TRUE;
 }
 
 #include "under_test.inc"
@@ -470,6 +490,15 @@ int main(int argc, char **argv)
 		piece_frame(frame_refuse, connection, 100);
 		CHECK(!connection->request_count, "the refused piece is still asked for");
 		CHECK(fake_slack_intact(connection->remote_pieces[0]), "a bit was cleared beyond the bitmap");
+		return 0;
+	}
+	CASE("finish-unmarked")
+	{
+		finish_setup();
+		fake_playable = TRUE;
+		marker_failed = TRUE;
+		download_finish();
+		CHECK(fake_failed && !fake_exists("d:\\custom_maps\\hugeass_0e2b3ee4.map"), "published unmarked map");
 		return 0;
 	}
 	/* a download that can be played is left in custom_maps */

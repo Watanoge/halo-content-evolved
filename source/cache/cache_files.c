@@ -1172,6 +1172,11 @@ char const *cache_files_multiplayer_region(
 {
 	csstrncpy(build, cache_file_globals.header.build, 0x20);
 	build[0x1F] = 0;
+	/* port: a Custom Edition or MCC map loaded was converted for this build:
+	its build is its editing kit's (01.00.00.0609, Invader's), not one to
+	check. The pause menu's New Game was refused on every one */
+	if (cache_file_globals.header.version != 5)
+		return cache_file_builds[1].region;
 
 	return cache_files_build_region(cache_file_globals.header.build);
 }

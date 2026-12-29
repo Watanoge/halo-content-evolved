@@ -939,6 +939,8 @@ symbols in this file:
 #include "custom_campaigns.h" /* port: port/linux/game/custom_campaigns.c */
 #include "mcc_ui.h" /* port: port/linux/game/mcc_ui.c */
 
+boolean pc_menu_tag(long tag_index); /* port: port/linux/game/menu_tags.c */
+
 /* ---------- constants */
 
 /* ---------- macros */
@@ -2611,7 +2613,9 @@ static boolean netgame_unjoin_player(
 
 					if (machine_player_count == 1)
 					{
-						if (global_network_game_server_get() && network_game_should_accept_remote_connections() == TRUE)
+						/* port: the PC lobby goes back to Server Setup, even in split screen. */
+						if (global_network_game_server_get() && (network_game_should_accept_remote_connections() == TRUE ||
+							pc_menu_tag(widget->definition_tag_index)))
 						{
 							void *server = global_network_game_server_get();
 							if (server)
@@ -3497,7 +3501,6 @@ static boolean ui_widget_function_denied(
 	struct widget_instance *widget,
 	word function_index)
 {
-	extern boolean pc_menu_tag(long tag_index);
 	static short const main_menu_functions[] =
 	{
 		41, /* mp profile change name */

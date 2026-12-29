@@ -1343,7 +1343,8 @@ char const *network_game_server_machine_hardware_id(
 void network_game_server_set_features(long index, word features)
 {
 	if (index >= 0 && index < MAXIMUM_NETWORK_MACHINE_COUNT)
-		network_game_server_features[index] = HALO_PORT_JOIN_VERSION(features) == 45 ?
+		network_game_server_features[index] = HALO_PORT_JOIN_VERSION(features) == 45 ||
+			HALO_PORT_JOIN_VERSION(features) == 46 ?
 			features & HALO_PORT_JOIN_MASK : 0; /* (a Forge game's version has bits of it) */
 }
 

@@ -52,6 +52,9 @@ struct host_https_sizes
 	int error_size;
 	int status;
 	int body_size;
+	/* the bytes asked for (a Range header), all of them for a length of 0 */
+	int range_first;
+	int range_length;
 };
 int host_https_get(const char *url, char *headers, char *body, char *error, struct host_https_sizes *sizes);
 
@@ -70,6 +73,8 @@ int steam_https_get(char const *url, unsigned long maximum, unsigned char **body
 	sizes.error_size = error_size;
 	sizes.status = 0;
 	sizes.body_size = 0;
+	sizes.range_first = 0;
+	sizes.range_length = 0;
 	if (!headers || !*body)
 	{
 		free(headers);

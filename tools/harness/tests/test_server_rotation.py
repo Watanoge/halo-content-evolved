@@ -71,8 +71,8 @@ NEGATIVE_CONTROLS = {
 }
 # (controls a case-insensitive file system cannot see: it finds Mixed_Case.map by any spelling)
 CASE_CONTROLS = {"custom-maps-case-sensitive"}
-WINDOWS = sys.platform == "win32"
-PLATFORM_FILES = (str(ROOT / "port/windows/src/win32_files.c"),) if WINDOWS else ()
+FILES = "port/windows/src/win32_files.c" if sys.platform == "win32" else "port/linux/src/posix_files.c"
+PLATFORM_FILES = (str(ROOT / FILES),)
 
 
 def generated(fault=None):
@@ -83,7 +83,7 @@ def generated(fault=None):
     # (the platform's headers: the test's stubs stand for what the file calls)
     stub = "/* (the test's stubs) */\n"
     return (("server_rotation.h", read("port/linux/src/server_rotation.h")), ("platform.h", stub),
-            ("port_config.h", stub), ("posix.h", read("port/linux/src/posix.h") if WINDOWS else stub),
+            ("port_config.h", stub), ("posix.h", read("port/linux/src/posix.h")),
             ("mcc_server.h", "/* MCC resolution is exercised by test_mcc_server.py. */\n"
              "static void mcc_server_resolve(struct server_entry *entry) {(void)entry;}\n"
              "static int mcc_server_maps_each(void (*each)(void *, const char *, const char *, const char *),"
@@ -92,7 +92,7 @@ def generated(fault=None):
 
 @pytest.mark.parametrize("case", CASES)
 def test_case(case, tmp_path):
-    status, output = run(build("server_rotation", generated(), PLATFORM_FILES), case, cwd=tmp_path)
+    status, output = run(build("server_rotation", generated(), sources=PLATFORM_FILES), case, cwd=tmp_path)
     assert status == 0, output
 
 
@@ -107,5 +107,5 @@ def test_negative_control(control, tmp_path):
     if control in CASE_CONTROLS and case_insensitive_files():
         pytest.skip("this file system finds a file in any case")
     fault, case = NEGATIVE_CONTROLS[control]
-    status, output = run(build("server_rotation", generated(fault), PLATFORM_FILES), case, cwd=tmp_path)
+    status, output = run(build("server_rotation", generated(fault), sources=PLATFORM_FILES), case, cwd=tmp_path)
     assert status == CHECK_FAILED, f"server_rotation.c with a fault ({control}) passed '{case}': the test cannot see it"

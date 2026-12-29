@@ -294,6 +294,7 @@ struct pc_menu_setting
 	short loaded_index;
 	/* the value to show when the screen is gone back to, else NONE */
 	short kept_index;
+	short previous_index;
 };
 
 /* ---------- globals */
@@ -398,8 +399,6 @@ static char const *const port_function_names[] =
 	"port map import page closed",
 	/* the Steam Workshop (menu_functions.c's steam_*) */
 	"port steam init", "port steam close", "port steam choose", "port steam back",
-	/* (CE MAPS' BROWSE MAPS: FractumSeraph's map archive, map_archive.c) */
-	"port archive init", "port archive close", "port archive choose", "port archive back",
 	"port pause end game", "port coop friendly fire",
 	"port coop begin", "port coop player 2 list initialize", "port coop player 2",
 	"port browser page", "port browser favourite", "port lobby open", "port lobby page", "port lobby setup", "port lobby add player", "port lobby join", "port lobby leave", "port lobby player menu",
@@ -462,7 +461,8 @@ static char const *const port_function_names[] =
 	"skulls death lose", "skulls death keep", "skulls death back", "skulls random roll",
 	/* (the main menu's Mods: menu_functions.c) */
 	"port mods init", "port mods close", "port mods toggle", "port mods move up", "port mods move down",
-	"port mods save", "port mods accept", "port mods delete", "port mods import",
+	"port mods save",
+	"port community download", "port community host", "port community cancel", "port community closed",
 	/* (Video Setup's IMPORT DRIVER, Android's: menu_functions.c) */
 	"port vk driver import",
 	/* (the map lists' IMPORT, Android's: menu_functions.c) */
@@ -512,8 +512,6 @@ static char const *const port_function_names[] =
 	"port mcc maps folder",
 	/* (the Steam Workshop screen: steam_downloads.c) */
 	"port steam init", "port steam close", "port steam choose", "port steam back",
-	/* (CE MAPS' BROWSE MAPS: FractumSeraph's map archive, map_archive.c) */
-	"port archive init", "port archive close", "port archive choose", "port archive back",
 	/* (Social: the main menu's Y, and Chat's BLOCKED & MUTED: menu_functions.c, social_menu.c) */
 	"port social init", "port social close", "port social choose", "port social back", "port social open",
 	"port social moderation", "port social options", "port social join", "port social profile", "port social identity",
@@ -538,6 +536,7 @@ static char const *const port_function_names[] =
 	"port custom campaign back",
 	"port team red", "port team blue",
 	"port lan direct init", "port lan direct submit", "port lan direct dispose",
+	"port map vote dispose", "port lobby dispose",
 };
 
 /* the PC version's game data functions that the Xbox's have not, from
@@ -585,7 +584,7 @@ static char const *const port_game_data_input_names[] =
 	"port mcc import update", "port mcc import text",
 	/* (the consoles' IMPORT's upload page: map_import_page.c) */
 	"port map import page update", "port map import page text",
-	"port steam update", "port archive update",
+	"port steam update",
 	/* (network co-op's pause menu's FRIENDLY FIRE: its text, ON or OFF) */
 	"port coop friendly fire text",
 	/* (New Game's LEADERBOARD's rows, and the daily challenge's) */
@@ -605,7 +604,7 @@ static char const *const port_game_data_input_names[] =
 	/* (the main menu's Theater) */
 	"port theater update",
 	/* (the Map Manager) */
-	"port maps update", "port steam update", "port archive update",
+	"port maps update", "port steam update",
 	/* (Social) */
 	"port social update",
 	"port controller update",
@@ -2798,10 +2797,10 @@ static boolean profile_settings_item_hidden(long tag_index)
 }
 
 /* in a game (a multiplayer map's pause menu, a campaign's in co-op),
-Network Setup opens its pages alone (PAUSE_NETWORK_SCREEN: map sharing, the
-multiplayer HUD and the text chat, streamer mode: tools/port_settings.py),
-not the rows that would drop the game (internet play) or are for the main
-menu (the router, the clipboard, the updates) */
+Network Setup opens its pages alone (PAUSE_NETWORK_SCREEN: map sharing,
+streamer mode, the Discord account: tools/port_settings.py), not the rows
+that would drop the game (internet play) or are for the main menu (the
+router, the clipboard, the updates) */
 static void pause_network_patch(void)
 {
 	long item_widget = widget_named(PAUSE_NETWORK_ITEM);
@@ -3537,6 +3536,11 @@ char const *menu_tags_main_menu_name(
 	void)
 {
 	return menu_tags.loaded && menu_tags.root[0] ? menu_tags.root : "ui\\shell\\main_menu\\main_menu";
+}
+
+boolean menu_tags_pc_loaded(void)
+{
+	return menu_tags.loaded;
 }
 
 boolean pc_menu_tag(
