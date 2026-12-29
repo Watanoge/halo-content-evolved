@@ -1127,7 +1127,7 @@ static void ownership_check(void)
 	int result = steam_cm_depot_key(steam.cm, STEAM_HALO1_DEPOT, STEAM_APP_MCC, key);
 	/* (Steam busy or down, result 20 and the like: not known, never NOT
 	OWNED; a player was shut out of downloads by one) */
-	int owns = 1 || result == STEAM_RESULT_OK ? 1 : steam_result_transient(result) ? -1 : 0;
+	int owns = result == STEAM_RESULT_OK ? 1 : steam_result_transient(result) ? -1 : 0;
 
 	platform_log("steam: Halo 1's depot key result %d: %s", result,
 		owns > 0 ? "owned" : owns == 0 ? "NOT OWNED" : "unknown");
@@ -1168,7 +1168,7 @@ static int session_ensure(char *error, int error_size)
 		steam.cm = steam_cm_open_past(attempt, error, error_size);
 		if (!steam.cm)
 			return 0;
-		result = steam_cm_logon_anonymous(steam.cm); (void)machine_id_size;
+		result = steam_cm_logon_token(steam.cm, steam.token, DEVICE_NAME, machine_id, machine_id_size);
 		if (!steam_result_transient(result) || result == STEAM_RESULT_FAIL)
 			break;
 	}
@@ -2820,7 +2820,6 @@ void steam_downloads_open(void)
 {
 	pthread_mutex_lock(&steam.state_lock);
 	steam.open = 1;
-	strcpy(steam.token, "anon"); steam.browsed = 1;
 	steam.view = VIEW_HOME;
 	steam.confirm = -1;
 	steam.first = steam.chosen = steam.home_first = steam.home_chosen = 0;

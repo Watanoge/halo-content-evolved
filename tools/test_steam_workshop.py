@@ -196,6 +196,8 @@ typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
 static char const *platform_data_root(void) {return getenv("TEST_DATA_ROOT");}
+static char const *platform_mcc_root(void) {return platform_data_root();}
+#include "mcc_local_package.h"
 static char const *platform_save_root(void) {return platform_data_root();}
 static char const *platform_custom_edition_root(void) {return "";}
 static void make_directories(char const *path) {(void)path;}
@@ -204,7 +206,8 @@ neither set here) */
 #define FILE_SYSTEM_HAS_CASE 1
 static const char *moved_folder(const char *name) {(void)name;return NULL;}
 '''
-    for name in ("trim_separators", "names_match", "translate_workshop", "translate_elsewhere", "platform_translate_path"):
+    for name in ("trim_separators", "names_match", "translate_workshop", "translate_elsewhere", "host_path_under",
+                 "platform_translate_path"):
         translation += function(native, name) + "\n"
     # Exercise the actual Linux candidate builder on every host. Linux scans
     # below additionally use the full implementation with real symlinks/files.
@@ -225,7 +228,7 @@ static const char *moved_folder(const char *name) {(void)name;return NULL;}
     files = ROOT / "port/windows/src/win32_files.c" if windows else SRC / "posix_files.c"
     result = subprocess.run([compiler, *flags, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", str(SRC), str(work / "driver.c"),
                              str(SRC / "steam_workshop.c"), str(files), str(SRC / "server_json.c"),
-                             str(SRC / "mcc_manifest.c"),
+                             str(SRC / "mcc_manifest.c"), str(SRC / "mcc_local_package.c"), str(SRC / "posix_mcc_share.c"),
                              *([str(registry)] if windows else []),
                              *(["-ladvapi32"] if windows and not mock_registry else []),
                              "-o", str(exe)], capture_output=True, text=True)
@@ -600,7 +603,7 @@ def test_translation_keeps_local_override_and_legacy_roots(tool, tmp_path):
     (override / "beaver.map").write_bytes(b"manual")
     for prefix in ("d:\\", ""):
         fields, _ = run(tool, "translate", prefix + "mcc_maps\\111\\beaver.map", setting=str(library), data_root=data)
-        assert Path(fields["path"]) == override / "beaver.map"
+        assert Path(fields["path"]).samefile(override / "beaver.map")
     for folder in ("maps", "custom_maps"):
         fields, _ = run(tool, "translate", "d:\\" + folder + "\\a10.map", setting=str(library), data_root=data)
         assert Path(fields["path"]) == data / folder / "a10.map"
@@ -685,7 +688,8 @@ def test_workshop_authored_resources_are_found_in_item_halo1_folder(tool, tmp_pa
     override = data / "MCC_MAPS" / item_id
     override.mkdir(parents=True)
     fields, _ = run(tool, "translate", f"mcc_maps/{item_id}/{resource}", setting=str(library), data_root=data)
-    assert Path(fields["path"]) == override / resource
+    assert Path(fields["path"]).parent.samefile(override)
+    assert Path(fields["path"]).name == resource
     override.rmdir()
     # Beside-level overrides stay authoritative, including invalid files.
     beside = package / "Maps" / resource
