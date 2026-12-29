@@ -70,7 +70,7 @@ SHARED_RENDERER_FILES = ("host_vk.c", "host_vk_data.c", "host_vk_draw.c", "host_
 POSIX_FILES = ("posix_files.c", "posix_net.c", "posix_mcc_preview.c", "posix_mcc_share.c",
                # (the map lists' IMPORT's JSON reader: host_mcc_import.c)
                "server_json.c")
-TLS_FILES = ("posix_dtls.c", "posix_update.c")
+TLS_FILES = ("posix_dtls.c", "posix_tls.c", "posix_update.c")
 
 
 def macos_configure_inputs() -> List[Path]:

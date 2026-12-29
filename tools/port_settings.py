@@ -236,11 +236,6 @@ SCREENS = {
             # (port/switch/guest/d3d8_dk.c's dynamic_resolution)
             ("DYNAMIC RESOLUTION:", "display.dynamic_resolution", ON_OFF,
              "Draw one step lower while the frame rate would\nfall under 55, and back up once it fits again.", "switch"),
-            # (switched to on the way back to the main menu, and back from the
-            # Xbox's with Y: port/linux/game/menu_switch.c)
-            ("MAIN MENU:", "display.menus", [("PC", "pc"), ("XBOX", "xbox")],
-             "PC: Custom Edition's. Xbox: the original's, without\nthe server browser, internet play or these settings.",
-             None),
             # (Graphics', with the HUD's rows: Video Setup's own has no room
             # left above its help on the desktop. The game's own counter, main.c's main_framerate_render, which
             # display.show_fps turns on: port/linux/game/frame_rate_display.c)
@@ -611,7 +606,7 @@ _video = SCREENS["video_settings"]
 _video_header = _video["header"]
 _graphics = {"display.show_fps", "display.anti_aliasing", "display.anisotropic_filtering",
              "display.per_pixel_lighting", "display.model_detail", "display.draw_distance"}
-_user_interface = {"display.menus", "display.high_res_hud", "display.high_res_text", "display.widescreen_loading"}
+_user_interface = {"display.high_res_hud", "display.high_res_text", "display.widescreen_loading"}
 # (Dynamic Lighting's last rows: LIGHTING's STOCK hides the others,
 # menu_functions.c's dynamic_lighting_rows_show)
 _shield_lighting = {"display.shield_glow", "display.shield_glow_intensity"}
@@ -643,12 +638,11 @@ SCREENS["video_settings/display"] = {
 SCREENS["video_settings/user_interface"] = {
     "screen": "user_interface_settings_screen", "header": _video_header, "spacing": 30,
     "rows": [
-        *[row for row in _video["rows"] if row[1] == "display.menus"],
         ("MENU STYLE:", "display.map_selection_layout", [("DEFAULT", "original"), ("MODERN", "filmstrip"), ("XBOX", "xbox")],
          "Default lists names. Modern adds thumbnails.\nXbox shows three cards side by side.", None),
         ("THUMBNAIL STYLE:", "display.map_thumbnail_style", [("DEFAULT", "default"), ("ORIGINAL", "original")],
          "Default fills the panel. Original centres a smaller\npicture with a border.", None),
-        *[row for row in _video["rows"] if row[1] in _user_interface - {"display.menus"}],
+        *[row for row in _video["rows"] if row[1] in _user_interface],
     ],
 }
 # What multiplayer adds to the screen: the players' names, the scoreboard, the

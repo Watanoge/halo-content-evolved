@@ -567,7 +567,7 @@ releases unused pictures after the frame.
 - Unicode strings are UTF-16, as the tool writes them.
 - The main menu is the port's own (the PC version's menus, `port/assets/menus`),
   whose text is in tags named `pc\...`. A mod's `ui\shell` lists change the
-  Xbox's menus (`display.menus = "xbox"`) and the text shown while playing
+  Xbox's menus and the text shown while playing
   (HUD messages, the multiplayer messages, the pause menu).
 
 ### Models

@@ -385,11 +385,9 @@ static const struct config_setting config_settings[] =
 		"0 for no limit, as on the Xbox (a near light's highlights cover most\n"
 		"of the screen: the costliest pass of a firefight). Changes at once." },
 	{ "display.menus", _config_string, "\"pc\"", "HALO_MENUS", _environment_value, _platform_all,
-		"The menus: \"pc\" for the PC version's main menu (port/assets/menus,\n"
-		"and a menus folder here for your own), \"xbox\" for the Xbox's, which\n"
-		"have no server browser, internet play or the port's settings screens.\n"
-		"Video Setup > User Interface > Main Menu sets it, and Y (Tab) on the Xbox's main menu\n"
-		"sets \"pc\"; the menus switch at the main menu." },
+		"The menus: always Content Evolved's (port/assets/menus, and a menus\n"
+		"folder here for your own). Another value, as a game that shares this\n"
+		"file may write its own menus' name, reads as \"pc\"." },
 	{ "display.menu_language", _config_string, "\"maps\"", "HALO_MENU_LANGUAGE", _environment_value, _platform_all,
 		"The PC menus' language. \"maps\" uses loc.map from custom_maps, Custom\n"
 		"Edition or MCC (English without one). \"english\" uses English. The\n"
@@ -3881,7 +3879,7 @@ static const struct
 	{ "display.hud_button_style_ps", { "ps_classic", "ps_gems", "ps_dark_gems", "ps_modern", NULL }, NULL },
 	{ "display.hud_button_style_switch", { "switch_classic", "switch_gems", "switch_modern", NULL }, NULL },
 	{ "server.listing", { "internet_public", "internet_private", "lan", NULL }, NULL },
-	{ "display.menus", { "pc", "xbox", NULL }, NULL },
+	{ "display.menus", { "pc", NULL }, NULL },
 	{ "display.player_names", { "all", "allies", "enemies", "none", NULL }, NULL },
 	{ "display.scoreboard_team_layout", { "teams", "score", NULL }, NULL },
 	{ "display.chat_style", { "colors", "white", NULL }, NULL },
@@ -3948,6 +3946,16 @@ static void config_check_words(void)
 		{
 			free(value->string);
 			value->string = strdup("gems");
+		}
+		/* (the menus are always this game's. ChupathingyCE, which may share
+		this file, writes its own menus' name here, and any word but "pc"
+		opened the Xbox's menus; the file keeps what it says) */
+		if (!strcmp(config_settings[index].name, "display.menus") &&
+			!config_word_is(value->string, strlen(value->string), "pc"))
+		{
+			platform_log("settings: display.menus = \"%s\" is not this game's: its own menus", value->string);
+			free(value->string);
+			value->string = strdup("pc");
 		}
 		for (word = 0; words[word] && !config_word_is(value->string, strlen(value->string), words[word]); word++)
 		{

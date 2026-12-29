@@ -956,7 +956,7 @@ def generate_android_build(n: Writer, sln: Any, required: bool = False) -> None:
     # thread and the server browser's master servers' both use it, as on Linux)
     mbedtls_cflags = " ".join([host_cflags, f"-I{MBEDTLS_DIR / 'include'}", f"-I{MBEDTLS_DIR / 'library'}",
                                "-DMBEDTLS_THREADING_C", "-DMBEDTLS_THREADING_PTHREAD"])
-    own_tls_sources = ("posix_dtls.c", "posix_update.c")
+    own_tls_sources = ("posix_dtls.c", "posix_tls.c", "posix_update.c")
     for source in [*(LINUX_DIR / "src" / name for name in own_tls_sources),
                    *sorted((MBEDTLS_DIR / "library").glob("*.c"))]:
         obj = host_obj_dir / ("mbedtls_" + source.name + ".o" if source.parent.parent == MBEDTLS_DIR

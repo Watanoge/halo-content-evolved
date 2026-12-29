@@ -495,13 +495,15 @@ def generate_windows_build(n: Writer, sln: Any) -> None:
             f"-I{quote_path(sdl_include)}",
         ])
         replaced = set(config.get("replaced_platform_sources", []))
-        mbedtls_include = f"-I{MBEDTLS_DIR / 'include'}"
+        # (with its locks, over the port's pthread.h: internet play's thread
+        # and the Steam client's both use it)
+        mbedtls_include = f"-I{MBEDTLS_DIR / 'include'} -DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD"
         for source in sorted(linux_platform.glob("*.c")):
             if source.name in replaced:
                 continue
             if source.name in ("posix_mcc_preview.c", "posix_mcc_share.c"):
                 add_object(source, win32_cflags)
-            elif source.name == "posix_dtls.c":
+            elif source.name in ("posix_dtls.c", "posix_tls.c"):
                 # (Mbed TLS sees the Windows SDK, as the win32_*.c do)
                 add_object(source, f"{win32_cflags} {mbedtls_include}")
             elif source.name in ("updater.c", "server_mode.c"):
@@ -530,6 +532,7 @@ def generate_windows_build(n: Writer, sln: Any) -> None:
         # posix_dtls.c), on the Windows SDK (its entropy is BCryptGenRandom)
         for source in mbedtls_sources():
             add_object(source, " ".join([abi, *WIN32_FLAGS, mbedtls_include, f"-I{MBEDTLS_DIR / 'library'}",
+                                         f"-I{posix_include}",
                                          "-D_CRT_SECURE_NO_WARNINGS", "-w"]))
         for source, cflags in common_third_party_objects(abi, EXPAT_SOURCES):
             add_object(source, cflags)

@@ -6917,32 +6917,6 @@ The remaining options close the gap; the help and bottom buttons stay put. */
 #include "menu_button_glyphs.h"
 #include "controller_button_menu.inl"
 
-/* the pending Main Menu choice controls visibility without resetting either preference */
-static void menu_style_rows_show(struct widget_instance *list)
-{
-	struct widget_instance *menus = named(list, "menus_spinner", 0);
-	struct widget_instance *layout, *thumbnail, *row;
-	boolean pc;
-	short shift;
-
-	if (!menus)
-		return;
-	layout = named(list, "op_map_selection_layout", 0);
-	thumbnail = named(list, "op_map_thumbnail_style", 0);
-	if (!layout || !thumbnail)
-		return;
-	pc = menus->parameters.list.selected_index == 0;
-	if (layout->visible != pc)
-	{
-		shift = 2 * (thumbnail->vertical_offset - layout->vertical_offset);
-		for (row = thumbnail->next; row && !strncmp(row->name, "op_", 3); row = row->next)
-			row->vertical_offset += pc ? shift : -shift;
-		layout->visible = thumbnail->visible = pc;
-	}
-	if (!pc && (list->focused_child == layout || list->focused_child == thumbnail))
-		focus_row(list, sibling_index(menus->parent));
-}
-
 static void hud_button_style_row_show(struct widget_instance *list)
 {
 	struct widget_instance *hud = named(list, "high_res_hud_spinner", 0);
@@ -32279,7 +32253,6 @@ void pc_menu_game_data_function_invoke(
 		ingame_join_update(widget);
 	else if (!strcmp(name, "port settings help"))
 	{
-		menu_style_rows_show(widget);
 		video_rows_show(widget);
 		color_depth_row_show(widget);
 		vk_driver_row_show(widget);

@@ -4,14 +4,12 @@ STEAM_CM.C
 steam_cm.h's session. The layouts are Steam's (SteamKit's and
 DepotDownloader's reading of them):
 
-- TCP: each packet its length (32 bits, little-endian), "VT01", then its
-  bytes. The server's first is ChannelEncryptRequest (the old header: EMsg,
-  target and source jobs; a protocol version, the universe and 16 random
-  bytes); the client's answer, ChannelEncryptResponse, holds a random
-  32-byte session key and those bytes RSA'd (OAEP, SHA-1) under the
-  universe's key, that blob's CRC-32 and a zero; ChannelEncryptResult's
-  EResult opens the channel. From then on each packet is the AES-256 of its
-  bytes with the HMAC'd vector (steam_crypto.h).
+- a secure WebSocket (wss://<server>/cmsocket/), each binary message a
+  packet. Steam's older transport, TCP with a channel encrypted by the
+  packets' own keys ("VT01"), still takes connections but has answered
+  every logon on it 20 (ServiceUnavailable) since 2026-12-15, whoever
+  signs in and however quiet Steam is: a 20 at every server is the
+  transport's, not a busy Steam's.
 - a message: its EMsg with the protocol-buffer bit, its header's length,
   the header (CMsgProtoBufHeader: the Steam id, the session, the jobs, the
   service method's name, the EResult), then its body. Multi holds others,
@@ -41,9 +39,6 @@ enum
 	EMSG_CLIENT_HEARTBEAT = 703,
 	EMSG_CLIENT_LOGON_RESPONSE = 751,
 	EMSG_CLIENT_LOGGED_OFF = 757,
-	EMSG_CHANNEL_ENCRYPT_REQUEST = 1303,
-	EMSG_CHANNEL_ENCRYPT_RESPONSE = 1304,
-	EMSG_CHANNEL_ENCRYPT_RESULT = 1305,
 	EMSG_CLIENT_GET_DEPOT_DECRYPTION_KEY = 5438,
 	EMSG_CLIENT_GET_DEPOT_DECRYPTION_KEY_RESPONSE = 5439,
 	EMSG_CLIENT_LOGON = 5514,
@@ -58,17 +53,16 @@ enum
 	PROTOCOL_VERSION = 65580,
 	/* EOSType's Windows 11, as the Steam client of a Windows machine says */
 	CLIENT_OS_TYPE = 20,
-	TCP_MAGIC = 0x31305456, /* "VT01" */
 	MAXIMUM_PACKET = 16 * 1024 * 1024,
 	CONNECT_MILLISECONDS = 10000,
 	ANSWER_MILLISECONDS = 30000,
-	MAXIMUM_SERVERS = 8
+	/* the TLS handshake and the WebSocket's opening, each */
+	OPENING_MILLISECONDS = 10000,
+	MAXIMUM_SERVERS = 8,
+	SERVER_SIZE = 96
 };
 
 #define JOB_NONE 0xFFFFFFFFFFFFFFFFull
-/* (posix_socket_getsockopt takes Winsock's level and names: posix_net.c) */
-#define WINSOCK_SOL_SOCKET 0xffff
-#define WINSOCK_SO_ERROR 0x1007
 #define SOONER(a, b) ((a) < (b) ? (a) : (b))
 
 struct cm_message
@@ -83,13 +77,23 @@ struct cm_message
 	size_t body_size;
 };
 
+struct cm_bytes
+{
+	unsigned char *bytes;
+	size_t size;
+	size_t capacity;
+};
+
 struct steam_cm
 {
 	int socket;
 	int connected;
-	int encrypted;
-	struct steam_aes aes;
-	unsigned char hmac_key[16];
+	/* the TLS session over the socket (posix_tls.c): NONE until open */
+	int tls;
+	/* what it gave and no frame has taken yet, and the message its frames
+	have made so far (a message may come in several) */
+	struct cm_bytes received;
+	struct cm_bytes message;
 	uint64_t steam_id;
 	int32_t session_id;
 	int logged_on;
@@ -130,6 +134,43 @@ static void message_free(struct cm_message *message)
 	}
 }
 
+/* (they hold what the channel said in the clear: wiped before they go) */
+static void bytes_free(struct cm_bytes *bytes)
+{
+	wipe_free(bytes->bytes, bytes->capacity);
+	memset(bytes, 0, sizeof(*bytes));
+}
+
+static int bytes_add(struct cm_bytes *bytes, void const *data, size_t size)
+{
+	if (size > bytes->capacity - bytes->size)
+	{
+		size_t capacity = bytes->capacity ? bytes->capacity : 16384;
+		unsigned char *larger;
+
+		while (capacity - bytes->size < size)
+			capacity *= 2;
+		larger = malloc(capacity);
+		if (!larger)
+			return 0;
+		if (bytes->size)
+			memcpy(larger, bytes->bytes, bytes->size);
+		wipe_free(bytes->bytes, bytes->capacity);
+		bytes->bytes = larger;
+		bytes->capacity = capacity;
+	}
+	if (size)
+		memcpy(bytes->bytes + bytes->size, data, size);
+	bytes->size += size;
+	return 1;
+}
+
+static void bytes_take(struct cm_bytes *bytes, size_t size)
+{
+	memmove(bytes->bytes, bytes->bytes + size, bytes->size - size);
+	bytes->size -= size;
+}
+
 /* queued messages belong to one connection and must not survive a retry */
 static void cm_queue_clear(struct steam_cm *cm)
 {
@@ -148,6 +189,10 @@ static void cm_drop_connection(struct steam_cm *cm)
 	if (cm->socket >= 0)
 		posix_socket_close(cm->socket);
 	cm->socket = -1;
+	posix_tls_close(cm->tls);
+	cm->tls = -1;
+	bytes_free(&cm->received);
+	bytes_free(&cm->message);
 	cm->connected = 0;
 	cm->logged_on = 0;
 }
@@ -185,47 +230,140 @@ static int send_all(struct steam_cm *cm, unsigned char const *data, size_t size)
 	return 1;
 }
 
-static int receive_all(struct steam_cm *cm, unsigned char *data, size_t size, unsigned long milliseconds)
+/* what the TLS session has for the server, sent */
+static int tls_flush(struct steam_cm *cm)
 {
-	while (size)
-	{
-		int got;
-		int ready = socket_wait(cm->socket, milliseconds, 0);
+	unsigned char data[4096];
+	int size;
 
-		if (ready <= 0)
-			return ready;
-		got = posix_socket_recv(cm->socket, data, (int)(size > 65536 ? 65536 : size), 0);
-		if (got <= 0)
-			return -1;
-		data += got;
-		size -= (size_t)got;
-		/* (the rest of a packet begun comes soon) */
-		milliseconds = ANSWER_MILLISECONDS;
-	}
+	while ((size = posix_tls_output(cm->tls, data, sizeof(data))) > 0)
+		if (!send_all(cm, data, (size_t)size))
+			return 0;
 	return 1;
 }
 
-/* a packet's bytes out, encrypted once the channel is */
+/* more from the socket into the TLS session: 1, 0 none in time, -1 closed */
+static int tls_fill(struct steam_cm *cm, unsigned long milliseconds)
+{
+	unsigned char data[16384];
+	int ready = socket_wait(cm->socket, milliseconds, 0);
+	int size;
+
+	if (ready <= 0)
+		return ready;
+	size = posix_socket_recv(cm->socket, data, sizeof(data), 0);
+	return size > 0 && posix_tls_input(cm->tls, data, size) ? 1 : -1;
+}
+
+/* more of the server's data into cm->received: 1, 0 none in time, -1 closed */
+static int receive_more(struct steam_cm *cm, unsigned long milliseconds)
+{
+	unsigned long started = system_milliseconds();
+
+	for (;;)
+	{
+		unsigned char data[16384];
+		unsigned long waited;
+		int size = posix_tls_receive(cm->tls, data, sizeof(data));
+		int result;
+
+		if (size > 0)
+		{
+			result = bytes_add(&cm->received, data, (size_t)size) ? 1 : -1;
+			steam_wipe(data, (size_t)size);
+			return result;
+		}
+		if (size < 0 || !tls_flush(cm))
+			return -1;
+		waited = system_milliseconds() - started;
+		result = tls_fill(cm, waited < milliseconds ? milliseconds - waited : 0);
+		if (result <= 0)
+			return result;
+	}
+}
+
+/* ---------- the WebSocket's frames (RFC 6455) */
+
+enum
+{
+	WS_CONTINUATION = 0,
+	WS_BINARY = 2,
+	WS_CLOSE = 8,
+	WS_PING = 9,
+	WS_PONG = 10,
+	WS_FINAL = 0x80,
+	WS_MASKED = 0x80
+};
+
+/* one frame out, masked as a client's must be */
+static int ws_send(struct steam_cm *cm, int opcode, unsigned char const *data, size_t size)
+{
+	unsigned char *frame = malloc(14 + size);
+	size_t at = 0, i;
+	int ok;
+
+	if (!frame)
+		return 0;
+	frame[at++] = (unsigned char)(WS_FINAL | opcode);
+	if (size < 126)
+		frame[at++] = (unsigned char)(WS_MASKED | size);
+	else if (size < 65536)
+	{
+		frame[at++] = WS_MASKED | 126;
+		frame[at++] = (unsigned char)(size >> 8);
+		frame[at++] = (unsigned char)size;
+	}
+	else
+	{
+		frame[at++] = WS_MASKED | 127;
+		for (i = 0; i < 8; i++)
+			frame[at++] = (unsigned char)((uint64_t)size >> (56 - 8 * i));
+	}
+	posix_random_bytes(frame + at, 4);
+	for (i = 0; i < size; i++)
+		frame[at + 4 + i] = data[i] ^ frame[at + (i & 3)];
+	at += 4 + size;
+	ok = posix_tls_send(cm->tls, frame, (int)at) && tls_flush(cm);
+	wipe_free(frame, at);
+	return ok;
+}
+
+/* the frame at the start of cm->received, if all of it is there: 1 and its
+parts, 0 when more must come, -1 when it is none */
+static int ws_frame(struct steam_cm const *cm, int *first, size_t *header, size_t *size)
+{
+	unsigned char const *bytes = cm->received.bytes;
+	uint64_t length;
+	int extra, i;
+
+	if (cm->received.size < 2)
+		return 0;
+	/* (no extension was asked for; a server's frames are not masked) */
+	if ((bytes[0] & 0x70) || (bytes[1] & WS_MASKED))
+		return -1;
+	length = bytes[1];
+	extra = length == 126 ? 2 : length == 127 ? 8 : 0;
+	if (cm->received.size < (size_t)(2 + extra))
+		return 0;
+	if (extra)
+		for (length = 0, i = 0; i < extra; i++)
+			length = length << 8 | bytes[2 + i];
+	if (length > MAXIMUM_PACKET)
+		return -1;
+	*first = bytes[0];
+	*header = (size_t)(2 + extra);
+	*size = (size_t)length;
+	return cm->received.size - *header >= *size;
+}
+
+/* a packet's bytes out */
 static int cm_send_packet(struct steam_cm *cm, unsigned char const *data, size_t size)
 {
-	unsigned char *frame;
-	size_t payload = cm->encrypted ? steam_aes_encrypted_size(size) : size;
 	int ok;
 
 	if (!cm->connected)
 		return 0;
-	frame = malloc(8 + payload);
-	if (!frame)
-		return 0;
-	frame[0] = (unsigned char)payload; frame[1] = (unsigned char)(payload >> 8);
-	frame[2] = (unsigned char)(payload >> 16); frame[3] = (unsigned char)(payload >> 24);
-	frame[4] = 'V'; frame[5] = 'T'; frame[6] = '0'; frame[7] = '1';
-	if (cm->encrypted)
-		steam_aes_encrypt_hmac(&cm->aes, cm->hmac_key, data, size, frame + 8);
-	else
-		memcpy(frame + 8, data, size);
-	ok = send_all(cm, frame, 8 + payload);
-	free(frame);
+	ok = ws_send(cm, WS_BINARY, data, size);
 	if (!ok)
 	{
 		cm_fail(cm, "the connection to Steam was lost%s", NULL);
@@ -236,60 +374,64 @@ static int cm_send_packet(struct steam_cm *cm, unsigned char const *data, size_t
 	return ok;
 }
 
-/* the next packet's bytes (malloc'd), decrypted: 1, 0 when none came in
-time, -1 when the connection failed */
+static int cm_receive_failed(struct steam_cm *cm, char const *why)
+{
+	cm_fail(cm, "%s", why);
+	cm_drop_connection(cm);
+	return -1;
+}
+
+/* the next packet's bytes (malloc'd): 1, 0 when none came in time (what
+came of it is kept), -1 when the connection failed */
 static int cm_receive_packet(struct steam_cm *cm, unsigned long milliseconds, unsigned char **data, size_t *size)
 {
-	unsigned char head[8];
-	uint32_t length;
-	unsigned char *bytes;
-	int result;
+	unsigned long started = system_milliseconds();
 
 	*data = NULL;
 	*size = 0;
 	if (!cm->connected)
 		return -1;
-	result = receive_all(cm, head, 8, milliseconds);
-	if (result <= 0)
+	for (;;)
 	{
-		if (result < 0)
-		{
-			cm_fail(cm, "the connection to Steam closed%s", NULL);
-			cm_drop_connection(cm);
-		}
-		return result;
-	}
-	length = (uint32_t)head[0] | (uint32_t)head[1] << 8 | (uint32_t)head[2] << 16 | (uint32_t)head[3] << 24;
-	if (memcmp(head + 4, "VT01", 4) || length > MAXIMUM_PACKET)
-	{
-		cm_fail(cm, "Steam sent something that is not a packet%s", NULL);
-		cm_drop_connection(cm);
-		return -1;
-	}
-	bytes = malloc(length ? length : 1);
-	if (!bytes || receive_all(cm, bytes, length, ANSWER_MILLISECONDS) <= 0)
-	{
-		free(bytes);
-		cm_fail(cm, "the connection to Steam closed%s", NULL);
-		cm_drop_connection(cm);
-		return -1;
-	}
-	if (cm->encrypted)
-	{
-		size_t plain;
+		size_t header, length;
+		int first, opcode;
+		int result = ws_frame(cm, &first, &header, &length);
 
-		if (!steam_aes_decrypt_hmac(&cm->aes, cm->hmac_key, bytes, length, bytes, &plain))
+		if (result < 0)
+			return cm_receive_failed(cm, "Steam sent something that is not a packet");
+		if (!result)
 		{
-			free(bytes);
-			cm_fail(cm, "a packet from Steam failed its check%s", NULL);
-			cm_drop_connection(cm);
-			return -1;
+			unsigned long waited = system_milliseconds() - started;
+
+			result = receive_more(cm, waited < milliseconds ? milliseconds - waited : 0);
+			if (result < 0)
+				return cm_receive_failed(cm, "the connection to Steam closed");
+			if (!result)
+				return 0;
+			continue;
 		}
-		length = (uint32_t)plain;
+		opcode = first & 15;
+		if (opcode == WS_CLOSE)
+			return cm_receive_failed(cm, "the connection to Steam closed");
+		if (opcode == WS_PING && !ws_send(cm, WS_PONG, cm->received.bytes + header, length))
+			return cm_receive_failed(cm, "the connection to Steam was lost");
+		if (opcode == WS_BINARY || opcode == WS_CONTINUATION)
+		{
+			if (cm->message.size + length > MAXIMUM_PACKET ||
+				!bytes_add(&cm->message, cm->received.bytes + header, length))
+				return cm_receive_failed(cm, "Steam sent something that is not a packet");
+		}
+		bytes_take(&cm->received, header + length);
+		if ((opcode == WS_BINARY || opcode == WS_CONTINUATION) && (first & WS_FINAL))
+		{
+			*data = cm->message.bytes;
+			*size = cm->message.size;
+			memset(&cm->message, 0, sizeof(cm->message));
+			if (!*data)
+				continue;
+			return 1;
+		}
 	}
-	*data = bytes;
-	*size = length;
-	return 1;
 }
 
 /* ---------- messages */
@@ -631,38 +773,51 @@ static struct cm_message *cm_call(struct steam_cm *cm, char const *method, struc
 
 /* ---------- the connection */
 
+/* size bytes' base64, NUL terminated */
+static void base64_encode(unsigned char const *bytes, size_t size, char *encoded)
+{
+	static char const alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	size_t i, out = 0;
+
+	for (i = 0; i < size; i += 3)
+	{
+		uint32_t triple = (uint32_t)bytes[i] << 16 | (uint32_t)(i + 1 < size ? bytes[i + 1] : 0) << 8 |
+			(i + 2 < size ? bytes[i + 2] : 0);
+
+		encoded[out++] = alphabet[(triple >> 18) & 63];
+		encoded[out++] = alphabet[(triple >> 12) & 63];
+		encoded[out++] = i + 1 < size ? alphabet[(triple >> 6) & 63] : '=';
+		encoded[out++] = i + 2 < size ? alphabet[triple & 63] : '=';
+	}
+	encoded[out] = 0;
+}
+
 /* when the directory cannot be read (a player's phone was answered 500 by
-it at every try, 2026-12-21, while it answered everyone else): Steam's TCP
-servers as it listed them then, a pair in each of its datacentres */
+it at every try, 2026-12-21, while it answered everyone else): Steam's
+WebSocket servers as it listed them on 2026-12-29, across its datacentres */
 static char const *const cm_known_servers[] =
 {
 	/* (one of each first: MAXIMUM_SERVERS are tried) */
-	"162.254.193.102:27017", /* ord1 */
-	"162.254.196.67:27017", /* lhr1 */
-	"162.254.194.52:27017", /* dfw2 */
-	"185.25.182.20:27017", /* par1 */
-	"162.254.192.101:27017", /* iad1 */
-	"162.254.195.66:27017", /* lax1 */
-	"162.254.199.163:27017", /* atl3 */
-	"205.196.6.134:27017", /* sea1 */
-	"162.254.193.74:27017", "162.254.196.84:27017", "162.254.194.36:27017", "185.25.182.52:27017",
+	"cmp1-ord1.steamserver.net:443", "cmp1-lhr1.steamserver.net:443", "cmp1-dfw2.steamserver.net:443",
+	"cmp1-fra1.steamserver.net:443", "cmp1-iad1.steamserver.net:443", "cmp1-lax1.steamserver.net:443",
+	"cmp1-atl3.steamserver.net:443", "cmp1-sea1.steamserver.net:443",
 };
 
-static int cm_servers_known(char (*servers)[64], int capacity, char const *why)
+static int cm_servers_known(char (*servers)[SERVER_SIZE], int capacity, char const *why)
 {
 	int count = 0;
 
 	while (count < capacity && count < (int)(sizeof(cm_known_servers) / sizeof(cm_known_servers[0])))
 	{
-		snprintf(servers[count], 64, "%s", cm_known_servers[count]);
+		snprintf(servers[count], SERVER_SIZE, "%s", cm_known_servers[count]);
 		count++;
 	}
 	platform_log("steam: %s: trying the %d servers this build knows", why, count);
 	return count;
 }
 
-/* up to MAXIMUM_SERVERS of the directory's TCP servers, "a.b.c.d:port" */
-static int cm_servers(char (*servers)[64], int capacity, char *error, int error_size)
+/* up to MAXIMUM_SERVERS of the directory's WebSocket servers, "host:port" */
+static int cm_servers(char (*servers)[SERVER_SIZE], int capacity, char *error, int error_size)
 {
 	unsigned char *body;
 	unsigned long size;
@@ -670,7 +825,7 @@ static int cm_servers(char (*servers)[64], int capacity, char *error, int error_
 	int count = 0;
 	char const *at;
 
-	if (!steam_https_get("https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=netfilter",
+	if (!steam_https_get("https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets",
 		256 * 1024, &body, &size, &status, error, error_size))
 		return cm_servers_known(servers, capacity, error);
 	if (status != 200)
@@ -679,7 +834,7 @@ static int cm_servers(char (*servers)[64], int capacity, char *error, int error_
 		free(body);
 		return cm_servers_known(servers, capacity, error);
 	}
-	/* (each server's "endpoint":"host:port" of type netfilter) */
+	/* (each server's "endpoint":"host:port" of type websockets) */
 	for (at = (char const *)body; count < capacity && (at = strstr(at, "\"endpoint\":\"")) != NULL;)
 	{
 		char const *start = at + 12;
@@ -687,7 +842,7 @@ static int cm_servers(char (*servers)[64], int capacity, char *error, int error_
 		char const *type = strstr(start, "\"type\":\"");
 
 		at = start;
-		if (!end || end - start >= 64 || !type || strncmp(type + 8, "netfilter", 9))
+		if (!end || end - start >= SERVER_SIZE || !type || strncmp(type + 8, "websockets", 10))
 			continue;
 		memcpy(servers[count], start, (size_t)(end - start));
 		servers[count][end - start] = 0;
@@ -699,118 +854,86 @@ static int cm_servers(char (*servers)[64], int capacity, char *error, int error_
 	return count;
 }
 
+/* the TLS session and the WebSocket over the connected socket: 1 once open */
+static int cm_websocket_open(struct steam_cm *cm, char const *host, char const *server)
+{
+	unsigned long started = system_milliseconds();
+	unsigned char nonce[16];
+	char key[32];
+	char request[512];
+	char reason[200] = "";
+	int result;
+
+	cm->tls = posix_tls_open(host);
+	if (cm->tls < 0)
+	{
+		cm_fail(cm, "a secure connection could not be set up%s", NULL);
+		return 0;
+	}
+	while ((result = posix_tls_handshake(cm->tls, reason, sizeof(reason))) == 0)
+	{
+		unsigned long waited = system_milliseconds() - started;
+
+		if (!tls_flush(cm) || waited >= OPENING_MILLISECONDS || tls_fill(cm, OPENING_MILLISECONDS - waited) <= 0)
+			break;
+	}
+	/* (its last message, or why it was refused) */
+	if (!tls_flush(cm) || result <= 0)
+	{
+		cm_fail(cm, "no secure connection to Steam: %s", reason[0] ? reason : "the server did not answer");
+		return 0;
+	}
+	steam_random(nonce, sizeof(nonce));
+	base64_encode(nonce, sizeof(nonce), key);
+	snprintf(request, sizeof(request), "GET /cmsocket/ HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
+		"Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", server, key);
+	if (!posix_tls_send(cm->tls, request, (int)strlen(request)) || !tls_flush(cm))
+	{
+		cm_fail(cm, "the connection to Steam was lost%s", NULL);
+		return 0;
+	}
+	/* (the answer's head, to its blank line; frames may follow at once) */
+	for (started = system_milliseconds();;)
+	{
+		unsigned long waited = system_milliseconds() - started;
+		size_t end;
+
+		for (end = 0; end + 4 <= cm->received.size && memcmp(cm->received.bytes + end, "\r\n\r\n", 4); end++)
+			;
+		if (end + 4 <= cm->received.size)
+		{
+			if (end < 12 || memcmp(cm->received.bytes, "HTTP/1.1 101", 12))
+				break;
+			bytes_take(&cm->received, end + 4);
+			return 1;
+		}
+		if (cm->received.size > 8192 || waited >= OPENING_MILLISECONDS ||
+			receive_more(cm, OPENING_MILLISECONDS - waited) <= 0)
+			break;
+	}
+	cm_fail(cm, "Steam did not open the connection%s", NULL);
+	return 0;
+}
+
+/* a server connected to, its WebSocket open */
 static int cm_connect_to(struct steam_cm *cm, char const *server)
 {
-	char host[64];
+	char host[SERVER_SIZE];
 	char const *colon = strrchr(server, ':');
-	struct sockaddr_in address;
-	posix_ulong ip;
-	int port;
 
 	if (!colon || colon - server >= (long)sizeof(host))
 		return 0;
 	memcpy(host, server, (size_t)(colon - server));
 	host[colon - server] = 0;
-	port = atoi(colon + 1);
-	ip = posix_resolve_ipv4(host);
-	if (!ip || port <= 0 || port > 65535)
-		return 0;
-	cm->socket = posix_socket(AF_INET, SOCK_STREAM, 0);
+	cm->socket = steam_tcp_connect(host, atoi(colon + 1), CONNECT_MILLISECONDS);
 	if (cm->socket < 0)
 		return 0;
-	memset(&address, 0, sizeof(address));
-	address.sin_family = AF_INET;
-	address.sin_port = (unsigned short)(((port & 255) << 8) | ((port >> 8) & 255));
-	address.sin_addr.s_addr = (uint32_t)ip;
-	posix_socket_set_nonblocking(cm->socket, 1);
-	if (posix_socket_connect(cm->socket, &address, sizeof(address)) != 0)
+	if (!cm_websocket_open(cm, host, server))
 	{
-		int error = 0;
-		int length = sizeof(error);
-
-		/* (in progress: done when it can be written to, if no error) */
-		if (socket_wait(cm->socket, CONNECT_MILLISECONDS, 1) <= 0 ||
-			posix_socket_getsockopt(cm->socket, WINSOCK_SOL_SOCKET, WINSOCK_SO_ERROR, &error, &length) != 0 || error)
-		{
-			posix_socket_close(cm->socket);
-			cm->socket = -1;
-			return 0;
-		}
+		cm_drop_connection(cm);
+		return 0;
 	}
-	posix_socket_set_nonblocking(cm->socket, 0);
-	posix_socket_set_nodelay(cm->socket);
 	cm->connected = 1;
-	return 1;
-}
-
-/* the channel's handshake: 1 when it is encrypted */
-static int cm_handshake(struct steam_cm *cm)
-{
-	unsigned char *bytes;
-	size_t size;
-	uint32_t universe;
-	unsigned char challenge[16];
-	unsigned char session_key[32];
-	unsigned char blob[48];
-	unsigned char response[20 + 8 + 128 + 8];
-	int accepted;
-
-	if (cm_receive_packet(cm, ANSWER_MILLISECONDS, &bytes, &size) <= 0)
-		return 0;
-	if (size < 20 + 8 + 16 || read32(bytes) != EMSG_CHANNEL_ENCRYPT_REQUEST)
-	{
-		free(bytes);
-		cm_fail(cm, "Steam did not ask for an encrypted channel%s", NULL);
-		return 0;
-	}
-	universe = read32(bytes + 24);
-	memcpy(challenge, bytes + 28, 16);
-	free(bytes);
-	if (universe != 1)
-	{
-		cm_fail(cm, "the server is not of Steam's public universe%s", NULL);
-		return 0;
-	}
-	steam_random(session_key, sizeof(session_key));
-	memcpy(blob, session_key, 32);
-	memcpy(blob + 32, challenge, 16);
-	/* ChannelEncryptResponse: the old header, protocol 1, a 128-byte key,
-	the blob, its CRC and a zero */
-	memset(response, 0, sizeof(response));
-	write32(response, EMSG_CHANNEL_ENCRYPT_RESPONSE);
-	memset(response + 4, 0xFF, 16);
-	write32(response + 20, 1);
-	write32(response + 24, 128);
-	if (!steam_rsa_encrypt_public_universe(blob, sizeof(blob), response + 28))
-	{
-		steam_wipe(session_key, sizeof(session_key));
-		steam_wipe(blob, sizeof(blob));
-		return 0;
-	}
-	steam_wipe(blob, sizeof(blob));
-	write32(response + 28 + 128, steam_crc32(response + 28, 128));
-	write32(response + 28 + 128 + 4, 0);
-	if (!cm_send_packet(cm, response, sizeof(response)))
-	{
-		steam_wipe(session_key, sizeof(session_key));
-		return 0;
-	}
-	steam_aes_key(&cm->aes, session_key);
-	memcpy(cm->hmac_key, session_key, 16);
-	steam_wipe(session_key, sizeof(session_key));
-	if (cm_receive_packet(cm, ANSWER_MILLISECONDS, &bytes, &size) <= 0)
-		return 0;
-	/* (cm_parse could queue an unauthenticated Multi's messages for the
-	encrypted session) */
-	accepted = size >= 24 && read32(bytes) == EMSG_CHANNEL_ENCRYPT_RESULT && read32(bytes + 20) == STEAM_RESULT_OK;
-	free(bytes);
-	if (!accepted)
-	{
-		cm_fail(cm, "Steam did not accept the channel's key%s", NULL);
-		return 0;
-	}
-	cm_queue_clear(cm);
-	cm->encrypted = 1;
 	return 1;
 }
 
@@ -828,7 +951,7 @@ struct steam_cm *steam_cm_open(char *error, int error_size)
 
 struct steam_cm *steam_cm_open_past(int skip, char *error, int error_size)
 {
-	char servers[MAXIMUM_SERVERS][64];
+	char servers[MAXIMUM_SERVERS][SERVER_SIZE];
 	int count, index, tried;
 	struct steam_cm *cm;
 
@@ -847,6 +970,7 @@ struct steam_cm *steam_cm_open_past(int skip, char *error, int error_size)
 		return NULL;
 	}
 	cm->socket = -1;
+	cm->tls = -1;
 	cm->next_job = 1;
 	for (tried = 0; tried < count; tried++)
 	{
@@ -856,12 +980,6 @@ struct steam_cm *steam_cm_open_past(int skip, char *error, int error_size)
 		index = (tried + (skip > 0 ? skip : 0)) % count;
 		if (!cm_connect_to(cm, servers[index]))
 			continue;
-		if (!cm_handshake(cm))
-		{
-			cm_drop_connection(cm);
-			cm->encrypted = 0;
-			continue;
-		}
 		memset(&hello, 0, sizeof(hello));
 		steam_pb_varint(&hello, 1, PROTOCOL_VERSION);
 		cm_send(cm, EMSG_CLIENT_HELLO, JOB_NONE, NULL, &hello);
@@ -879,7 +997,6 @@ void steam_cm_close(struct steam_cm *cm)
 	if (!cm)
 		return;
 	cm_drop_connection(cm);
-	/* (the channel's key with it) */
 	wipe_free(cm, sizeof(*cm));
 }
 
@@ -1007,8 +1124,6 @@ int steam_cm_password_begin(struct steam_cm *cm, char const *account, char const
 	char encoded[700];
 	size_t modulus_size = 0, i;
 	uint32_t exponent;
-	static char const alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	size_t out = 0;
 
 	memset(qr, 0, sizeof(*qr));
 	*steam_id = 0;
@@ -1049,18 +1164,7 @@ int steam_cm_password_begin(struct steam_cm *cm, char const *account, char const
 	}
 	while (modulus_size && !modulus[0])
 		memmove(modulus, modulus + 1, --modulus_size);
-	/* (base64 of the encryption) */
-	for (i = 0; i < modulus_size; i += 3)
-	{
-		uint32_t triple = (uint32_t)encrypted[i] << 16 | (uint32_t)(i + 1 < modulus_size ? encrypted[i + 1] : 0) << 8 |
-			(i + 2 < modulus_size ? encrypted[i + 2] : 0);
-
-		encoded[out++] = alphabet[(triple >> 18) & 63];
-		encoded[out++] = alphabet[(triple >> 12) & 63];
-		encoded[out++] = i + 1 < modulus_size ? alphabet[(triple >> 6) & 63] : '=';
-		encoded[out++] = i + 2 < modulus_size ? alphabet[triple & 63] : '=';
-	}
-	encoded[out] = 0;
+	base64_encode(encrypted, modulus_size, encoded);
 	memset(&request, 0, sizeof(request));
 	steam_pb_string(&request, 1, device_name);
 	steam_pb_string(&request, 2, account);

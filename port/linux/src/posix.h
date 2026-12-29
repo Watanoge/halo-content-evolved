@@ -220,6 +220,27 @@ int posix_dtls_output(int handle, void *buffer, int size);
 /* once the handshake is done: 1, with the SHA-256 of the peer's
 certificate in fingerprint (32 bytes); else 0 */
 int posix_dtls_peer_fingerprint(int handle, unsigned char *fingerprint);
+/* ---------- a TLS client (the Steam client's WebSocket, steam_cm.c;
+posix_tls.c, with port/third_party/mbedtls). It has no socket: the caller
+carries its bytes, as posix_dtls.c's */
+
+/* a connection to host, whose certificate must name it and chain to one of
+tls_roots.h's authorities; a handle, or -1 */
+int posix_tls_open(const char *host);
+void posix_tls_close(int handle);
+/* bytes that arrived from the server: 1, 0 out of memory */
+int posix_tls_input(int handle, const void *data, int size);
+/* the next bytes for the server (into buffer): their count, 0 if none */
+int posix_tls_output(int handle, void *buffer, int size);
+/* the handshake's progress: 1 once done, 0 while it needs more bytes, -1
+refused, and why in error */
+int posix_tls_handshake(int handle, char *error, int error_size);
+/* the server's data: the bytes copied into buffer, 0 while none is whole,
+-1 if the connection was closed or failed */
+int posix_tls_receive(int handle, void *buffer, int size);
+/* data for the server, once the handshake is done: 1, 0 if it failed */
+int posix_tls_send(int handle, const void *data, int size);
+
 /* HMAC-SHA-1 (STUN's MESSAGE-INTEGRITY) into digest (20 bytes) */
 void posix_hmac_sha1(const void *key, int key_size, const void *data, int size, unsigned char *digest);
 

@@ -725,12 +725,12 @@ def generate_linux_build(n: Writer, sln: Any) -> None:
         posix_cflags = " ".join(POSIX_FLAGS + target + [f"-I{platform_dir}"])
         # (with Mbed TLS's own locks, as built from its unchanged config by
         # these defines: on Linux the self-updater's thread (posix_update.c)
-        # and internet play's (posix_dtls.c) both use it, and two threads
-        # setting up its PSA crypto or drawing on its random generator at
-        # once crashed it; the other builds use it on one thread)
+        # internet play's (posix_dtls.c) and the Steam client's
+        # (posix_tls.c) all use it, and two threads setting up its PSA
+        # crypto or drawing on its random generator at once crashed it)
         mbedtls_include = f"-I{MBEDTLS_DIR / 'include'} -DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD"
         for source in sorted(platform_dir.glob("*.c")):
-            if source.name in ("posix_update.c", "posix_dtls.c"):
+            if source.name in ("posix_update.c", "posix_dtls.c", "posix_tls.c"):
                 add_object(source, f"{posix_cflags} {mbedtls_include}", posix=True)
             elif source.name == "posix_upnp.c":
                 add_object(source, f"{posix_cflags} -I{MINIUPNPC_DIR / 'include'} -DMINIUPNP_STATICLIB", posix=True)

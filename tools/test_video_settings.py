@@ -31,8 +31,7 @@ def test_video_mouse_and_network_pages(platform):
                 ("CLASSIC|ENHANCED", "classic|classic_with_sprinkles")]
         if folder == "video_settings/user_interface":
             spinners = [widget for widget in widgets.values() if widget.get("type") == "spinner"]
-            assert [(w.get("setting"), w.get("strings"), w.get("values")) for w in spinners[:3]] == [
-                ("display.menus", "PC|XBOX", "pc|xbox"),
+            assert [(w.get("setting"), w.get("strings"), w.get("values")) for w in spinners[:2]] == [
                 ("display.map_selection_layout", "DEFAULT|MODERN|XBOX", "original|filmstrip|xbox"),
                 ("display.map_thumbnail_style", "DEFAULT|ORIGINAL", "default|original"),
             ]
@@ -70,7 +69,9 @@ def test_video_mouse_and_network_pages(platform):
     visit("network_setup")
     visit("network_setup/in_game")
     assert locations.get("display.direct_camera", []) == ([] if platform == "android" else ["mouse_settings"])
-    for key in ("menus", "map_selection_layout", "map_thumbnail_style", "high_res_hud", "high_res_text", "widescreen_loading"):
+    # (the menus are Content Evolved's alone: no choice of the Xbox's)
+    assert "display.menus" not in locations
+    for key in ("map_selection_layout", "map_thumbnail_style", "high_res_hud", "high_res_text", "widescreen_loading"):
         assert locations["display." + key] == ["video_settings/user_interface"]
     for key in ("vsync", "max_fps", "interpolation"):
         assert locations["display." + key] == ["video_settings/display"]

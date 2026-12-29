@@ -1,6 +1,6 @@
 """The Steam Workshop screen's Steam client (port/linux/src/steam_*.c, every build's), built natively with -Wall
 -Wextra -Werror, and its offline parts checked: its SHA-1, HMAC, AES-256, CRC-32 and base64 against known answers,
-the connection's envelope refusing a changed byte, the session file (desktop's: its owner's alone; Android's, built
+the connection's WebSocket (steam_cm_handshake.c), the old envelope refusing a changed byte, the session file (desktop's: its owner's alone; Android's, built
 with HALO_ANDROID against a stand-in for the Keystore: the refresh token sealed, never written as it is, an earlier
 build's plain file moved into the app's private storage, forgetting it), the depots' LZMA ("VZa"), Zstandard ("VSZa")
 and zip chunks, a content server's chunked answers, manifests' bounds, a staged folder removed or moved past links,
@@ -89,7 +89,7 @@ def run(client, *arguments, secret=None):
     return result.stdout
 
 
-def test_nothing_said_before_the_channel_reaches_the_session(client):
+def test_websocket_and_what_it_says(client):
     assert run(client.parent / "steam_cm_handshake") == b"handshake ok\n"
 
 
